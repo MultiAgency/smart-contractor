@@ -47,3 +47,14 @@ export async function credited(
   }
   return undefined;
 }
+
+/**
+ * Whether the mirror node has published everything that reached consensus up to `time` (ms since the epoch), so that
+ * a transaction it lacks from before then never ran.
+ */
+export async function caughtUp(network: Network, time: number): Promise<boolean> {
+  const response = await fetch(`${mirrorNodeUrlForNetwork(network)}/api/v1/blocks?order=desc&limit=1`);
+  if (!response.ok) throw new Error(`mirror node: HTTP ${response.status}`);
+  const { blocks } = (await response.json()) as { blocks: { timestamp: { to: string } }[] };
+  return blocks.length > 0 && Number(blocks[0].timestamp.to) * 1000 > time;
+}

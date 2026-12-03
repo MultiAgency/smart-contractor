@@ -1,5 +1,5 @@
-import { Client, PrivateKey, TopicMessageSubmitTransaction } from "@hiero-ledger/sdk";
-import type { Network } from "./paywall.ts";
+import { TopicMessageSubmitTransaction } from "@hiero-ledger/sdk";
+import { secretary } from "./account.ts";
 
 /** A price the sources were asked for. */
 interface Quote {
@@ -31,8 +31,7 @@ export type Entry =
  * the message, so a failure here does not prove that nothing was written.
  */
 export async function record(env: Env, entry: Entry): Promise<string> {
-  const client = (env.NETWORK as Network) === "hedera:mainnet" ? Client.forMainnet() : Client.forTestnet();
-  client.setOperator(env.SECRETARY_ACCOUNT, PrivateKey.fromStringECDSA(env.SECRETARY_KEY));
+  const client = secretary(env);
   try {
     const submitted = await new TopicMessageSubmitTransaction()
       .setTopicId(env.LEDGER_TOPIC)

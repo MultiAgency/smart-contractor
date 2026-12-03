@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { credited, mirrorTransactionId } from "../src/chain.ts";
+import { caughtUp, credited, mirrorTransactionId } from "../src/chain.ts";
 
 const transaction = "0.0.7162784@1796319622.6766657";
 const payment = { payTo: "0.0.11716572", asset: "0.0.0", amount: "3831418" };
@@ -57,5 +57,19 @@ describe("credited", () => {
     await vi.runAllTimersAsync();
     expect(await result).toBeUndefined();
     vi.useRealTimers();
+  });
+});
+
+describe("caughtUp", () => {
+  const block = (to: string) => ({ blocks: [{ timestamp: { from: "1796332337.953917104", to } }] });
+
+  it("is true once the latest block ends after the time", async () => {
+    mirror(block("1796332339.939587104"));
+    expect(await caughtUp("hedera:testnet", 1796332339_000)).toBe(true);
+  });
+
+  it("is false while the latest block ends before it", async () => {
+    mirror(block("1796332339.939587104"));
+    expect(await caughtUp("hedera:testnet", 1796332340_000)).toBe(false);
   });
 });
