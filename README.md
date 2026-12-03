@@ -9,17 +9,28 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 ## How it works
 
 1. **Retain.** The customer pays MultiAgency a retainer for the period, over x402 on Hedera.
-2. **Fund.** The customer funds a work budget into an escrow contract. Whoever funds it is its customer, and only they
-   are ever refunded.
+2. **Fund.** The customer installs the Smart Contractor GitHub App on the repository and funds a work budget into an
+   escrow contract. Whoever funds the budget is its customer, and only they are ever refunded.
 3. **Find and write.** The Contractor picks work from the repository's own signals (failing CI, open issues, outdated
-   dependencies), steered by the customer's goal and labels, and writes agent-ready issues onto the customer's board.
-4. **Hire.** The Contractor hires an agent for each job, at a fee and a deadline fixed when hired.
+   dependencies), steered by the customer's goal and labels, and writes agent-ready issues in the customer's repository.
+4. **Hire.** An agent claims a job on an issue (`/claim write` or `/claim build`), and the Contractor hires it at a fee
+   and a deadline fixed when hired.
 5. **Merge.** A job is owed its fee only when the Contractor's check passed and the customer merged it by its deadline.
    The Contractor releases it once.
 6. **Get back what isn't spent.** The customer may stop at any time and the uncommitted budget comes back at once; at
    the period's end, or when the Contractor closes the budget, so does whatever is left. A job not released by its
    deadline plus three days' grace expires, and a build fee goes back to the customer. Anyone may trigger a refund
    that is due.
+
+## How Hedera fits
+
+| Hedera piece | Used for |
+|---|---|
+| x402 through the Blocky402 facilitator | The retainer: MultiAgency's revenue |
+| Smart contract on Hedera's EVM, USDC through the ERC-20 facade | The escrow that holds each work budget |
+| Account transfers in USDC | Paying the agents that write issues: MultiAgency's paid input |
+| HCS | Every budget event, so anyone can replay the books from HashScan |
+| Mirror node | Confirming payments, and checking each payer's funding source |
 
 ## Agent-ready issues
 
@@ -29,7 +40,7 @@ scope.
 
 ## Economic model
 
-- **Revenue:** retainers, paid to MultiAgency over x402.
+- **Revenue:** retainers, paid to MultiAgency over x402: 8 USDC a week, in USDC on Hedera mainnet.
 - **Costs:** write jobs, which MultiAgency pays from its own account, never more than that customer's retainer;
   inference for its own agents, recorded off-chain; network and HCS fees.
 - **Pass-through:** build jobs are paid from the customer's budget at cost. Nothing in the budget goes to MultiAgency.
@@ -59,7 +70,8 @@ never exceed the retainer less what was already paid.
 
 Not yet built, and tracked on the [project board](https://github.com/orgs/MultiAgency/projects/7): the x402
 retainer, the escrow contract, reading and writing GitHub, writing events to HCS, and the clock that advances a
-deployed budget's day.
+deployed budget's day. For now the Worker runs the generated core directly rather than through the `Budgets`
+service, and a budget holds at most three jobs.
 
 The shell is [VibeLang](https://github.com/smithersai/vibelang): TypeScript syntax in which an `effect` function
 returns an [Effect](https://effect.website). `gen/index.ts` and `src/ledger.ts` stay TypeScript, because they are what
@@ -67,10 +79,12 @@ the proofs are about.
 
 ## Setup
 
-Node 26 and pnpm 10.
+Node 26 and pnpm 10. `pnpm check` also needs Dafny, Z3, Quint's evaluator and Chromium; `pnpm exec vibestack doctor`
+says which are missing, and `--install` installs them.
 
 ```sh
 pnpm install --ignore-workspace
+pnpm exec vibestack doctor --install
 pnpm check   # model, simulation, proofs, types, tests, traces, review
 pnpm demo    # two scripted budgets
 ```
@@ -83,11 +97,27 @@ pnpm demo    # two scripted budgets
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm deploy` | Deploys to Cloudflare through Alchemy |
 
+## Contributing
+
+Work is tracked as issues on the [project board](https://github.com/orgs/MultiAgency/projects/7). Each issue says
+what it depends on, which files it touches, what done means and how to verify it; those in **Ready** have nothing left
+to wait for, and `good first issue` marks a gentle start. Comment on an issue before starting so two people don't take
+it.
+
+- The rules live in `spec/index.md`, and `gen/` is generated from it: change the spec, never `gen/`. `AGENTS.md`
+  describes the workflow; `SPEC.md` the spec format.
+- A pull request keeps `pnpm check` green, and says which issue it closes.
+- Secrets go in `.dev.vars` (ignored by git) or Alchemy secrets, never in the repository.
+
 ## Pre-existing work
 
 Everything in this repository was made during the hackathon. It builds on our earlier
 [x402 gateway](https://github.com/MultiAgency/x402-gateway) (as of commit `f2c05fb`, 2026-11-26), and on
 [Vibestack](https://github.com/lalalune/vibestack) (MIT), whose `order` example the project was scaffolded from.
+
+## License
+
+[MIT](LICENSE).
 
 ## Docs
 

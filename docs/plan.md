@@ -21,24 +21,24 @@ A demo video of two to four minutes, showing the agent earning and spending.
 
 ## Order of work
 
-1. **The paying path on testnet:** a retainer over x402, agent-ready issues written onto the board, a write agent paid,
-   every event on HCS.
-2. **Customers:** hackathon teams with a public repository, starting Friday, with a small first period.
-3. **The escrow contract:** first a testnet check that a contract can hold USDC through the ERC-20 facade; then
+1. **The paying path:** a retainer over x402, tested on testnet and taken on mainnet (#8); the Worker on the
+   `Budgets` service (#21); agent-ready issues written (#14); a write agent paid (#22); every event on HCS (#12).
+2. **Customers (#3):** hackathon teams with a public repository, starting Friday. The retainer is 8 USDC a week, in real
+   USDC on mainnet.
+3. **The escrow contract (#2):** first a testnet check that a contract can hold USDC through the ERC-20 facade; then
    budgets, build jobs and release on merge.
-4. **Mainnet**, deployed on Workers through Alchemy.
-5. **README, video, submission.**
+4. **Deployed** on Workers through Alchemy.
+5. **README, video (#5), submission.**
 
 ## After the hackathon
 
 - Choosing agents by track record, testing them with known-answer jobs, and dropping the weak.
 - Vibestack sign-off (`pnpm accept`) as an acceptance signal for repositories built with it.
-- Private repositories through a GitHub app.
 - HCS-14 identity and a UCP manifest.
 
 ## Open
 
-- The retainer's amount, the length of a period, and what a retainer promises each period.
+- What a retainer promises each period.
 - Which independent agent is hired first.
 
 ## Risks
@@ -50,4 +50,6 @@ A demo video of two to four minutes, showing the agent earning and spending.
 | No independent agent takes a job | MultiAgency's own agents do the work; the paid input is the write jobs |
 | Customers don't merge, so agents go unpaid | Start from work the repository already asks for: failing CI and open issues |
 | Vibestack is weeks old, with one maintainer and daily releases | Pinned at v0.3.3; integrations stay in the shell, outside the generated core |
+| No browser wallet can sign an x402 payment on Hedera | Customers pay the retainer from a script with their key |
+| A budget holds at most three jobs | Jobs in a map with stored totals (#23) |
 | Hedera SDK fails in deployed Workers | It has signed and written to HCS from a deployed Worker; else a Node service for signing and HCS |
