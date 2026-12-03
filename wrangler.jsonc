@@ -6,21 +6,19 @@
   "vars": {
     "NETWORK": "hedera:testnet",
     "SECRETARY_ACCOUNT": "0.0.11716572",
-    "LEDGER_TOPIC": "0.0.11716641",
-    "JOB_PRICE_CENTS": "500"
+    "LEDGER_TOPIC": "0.0.11716641"
   },
   "durable_objects": {
     "bindings": [
       { "name": "TRIALS", "class_name": "Trials" },
-      { "name": "DELIVERIES", "class_name": "Deliveries" },
-      { "name": "JOBS", "class_name": "Jobs" }
+      { "name": "DELIVERIES", "class_name": "Deliveries" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Trials"] },
     { "tag": "v2", "new_sqlite_classes": ["Deliveries"] },
-    { "tag": "v3", "new_sqlite_classes": ["Jobs"] }
+    { "tag": "v3", "new_sqlite_classes": ["Jobs"] },
+    { "tag": "v4", "deleted_classes": ["Jobs"] }
   ]
-  // Secrets, set with `wrangler secret put` and kept in .dev.vars for `wrangler dev` and scripts: SECRETARY_KEY, and
-  // GITHUB_TOKEN (optional, read-only public access; without it GitHub allows 60 requests an hour per IP address).
+  // SECRETARY_KEY is a secret: `wrangler secret put SECRETARY_KEY`, and in .dev.vars for `wrangler dev` and scripts.
 }

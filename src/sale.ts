@@ -55,6 +55,20 @@ export async function redeliver(call: Call, fulfil: Fulfil): Promise<Response | 
 }
 
 /**
+ * Answers without collecting the payment: it keeps this answer for good, so presenting it again gets the same answer
+ * and the release is booked once.
+ */
+export async function release(call: Call, payment: Held, body: object, entry: Entry): Promise<Response> {
+  if (!payment.identity) {
+    books(call, entry);
+    return json(body);
+  }
+  const kept = await deliveries(call.env).complete(payment.identity, JSON.stringify(body));
+  if (kept.first) books(call, entry);
+  return json(JSON.parse(kept.response));
+}
+
+/**
  * Collects a held payment and delivers what it bought. A collection that fails is settled by the chain when it may
  * have gone through anyway; a payment is never charged twice, and never charged without delivery.
  */

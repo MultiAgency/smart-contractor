@@ -39,9 +39,10 @@ spec/index.md ──▶ gen/ (verified core) ──▶ shell (VibeLang on Effect
    nothing is paid after a refund; a maintainer cannot author their own funded issue.
 3. **Ledger.** Events replayed into per-party balances, with proved contracts. On Hedera the events are the HCS
    topic, so the balances anyone computes from HashScan match the proved model.
-4. **Funding.** x402 on Hedera through Blocky402, ported from the current paywall (`hold` and `collect`). A Hedera
-   payment can be held for at most 180 seconds, so funding is collected when the issue is funded and held until the
-   outcome.
+4. **Funding.** x402 on Hedera through Blocky402, ported from the current paywall (`hold`, `charge` and the payment
+   journal, so a retried payment never funds an issue twice). A Hedera payment can be held for at most 180 seconds,
+   so funding is collected when the issue is funded and held until the outcome. x402 clients refuse to pay more than
+   $1 unless the payer raises `maxAmountPerPayment`, so the funding guide must show how.
 5. **Payouts and refunds.** Hedera transfers from the Secretary's account, each recorded on HCS.
 6. **GitHub signals.** Approval: the maintainer moves the issue to a "Ready" column or adds a `ready` label.
    Completion: a merged pull request that closes the issue, or the issue closed as completed. Read by polling, which

@@ -15,18 +15,12 @@ const FACILITATORS: Record<Network, string> = {
 };
 
 /** What each paid route sells, and its price in US cents. */
-function products(env: Env): Record<string, { cents: number; description: string }> {
-  return {
-    "GET /price": {
-      cents: 0.2,
-      description: "The USD price of HBAR that independent sources agree on. Charged only when it is verified.",
-    },
-    "POST /jobs": {
-      cents: Number(env.JOB_PRICE_CENTS),
-      description: "A coding agent fixes a GitHub issue. Refunded if its pull request is not merged by the deadline.",
-    },
-  };
-}
+const PRODUCTS: Record<string, { cents: number; description: string }> = {
+  "GET /price": {
+    cents: 0.2,
+    description: "The USD price of HBAR that independent sources agree on. Charged only when it is verified.",
+  },
+};
 
 /** How long a buyer's signed payment must stay collectable: Hedera transactions are valid for at most 180 seconds. */
 const PAYMENT_WINDOW_SECONDS = 60;
@@ -99,7 +93,7 @@ async function build(env: Env): Promise<x402HTTPResourceServer> {
   const resources = new x402ResourceServer(new HTTPFacilitatorClient({ url: FACILITATORS[network] }));
   resources.register(network, new ExactHederaScheme());
   const routes = Object.fromEntries(
-    Object.entries(products(env)).map(([route, { cents, description }]) => [
+    Object.entries(PRODUCTS).map(([route, { cents, description }]) => [
       route,
       {
         description,

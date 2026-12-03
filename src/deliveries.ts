@@ -10,10 +10,10 @@ export interface PaymentIdentity {
 const KEEP_MS = 24 * 60 * 60_000;
 
 /**
- * Every payment the Secretary has tried to collect, written before collecting and given its answer once collected. A
- * buyer who retries with the same payment gets the answer it paid for, and a payment whose collection was in doubt is
- * settled by asking the chain, never by charging again. Only the exact signed bytes find a record: a transaction id
- * alone is public once it runs.
+ * Every payment the Secretary has answered or tried to collect: written before collecting, and given its answer once
+ * collected or released. A buyer who retries with the same payment gets the same answer again, and a payment whose
+ * collection was in doubt is settled by asking the chain, never by charging again. Only the exact signed bytes find a
+ * record: a transaction id alone is public once it runs.
  */
 export class Deliveries extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -48,8 +48,8 @@ export class Deliveries extends DurableObject<Env> {
   }
 
   /**
-   * Gives a collected payment its answer, unless an earlier request already did. Returns the answer the payment keeps,
-   * and whether this call gave it: the one that did books the sale.
+   * Gives a payment, collected or released, its answer, unless an earlier request already did. Returns the answer the
+   * payment keeps, and whether this call gave it: the one that did books it.
    */
   complete({ transaction, fingerprint }: PaymentIdentity, response: string): { response: string; first: boolean } {
     this.ctx.storage.sql.exec(

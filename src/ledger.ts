@@ -10,7 +10,7 @@ interface Quote {
 }
 
 /** What a sale sold. A price is null only for a payment whose collection was in doubt and later confirmed. */
-export type Sold = ({ product: "price" } & Quote) | { product: "job"; job: string; issue: string };
+export type Sold = { product: "price" } & Quote;
 
 /** One line of the Secretary's public books, on its HCS topic. */
 export type Entry =
@@ -19,6 +19,8 @@ export type Entry =
       /** A buyer's payment that was held and not collected: the answer was not verified, or was one of the buyer's free calls. */
       kind: "released";
       reason: "unverified" | "free";
+      /** The payment's transaction, so an auditor can check on HashScan that it never ran. */
+      transaction?: string;
       payer?: string;
       asset: string;
       amount: string;
