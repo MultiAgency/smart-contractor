@@ -3,9 +3,8 @@ import { decodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { HBAR_ASSET_ID, inspectHederaTransaction, isCryptoTransferPayload, mirrorNodeUrlForNetwork } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
-import { HonoAdapter } from "@x402/hono";
-import type { Context } from "hono";
 import type { PaymentIdentity } from "./deliveries.ts";
+import { html, json, RequestAdapter, type Call } from "./http.ts";
 
 export type Network = "hedera:testnet" | "hedera:mainnet";
 
@@ -44,8 +43,8 @@ export interface Held {
 }
 
 /** The payment a request carries, decoded but not yet checked; undefined if it carries none that decodes. */
-export function offered(c: Context): PaymentPayload | undefined {
-  const header = c.req.header("payment-signature") || c.req.header("x-payment");
+export function offered(request: Request): PaymentPayload | undefined {
+  const header = request.headers.get("payment-signature") || request.headers.get("x-payment");
   if (!header) return undefined;
   try {
     return decodePaymentSignatureHeader(header);
@@ -121,20 +120,18 @@ async function build(env: Env): Promise<x402HTTPResourceServer> {
  * Verifies the request's payment without collecting it. Returns the payment, or the response to send instead: the
  * payment terms when there is no payment, or why the payment was refused.
  */
-export async function hold(c: Context<{ Bindings: Env }>): Promise<Held | Response> {
-  const adapter = new HonoAdapter(c);
-  const result = await (await x402(c.env)).processHTTPRequest({
+export async function hold({ request, env }: Call): Promise<Held | Response> {
+  const adapter = new RequestAdapter(request);
+  const result = await (await x402(env)).processHTTPRequest({
     adapter,
-    path: c.req.path,
-    method: c.req.method,
+    path: adapter.getPath(),
+    method: adapter.getMethod(),
     paymentHeader: adapter.getHeader("payment-signature") || adapter.getHeader("x-payment"),
   });
-  if (result.type === "no-payment-required") throw new Error(`${c.req.method} ${c.req.path} is not a paid route`);
+  if (result.type === "no-payment-required") throw new Error(`${adapter.getMethod()} ${adapter.getPath()} is not a paid route`);
   if (result.type === "payment-error") {
     const { status, headers, body, isHtml } = result.response;
-    const response = isHtml ? c.html(String(body ?? ""), status as 402) : c.json(body ?? {}, status as 402);
-    for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
-    return response;
+    return isHtml ? html(String(body ?? ""), status, headers) : json(body ?? {}, status, headers);
   }
   const { paymentPayload: payload, paymentRequirements: requirements } = result;
   return {

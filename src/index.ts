@@ -1,7 +1,8 @@
 import "./window.ts";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { mirrorTransactionId } from "./chain.ts";
 import { issueUrl, parseIssue, unworkable } from "./github.ts";
+import type { Call } from "./http.ts";
 import { DEADLINE_HOURS, job } from "./jobs.ts";
 import { hold } from "./paywall.ts";
 import { books, charge, redeliver, type Fulfil } from "./sale.ts";
@@ -27,18 +28,22 @@ function answer(): Promise<Answer> {
 
 const app = new Hono<{ Bindings: Env }>();
 
+/** What the payment code needs from Hono's context, which is all it may depend on. */
+const callOf = (c: Context<{ Bindings: Env }>): Call => ({ request: c.req.raw, env: c.env, ctx: c.executionCtx });
+
 app.get("/price", async (c) => {
   const token = c.req.query("token") ?? "HBAR";
   if (token !== "HBAR") return c.json({ error: "unsupported_token", message: "Only HBAR is priced so far." }, 400);
+  const call = callOf(c);
 
   const sell = (result: Answer): Fulfil => async ({ transaction }) => ({
     body: { token, ...result, charged: true, transaction },
     sold: { product: "price", token, price: result.price, spread: result.spread, agreeing: result.agreeing },
   });
-  const again = await redeliver(c, async (collected) => sell(await answer())(collected));
+  const again = await redeliver(call, async (collected) => sell(await answer())(collected));
   if (again) return again;
 
-  const payment = await hold(c);
+  const payment = await hold(call);
   if (payment instanceof Response) return payment;
 
   const result = await answer();
@@ -46,18 +51,18 @@ app.get("/price", async (c) => {
   const terms = { token, price: result.price, spread: result.spread, agreeing: result.agreeing, payer, asset: requirements.asset, amount: requirements.amount };
 
   if (result.verdict !== "verified") {
-    books(c, { kind: "released", reason: "unverified", ...terms });
+    books(call, { kind: "released", reason: "unverified", ...terms });
     return c.json({ token, ...result, charged: false });
   }
 
   // Unverified answers are free anyway, so only a verified one uses up a free call.
   const freeCallsLeft = payer === undefined ? null : await trials(c.env).claim(payer);
   if (freeCallsLeft !== null) {
-    books(c, { kind: "released", reason: "free", ...terms });
+    books(call, { kind: "released", reason: "free", ...terms });
     return c.json({ token, ...result, charged: false, freeCallsLeft });
   }
 
-  return charge(c, payment, sell(result));
+  return charge(call, payment, sell(result));
 });
 
 app.post("/jobs", async (c) => {
@@ -73,6 +78,7 @@ app.post("/jobs", async (c) => {
     return c.json({ error: "invalid_deadline", message }, 400);
   }
   const url = issueUrl(issue);
+  const call = callOf(c);
 
   // A job's id is its payment's transaction id, so a payment opens one job however often it is presented.
   const open: Fulfil = async ({ transaction, payer, asset, amount }) => {
@@ -89,7 +95,7 @@ app.post("/jobs", async (c) => {
       sold: { product: "job", job: id, issue: opened.issue.url },
     };
   };
-  const again = await redeliver(c, open);
+  const again = await redeliver(call, open);
   if (again) return again;
 
   const reason = await unworkable(c.env, issue).catch((error: unknown) => {
@@ -99,9 +105,9 @@ app.post("/jobs", async (c) => {
   if (reason === null) return c.json({ error: "github_unavailable", message: "The issue could not be checked. Nothing was charged." }, 502);
   if (reason) return c.json({ error: "unworkable_issue", message: `${reason} Nothing was charged.` }, 422);
 
-  const payment = await hold(c);
+  const payment = await hold(call);
   if (payment instanceof Response) return payment;
-  return charge(c, payment, open);
+  return charge(call, payment, open);
 });
 
 app.get("/jobs/:id", async (c) => {
