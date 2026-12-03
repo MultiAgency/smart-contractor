@@ -1,0 +1,86 @@
+// spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Trust the money"
+import type { Proven } from "../gen/_machine.ts"
+import { type Event, type Budget, type PersonId, type admits, NotAnEvent, Rejected, apply, decodeEvent } from "../gen/index.effect.vibe"
+import type { Caller } from "./sign-in.auth.vibe"
+
+// src/ledger.ts stays TypeScript, where `pnpm check` proves its contracts. What it throws is said here, as
+// gen/index.effect.vibe says it of the generated module: nothing but the defect of a number past 2^53.
+module ledger {
+  import type { Budget } from "../gen/index.ts"
+  import * as L from "./ledger.ts"
+  /** @throws {never} */
+  export function replay(log: L.Sent[]): Budget { return L.replay(log) }
+  /** @throws {never} */
+  export function balanceOf(logs: L.Sent[][], who: string): L.Balance { return L.balanceOf(logs, who) }
+  /** @throws {never} */
+  export function totals(logs: L.Sent[][]): L.Totals { return L.totals(logs) }
+}
+import { balanceOf, replay, totals } from ledger
+import type { Balance, Sent, Totals } from "./ledger.ts"
+
+/** The Contractor's budgets, each kept as its log of events. Only events the rules allow are ever stored. */
+export service Budgets {
+  get(id: string): Budget!!
+  /**
+   * `input` may come straight from the network: it is decoded into an event before the rules see it. The caller's role
+   * and person are known from how they signed in (src/sign-in.auth.vibe), never from the input: the event's `who` is
+   * always the caller's.
+   */
+  dispatch(id: string, input: unknown, caller: Caller): Budget!(NotAnEvent | Rejected)
+  /**
+   * An event already decoded, from a caller its guard can admit, and sent as that caller's own person. What it returns
+   * proves the budget took it.
+   */
+  send<E extends Event>(id: string, event: E, caller: Caller<(typeof admits)[E["type"]][number]>): Proven<Budget, "index", E>!(NotTheCaller | Rejected)
+  /** What one person paid and was refunded as a customer, and is owed and was paid as an agent, across every budget. */
+  balanceOf(who: PersonId): Balance!!
+  /** Every budget's money added up: funded, released, refunded, committed and uncommitted, and the write fees beside the retainers. */
+  totals(): Totals!!
+}
+
+/** An event names a person other than the caller who sent it. An event anyone may send names nobody. */
+export error NotTheCaller { who: string }
+
+/** The input as the caller sends it: whatever it says, its `who` is the caller's own (spec/index.md, "Budget"). */
+export function sentBy(input: unknown, who: PersonId): unknown {
+  return typeof input === "object" && input !== null && !Array.isArray(input) ? { ...input, who } : input
+}
+
+/** Budgets kept in memory, each as its log, taking one event at a time. */
+export const BudgetsMemory = Layer.effect(Budgets, effect {
+  const logs = try SynchronizedRef.make(HashMap.empty<string, Sent[]>())
+  const log = (all: HashMap.HashMap<string, Sent[]>, id: string) => Option.getOrElse(HashMap.get(all, id), (): Sent[] => [])
+  effect function get(id: string) { return replay(log(try SynchronizedRef.get(logs), id)) }
+  effect function send<E extends Event>(id: string, event: E, caller: Caller<(typeof admits)[E["type"]][number]>): Proven<Budget, "index", E>!(NotTheCaller | Rejected) {
+    if ("who" in event && event.who !== caller.who) throw new NotTheCaller({ who: event.who })
+    const by = caller.by
+    return try SynchronizedRef.modifyEffect(logs, effect (all) => {
+      const sent = log(all, id)
+      const budget = try apply(replay(sent), event, by)
+      return [budget, HashMap.set(all, id, [...sent, { event, by }])] as const
+    })
+  }
+  const everyLog = effect () => Array.from(HashMap.values(try SynchronizedRef.get(logs)))
+  return {
+    get,
+    send,
+    effect dispatch(id, input, caller) {
+      const event = try decodeEvent(sentBy(input, caller.who))
+      return send(id, event, caller) catch effect (error) => match (error) {
+        when NotTheCaller: try die(`${error.who} was sent as the caller's own person`);
+        default: throw error;
+      }
+    },
+    effect balanceOf(who) { return balanceOf(try everyLog(), who) },
+    effect totals() { return totals(try everyLog()) },
+  }
+})
+
+/** Why the Contractor did not take an input, for the person who sent it. */
+export function reason(error: NotAnEvent | NotTheCaller | Rejected): string {
+  return match (error) {
+    when NotAnEvent: "not a well-formed event";
+    when NotTheCaller: `${error.who} is not who signed in`;
+    when Rejected: `${error.event.type} is not allowed for this ${error.state.status} budget`;
+  }
+}

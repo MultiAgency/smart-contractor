@@ -1,0 +1,120 @@
+import { assert, it, layer } from "@effect/vitest"
+import { type PersonId, type Role } from "../gen/index.effect.vibe"
+import { Budgets, BudgetsMemory } from "../src/app.vibe"
+import { posted } from "../src/routes.vibe"
+import { signedIn } from "../src/sign-in.auth.vibe"
+
+/** Sends `input` to budget `id`, from `who` signed in as `by`. */
+effect function send(id: string, input: unknown, by: Role, who: PersonId) { return try (try Budgets).dispatch(id, input, signedIn(by, who)) }
+/** The failure the budgets answer `input` with, or "accepted". */
+effect function refusal(id: string, input: unknown, by: Role, who: PersonId) {
+  return effect { try send(id, input, by, who); return "accepted" } catch (error) => error._tag
+}
+/** Each person's balance across every budget, and every budget's money added up. */
+effect function books(people: string[]) {
+  const budgets = try Budgets
+  const balances = []
+  for (const who of people) balances.push(try budgets.balanceOf(who))
+  return { balances, totals: try budgets.totals() }
+}
+
+// Each journey has budgets of its own; the traces stage of `pnpm check` runs the rest of the spec through the same
+// service (test/drivers/index.ts). An assertion may throw, so it runs in `Effect.try`.
+layer(BudgetsMemory, { buildPerTest: true })((it) => {
+  // spec/index.md, "Story: Pay the retainer"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Hire agents for jobs"; spec/index.md, "Story: Check and merge"; spec/index.md, "Story: Pay what is owed"
+  it.effect("a budget is funded, a build job and a write job are hired, checked, merged and released, each once", () => effect {
+    try send("B1", { type: "retain", amount: 500 }, "Customer", "ana")
+    try send("B1", { type: "fund", amount: 10000, periodEnd: 30 }, "Customer", "ana")
+    // spec/index.md, "Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers"
+    const hiring = [
+      try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 31 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 2, kind: "Build", fee: 5000, agent: "dee", deadline: 10 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 2, kind: "Write", fee: 400, agent: "ben", deadline: 10 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 3, kind: "Write", fee: 200, agent: "dee", deadline: 10 }, "Contractor", "op"),
+    ]
+    // spec/index.md, "Only the budget's customer merges a hired job's pull request, by the job's deadline"; spec/index.md, "Budget"
+    const otherMerges = try refusal("B1", { type: "merge", job: 1 }, "Customer", "cy")
+    const merged = (try send("B1", { type: "merge", job: 1, who: "cy" }, "Customer", "ana")).first.merged
+    const unchecked = try refusal("B1", { type: "release", job: 1, tx: "t1" }, "Contractor", "op")
+    try send("B1", { type: "passCheck", job: 1 }, "Contractor", "op")
+    const released = (try send("B1", { type: "release", job: 1, tx: "t1" }, "Contractor", "op")).first.status
+    try send("B1", { type: "passCheck", job: 2 }, "Contractor", "op")
+    try send("B1", { type: "merge", job: 2 }, "Customer", "ana")
+    // spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
+    const releases = [
+      try refusal("B1", { type: "release", job: 1, tx: "t2" }, "Contractor", "op"),
+      try refusal("B1", { type: "release", job: 2, tx: "t1" }, "Contractor", "op"),
+      try refusal("B1", { type: "release", job: 2, tx: "t2" }, "Contractor", "op"),
+    ]
+    const settled = try books(["ana", "ben", "cy"])
+    try Effect.try(() => assert.deepStrictEqual(
+      [hiring, otherMerges, merged, unchecked, released, releases, settled],
+      [
+        ["Rejected", "accepted", "Rejected", "accepted", "Rejected"], "Rejected", true, "Rejected", "Paid", ["Rejected", "Rejected", "accepted"],
+        {
+          balances: [
+            { retainer: 500, funded: 10000, refunded: 0, owed: 0, paid: 0 },
+            { retainer: 0, funded: 0, refunded: 0, owed: 400, paid: 400 },
+            { retainer: 0, funded: 0, refunded: 0, owed: 6000, paid: 6000 },
+          ],
+          totals: { retainer: 500, funded: 10000, buildPaid: 6000, refunded: 0, buildCommitted: 0, uncommitted: 4000, writePaid: 400, writeCommitted: 0 },
+        },
+      ],
+    ))
+  })
+
+  // spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Story: Trust the money"
+  it.effect("a budget is stopped, a job hired before is still released, another expires after its grace, and a period ends, refunding the customer each time", () => effect {
+    try send("B2", { type: "fund", amount: 5000, periodEnd: 10 }, "Customer", "ana")
+    try send("B2", { type: "commit", job: 1, kind: "Build", fee: 2000, agent: "cy", deadline: 5 }, "Contractor", "op")
+    try send("B2", { type: "commit", job: 2, kind: "Build", fee: 1000, agent: "dee", deadline: 8 }, "Contractor", "op")
+    const stopped = try send("B2", { type: "stop" }, "Customer", "ana")
+    const afterStop = try refusal("B2", { type: "commit", job: 3, kind: "Build", fee: 100, agent: "dee", deadline: 8 }, "Contractor", "op")
+    try send("B2", { type: "passCheck", job: 2 }, "Contractor", "op")
+    try send("B2", { type: "merge", job: 2 }, "Customer", "ana")
+    try send("B2", { type: "release", job: 2, tx: "t1" }, "Contractor", "op")
+    try send("B2", { type: "tick", days: 6 }, "Customer", "ana")
+    // spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer"
+    const late = [try refusal("B2", { type: "merge", job: 1 }, "Customer", "ana"), try refusal("B2", { type: "expire", job: 1 }, "Agent", "cy")]
+    try send("B2", { type: "tick", days: 3 }, "Agent", "cy")
+    const expired = try send("B2", { type: "expire", job: 1 }, "Agent", "cy")
+    try send("B3", { type: "fund", amount: 700, periodEnd: 2 }, "Customer", "ana")
+    try send("B3", { type: "tick", days: 3 }, "Contractor", "op")
+    const ended = try send("B3", { type: "endPeriod" }, "Contractor", "op")
+    const settled = try books(["ana", "cy", "dee"])
+    try Effect.try(() => assert.deepStrictEqual(
+      [[stopped.status, stopped.refunded], afterStop, late, [expired.first.status, expired.refunded], [ended.status, ended.refunded], settled],
+      [
+        ["Stopped", 2000], "Rejected", ["Rejected", "Rejected"], ["Expired", 4000], ["Ended", 700],
+        {
+          balances: [
+            { retainer: 0, funded: 5700, refunded: 4700, owed: 0, paid: 0 },
+            { retainer: 0, funded: 0, refunded: 0, owed: 0, paid: 0 },
+            { retainer: 0, funded: 0, refunded: 0, owed: 1000, paid: 1000 },
+          ],
+          totals: { retainer: 0, funded: 5700, buildPaid: 1000, refunded: 4700, buildCommitted: 0, uncommitted: 0, writePaid: 0, writeCommitted: 0 },
+        },
+      ],
+    ))
+  })
+
+  // spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "Budget"
+  it.effect("a budget is funded at the customer's routes and its jobs hired at the Contractor's, as the person signed in", () => effect {
+    const at = (step: string) => `/api/budgets/B1/${step}`
+    effect function refused(path: string, body: unknown, by: Role, who: PersonId) {
+      return effect { try posted(path, body, signedIn(by, who)); return "accepted" } catch (error) => error._tag
+    }
+    const funded = try posted(at("fund"), { amount: 300, periodEnd: 5, who: "ben" }, signedIn("Customer", "ana"))
+    const tried = [
+      try refused(at("commit"), { job: 1, kind: "Build", fee: 100, agent: "cy", deadline: 2 }, "Agent", "cy"),
+      try refused("/api/budgets/B2/fund", { amount: "lots", periodEnd: 5 }, "Customer", "ana"),
+      try refused(at("pay"), {}, "Contractor", "op"),
+    ]
+    const hired = try posted(at("commit"), { job: 1, kind: "Build", fee: 100, agent: "cy", deadline: 2 }, signedIn("Contractor", "op"))
+    try Effect.try(() => assert.deepStrictEqual(
+      [funded.customer, tried, hired.first.status],
+      ["ana", ["NotThisSender", "NotAnEvent", "NoRoute"], "Committed"],
+    ))
+  })
+})

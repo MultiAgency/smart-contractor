@@ -1,0 +1,31 @@
+// spec/index.md, "Story: Reach the Contractor over HTTP"
+import {
+  type Event, type admits, closeRoute, commitRoute, decodeEvent, endPeriodRoute, expireRoute, fundRoute, mergeRoute, passCheckRoute,
+  releaseRoute, retainRoute, stopRoute,
+} from "../gen/index.effect.vibe"
+import { Budgets } from "./app.vibe"
+import { idOn, route } from "./kinds/endpoint.vibe"
+import type { Caller } from "./sign-in.auth.vibe"
+
+effect function send<E extends Event>(id: string, event: E, caller: Caller<(typeof admits)[E["type"]][number]>) {
+  return try (try Budgets).send(id, event, caller)
+}
+
+/** One route for each thing that can be done to a budget, each sent as the spec says (spec/index.md, "Story: Reach the Contractor over HTTP"). */
+export const routes = [
+  route(retainRoute, decodeEvent, send), route(fundRoute, decodeEvent, send), route(commitRoute, decodeEvent, send),
+  route(passCheckRoute, decodeEvent, send), route(mergeRoute, decodeEvent, send), route(releaseRoute, decodeEvent, send),
+  route(stopRoute, decodeEvent, send), route(closeRoute, decodeEvent, send), route(expireRoute, decodeEvent, send),
+  route(endPeriodRoute, decodeEvent, send),
+]
+/** No route of the Contractor is posted to at this path. */
+export error NoRoute { path: string }
+
+/** What a signed-in caller's POST does: the step of the route at that path, sent as the caller. */
+export effect function posted(pathname: string, body: unknown, caller: Caller) {
+  for (const { endpoint, answer } of routes) {
+    const id = idOn(endpoint, pathname)
+    if (id !== undefined) return try answer(id, body, caller)
+  }
+  throw new NoRoute({ path: pathname })
+}

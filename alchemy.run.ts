@@ -1,0 +1,157 @@
+import type { Providers } from "@alchemy.run/cloudflare/Providers";
+import * as Workers from "@alchemy.run/cloudflare/Workers";
+import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
+import type { State } from "alchemy/State/State";
+import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import {
+  assertStageGuard,
+  resolveAlchemyStateLayer,
+  resolveStage,
+  workerOnlyProviders,
+} from "vibestack/alchemy";
+import type { BudgetDO } from "./deploy/worker.ts";
+
+const SenderTokens = Effect.all({
+  Customer: Alchemy.makeRandom("CustomerToken"),
+  Contractor: Alchemy.makeRandom("ContractorToken"),
+  Agent: Alchemy.makeRandom("AgentToken"),
+});
+
+const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>) =>
+  Workers.Worker("ContractorWorker", {
+    main: "./deploy/worker.ts",
+    workersDev: true,
+    env: {
+      BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
+        className: "BudgetDO",
+      }),
+      SENDER_TOKENS: Output.map(
+        Output.all(tokens.Customer, tokens.Contractor, tokens.Agent),
+        ([customer, contractor, agent]) =>
+          Redacted.make(
+            JSON.stringify({
+              [Redacted.value(customer)]: { role: "Customer", who: "customer" },
+              [Redacted.value(contractor)]: { role: "Contractor", who: "contractor" },
+              [Redacted.value(agent)]: { role: "Agent", who: "agent" },
+            }),
+          ),
+      ),
+    },
+  });
+
+export type ContractorWorkerEnv = Workers.InferEnv<ReturnType<typeof ContractorWorker>>;
+
+const requestJson = (
+  url: string,
+  method: "GET" | "POST",
+  body?: unknown,
+  token?: Redacted.Redacted<string>,
+) =>
+  Effect.gen(function* () {
+    const response =
+      method === "GET"
+        ? yield* HttpClient.get(url)
+        : yield* HttpClient.post(url, {
+            body: HttpBody.jsonUnsafe(body),
+            headers: token === undefined ? {} : { authorization: `Bearer ${Redacted.value(token)}` },
+          });
+    const data = yield* response.json;
+    return { status: response.status, data };
+  });
+
+type Role = "Customer" | "Contractor" | "Agent";
+
+const VerifyDeploy = Alchemy.Action(
+  "VerifyDeploy",
+  (input: { url: string; workerName: string; customer: Redacted.Redacted<string>; contractor: Redacted.Redacted<string>; agent: Redacted.Redacted<string> }) =>
+    Effect.gen(function* () {
+      const base = input.url.replace(/\/$/, "");
+      const health = yield* requestJson(`${base}/api/health`, "GET").pipe(
+        Effect.filterOrFail(
+          (res) => res.status === 200,
+          (res) => new Error(`health returned ${res.status}`),
+        ),
+        Effect.retry({
+          schedule: Schedule.exponential("250 millis"),
+          times: 12,
+        }),
+      );
+      const budgetId = `smoke-${Date.now()}`;
+      const tokens = { Customer: input.customer, Contractor: input.contractor, Agent: input.agent };
+      const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: Role) =>
+        requestJson(`${base}/api/budgets/${budgetId}/${type}`, "POST", carried, tokens[by]);
+      const expectStatus = (step: string, status: number) => (res: { status: number }) =>
+        res.status === status ? Effect.void : Effect.fail(new Error(`${step}: expected ${status}, got ${res.status}`));
+      const anonymous = yield* requestJson(`${base}/api/budgets/${budgetId}/fund`, "POST", { amount: 10000, periodEnd: 30 });
+      yield* expectStatus("unsigned fund", 401)(anonymous);
+      yield* expectStatus("fund", 200)(yield* send({ type: "fund", amount: 10000, periodEnd: 30 }, "Customer"));
+      yield* expectStatus("commit", 200)(yield* send({ type: "commit", job: 1, kind: "Build", fee: 7000, agent: "agent", deadline: 10 }, "Contractor"));
+      yield* expectStatus("passCheck", 200)(yield* send({ type: "passCheck", job: 1 }, "Contractor"));
+      yield* expectStatus("merge", 200)(yield* send({ type: "merge", job: 1 }, "Customer"));
+      const released = yield* send({ type: "release", job: 1, tx: `smoke-${budgetId}` }, "Contractor");
+      const body = released.data as {
+        readonly budget?: { readonly first?: { readonly status?: string } };
+        readonly money?: { readonly buildPaid?: number };
+      };
+      if (released.status !== 200 || body.budget?.first?.status !== "Paid" || body.money?.buildPaid !== 7000) {
+        return yield* Effect.fail(new Error(`expected the build job released at 7000, got ${JSON.stringify(body)}`));
+      }
+      return {
+        verified: true,
+        healthStatus: health.status,
+        budgetId,
+        finalStatus: body.budget.first.status,
+        buildPaid: body.money.buildPaid,
+      };
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
+
+const state = await resolveAlchemyStateLayer<State>({
+  from: import.meta.url,
+  defaultPrefix: "alchemy/smart-contractor/",
+});
+
+export default Alchemy.Stack(
+  "Contractor",
+  {
+    providers,
+    state,
+  },
+  Effect.gen(function* () {
+    const ctx = yield* Alchemy.AlchemyContext;
+    const stageName = yield* Alchemy.Stage;
+    const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
+    assertStageGuard(stageTarget, {});
+    const senderTokens = yield* SenderTokens;
+    const worker = yield* ContractorWorker(senderTokens).pipe(Alchemy.AdoptPolicy.adopt(true));
+    if (ctx.dev) {
+      return {
+        url: worker.url.as<string>(),
+        workerName: worker.workerName,
+        verified: false,
+        senderTokens,
+      };
+    }
+    const verification = yield* VerifyDeploy({
+      url: worker.url.as<string>(),
+      workerName: worker.workerName,
+      customer: senderTokens.Customer,
+      contractor: senderTokens.Contractor,
+      agent: senderTokens.Agent,
+    });
+    return {
+      url: worker.url.as<string>(),
+      workerName: worker.workerName,
+      verified: verification.verified,
+      senderTokens,
+    };
+  }),
+);

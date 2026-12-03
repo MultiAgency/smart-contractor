@@ -1,28 +1,49 @@
 {
-  "name": "secretary",
-  "version": "0.0.0",
+  "name": "smart-contractor",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.24.0",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "types": "wrangler types --strict-vars false",
-    "typecheck": "wrangler types --strict-vars false && tsc --noEmit",
+    "check": "spec check",
+    "gen": "spec gen",
+    "accept": "spec accept",
+    "build": "vibelang",
+    "typecheck": "vibelang --noEmit -p tsconfig.json && vibelang --noEmit -p deploy/tsconfig.json",
     "test": "vitest run",
-    "setup": "node --env-file=.dev.vars --env-file-if-exists=.buyer.vars scripts/setup.ts",
-    "buyer": "node --env-file=.buyer.vars scripts/buyer.ts"
+    "demo": "pnpm -s gen && node --import vibelang/register src/demo.vibe",
+    "dev:cf": "ALCHEMY_FAST_DISTILLED=1 alchemy dev",
+    "deploy": "ALCHEMY_FAST_DISTILLED=1 alchemy deploy --yes --no-input",
+    "deploy:plan": "ALCHEMY_FAST_DISTILLED=1 alchemy plan",
+    "test:deploy": "ALCHEMY_FAST_DISTILLED=1 vitest run -c deploy/vitest.config.ts",
+    "new": "spec new",
+    "studio": "spec studio",
+    "dev": "spec studio",
+    "postinstall": "vibestack link"
   },
   "dependencies": {
-    "@hiero-ledger/sdk": "^2.90.1",
-    "@x402/core": "^2.33.0",
-    "@x402/hedera": "^2.33.0",
-    "hono": "^4.13.23"
+    "@effect/platform-node": "4.1.1",
+    "effect": "4.1.1",
+    "vibelang-runtime": "0.0.13"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "@x402/fetch": "^2.33.0",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.170.0"
+    "@alchemy.run/cloudflare": "2.0.0-beta.85",
+    "@alchemy.run/test": "2.0.0-beta.85",
+    "@cloudflare/workers-types": "^4.20260429.1",
+    "@effect/vitest": "4.1.1",
+    "@types/node": "^26.0.0",
+    "alchemy": "2.0.0-beta.85",
+    "vibelang": "0.0.13",
+    "vibelang-vite": "0.0.13",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.3.3/vibestack-0.3.3.tgz",
+    "vite": "8.3.5",
+    "vitest": "5.1.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "@effect/platform-node-shared": "4.1.1"
+    }
   }
 }

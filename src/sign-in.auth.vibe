@@ -1,0 +1,15 @@
+// spec/index.md, "Budget"; spec/index.md, "Story: Reach the Contractor over HTTP"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+import type { PersonId, Role } from "../gen/index.effect.vibe"
+
+/** A signed-in caller of the Contractor: the role they act in and the person they are. */
+export interface Caller<By extends Role = Role> {
+  readonly by: Sender<By>
+  readonly who: PersonId
+}
+
+/**
+ * Who a caller of the Contractor is: the one place this package makes a sender. The program that hosts the Contractor
+ * names the caller's role and person id from how they signed in, a session or a token, and never from what they sent.
+ */
+export function signedIn<const By extends Role>(by: By, who: PersonId): Caller<By> { return { by: authenticated(by), who } }

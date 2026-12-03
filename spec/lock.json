@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "specs": {
+    "spec/index.md": {
+      "@document": [
+        "968182a41091"
+      ],
+      "## Domain": [
+        "e3b0c44298fc"
+      ],
+      "Domain / Budget": [
+        "f51ec8eba82b",
+        "07b28e0b28d4",
+        "49cf8d993877"
+      ],
+      "Domain / Job": [
+        "eb3a7385462c",
+        "433c52f00267",
+        "db825b078a3d"
+      ],
+      "Domain / Jobs are numbered one to three": [
+        "a3ee0232d11e",
+        "09fb29f994ee",
+        "cb7073656346"
+      ],
+      "Domain / What a budget's jobs hold": [
+        "216b5b86ed2e",
+        "14442bf3a3d7",
+        "cb7073656346"
+      ],
+      "## Story: Pay the retainer": [
+        "0708004a2102"
+      ],
+      "Story: Pay the retainer / A new budget is unfunded, with no customer, no money and no jobs, on day nothing": [
+        "e3b0c44298fc",
+        "14c027426508",
+        "cb7073656346"
+      ],
+      "Story: Pay the retainer / Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one": [
+        "2ee91a93ca6a",
+        "b68927f3a896",
+        "cb7073656346"
+      ],
+      "## Story: Fund a budget": [
+        "32e94b9299a4"
+      ],
+      "Story: Fund a budget / Only a customer funds a budget, once, a positive amount for a period that ends after today, and the funder is the budget's customer": [
+        "e3b0c44298fc",
+        "b538553e2825",
+        "75b7d16e221c"
+      ],
+      "Story: Fund a budget / An unfunded budget holds nothing and has no jobs; a funded one has its funder as its customer": [
+        "e3b0c44298fc",
+        "197b352220db",
+        "cb7073656346"
+      ],
+      "Story: Fund a budget / The customer never changes once named, and what was funded never changes once funded": [
+        "64451a591555",
+        "5ac4bebf3d94",
+        "cb7073656346"
+      ],
+      "## Story: Hire agents for jobs": [
+        "17198e03e59e"
+      ],
+      "Story: Hire agents for jobs / Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers": [
+        "b1ec4ff8a4ed",
+        "c0c8fea1ca3d",
+        "cfd6b1374660"
+      ],
+      "Story: Hire agents for jobs / A job not hired holds nothing; a hired one has an agent, a fee and a deadline within the period": [
+        "cb3c465c4970",
+        "db11dc8b24cf",
+        "cb7073656346"
+      ],
+      "Story: Hire agents for jobs / A job's kind, agent, fee and deadline are fixed when it is hired and never change": [
+        "e3b0c44298fc",
+        "8d8e792218dc",
+        "cb7073656346"
+      ],
+      "Story: Hire agents for jobs / Nothing is hired once the budget is stopped, closed or ended": [
+        "e3b0c44298fc",
+        "bd0503cedfb0",
+        "cb7073656346"
+      ],
+      "## Story: Check and merge": [
+        "426e404e8454"
+      ],
+      "Story: Check and merge / Only the Contractor records that its check of a hired job's pull request passed": [
+        "81e8e57253d8",
+        "8d1393bf24ef",
+        "d779329d43b1"
+      ],
+      "Story: Check and merge / Only the budget's customer merges a hired job's pull request, by the job's deadline": [
+        "e3b0c44298fc",
+        "fd0df96183d0",
+        "d779329d43b1"
+      ],
+      "Story: Check and merge / A merge counts only by the job's deadline": [
+        "e3b0c44298fc",
+        "21b17a1bb3ee",
+        "cb7073656346"
+      ],
+      "## Story: Pay what is owed": [
+        "becec3fbfd66"
+      ],
+      "Story: Pay what is owed / Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget": [
+        "2bc2899acda3",
+        "e477a896eef9",
+        "d779329d43b1"
+      ],
+      "Story: Pay what is owed / A paid job's check passed and the customer merged it, and only a paid job has a transaction id": [
+        "e3b0c44298fc",
+        "1689fe3f31db",
+        "cb7073656346"
+      ],
+      "Story: Pay what is owed / A job is paid once, by the Contractor's release, only once its check passed and it was merged, under a transaction id not used before": [
+        "61a53566498a",
+        "b90468edc120",
+        "2ec3e62f8653"
+      ],
+      "Story: Pay what is owed / A build job can be paid from the budget": [
+        "e3b0c44298fc",
+        "a5988159d1eb",
+        "cb7073656346"
+      ],
+      "Story: Pay what is owed / A write job can be paid from MultiAgency's own account": [
+        "e3b0c44298fc",
+        "255d520e4c1d",
+        "cb7073656346"
+      ],
+      "Story: Pay what is owed / What is owed is released or refunded": [
+        "685984bf5541",
+        "0732ad2a5a69",
+        "cb7073656346"
+      ],
+      "## Story: Get back what is not spent": [
+        "f47c0ab9ba1b"
+      ],
+      "Story: Get back what is not spent / Time passes": [
+        "e3b0c44298fc",
+        "396f1d5f35fe",
+        "cb7073656346"
+      ],
+      "Story: Get back what is not spent / Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer": [
+        "4c73781e6830",
+        "b0d7cc5ba4e9",
+        "d779329d43b1"
+      ],
+      "Story: Get back what is not spent / Only the budget's customer stops an active budget, and what is uncommitted is refunded to them at once": [
+        "e3b0c44298fc",
+        "a312c2cb71a5",
+        "cb7073656346"
+      ],
+      "Story: Get back what is not spent / Only the Contractor closes an active budget, and what is uncommitted is refunded to the customer": [
+        "e3b0c44298fc",
+        "5d455f716f2f",
+        "cb7073656346"
+      ],
+      "Story: Get back what is not spent / Anyone ends an active budget whose period is over, and what is uncommitted is refunded to the customer": [
+        "e3b0c44298fc",
+        "3b97e3c5d7d1",
+        "cb7073656346"
+      ],
+      "Story: Get back what is not spent / A budget no longer active has nothing uncommitted": [
+        "e3b0c44298fc",
+        "d5ee63f2215f",
+        "cb7073656346"
+      ],
+      "Story: Get back what is not spent / What is refunded never shrinks, and grows only by stopping, closing, ending the period or expiring a build job": [
+        "e3b0c44298fc",
+        "023a55f499d4",
+        "cb7073656346"
+      ],
+      "Story: Get back what is not spent / A budget can be stopped and a job hired before still paid": [
+        "e3b0c44298fc",
+        "b29d38ebb3bc",
+        "9629d677a71a"
+      ],
+      "Story: Get back what is not spent / A build job not merged by its deadline can be refunded": [
+        "e3b0c44298fc",
+        "1c10e45a4d4b",
+        "cb7073656346"
+      ],
+      "## Story: Trust the money": [
+        "0b6139e5fccf"
+      ],
+      "Story: Trust the money / The budget is conserved: what was funded is the build fees paid, plus what was refunded, plus the build fees committed, plus what is uncommitted": [
+        "e3b0c44298fc",
+        "8733b9427371",
+        "b34956c9e1e3"
+      ],
+      "Story: Trust the money / MultiAgency can always pay the write fees it committed: they never exceed the retainer less the write fees it paid": [
+        "e3b0c44298fc",
+        "40167c396453",
+        "b34956c9e1e3"
+      ],
+      "Story: Trust the money / Each person's balance is what they paid as the customer and were refunded, and what they are owed and were paid as an agent": [
+        "e3b0c44298fc",
+        "3a01d44e8086",
+        "b34956c9e1e3"
+      ],
+      "## Story: Reach the Contractor over HTTP": [
+        "8f7f6a76a4f7"
+      ],
+      "Story: Reach the Contractor over HTTP / A budget can be read by anyone who has its address": [
+        "e3b0c44298fc",
+        "de9fc45fdeb3",
+        "e5a159acca1d"
+      ],
+      "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
+        "fbfe6c470ad1",
+        "4f2fc64bbb99",
+        "dd4ea3604954"
+      ],
+      "Story: Reach the Contractor over HTTP / Each thing the Contractor does to a budget has a route of its own, sent as the Contractor": [
+        "e3b0c44298fc",
+        "7a71389c8e81",
+        "dd4ea3604954"
+      ]
+    }
+  },
+  "contracts": {
+    "src/ledger.ts": "f4792f534681"
+  },
+  "unproved": {}
+}

@@ -1,0 +1,57 @@
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
+import type { Job, PersonId, Role } from "../gen/index.effect.vibe"
+import { Budgets, BudgetsMemory, reason } from "./app.vibe"
+import { signedIn } from "./sign-in.auth.vibe"
+
+const steps: [string, Role, PersonId, string, object][] = [
+  ["B1", "Customer", "ana", "retain", { amount: 500 }],
+  ["B1", "Customer", "ana", "fund", { amount: 0, periodEnd: 30 }], // nothing to fund
+  ["B1", "Customer", "ana", "fund", { amount: 10000, periodEnd: 30 }],
+  ["B1", "Contractor", "op", "commit", { job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 31 }], // past the period
+  ["B1", "Contractor", "op", "commit", { job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }],
+  ["B1", "Contractor", "op", "commit", { job: 2, kind: "Build", fee: 5000, agent: "dee", deadline: 10 }], // more than is uncommitted
+  ["B1", "Contractor", "op", "commit", { job: 2, kind: "Write", fee: 400, agent: "ben", deadline: 10 }],
+  ["B1", "Contractor", "op", "commit", { job: 3, kind: "Write", fee: 200, agent: "dee", deadline: 10 }], // more than the retainer covers
+  ["B1", "Customer", "cy", "merge", { job: 1 }], // only the budget's customer merges
+  ["B1", "Customer", "ana", "merge", { job: 1 }],
+  ["B1", "Contractor", "op", "release", { job: 1, tx: "0.0.1-1" }], // the check has not passed
+  ["B1", "Contractor", "op", "passCheck", { job: 1 }],
+  ["B1", "Contractor", "op", "release", { job: 1, tx: "0.0.1-1" }],
+  ["B1", "Contractor", "op", "passCheck", { job: 2 }],
+  ["B1", "Customer", "ana", "merge", { job: 2 }],
+  ["B1", "Contractor", "op", "release", { job: 2, tx: "0.0.1-1" }], // a transaction id pays once
+  ["B1", "Contractor", "op", "release", { job: 2, tx: "0.0.1-2" }],
+  ["B1", "Customer", "ana", "stop", {}],
+  ["B1", "Contractor", "op", "commit", { job: 3, kind: "Build", fee: 100, agent: "dee", deadline: 10 }], // stopped
+  ["B2", "Customer", "ana", "fund", { amount: 5000, periodEnd: 10 }],
+  ["B2", "Contractor", "op", "commit", { job: 1, kind: "Build", fee: 2000, agent: "cy", deadline: 5 }],
+  ["B2", "Customer", "ana", "tick", { days: 6 }],
+  ["B2", "Customer", "ana", "merge", { job: 1 }], // past the deadline
+  ["B2", "Customer", "ana", "expire", { job: 1 }], // still within the grace
+  ["B2", "Customer", "ana", "tick", { days: 3 }],
+  ["B2", "Customer", "ana", "expire", { job: 1 }],
+  ["B2", "Customer", "ana", "tick", { days: 2 }],
+  ["B2", "Customer", "ana", "endPeriod", {}],
+]
+
+function shown(j: Job): string {
+  return j.status === "Unhired" ? "-" : `${j.kind} ${j.agent} ${j.fee} ${j.status}`
+}
+
+effect function main() {
+  provide BudgetsMemory {
+    const budgets = try Budgets
+    for (const [id, role, who, type, carried] of steps) {
+      const sent = `${id} ${who.padEnd(4)}${role.padEnd(11)}${[type, ...Object.values(carried)].join(" ").padEnd(30)}`
+      const line = effect {
+        const b = try budgets.dispatch(id, { ...carried, type }, signedIn(role, who))
+        return `✓ ${sent} ${b.status.padEnd(8)} day ${b.now} uncommitted ${b.uncommitted} refunded ${b.refunded} | ${shown(b.first)} | ${shown(b.second)}`
+      } catch (error) => `✗ ${sent} ${reason(error)}`
+      try Console.log(line)
+    }
+    for (const who of ["ana", "ben", "cy", "dee"]) try Console.log(`${who}: ${JSON.stringify(try budgets.balanceOf(who))}`)
+    try Console.log(`totals: ${JSON.stringify(try budgets.totals())}`)
+  }
+}
+
+NodeRuntime.runMain(main())

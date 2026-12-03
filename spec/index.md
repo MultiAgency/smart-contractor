@@ -1,0 +1,558 @@
+# Smart Contractor
+
+Smart Contractor, by MultiAgency, keeps a customer's software repository
+moving. Money moves two ways.
+
+The customer pays MultiAgency a **retainer** each period. It is MultiAgency's
+revenue the moment it is paid, and stays outside the escrow; the spec only
+records it.
+
+Each period the customer also funds a **budget** into an escrow contract;
+whoever funds it is the budget's customer, and only they are ever refunded.
+The Contractor picks the work, from what the repository shows and steered by
+the customer's goal, and hires agents for **jobs** at a **fee** fixed when it
+hires them, each with a **deadline**: to **write** an issue ready for an
+agent, or to **build** it as a pull request. A job is **owed** its fee only
+when the Contractor's **check** of its pull request passed and the customer
+merged it, the merge before the deadline; the Contractor then **releases**
+its fee, once, which pays the agent.
+A build job is paid from the budget, at cost: nothing of the budget goes to
+MultiAgency. A write job is paid by MultiAgency from its own account, never
+from the budget. A job not released by a few days of **grace** after its
+deadline expires: a build job's fee goes back to the customer. The grace
+lets a release survive a Contractor outage between the merge and the
+release, and no job is released once it has expired. The customer may **stop** at any time, and the
+budget nobody was hired for comes back to them at once; jobs already hired
+finish as they would have. When the period ends, or the Contractor closes the
+budget, whatever is left uncommitted is refunded too. Anyone may trigger a
+refund that is due, so no money waits on the Contractor being online.
+Amounts are whole cents.
+
+This spec models one period's budget, as its escrow contract holds it, with
+up to three jobs. The Contractor holds many.
+
+## Domain
+
+### Budget
+
+A budget has a **status**, the **customer** who funded it, what they paid in
+**retainer** this period, what they **funded**, what of it is still
+**uncommitted**, what has been **refunded** to them, the day the **period
+ends**, the day it is **now**, and up to three jobs. A person is named by an
+id; an empty id means nobody yet.
+
+Each event is sent by the customer, by the Contractor (MultiAgency's
+operator) or by an agent, and carries **who** sent it, the person's id. The
+Contractor knows both, the role and the person, from how they signed in,
+never from what they sent. An event that anyone may send names no sender.
+
+```quint
+type BudgetStatus = Unfunded | Active | Stopped | Closed | Ended
+type PersonId = str
+type TxId = str
+type Role = Customer | Contractor | Agent
+type Budget = {
+  status: BudgetStatus,
+  customer: PersonId,
+  retainer: int,
+  funded: int,
+  uncommitted: int,
+  refunded: int,
+  periodEnd: int,
+  now: int,
+  first: Job,
+  second: Job,
+  third: Job,
+}
+
+pure def named(who: PersonId): bool = who != ""
+
+pure val maxJobs = 3
+pure val grace = 3
+
+pure val whoValues = Set("", "ana", "ben")
+pure val agentValues = Set("", "ana", "cy")
+pure val jobValues = Set(0, 1, 2, 3)
+pure val amountValues = Set(0, 100, 300)
+pure val feeValues = Set(0, 100, 200)
+pure val periodEndValues = Set(0, 2, 5)
+pure val deadlineValues = Set(0, 1, 2, 5)
+pure val daysValues = Set(0, 1, 4)
+pure val txValues = Set("", "t1", "t2", "t3", "t4")
+```
+
+### Job
+
+A job has a **kind**, write or build, a **status**, the **agent** hired for
+it, its **fee** and **deadline**, whether the Contractor's check of its pull
+request **passed** and whether the customer **merged** it, and the
+**transaction id** it was paid with.
+
+```quint
+type JobKind = Write | Build
+type JobStatus = Unhired | Committed | Paid | Expired
+type Job = {
+  kind: JobKind,
+  status: JobStatus,
+  agent: PersonId,
+  fee: int,
+  deadline: int,
+  passed: bool,
+  merged: bool,
+  tx: TxId,
+}
+
+pure val noJob: Job = { kind: Write, status: Unhired, agent: "", fee: 0, deadline: 0, passed: false, merged: false, tx: "" }
+```
+
+### Jobs are numbered one to three
+
+An event names the job it is about by its number.
+
+```quint
+pure def isJob(job: int): bool = 1 <= job and job <= maxJobs
+
+pure def jobAt(b: Budget, job: int): Job =
+  if (job == 1) b.first else if (job == 2) b.second else b.third
+
+pure def withJob(job: int, j: Job, b: Budget): Budget =
+  if (job == 1) { ...b, first: j } else if (job == 2) { ...b, second: j } else { ...b, third: j }
+```
+
+### What a budget's jobs hold
+
+The fees **committed** are those of the jobs hired and not yet paid or
+expired; a job is owed its fee once its check passed and it was merged, and
+paid once it is paid. Each is counted by kind.
+
+```quint
+pure def feeIf(j: Job, kind: JobKind, s: JobStatus): int = if (j.kind == kind and j.status == s) j.fee else 0
+
+pure def committed(b: Budget, kind: JobKind): int =
+  feeIf(b.first, kind, Committed) + feeIf(b.second, kind, Committed) + feeIf(b.third, kind, Committed)
+pure def paidOut(b: Budget, kind: JobKind): int =
+  feeIf(b.first, kind, Paid) + feeIf(b.second, kind, Paid) + feeIf(b.third, kind, Paid)
+
+pure def isOwed(j: Job): bool = (j.status == Committed and j.passed and j.merged) or j.status == Paid
+```
+
+## Story: Pay the retainer
+
+> As a customer, I want to pay MultiAgency its retainer for the period, so
+> that it keeps working on my repository.
+
+### A new budget is unfunded, with no customer, no money and no jobs, on day nothing
+
+```quint
+pure val initial: Budget = {
+  status: Unfunded, customer: "", retainer: 0, funded: 0, uncommitted: 0, refunded: 0, periodEnd: 0, now: 0,
+  first: noJob, second: noJob, third: noJob,
+}
+```
+
+### Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one
+
+The retainer is MultiAgency's at once; the spec records it and holds none of
+it.
+
+```quint
+pure def samePerson(b: Budget, who: PersonId): bool = not(named(b.customer)) or who == b.customer
+
+pure def canRetain(b: Budget, amount: int, who: PersonId, by: Role): bool =
+  by == Customer and amount > 0 and named(who) and samePerson(b, who)
+
+pure def retain(b: Budget, amount: int, who: PersonId, by: Role): Budget =
+  { ...b, customer: who, retainer: b.retainer + amount }
+```
+
+## Story: Fund a budget
+
+> As a customer, I want to pay a budget for the period into escrow, so that
+> the Contractor can hire agents with it, and only I can get back what is not
+> spent.
+
+### Only a customer funds a budget, once, a positive amount for a period that ends after today, and the funder is the budget's customer
+
+```quint
+pure def canFund(b: Budget, amount: int, periodEnd: int, who: PersonId, by: Role): bool =
+  by == Customer and b.status == Unfunded and amount > 0 and periodEnd > b.now and named(who) and samePerson(b, who)
+
+pure def fund(b: Budget, amount: int, periodEnd: int, who: PersonId, by: Role): Budget =
+  { ...b, status: Active, customer: who, funded: amount, uncommitted: amount, periodEnd: periodEnd }
+```
+
+### An unfunded budget holds nothing and has no jobs; a funded one has its funder as its customer
+
+```quint
+pure def alwaysFundedByItsCustomer(b: Budget): bool =
+  0 <= b.retainer and (b.retainer > 0 implies named(b.customer))
+    and (if (b.status == Unfunded)
+      b.funded == 0 and b.uncommitted == 0 and b.refunded == 0 and b.first == noJob and b.second == noJob and b.third == noJob
+    else named(b.customer) and b.funded > 0)
+```
+
+### The customer never changes once named, and what was funded never changes once funded
+
+So a refund can only ever go to the funder.
+
+```quint
+pure def stepTheFunderStays(before: Budget, after: Budget): bool =
+  (named(before.customer) implies after.customer == before.customer)
+    and (before.status != Unfunded implies (after.status != Unfunded and after.funded == before.funded and after.periodEnd == before.periodEnd))
+    and after.retainer >= before.retainer and after.now >= before.now
+```
+
+## Story: Hire agents for jobs
+
+> As the Contractor, I want to hire an agent for a job at a fee and a deadline
+> fixed when I hire them, so that I never promise more than the budget, or my
+> own account, can pay.
+
+### Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers
+
+So once the period is over, every job is merged, released or refundable.
+
+A build job's fee comes out of the budget left uncommitted. A write job's fee
+is MultiAgency's to pay: the write fees it has committed, with this one, never
+exceed what it holds, the retainer less the write fees it has paid.
+
+```quint
+pure def covers(b: Budget, kind: JobKind, fee: int): bool =
+  if (kind == Build) fee <= b.uncommitted
+  else committed(b, Write) + fee <= b.retainer - paidOut(b, Write)
+
+pure def canCommit(b: Budget, job: int, kind: JobKind, fee: int, agent: PersonId, deadline: int, who: PersonId, by: Role): bool =
+  by == Contractor and b.status == Active and isJob(job) and jobAt(b, job).status == Unhired
+    and fee > 0 and named(agent) and b.now < deadline and deadline <= b.periodEnd and named(who)
+    and covers(b, kind, fee)
+
+pure def commit(b: Budget, job: int, kind: JobKind, fee: int, agent: PersonId, deadline: int, who: PersonId, by: Role): Budget =
+  withJob(job, { ...noJob, kind: kind, status: Committed, agent: agent, fee: fee, deadline: deadline },
+    { ...b, uncommitted: if (kind == Build) b.uncommitted - fee else b.uncommitted })
+```
+
+### A job not hired holds nothing; a hired one has an agent, a fee and a deadline within the period
+
+A customer may be hired on their own repository: a build fee comes from their
+own budget, at cost.
+
+```quint
+pure def jobAgreed(j: Job, b: Budget): bool =
+  if (j.status == Unhired) j == noJob
+  else named(j.agent) and j.fee > 0 and j.deadline <= b.periodEnd
+
+pure def alwaysJobsAreHiredOnTerms(b: Budget): bool =
+  jobAgreed(b.first, b) and jobAgreed(b.second, b) and jobAgreed(b.third, b)
+```
+
+### A job's kind, agent, fee and deadline are fixed when it is hired and never change
+
+```quint
+pure def termsFixed(before: Job, via: str, after: Job): bool =
+  (after.kind != before.kind or after.agent != before.agent or after.fee != before.fee or after.deadline != before.deadline)
+    implies (via == "commit" and before == noJob)
+
+pure def stepAJobsFeeIsFixedWhenHired(before: Budget, via: str, after: Budget): bool =
+  termsFixed(before.first, via, after.first) and termsFixed(before.second, via, after.second)
+    and termsFixed(before.third, via, after.third)
+```
+
+### Nothing is hired once the budget is stopped, closed or ended
+
+```quint
+pure def noNewJob(before: Job, after: Job, active: bool): bool =
+  (before.status == Unhired and after.status != Unhired) implies active
+
+pure def stepNoJobIsHiredUnlessActive(before: Budget, after: Budget): bool =
+  noNewJob(before.first, after.first, before.status == Active) and noNewJob(before.second, after.second, before.status == Active)
+    and noNewJob(before.third, after.third, before.status == Active)
+```
+
+## Story: Check and merge
+
+> As the Contractor, I want to record that my check of a job's pull request
+> passed, and as the customer, I want to merge it by its deadline, so that the
+> agent is owed its fee only for work we both accepted.
+
+### Only the Contractor records that its check of a hired job's pull request passed
+
+It may do so until the job expires.
+
+```quint
+pure def canPassCheck(b: Budget, job: int, who: PersonId, by: Role): bool =
+  by == Contractor and isJob(job) and jobAt(b, job).status == Committed and not(jobAt(b, job).passed) and named(who)
+
+pure def passCheck(b: Budget, job: int, who: PersonId, by: Role): Budget =
+  withJob(job, { ...jobAt(b, job), passed: true }, b)
+```
+
+### Only the budget's customer merges a hired job's pull request, by the job's deadline
+
+```quint
+pure def canMerge(b: Budget, job: int, who: PersonId, by: Role): bool =
+  by == Customer and isJob(job) and jobAt(b, job).status == Committed and not(jobAt(b, job).merged)
+    and b.now <= jobAt(b, job).deadline and who == b.customer
+
+pure def merge(b: Budget, job: int, who: PersonId, by: Role): Budget =
+  withJob(job, { ...jobAt(b, job), merged: true }, b)
+```
+
+### A merge counts only by the job's deadline
+
+```quint
+pure def inTime(before: Job, after: Job, now: int): bool = (after.merged and not(before.merged)) implies now <= before.deadline
+
+pure def stepAcceptedOnlyByTheDeadline(before: Budget, after: Budget): bool =
+  inTime(before.first, after.first, before.now) and inTime(before.second, after.second, before.now)
+    and inTime(before.third, after.third, before.now)
+```
+
+## Story: Pay what is owed
+
+> As the Contractor, I want to release each fee that is owed, once, with the
+> contract's transaction id, so that the agent is paid and nobody is paid
+> twice.
+
+### Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget
+
+A build job is paid from the budget, a write job from MultiAgency's own
+account.
+
+```quint
+pure def txUsed(b: Budget, tx: TxId): bool = b.first.tx == tx or b.second.tx == tx or b.third.tx == tx
+
+pure def canRelease(b: Budget, job: int, tx: TxId, who: PersonId, by: Role): bool =
+  by == Contractor and isJob(job) and jobAt(b, job).status == Committed and jobAt(b, job).passed and jobAt(b, job).merged
+    and named(tx) and not(txUsed(b, tx)) and named(who)
+
+pure def release(b: Budget, job: int, tx: TxId, who: PersonId, by: Role): Budget =
+  withJob(job, { ...jobAt(b, job), status: Paid, tx: tx }, b)
+```
+
+### A paid job's check passed and the customer merged it, and only a paid job has a transaction id
+
+```quint
+pure def paidWhenAccepted(j: Job): bool =
+  (j.status == Paid implies (j.passed and j.merged)) and (named(j.tx) iff j.status == Paid)
+    and (j.status == Unhired implies not(j.passed or j.merged))
+
+pure def alwaysPaidOnlyWhenCheckedAndMerged(b: Budget): bool =
+  paidWhenAccepted(b.first) and paidWhenAccepted(b.second) and paidWhenAccepted(b.third)
+```
+
+### A job is paid once, by the Contractor's release, only once its check passed and it was merged, under a transaction id not used before
+
+Nothing about a paid or expired job changes again.
+
+```quint
+pure def paidOnce(before: Job, via: str, after: Job, b: Budget): bool =
+  (after.status == Paid and before.status != Paid)
+    implies (via == "release" and before.status == Committed and before.passed and before.merged and not(txUsed(b, after.tx)))
+
+pure def stays(before: Job, after: Job): bool = (before.status == Paid or before.status == Expired) implies after == before
+
+pure def stepEachJobIsPaidOnce(before: Budget, via: str, after: Budget): bool =
+  paidOnce(before.first, via, after.first, before) and paidOnce(before.second, via, after.second, before)
+    and paidOnce(before.third, via, after.third, before)
+    and stays(before.first, after.first) and stays(before.second, after.second) and stays(before.third, after.third)
+```
+
+### A build job can be paid from the budget
+
+```quint
+pure def paidBuild(j: Job): bool = j.kind == Build and j.status == Paid
+pure def sometimesABuildJobIsPaid(b: Budget): bool = paidBuild(b.first) or paidBuild(b.second) or paidBuild(b.third)
+
+pure val eval_witness_sometimesABuildJobIsPaid = (
+  ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 2, "ben", Contractor),
+  ("passCheck", 1, "ben", Contractor), ("merge", 1, "ana", Customer), ("release", 1, "t1", "ben", Contractor),
+)
+```
+
+### A write job can be paid from MultiAgency's own account
+
+```quint
+pure def paidWrite(j: Job): bool = j.kind == Write and j.status == Paid
+pure def sometimesAWriteJobIsPaid(b: Budget): bool = paidWrite(b.first) or paidWrite(b.second) or paidWrite(b.third)
+
+pure val eval_witness_sometimesAWriteJobIsPaid = (
+  ("retain", 300, "ana", Customer), ("fund", 300, 5, "ana", Customer), ("commit", 1, Write, 100, "cy", 2, "ben", Contractor),
+  ("passCheck", 1, "ben", Contractor), ("merge", 1, "ana", Customer), ("release", 1, "t1", "ben", Contractor),
+)
+```
+
+### What is owed is released or refunded
+
+The Contractor does not leave a fee it owes unreleased for ever; if it never
+releases it, the job expires after its grace and a build fee is refunded.
+
+```quint
+pure def awaitsPay(j: Job): bool = j.status == Committed and j.passed and j.merged
+pure def unpaid(b: Budget): bool = awaitsPay(b.first) or awaitsPay(b.second) or awaitsPay(b.third)
+
+pure def leadsToResolved(b: Budget, later: Budget): bool = unpaid(b) implies not(unpaid(later))
+
+pure val fair_release = "weak"
+pure val fair_expire = "weak"
+```
+
+## Story: Get back what is not spent
+
+> As a customer, I want what was not spent of my budget back, whenever I stop,
+> when the period ends, and for each job not merged by its deadline, so that I
+> pay only for work I merged, and I need nobody's help to get it.
+
+### Time passes
+
+```quint
+pure def canTick(b: Budget, days: int): bool = days > 0
+
+pure def tick(b: Budget, days: int): Budget = { ...b, now: b.now + days }
+```
+
+### Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer
+
+A write job's fee simply stays with MultiAgency. Once a job has expired it is
+never released.
+
+```quint
+pure def canExpire(b: Budget, job: int): bool =
+  isJob(job) and jobAt(b, job).status == Committed and b.now > jobAt(b, job).deadline + grace
+
+pure def expire(b: Budget, job: int): Budget =
+  val j = jobAt(b, job)
+  withJob(job, { ...j, status: Expired }, { ...b, refunded: if (j.kind == Build) b.refunded + j.fee else b.refunded })
+```
+
+### Only the budget's customer stops an active budget, and what is uncommitted is refunded to them at once
+
+```quint
+pure def canStop(b: Budget, who: PersonId, by: Role): bool = by == Customer and b.status == Active and who == b.customer
+
+pure def stop(b: Budget, who: PersonId, by: Role): Budget =
+  { ...b, status: Stopped, refunded: b.refunded + b.uncommitted, uncommitted: 0 }
+```
+
+### Only the Contractor closes an active budget, and what is uncommitted is refunded to the customer
+
+```quint
+pure def canClose(b: Budget, who: PersonId, by: Role): bool = by == Contractor and b.status == Active and named(who)
+
+pure def close(b: Budget, who: PersonId, by: Role): Budget =
+  { ...b, status: Closed, refunded: b.refunded + b.uncommitted, uncommitted: 0 }
+```
+
+### Anyone ends an active budget whose period is over, and what is uncommitted is refunded to the customer
+
+```quint
+pure def canEndPeriod(b: Budget): bool = b.status == Active and b.now > b.periodEnd
+
+pure def endPeriod(b: Budget): Budget = { ...b, status: Ended, refunded: b.refunded + b.uncommitted, uncommitted: 0 }
+```
+
+### A budget no longer active has nothing uncommitted
+
+```quint
+pure def alwaysNothingUncommittedOnceStopped(b: Budget): bool =
+  (b.status == Stopped or b.status == Closed or b.status == Ended) implies b.uncommitted == 0
+```
+
+### What is refunded never shrinks, and grows only by stopping, closing, ending the period or expiring a build job
+
+```quint
+pure def stepRefundsOnlyGrow(before: Budget, via: str, after: Budget): bool =
+  after.refunded >= before.refunded
+    and (after.refunded != before.refunded implies (via == "stop" or via == "close" or via == "endPeriod" or via == "expire"))
+```
+
+### A budget can be stopped and a job hired before still paid
+
+```quint
+pure def sometimesPaidAfterStopping(b: Budget): bool = b.status == Stopped and b.refunded > 0 and sometimesABuildJobIsPaid(b)
+
+pure val eval_witness_sometimesPaidAfterStopping = (
+  ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 2, "ben", Contractor), ("stop", "ana", Customer),
+  ("passCheck", 1, "ben", Contractor), ("merge", 1, "ana", Customer), ("release", 1, "t1", "ben", Contractor),
+)
+```
+
+### A build job not merged by its deadline can be refunded
+
+```quint
+pure def expiredBuild(j: Job): bool = j.kind == Build and j.status == Expired
+pure def sometimesAnExpiredJobIsRefunded(b: Budget): bool =
+  (expiredBuild(b.first) or expiredBuild(b.second) or expiredBuild(b.third)) and b.refunded > 0
+
+pure val eval_witness_sometimesAnExpiredJobIsRefunded = (
+  ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 1, "ben", Contractor), ("tick", 4, Customer),
+  ("tick", 4, Customer), ("expire", 1, Customer),
+)
+```
+
+## Story: Trust the money
+
+> As anyone with a stake in a budget, I want every cent of it accounted for,
+> so that nothing is paid or refunded twice and MultiAgency can always pay the
+> write fees it promised. The retainer is MultiAgency's and is never refunded.
+
+### The budget is conserved: what was funded is the build fees paid, plus what was refunded, plus the build fees committed, plus what is uncommitted
+
+```quint
+pure def alwaysTheBudgetIsConserved(b: Budget): bool =
+  0 <= b.uncommitted and 0 <= b.refunded
+    and b.funded == paidOut(b, Build) + b.refunded + committed(b, Build) + b.uncommitted
+```
+
+### MultiAgency can always pay the write fees it committed: they never exceed the retainer less the write fees it paid
+
+```quint
+pure def alwaysWriteFeesAreCovered(b: Budget): bool = committed(b, Write) <= b.retainer - paidOut(b, Write)
+```
+
+### Each person's balance is what they paid as the customer and were refunded, and what they are owed and were paid as an agent
+
+```quint
+pure def owedOn(j: Job, who: PersonId): int = if (j.agent == who and isOwed(j)) j.fee else 0
+pure def paidOn(j: Job, who: PersonId): int = if (j.agent == who and j.status == Paid) j.fee else 0
+
+pure def owedTo(b: Budget, who: PersonId): int = owedOn(b.first, who) + owedOn(b.second, who) + owedOn(b.third, who)
+pure def paidTo(b: Budget, who: PersonId): int = paidOn(b.first, who) + paidOn(b.second, who) + paidOn(b.third, who)
+pure def retainerOf(b: Budget, who: PersonId): int = if (b.customer == who) b.retainer else 0
+pure def fundedBy(b: Budget, who: PersonId): int = if (b.customer == who) b.funded else 0
+pure def refundedTo(b: Budget, who: PersonId): int = if (b.customer == who) b.refunded else 0
+```
+
+## Story: Reach the Contractor over HTTP
+
+> As a customer, the Contractor or an agent, I want one address for each thing
+> I can do to a budget, so that what I am allowed to send is plain from where
+> I send it, and who I am is taken from how I signed in.
+
+### A budget can be read by anyone who has its address
+
+```quint
+import endpoint.* from "./kinds/endpoint"
+pure val readRoute: Endpoint = { method: Get, path: "/api/budgets/:id", does: "", as: "", machine: reflected }
+```
+
+### Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer
+
+The customer may also expire a job or end the period, as anyone may.
+
+```quint
+pure val retainRoute: Endpoint = { method: Post, path: "/api/budgets/:id/retain", does: "retain", as: senderName(Customer), machine: reflected }
+pure val fundRoute: Endpoint = { method: Post, path: "/api/budgets/:id/fund", does: "fund", as: senderName(Customer), machine: reflected }
+pure val mergeRoute: Endpoint = { method: Post, path: "/api/budgets/:id/merge", does: "merge", as: senderName(Customer), machine: reflected }
+pure val stopRoute: Endpoint = { method: Post, path: "/api/budgets/:id/stop", does: "stop", as: senderName(Customer), machine: reflected }
+pure val expireRoute: Endpoint = { method: Post, path: "/api/budgets/:id/expire", does: "expire", as: senderName(Customer), machine: reflected }
+pure val endPeriodRoute: Endpoint = { method: Post, path: "/api/budgets/:id/endPeriod", does: "endPeriod", as: senderName(Customer), machine: reflected }
+```
+
+### Each thing the Contractor does to a budget has a route of its own, sent as the Contractor
+
+```quint
+pure val commitRoute: Endpoint = { method: Post, path: "/api/budgets/:id/commit", does: "commit", as: senderName(Contractor), machine: reflected }
+pure val passCheckRoute: Endpoint = { method: Post, path: "/api/budgets/:id/passCheck", does: "passCheck", as: senderName(Contractor), machine: reflected }
+pure val releaseRoute: Endpoint = { method: Post, path: "/api/budgets/:id/release", does: "release", as: senderName(Contractor), machine: reflected }
+pure val closeRoute: Endpoint = { method: Post, path: "/api/budgets/:id/close", does: "close", as: senderName(Contractor), machine: reflected }
+```
