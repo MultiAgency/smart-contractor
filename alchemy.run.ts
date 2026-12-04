@@ -15,7 +15,14 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BudgetDO } from "./deploy/worker.ts";
+import type { BudgetDO, PaymentsDO } from "./deploy/worker.ts";
+
+const FACILITATORS = {
+  "hedera:testnet": "https://api.testnet.blocky402.com",
+  "hedera:mainnet": "https://api.blocky402.com",
+} as const;
+
+const network = (process.env.HEDERA_NETWORK ?? "hedera:testnet") as keyof typeof FACILITATORS;
 
 const SenderTokens = Effect.all({
   Customer: Alchemy.makeRandom("CustomerToken"),
@@ -31,8 +38,14 @@ const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>, dayMs: nu
     main: "./deploy/worker.ts",
     workersDev: true,
     env: {
+      NETWORK: network,
+      CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",
+      FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
+      }),
+      PAYMENTS: Workers.DurableObject<PaymentsDO>("PaymentsDO", {
+        className: "PaymentsDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
       SENDER_TOKENS: Output.map(

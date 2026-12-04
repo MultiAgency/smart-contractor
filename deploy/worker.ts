@@ -16,6 +16,7 @@ import {
 } from "../gen/index.ts";
 import { type Sent, replay } from "../src/ledger.ts";
 import type { ContractorWorkerEnv } from "../alchemy.run.ts";
+import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
@@ -54,8 +55,14 @@ const htmlHeaders = {
   ...securityHeaders,
 };
 
-const jsonResponse = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: jsonHeaders });
+const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { ...jsonHeaders, ...headers } });
+
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+  readonly headers: Record<string, string>;
+}
 
 const inspectorHtml = `<!doctype html>
 <html lang="en">
@@ -147,12 +154,14 @@ const nextDueDay = (budget: Budget): number | undefined => {
   return later.length === 0 ? undefined : Math.min(...later);
 };
 
-export class BudgetDO extends DurableObject {
+type BudgetEnv = RetainerEnv & { readonly DAY_LENGTH_MS: string };
+
+export class BudgetDO extends DurableObject<BudgetEnv> {
   private cache?: Loaded;
   private tableReady = false;
   private readonly dayMs: number;
 
-  constructor(ctx: DurableObjectState, env: { readonly DAY_LENGTH_MS: string }) {
+  constructor(ctx: DurableObjectState, env: BudgetEnv) {
     super(ctx, env);
     if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
     this.dayMs = Number(env.DAY_LENGTH_MS);
@@ -165,6 +174,9 @@ export class BudgetDO extends DurableObject {
     );
     this.ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)",
     );
     this.tableReady = true;
   }
@@ -265,6 +277,86 @@ export class BudgetDO extends DurableObject {
   override async alarm(): Promise<void> {
     await this.schedule(this.advance(this.ensureLoaded()));
   }
+
+  private payment({ transaction, fingerprint }: PaymentIdentity): { answer: string | null } | undefined {
+    const [row] = this.ctx.storage.sql
+      .exec<{ fingerprint: string; answer: string | null }>("SELECT fingerprint, answer FROM payments WHERE transaction_id = ?", transaction)
+      .toArray();
+    if (row === undefined) return undefined;
+    if (row.fingerprint !== fingerprint) throw new Error(`payment ${transaction} is recorded with other signed bytes`);
+    return { answer: row.answer };
+  }
+
+  private settled(identity: PaymentIdentity, answer: Answer): Answer {
+    this.ctx.storage.sql.exec("UPDATE payments SET answer = ? WHERE transaction_id = ?", JSON.stringify(answer), identity.transaction);
+    return answer;
+  }
+
+  async retain(id: string, held: Held): Promise<Answer> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      this.ensureTable();
+      const seen = this.payment(held.identity);
+      if (seen?.answer) return JSON.parse(seen.answer) as Answer;
+      const event: Event = { type: "retain", amount: RETAINER_CENTS, who: held.payer };
+      const current = await this.settle();
+      if (seen === undefined) {
+        if (!enabled(current.budget, event, "Customer")) {
+          const error = `retain is not allowed for this ${current.budget.status} budget from ${held.payer}`;
+          return { status: 409, body: { ok: false, error, ...this.snapshotOf(id, current.budget, current.log) }, headers: {} };
+        }
+        this.ctx.storage.sql.exec(
+          "INSERT INTO payments (transaction_id, fingerprint, answer) VALUES (?, ?, NULL)",
+          held.identity.transaction,
+          held.identity.fingerprint,
+        );
+      }
+      const settlement = await collect(this.env, held).catch((error: unknown) => {
+        console.error("settle", error);
+        return undefined;
+      });
+      let transaction = settlement?.success ? settlement.transaction : undefined;
+      if (transaction === undefined) {
+        const inDoubt = settlement === undefined || /DUPLICATE_TRANSACTION/.test(settlement.errorMessage ?? "");
+        const paid = inDoubt ? await credited(this.env, held, 6) : false;
+        if (paid === undefined) {
+          const message = "The payment may still go through. Retry with the same payment: it is never charged twice.";
+          return { status: 503, body: { error: "payment_unconfirmed", message }, headers: {} };
+        }
+        if (paid) transaction = held.identity.transaction;
+      }
+      if (transaction === undefined) {
+        this.ctx.storage.sql.exec("DELETE FROM payments WHERE transaction_id = ? AND answer IS NULL", held.identity.transaction);
+        if (settlement === undefined || settlement.success) return { status: 502, body: { error: "facilitator_unavailable" }, headers: {} };
+        const error = { error: settlement.errorReason, message: settlement.errorMessage ?? "The payment could not be collected." };
+        return { status: settlement.response.status, body: error, headers: settlement.headers };
+      }
+      const headers = settlement?.success ? settlement.headers : {};
+      const recorded = await this.dispatch(id, event, "Customer");
+      if (!recorded.ok) {
+        console.error("retain paid but refused", id, transaction);
+        return this.settled(held.identity, { status: 409, body: { ...recorded, transaction }, headers });
+      }
+      return this.settled(held.identity, { status: 200, body: { ok: true, transaction, ...recorded.snapshot }, headers });
+    });
+  }
+}
+
+export class PaymentsDO extends DurableObject {
+  async claim({ transaction, fingerprint }: PaymentIdentity, budget: string): Promise<string | undefined> {
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS claims (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, budget TEXT NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
+      "INSERT INTO claims (transaction_id, fingerprint, budget) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+      transaction,
+      fingerprint,
+      budget,
+    );
+    const [row] = this.ctx.storage.sql
+      .exec<{ fingerprint: string; budget: string }>("SELECT fingerprint, budget FROM claims WHERE transaction_id = ?", transaction)
+      .toArray();
+    return row?.fingerprint === fingerprint ? row.budget : undefined;
+  }
 }
 
 type Endpoint = (typeof instances.Endpoint)[number];
@@ -336,6 +428,19 @@ export default {
     const stub = env.BUDGETS.getByName(id);
     if (endpoint.method === "Get") {
       return jsonResponse(await stub.getSnapshot(id));
+    }
+    if (endpoint.does === "retain") {
+      const held = await hold(request, env);
+      if (held.kind === "answer") {
+        const { status, headers } = held.response;
+        return jsonResponse(await held.response.json(), status, Object.fromEntries(headers));
+      }
+      const owner = await env.PAYMENTS.getByName("payments").claim(held.held.identity, id);
+      if (owner !== id) {
+        return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
+      }
+      const { status, body, headers } = await stub.retain(id, held.held);
+      return jsonResponse(body, status, headers);
     }
     const caller = senderOf(request, env);
     if (caller === undefined) {
