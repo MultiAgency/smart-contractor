@@ -69,7 +69,7 @@ export function retainerMismatch(asked: PaymentRequirements): string | undefined
     payTo: config.multiAgencyAccount,
     feePayer: config.network.facilitator.feePayer,
   };
-  const actual = { amount: asked.amount, asset: asked.asset, payTo: asked.payTo, feePayer: asked.extra.feePayer };
+  const actual = { amount: asked.amount, asset: asked.asset, payTo: asked.payTo, feePayer: asked.extra?.feePayer };
   const wrong = (Object.keys(expected) as (keyof typeof expected)[]).filter((field) => actual[field] !== expected[field]);
   return wrong.length === 0 ? undefined : `Refusing to sign: the retainer asked for ${wrong.map((field) => `${field} ${String(actual[field])}, not ${expected[field]}`).join("; ")}`;
 }
@@ -81,7 +81,7 @@ export async function payRetainer(wallet: Wallet, id: string): Promise<string> {
   const asked = await postJson(budgetPath(id, "retain"), body);
   if (asked.status !== 402) throw await refusal(asked, "The retainer route is not taking payments yet");
   const required = await paymentRequired(asked);
-  const accepted = required?.accepts.find((option) => option.scheme === "exact" && option.network === config.network.caip2);
+  const accepted = required?.accepts.find((option) => option.scheme === "exact" && option.network === config.network.caip2 && option.asset === config.network.usdc);
   if (required === undefined || accepted === undefined) throw new Error(`The Contractor asked for no payment on ${config.network.caip2}`);
   const mismatch = retainerMismatch(accepted);
   if (mismatch !== undefined) throw new Error(mismatch);
