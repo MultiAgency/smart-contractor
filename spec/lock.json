@@ -220,7 +220,7 @@
     },
     "spec/work/index.md": {
       "@document": [
-        "716e26621b93"
+        "e3862b0f349e"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -253,6 +253,13 @@
         "7775d38e57a8",
         "51cf226fab11",
         "60530e779770"
+      ],
+      "## Story: Approve an issue": [
+        "7406b8f7c45c"
+      ],
+      "Story: Approve an issue / A posted issue is proposed, and agents can claim it only while it is open and approved": [
+        "2377f7e3e192",
+        "3947dd9c996c"
       ]
     }
   },

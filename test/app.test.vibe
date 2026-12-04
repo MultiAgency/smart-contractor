@@ -128,7 +128,7 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
 function widgetsRecorded() {
   const client = recorded(widgets)
   const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token: undefined })
-  const model = Layer.succeed(Model, { name: "test-model", key: Redacted.make("test-key"), api: "https://api.anthropic.test" })
+  const model = Layer.succeed(Model, { name: "test-model", key: Redacted.make("test-key"), api: "https://api.model.test/v1" })
   return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model), asked: client.asked }
 }
 
@@ -189,11 +189,11 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       }
     }
     const fromEnv = [
-      try env({ CONTRACTOR_MODEL: "", ANTHROPIC_API_KEY: "" }),
+      try env({ CONTRACTOR_MODEL: "", NEARAI_API_KEY: "" }),
       try env({ CONTRACTOR_MODEL: "test-model" }),
-      try env({ CONTRACTOR_MODEL: "test-model", ANTHROPIC_API_KEY: "test-key" }),
+      try env({ CONTRACTOR_MODEL: "test-model", NEARAI_API_KEY: "test-key" }),
     ]
-    const toModel = asked.filter((request) => request.url === "https://api.anthropic.test/v1/messages").map((request) => request.body).join("\n")
+    const toModel = asked.filter((request) => request.url === "https://api.model.test/v1/chat/completions").map((request) => request.body).join("\n")
     try Effect.try(() => assert.deepStrictEqual(
       [
         report.posted,
@@ -206,7 +206,7 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
         [toModel.includes("ana@example.com"), toModel.includes("@ana-smith"), toModel.includes("Keep the config loader solid.")],
         markdown(report).startsWith("# Fix the failing CI workflow on main"),
         fromEnv,
-        asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.anthropic.test/")),
+        asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.model.test/")),
       ],
       [
         false,
@@ -222,7 +222,7 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
         ],
         [false, false, true],
         true,
-        [["CONTRACTOR_MODEL", "ANTHROPIC_API_KEY"], ["ANTHROPIC_API_KEY"], "test-model"],
+        [["CONTRACTOR_MODEL", "NEARAI_API_KEY"], ["NEARAI_API_KEY"], "test-model"],
         [],
       ],
     ))

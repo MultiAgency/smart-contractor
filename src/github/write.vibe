@@ -15,17 +15,16 @@ export service Model {
 export error NoModel { missing: string[] }
 
 /**
- * `CONTRACTOR_MODEL` and `ANTHROPIC_API_KEY`, with `ANTHROPIC_BASE_URL` where the API is not Anthropic's own. An empty
- * value counts as missing, as `.env.example` leaves them.
+ * `CONTRACTOR_MODEL`, any model NEAR AI Cloud serves with tool calling, and `NEARAI_API_KEY`. An empty value counts
+ * as missing, as `.env.example` leaves them.
  */
 export const ModelFromEnv = Layer.effect(Model, effect {
   const read = effect (name: string) => Option.getOrElse(try Config.option(Config.String(name)), () => "").trim()
   const name = try read("CONTRACTOR_MODEL")
-  const key = try read("ANTHROPIC_API_KEY")
-  const api = try read("ANTHROPIC_BASE_URL")
-  const missing = [name === "" ? "CONTRACTOR_MODEL" : "", key === "" ? "ANTHROPIC_API_KEY" : ""].filter((variable) => variable !== "")
+  const key = try read("NEARAI_API_KEY")
+  const missing = [name === "" ? "CONTRACTOR_MODEL" : "", key === "" ? "NEARAI_API_KEY" : ""].filter((variable) => variable !== "")
   if (missing.length > 0) throw new NoModel({ missing })
-  return { name, key: Redacted.make(key), api: (api === "" ? "https://api.anthropic.com" : api).replace(/\/+$/, "") }
+  return { name, key: Redacted.make(key), api: "https://cloud-api.near.ai/v1" }
 })
 
 /** The model could not be asked, or did not answer with an issue. */
@@ -45,8 +44,9 @@ schema Written {
   verifyHow: string
   outOfScope: string
 }
-schema ToolUse { type: string; name?: string; input?: Schema.Unknown }
-schema MessageReply { content: ToolUse[] }
+schema ToolCall { function: { name: string; arguments: string } }
+schema Choice { message: { tool_calls?: ToolCall[] } }
+schema CompletionReply { choices: Choice[] }
 
 /** The budget an issue's jobs are paid from, and the number of its first job. */
 export interface Jobs { readonly budget: string; readonly first: number }
@@ -86,7 +86,7 @@ export function repositoryOf(snapshot: Snapshot): Repository {
 const tool = {
   name: "write_issue",
   description: "Write one agent-ready GitHub issue for the piece of work, or say why no checkable issue can be written.",
-  input_schema: {
+  parameters: {
     type: "object",
     properties: {
       cannot: { type: "string", description: "Set only when no issue an agent can build and CI can check can be written; say why." },
@@ -126,25 +126,24 @@ function prompt(candidate: Found, snapshot: Snapshot, goal: string): string {
 /** Asks the model to write one candidate up; it answers through the `write_issue` tool. */
 export effect function ask(candidate: Found, snapshot: Snapshot, goal: string) {
   const model = try Model
-  const url = `${model.api}/v1/messages`
+  const url = `${model.api}/chat/completions`
   const request = HttpClientRequest.setHeaders(
     HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), {
       model: model.name,
       max_tokens: 4096,
-      system: instructions,
-      tools: [tool],
-      tool_choice: { type: "tool", name: tool.name },
-      messages: [{ role: "user", content: prompt(candidate, snapshot, goal) }],
+      messages: [{ role: "system", content: instructions }, { role: "user", content: prompt(candidate, snapshot, goal) }],
+      tools: [{ type: "function", function: tool }],
+      tool_choice: { type: "function", function: { name: tool.name } },
     }),
-    { "x-api-key": Redacted.value(model.key), "anthropic-version": "2023-06-01" },
+    { authorization: `Bearer ${Redacted.value(model.key)}` },
   )
   const response = try Effect.mapError(HttpClient.execute(request), (error) => new Unwritten({ reason: error.message }))
   if (response.status !== 200) throw new Unwritten({ reason: `the model answered status ${response.status}` })
   const body = try Effect.mapError(response.json, (error) => new Unwritten({ reason: error.message }))
-  const reply = try Effect.mapError(Schema.decodeUnknownEffect(MessageReply)(body), (error) => new Unwritten({ reason: error.message }))
-  const use = reply.content.find((part) => part.type === "tool_use" && part.name === tool.name)
-  if (use === undefined) throw new Unwritten({ reason: "the model did not use write_issue" })
-  return try Effect.mapError(Schema.decodeUnknownEffect(Written)(use.input), (error) => new Unwritten({ reason: error.message }))
+  const reply = try Effect.mapError(Schema.decodeUnknownEffect(CompletionReply)(body), (error) => new Unwritten({ reason: error.message }))
+  const call = reply.choices[0]?.message.tool_calls?.find((part) => part.function.name === tool.name)
+  if (call === undefined) throw new Unwritten({ reason: "the model did not call write_issue" })
+  return try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Written))(call.function.arguments), (error) => new Unwritten({ reason: error.message }))
 }
 
 function code(path: string): string { return `\`${path}\`` }

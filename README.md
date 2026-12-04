@@ -110,7 +110,7 @@ pnpm demo    # two scripted budgets
 | `pnpm demo` | Generates `gen/` and runs `src/demo.vibe` |
 | `pnpm test` | The journeys in `test/` |
 | `pnpm cli find-work <owner>/<repo> --json` | Work a repository shows (failing CI, open issues, outdated dependencies), none already posted; writes nothing |
-| `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes each candidate up as an agent-ready issue, or reports why it can't; posts nothing yet. Needs `CONTRACTOR_MODEL` and `ANTHROPIC_API_KEY` in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both |
+| `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes each candidate up as an agent-ready issue, or reports why it can't; posts nothing yet. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud serves with tool calling, and `NEARAI_API_KEY` in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
 | `pnpm run deploy --stage production` | Deploys production, served at https://multiagency.services |
