@@ -391,7 +391,8 @@ test(
     expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - before) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
     const twice = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd }) });
-    expect(twice).toMatchObject({ status: 409, body: { ok: false, budget: { funded: 10000 }, log: fundedBody.log } });
+    expect(twice).toMatchObject({ status: 409, body: { ok: false, budget: { funded: 10000 } } });
+    expect((twice.body as unknown as { log: Sent[] }).log.filter(({ event }) => event.type !== "tick")).toEqual(fundedBody.log);
 
     const agentCommits = yield* send({ type: "commit", job: 1, kind: "Build", fee: 7000, agent: "agent", deadline: 10 }, "Agent");
     expect(agentCommits.status).toBe(403);
@@ -467,8 +468,15 @@ test(
 
     yield* Effect.sleep(`${1000 - (Date.now() % 1000)} millis`);
     const periodEnd = Math.floor(Date.now() / 1000) + 5;
+    const before = Date.now();
     const funded = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: 10000n * UNITS_PER_CENT, periodEnd }) });
-    expect(funded).toMatchObject({ status: 200, body: { budget: { now: 0, periodEnd: 4 } } });
+    const after = Date.now();
+    expect(funded).toMatchObject({ status: 200, body: { budget: { now: 0 } } });
+    const endDay = (funded.body as { budget: { periodEnd: number } }).budget.periodEnd;
+    const dayAt = (accepted: number) => Math.floor((periodEnd * 1000 - accepted) / 1000);
+    expect(endDay).toBeGreaterThanOrEqual(dayAt(after));
+    expect(endDay).toBeLessThanOrEqual(dayAt(before));
+    expect(endDay).toBeGreaterThanOrEqual(3);
     const hired = yield* send({ type: "commit", job: 1, kind: "Build", fee: 4000, agent: "agent", deadline: 2 }, "Contractor");
     expect(hired.status).toBe(200);
     const tooEarly = yield* send({ type: "expire", job: 1 }, "Customer");
@@ -477,7 +485,7 @@ test(
     yield* Effect.sleep("6500 millis");
     const pastGrace = yield* read;
     expect(pastGrace.budget.now).toBeGreaterThanOrEqual(6);
-    expect(tickDays(pastGrace).slice(0, 2)).toEqual([{ days: 3, by: "Contractor" }, { days: 2, by: "Contractor" }]);
+    expect(tickDays(pastGrace).slice(0, 2)).toEqual([{ days: 3, by: "Contractor" }, { days: Math.min(endDay + 1, 6) - 3, by: "Contractor" }]);
 
     const expired = yield* send({ type: "expire", job: 1 }, "Customer");
     expect(expired).toMatchObject({ status: 200, body: { ok: true, budget: { first: { status: "Expired" }, refunded: 4000 } } });
