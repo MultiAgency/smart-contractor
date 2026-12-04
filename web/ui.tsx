@@ -19,12 +19,12 @@ export const errorText = (error: unknown) => (error instanceof Error ? error.mes
 export function Shell({ children }: { readonly children: ReactNode }) {
   return (
     <div className="min-h-dvh">
-      <header className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-5">
-        <a href="/" className="flex items-center gap-2 font-semibold tracking-tight">
+      <header className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-5 py-5">
+        <a href="/" className="flex items-center gap-2 font-semibold tracking-tight whitespace-nowrap">
           <Mark />
           Smart Contractor
         </a>
-        <nav className="flex items-center gap-5 text-sm text-muted-foreground">
+        <nav className="flex items-center gap-4 text-sm whitespace-nowrap text-muted-foreground sm:gap-5">
           <a className="hover:text-foreground" href={config.links.readme}>README</a>
           <a className="hover:text-foreground" href="/link">Link GitHub</a>
         </nav>
