@@ -1,0 +1,175 @@
+// spec/work/index.md, "Story: Find work"
+import { HttpClient, HttpClientRequest } from "effect/http"
+
+/** A repository named `owner/name` on GitHub. */
+export type Slug = string & { readonly __brand: "Slug" }
+
+/** The repository argument is not `owner/name`. */
+export error NotASlug { input: string }
+
+/** GitHub or the npm registry answered something other than what was asked for. */
+export error Unreadable { url: string; reason: string }
+
+/** `input` as a repository slug, which is safe to put in a URL path. */
+export effect function slugOf(input: string): Slug!NotASlug {
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(input) || input.includes("..")) throw new NotASlug({ input })
+  return input as Slug
+}
+
+schema RepoReply { default_branch: string }
+schema RunReply { workflow_id: number; name: string; status: string; conclusion: string | null; html_url: string; head_sha: string }
+schema RunsReply { workflow_runs: RunReply[] }
+schema LabelReply { name: string }
+schema IssueReply {
+  number: number
+  title: string
+  body: string | null
+  html_url: string
+  state: string
+  labels: LabelReply[]
+  pull_request?: Schema.Unknown
+}
+schema TreeEntry { path: string; type: string }
+schema TreeReply { tree: TreeEntry[] }
+schema LatestReply { version: string }
+
+/** The latest completed run of one workflow on the default branch. */
+export interface Run { readonly workflow: string; readonly link: string; readonly failed: boolean; readonly sha: string }
+
+/** An issue of the repository, open or closed; pull requests are left out. */
+export interface Issue {
+  readonly number: number
+  readonly title: string
+  readonly body: string
+  readonly link: string
+  readonly open: boolean
+  readonly labels: readonly string[]
+}
+
+/** A file's text, by its path in the repository. */
+export interface FileText { readonly path: string; readonly text: string }
+
+/** What the Contractor reads of a repository on its default branch. */
+export interface Snapshot {
+  readonly slug: Slug
+  readonly branch: string
+  readonly runs: readonly Run[]
+  readonly issues: readonly Issue[]
+  readonly paths: readonly string[]
+  readonly manifest: FileText | undefined
+  readonly workflows: readonly FileText[]
+}
+
+/** Where GitHub's API answers, and the token it is read with, if any. */
+export service GitHubAccess {
+  readonly api: string
+  readonly token: string | undefined
+}
+
+/** GitHub's public API, read with `GITHUB_TOKEN` when the environment has one. */
+export const GitHubFromEnv = Layer.effect(GitHubAccess, effect {
+  const token = try Config.option(Config.String("GITHUB_TOKEN"))
+  return { api: "https://api.github.com", token: Option.getOrUndefined(token) }
+})
+
+effect function fetch(url: string, raw: boolean) {
+  const access = try GitHubAccess
+  const headers: Record<string, string> = {
+    accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+    "user-agent": "smart-contractor",
+  }
+  const request = HttpClientRequest.setHeaders(HttpClientRequest.get(url), headers)
+  const authorized = access.token === undefined ? request : HttpClientRequest.bearerToken(request, access.token)
+  return try Effect.mapError(HttpClient.execute(authorized), (error) => new Unreadable({ url, reason: error.message }))
+}
+
+effect function getJson<S extends Schema.Constraint>(url: string, shape: S) {
+  const response = try fetch(url, false)
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
+  return try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
+}
+
+effect function getText(url: string): (string | undefined)!Unreadable!(GitHubAccess | HttpClient.HttpClient) {
+  const response = try fetch(url, true)
+  if (response.status === 404) return undefined
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  return try Effect.mapError(response.text, (error) => new Unreadable({ url, reason: error.message }))
+}
+
+/** The latest completed run of each workflow, newest first as GitHub lists them. */
+export function latestRuns(runs: readonly RunReply[]): Run[] {
+  const seen = new Set<number>()
+  const latest: Run[] = []
+  for (const run of runs) {
+    if (run.status !== "completed" || seen.has(run.workflow_id)) continue
+    seen.add(run.workflow_id)
+    latest.push({ workflow: run.name, link: run.html_url, failed: run.conclusion === "failure", sha: run.head_sha })
+  }
+  return latest
+}
+
+/** Reads what the Contractor needs of a repository, on its default branch. Nothing is written. */
+export effect function readRepository(slug: Slug) {
+  const access = try GitHubAccess
+  const base = `${access.api}/repos/${slug}`
+  const repo = try getJson(base, RepoReply)
+  const branch = encodeURIComponent(repo.default_branch)
+  const [runs, issues, tree] = try.all [
+    getJson(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply),
+    getJson(`${base}/issues?state=all&per_page=100`, Schema.Array(IssueReply)),
+    getJson(`${base}/git/trees/${branch}?recursive=1`, TreeReply),
+  ]
+  const paths = tree.tree.map((entry) => entry.path)
+  const workflowPaths = paths.filter((path) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path))
+  const read = effect (path: string) => {
+    const text = try getText(`${base}/contents/${path}?ref=${branch}`)
+    return text === undefined ? undefined : { path, text }
+  }
+  const manifest = paths.includes("package.json") ? try read("package.json") : undefined
+  const workflows: FileText[] = []
+  for (const path of workflowPaths) {
+    const file = try read(path)
+    if (file !== undefined) workflows.push(file)
+  }
+  const snapshot: Snapshot = {
+    slug,
+    branch: repo.default_branch,
+    runs: latestRuns(runs.workflow_runs),
+    issues: issues.filter((issue) => issue.pull_request === undefined).map((issue) => ({
+      number: issue.number,
+      title: issue.title,
+      body: issue.body ?? "",
+      link: issue.html_url,
+      open: issue.state === "open",
+      labels: issue.labels.map((label) => label.name),
+    })),
+    paths,
+    manifest,
+    workflows,
+  }
+  return snapshot
+}
+
+/** Where the npm registry answers. */
+export service Registry { readonly url: string }
+
+export const NpmRegistry = Layer.succeed(Registry, { url: "https://registry.npmjs.org" })
+
+/** The latest version the npm registry has of each package named, by name; a name it does not know is left out. */
+export effect function latestVersions(names: readonly string[]) {
+  const registry = try Registry
+  const versions: Record<string, string> = {}
+  for (const name of names) {
+    if (!/^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name)) continue
+    const url = `${registry.url}/${name}/latest`
+    const response = try Effect.mapError(HttpClient.get(url), (error) => new Unreadable({ url, reason: error.message }))
+    if (response.status === 404) continue
+    if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+    const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
+    versions[name] = (try Effect.mapError(Schema.decodeUnknownEffect(LatestReply)(body), (error) => new Unreadable({ url, reason: error.message }))).version
+  }
+  return versions
+}
+

@@ -1,0 +1,113 @@
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
+import { type Candidate, isNew } from "../../gen/work.effect.vibe"
+import type { Issue, Snapshot } from "./github.vibe"
+
+/** A piece of work the repository shows: its source and link, and what a writer needs to know of it. */
+export interface Found extends Candidate {
+  readonly title: string
+  readonly detail: string
+}
+
+/** A dependency the manifest pins, and the version range it asks for. */
+export interface Dependency { readonly name: string; readonly range: string }
+
+const budgetLine = /^Contractor budget \S+ job \d+\s*$/m
+const linkPattern = /https?:\/\/[^\s)>\]"']+/g
+
+/** An issue the Contractor posted carries a budget line; one labelled `agent-ready` was written for agents already. */
+export function isPosted(issue: Issue): boolean {
+  return budgetLine.test(issue.body) || issue.labels.includes("agent-ready")
+}
+
+/** Every link a posted issue holds, its own included: the sources of work already posted. */
+export function postedLinks(issues: readonly Issue[]): string[] {
+  const links = new Set<string>()
+  for (const issue of issues.filter(isPosted)) {
+    links.add(issue.link)
+    for (const link of issue.body.match(linkPattern) ?? []) links.add(link)
+  }
+  return [...links]
+}
+
+/** The manifest's text as an object, or nothing where it is not JSON. */
+export function manifestOf(snapshot: Snapshot): Record<string, unknown> {
+  if (snapshot.manifest === undefined) return {}
+  try {
+    const parsed: unknown = JSON.parse(snapshot.manifest.text)
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+  } catch {
+    return {}
+  }
+}
+
+function entries(value: unknown): [string, string][] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return []
+  return Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string")
+}
+
+/** The dependencies and development dependencies the manifest names. */
+export function dependencies(snapshot: Snapshot): Dependency[] {
+  const manifest = manifestOf(snapshot)
+  return [...entries(manifest.dependencies), ...entries(manifest.devDependencies)].map(([name, range]) => ({ name, range }))
+}
+
+/** The scripts the manifest defines. */
+export function scripts(snapshot: Snapshot): string[] {
+  return entries(manifestOf(snapshot).scripts).map(([name]) => name)
+}
+
+/** The scripts of the manifest that a CI workflow runs, as `pnpm <script>`, `npm run <script>` or `yarn <script>`. */
+export function ciScripts(snapshot: Snapshot): string[] {
+  const defined = new Set(scripts(snapshot))
+  const ran = new Set<string>()
+  for (const workflow of snapshot.workflows) {
+    for (const match of workflow.text.matchAll(/\b(?:pnpm|npm|yarn)\s+(?:-s\s+|--silent\s+)?(?:run\s+)?([A-Za-z0-9:_-]+)/g)) {
+      if (defined.has(match[1])) ran.add(match[1])
+    }
+  }
+  return [...ran]
+}
+
+function versionOf(text: string): [number, number] | undefined {
+  const match = /^[\^~]?(\d+)\.(\d+)\.\d+/.exec(text)
+  return match === null ? undefined : [Number(match[1]), Number(match[2])]
+}
+
+/** A pinned version behind the latest by a major version, or by a minor one before 1.0. */
+export function isOutdated(range: string, latest: string): boolean {
+  const pinned = versionOf(range)
+  const newest = versionOf(latest)
+  if (pinned === undefined || newest === undefined) return false
+  return newest[0] > pinned[0] || (newest[0] === 0 && pinned[0] === 0 && newest[1] > pinned[1])
+}
+
+/** Which of the repository's open issues to consider: all, or only those with one of these labels. */
+export interface Steer { readonly labels: readonly string[] }
+
+/**
+ * One candidate per signal: each latest run that failed on the default branch, each open issue not posted already and
+ * each outdated dependency, leaving out any whose source a posted issue links. Nothing is written.
+ */
+export function findWork(snapshot: Snapshot, latest: Record<string, string>, steer: Steer): Found[] {
+  const repo = `https://github.com/${snapshot.slug}`
+  const failing: Found[] = snapshot.runs.filter((run) => run.failed).map((run) => ({
+    source: "FailingRun",
+    link: run.link,
+    title: `Fix the failing ${run.workflow} workflow on ${snapshot.branch}`,
+    detail: `The latest run of the ${run.workflow} workflow on ${snapshot.branch}, at commit ${run.sha}, failed.`,
+  }))
+  const issues: Found[] = snapshot.issues
+    .filter((issue) => issue.open && !isPosted(issue))
+    .filter((issue) => steer.labels.length === 0 || issue.labels.some((label) => steer.labels.includes(label)))
+    .map((issue) => ({ source: "OpenIssue", link: issue.link, title: issue.title, detail: issue.body }))
+  const outdated: Found[] = dependencies(snapshot)
+    .filter((dependency) => latest[dependency.name] !== undefined && isOutdated(dependency.range, latest[dependency.name]))
+    .map((dependency) => ({
+      source: "OutdatedDependency",
+      link: `https://www.npmjs.com/package/${dependency.name}/v/${latest[dependency.name]}`,
+      title: `Upgrade ${dependency.name} to ${latest[dependency.name]}`,
+      detail: `${repo}/blob/${snapshot.branch}/package.json pins ${dependency.name} at ${dependency.range}; the latest is ${latest[dependency.name]}.`,
+    }))
+  const posted = postedLinks(snapshot.issues)
+  return [...failing, ...issues, ...outdated].filter((found) => isNew(found, posted))
+}
