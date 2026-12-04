@@ -23,7 +23,7 @@ const stack = beforeAll(deploy(Stack));
 afterAll(destroy(Stack));
 
 test(
-  "serves the landing page, the link page, llms.txt and the health check with security headers in local workerd",
+  "serves the landing page, the link page, the docs, llms.txt and the health check with security headers in local workerd",
   Effect.gen(function* () {
     const { url } = yield* stack;
     expect(url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
@@ -35,6 +35,9 @@ test(
     const link = yield* HttpClient.get(`${url}/link`);
     expect(link.status).toBe(200);
     expect(yield* link.text).toContain("Link GitHub to Hedera");
+    const docs = yield* HttpClient.get(`${url}/docs`);
+    expect(docs.status).toBe(200);
+    expect(yield* docs.text).toContain("Docs · Smart Contractor");
     const llms = yield* HttpClient.get(`${url}/llms.txt`);
     expect(llms.status).toBe(200);
     expect(llms.headers["content-type"]).toContain("text/plain");
