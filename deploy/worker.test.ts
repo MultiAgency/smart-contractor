@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { PrivateKey } from "@hiero-ledger/sdk-x402";
+import { proto } from "@hiero-ledger/proto";
+import { PrivateKey, TopicMessageSubmitTransaction, Transaction } from "@hiero-ledger/sdk-x402";
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { createClientHederaSigner } from "@x402/hedera";
@@ -13,9 +15,13 @@ import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
+import type { Budget } from "../gen/index.ts";
+import type { Message } from "../src/hedera/topic.vibe";
+import { type Sent, replay } from "../src/ledger.ts";
 
 const settlements: string[] = [];
 const facilitator = createServer((request, response) => {
@@ -36,6 +42,49 @@ const facilitator = createServer((request, response) => {
 await new Promise<void>((resolve) => facilitator.listen(0, "127.0.0.1", resolve));
 process.env.FACILITATOR_URL = `http://127.0.0.1:${(facilitator.address() as AddressInfo).port}`;
 
+const topic = {
+  written: [] as { topic: string; payer: string; text: string }[],
+  refused: [] as string[],
+  refuseNextFor: undefined as string | undefined,
+};
+const grpcWeb = (bytes: Uint8Array) => {
+  const frame = Buffer.alloc(5 + bytes.length);
+  frame.writeUInt32BE(bytes.length, 1);
+  frame.set(bytes, 5);
+  return frame;
+};
+const consensusNode = createServer((request, response) => {
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  request.on("end", () => {
+    response.writeHead(200, { "content-type": "application/grpc-web+proto", "grpc-status": "0" });
+    if (request.url === "/proto.ConsensusService/submitMessage") {
+      const submitted = Transaction.fromBytes(Buffer.concat(chunks).subarray(5));
+      if (!(submitted instanceof TopicMessageSubmitTransaction)) throw new Error(`not a topic message: ${submitted.constructor.name}`);
+      const text = Buffer.from(submitted.getMessage() ?? []).toString("utf8");
+      const refuse = topic.refuseNextFor !== undefined && text.includes(topic.refuseNextFor);
+      if (refuse) {
+        topic.refuseNextFor = undefined;
+        topic.refused.push(text);
+      } else {
+        topic.written.push({ topic: String(submitted.topicId), payer: String(submitted.transactionId?.accountId), text });
+      }
+      const code = refuse ? proto.ResponseCodeEnum.INSUFFICIENT_PAYER_BALANCE : proto.ResponseCodeEnum.OK;
+      return response.end(grpcWeb(proto.TransactionResponse.encode({ nodeTransactionPrecheckCode: code }).finish()));
+    }
+    if (request.url === "/proto.CryptoService/getTransactionReceipts") {
+      const receipt = { header: { nodeTransactionPrecheckCode: proto.ResponseCodeEnum.OK }, receipt: { status: proto.ResponseCodeEnum.SUCCESS } };
+      return response.end(grpcWeb(proto.Response.encode({ transactionGetReceipt: receipt }).finish()));
+    }
+    response.end();
+  });
+});
+await new Promise<void>((resolve) => consensusNode.listen(0, "127.0.0.1", resolve));
+process.env.HEDERA_NODE = `http://127.0.0.1:${(consensusNode.address() as AddressInfo).port}`;
+process.env.HCS_TOPIC = "0.0.5005";
+process.env.HCS_ACCOUNT = "0.0.5006";
+process.env.HCS_KEY = PrivateKey.generateECDSA().toStringRaw();
+
 const pay = async (requirements: PaymentRequirements, payer: string, amount = requirements.amount): Promise<string> => {
   const signer = createClientHederaSigner(payer, PrivateKey.generateECDSA());
   const { payload } = await new ExactHederaScheme(signer).createPaymentPayload(2, { ...requirements, amount });
@@ -55,6 +104,7 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 const stack = beforeAll(deploy(Stack));
 afterAll(destroy(Stack));
 afterAll(Effect.sync(() => void facilitator.close()));
+afterAll(Effect.sync(() => void consensusNode.close()));
 
 test(
   'takes the retainer over x402, once, and only from the budget\'s customer, and hires its one starter job before any funding (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job")',
@@ -151,11 +201,12 @@ test(
 );
 
 test(
-  "persists a budget from funding to a released build job, at cost, in SQLite DO",
+  `persists a budget from funding to a released build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
     const { url, senderTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
-    const id = `budget-${Date.now()}`;
+    const id = `acme-private-repo-2026-49-${Date.now()}`;
+    topic.refuseNextFor = createHash("sha256").update(id).digest("hex");
 
     const post = (step: string, body: unknown, headers: Record<string, string> = {}) =>
       HttpClient.post(`${base}/api/budgets/${id}/${step}`, { body: HttpBody.jsonUnsafe(body), headers });
@@ -213,11 +264,27 @@ test(
 
     const persisted = yield* HttpClient.get(`${base}/api/budgets/${id}`);
     expect(persisted.status).toBe(200);
-    expect(yield* persisted.json).toMatchObject({
+    const body: unknown = yield* persisted.json;
+    expect(body).toMatchObject({
       id,
       budget: { status: "Stopped", customer: "customer", funded: 10000, uncommitted: 0, refunded: 3000, first: { status: "Paid", agent: "agent", fee: 7000 } },
       money: { buildCommitted: 0, buildPaid: 7000, ownCommitted: 0, ownPaid: 0 },
     });
+    const snapshot = body as { budget: Budget; log: Sent[] };
+
+    const hashed = createHash("sha256").update(id).digest("hex");
+    const onTopic = yield* Effect.sync(() => topic.written.filter(({ text }) => text.includes(hashed))).pipe(
+      Effect.filterOrFail((written) => written.length >= snapshot.log.length, () => new Error("the topic does not hold the log yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect(topic.refused.filter((text) => text.includes(hashed))).toHaveLength(1);
+    expect(onTopic.every((message) => message.topic === "0.0.5005" && message.payer === "0.0.5006" && !message.text.includes("private-repo"))).toBe(true);
+    const messages = onTopic.map(({ text }) => JSON.parse(text) as Message);
+    expect(messages.map(({ seq }) => seq)).toEqual(messages.map((_, index) => index + 1));
+    const replayed = messages.slice(0, snapshot.log.length).map(({ event, by }) => ({ event, by }) as Sent);
+    expect(messages[0]).toEqual({ v: 1, budget: hashed, seq: 1, event: snapshot.log[0].event, by: "Customer" });
+    expect(replayed).toEqual(snapshot.log);
+    expect(replay(replayed)).toEqual(snapshot.budget);
   }),
 );
 

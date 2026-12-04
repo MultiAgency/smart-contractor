@@ -3,10 +3,12 @@ import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import type { State } from "alchemy/State/State";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import {
@@ -35,7 +37,12 @@ const TEST_DAY_MS = 1_000;
 
 const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } as const;
 
-const SmartContractor = (tokens: Effect.Success<typeof SenderTokens>, dayMs: number, production: boolean) =>
+const SmartContractor = (
+  tokens: Effect.Success<typeof SenderTokens>,
+  hcsKey: Option.Option<Redacted.Redacted<string>>,
+  dayMs: number,
+  production: boolean,
+) =>
   Workers.Worker("SmartContractor", {
     main: "./deploy/dist/deploy/worker.js",
     ...(production ? PRODUCTION : {}),
@@ -44,6 +51,10 @@ const SmartContractor = (tokens: Effect.Success<typeof SenderTokens>, dayMs: num
     env: {
       NETWORK: network,
       CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",
+      ...(process.env.HCS_TOPIC ? { HCS_TOPIC: process.env.HCS_TOPIC } : {}),
+      ...(process.env.HCS_ACCOUNT ? { HCS_ACCOUNT: process.env.HCS_ACCOUNT } : {}),
+      ...(Option.isSome(hcsKey) ? { HCS_KEY: hcsKey.value } : {}),
+      ...(process.env.HEDERA_NODE ? { HEDERA_NODE: process.env.HEDERA_NODE } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
@@ -166,7 +177,8 @@ export default Alchemy.Stack(
     assertStageGuard(stageTarget, {});
     const senderTokens = yield* SenderTokens;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
-    const worker = yield* SmartContractor(senderTokens, dayMs, stageTarget.kind === "production").pipe(
+    const hcsKey = yield* Config.option(Config.Redacted("HCS_KEY"));
+    const worker = yield* SmartContractor(senderTokens, hcsKey, dayMs, stageTarget.kind === "production").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {

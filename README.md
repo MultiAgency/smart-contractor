@@ -74,6 +74,7 @@ Built with [Vibestack](https://vibestack.fun):
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
 | `deploy/worker.ts` | Cloudflare Worker, and the Durable Object that keeps each budget's log in SQLite and answers through `src/routes.vibe` and the `Budgets` service; built with Vite (`deploy/vite.config.ts`) and deployed through Alchemy (`alchemy.run.ts`) |
 | `deploy/retainer.ts` | The retainer over x402, through the Blocky402 facilitator |
+| `src/hedera/topic.vibe` | Writes each event a budget accepted to MultiAgency's HCS topic, in order, from the budget's outbox |
 
 Proved rules include: the budget is conserved (funded = build fees paid + refunded + committed + uncommitted); refunds
 go only to the funder; a fee is released once, only after a passing check and a merge by the deadline; write and
@@ -82,14 +83,44 @@ USDC.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
 and a retried payment is never charged twice. Not yet built, and tracked on the
-[project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App and posting through its installation, agents claiming jobs
-and getting paid, reading merges and checks, the escrow contract and funding, writing events to HCS, writing issues
+[project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App and posting through its installation,
+agents claiming jobs and getting paid, reading merges and checks, the escrow contract and funding, writing issues
 privately for private repositories, and mainnet. For now a budget holds at most three jobs.
 
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
 Durable Object sets an alarm for the next day on which a hired job's deadline or grace, or the period, passes, so a
 due refund becomes possible without anyone calling.
+
+### The books on HCS
+
+Every event a budget accepts, `tick` included, is written to MultiAgency's HCS topic, testnet
+[`0.0.11733451`](https://hashscan.io/testnet/topic/0.0.11733451). Only MultiAgency's publisher account, `0.0.11733450`,
+can write to it: its key is the topic's submit key, and it holds only the HBAR the
+messages cost, never the retainers. An event the rules refuse is never written. Each message is one event, as JSON:
+
+```json
+{ "v": 1, "budget": "<sha256 of the budget id, hex>", "seq": 3, "event": { "type": "commit", "job": 1, "kind": "Build", "fee": 7000, "agent": "0.0.1234", "deadline": 10, "who": "0.0.5678" }, "by": "Contractor" }
+```
+
+- `budget` is the SHA-256 of the budget's id in lowercase hex, never the id: an id is `<owner>-<repo>-<yyyy-ww>`, and
+  would name a private repository. Whoever knows a budget's id can find its messages; nobody else learns whose they
+  are.
+- `seq` is the event's position in the budget's log, from 1. Order a budget's messages by `seq` and keep the first of
+  each `seq`: a write the network took but did not confirm is sent again, so a `seq` can appear twice, always with the
+  same event.
+- `event` and `by` are the event and the role that sent it, exactly as the budget's log keeps them. People appear only
+  as account ids; no message carries a name, an email, a repository or any text a customer wrote.
+
+To check a budget, read the topic from a mirror node
+(`https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11733451/messages`), base64-decode each message, keep those
+whose `budget` is the hash of its id, and replay `{ event, by }` in `seq` order with `replay` in `src/ledger.ts`: the
+result is the budget `GET /api/budgets/:id` answers.
+
+Each event is kept in the budget's Durable Object, in the same SQLite write that accepts it, until the network confirms
+its message; the answer to the request never waits for the write. A write that fails is retried from the Durable
+Object's alarm, after 1 second and then twice as long each time, up to 5 minutes. Without `HCS_TOPIC`, `HCS_ACCOUNT`
+and the `HCS_KEY` secret, as on personal dev stages, events wait in the Durable Object and nothing is sent.
 
 The shell is [VibeLang](https://github.com/smithersai/vibelang): TypeScript syntax in which an `effect` function
 returns an [Effect](https://effect.website). `gen/index.ts` and `src/ledger.ts` stay TypeScript, because they are what
@@ -118,6 +149,11 @@ pnpm demo    # two scripted budgets
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
 | `pnpm run deploy --stage production` | Deploys production, served at https://multiagency.services |
+
+A deploy writes budget events to HCS only when its environment holds `HCS_TOPIC`, `HCS_ACCOUNT` and `HCS_KEY`, the
+publisher's private key (ECDSA), which Alchemy binds to the Worker as a secret: export them in the shell, or keep them
+in an ignored env file and pass `--env-file <file>`. The publisher is never `CONTRACTOR_ACCOUNT`, which takes the
+retainers.
 
 ## Contributing
 
