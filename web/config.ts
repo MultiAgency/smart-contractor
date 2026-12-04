@@ -22,6 +22,7 @@ export const config = {
   network: networks[networkName],
   walletConnectProjectId: import.meta.env.VITE_WALLETCONNECT_PROJECT_ID ?? "",
   hcsTopic: import.meta.env.VITE_HCS_TOPIC ?? "",
+  escrowContract: import.meta.env.VITE_ESCROW_CONTRACT ?? "",
   retainer: { usdc: 8, per: "week" },
   usdcDecimals: 6,
   links: {

@@ -64,6 +64,9 @@ export async function fundBudget(wallet: Wallet, id: string, usdc: number, onSig
   const answer = await postJson(budgetPath(id, "funding"), { account: wallet.account, amount: toUnits(usdc).toString() });
   if (!answer.ok) throw await refusal(answer, "The Contractor has no funding calls for this budget yet");
   const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
+  const signable = [config.network.usdc, config.escrowContract].filter((id) => id !== "");
+  const stranger = calls.find((call) => !signable.includes(call.contractId));
+  if (stranger !== undefined) throw new Error(`Refusing to sign a call to ${stranger.contractId}: only USDC and the escrow contract are expected`);
   for (const call of calls) onSigned(call, await executeCall(wallet, call));
 }
 
