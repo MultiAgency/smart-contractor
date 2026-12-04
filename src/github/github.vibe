@@ -212,15 +212,22 @@ export effect function readRepository(slug: Slug) {
   return snapshot
 }
 
-/** Of `paths`, those that exist on the repository's default branch, each looked up on its own; a path with `..` in it never does. */
+const mostLookups = 20
+
+/**
+ * Of the first `mostLookups` of `paths`, those that exist on the repository's default branch, each looked up on its own
+ * by its metadata; a path with `..` in it never does.
+ */
 export effect function existingPaths(snapshot: Snapshot, paths: readonly string[]) {
   const access = try GitHubAccess
   const found: string[] = []
-  for (const path of paths) {
+  for (const path of paths.slice(0, mostLookups)) {
     const segments = path.split("/")
     if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) continue
     const url = `${access.api}/repos/${snapshot.slug}/contents/${segments.map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(snapshot.branch)}`
-    if ((try getText(url)) !== undefined) found.push(path)
+    const response = try fetch(url, false)
+    if (response.status === 200) found.push(path)
+    else if (response.status !== 404) throw new Unreadable({ url, reason: `status ${response.status}` })
   }
   return found
 }

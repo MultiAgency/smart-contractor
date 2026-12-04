@@ -2,7 +2,7 @@
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { type Draft, type Problem, type Repository, type Section, problems } from "../../gen/work.effect.vibe"
 import { type Found, ciScripts, scripts } from "./find.vibe"
-import { type Snapshot, existingPaths } from "./github.vibe"
+import { type Snapshot, Unreadable, existingPaths } from "./github.vibe"
 
 /** The model that writes issues, the key it is called with and where its API answers, all from the environment. */
 export service Model {
@@ -229,6 +229,7 @@ export effect function writeIssues(candidates: readonly Found[], snapshot: Snaps
     const next = { budget: jobs.budget, first: jobs.first + issues.length * 2 }
     const result = writeOne(candidate, snapshot, goal, next) catch effect (error) => match (error) {
       when Unwritten: ({ kind: "reported" as const, report: { candidate, problems: [], reason: error.reason } satisfies Reported });
+      when Unreadable: ({ kind: "reported" as const, report: { candidate, problems: [], reason: `${error.url}: ${error.reason}` } satisfies Reported });
       default: throw error;
     }
     if (result.kind === "issue") issues.push(result.issue)
