@@ -108,15 +108,15 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
   it.effect("a budget is funded at the customer's routes and its jobs hired at the Contractor's, as the person signed in", () => effect {
     const at = (step: string) => `/api/budgets/B1/${step}`
     effect function refused(path: string, body: unknown, by: Role, who: PersonId) {
-      return effect { try posted(path, body, signedIn(by, who)); return "accepted" } catch (error) => error._tag
+      return effect { try posted(path, succeed(body), signedIn(by, who)); return "accepted" } catch (error) => error._tag
     }
-    const funded = try posted(at("fund"), { amount: 300, periodEnd: 5, who: "ben" }, signedIn("Customer", "ana"))
+    const funded = try posted(at("fund"), succeed({ amount: 300, periodEnd: 5, who: "ben" }), signedIn("Customer", "ana"))
     const tried = [
       try refused(at("commit"), { job: 1, kind: "Build", fee: 100, agent: "cy", deadline: 2 }, "Agent", "cy"),
       try refused("/api/budgets/B2/fund", { amount: "lots", periodEnd: 5 }, "Customer", "ana"),
       try refused(at("pay"), {}, "Contractor", "op"),
     ]
-    const hired = try posted(at("commit"), { job: 1, kind: "Build", fee: 100, agent: "cy", deadline: 2 }, signedIn("Contractor", "op"))
+    const hired = try posted(at("commit"), succeed({ job: 1, kind: "Build", fee: 100, agent: "cy", deadline: 2 }), signedIn("Contractor", "op"))
     try Effect.try(() => assert.deepStrictEqual(
       [funded.customer, tried, hired.first.status],
       ["ana", ["NotThisSender", "NotAnEvent", "NoRoute"], "Committed"],

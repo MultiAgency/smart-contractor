@@ -37,7 +37,7 @@ const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } 
 
 const SmartContractor = (tokens: Effect.Success<typeof SenderTokens>, dayMs: number, production: boolean) =>
   Workers.Worker("SmartContractor", {
-    main: "./deploy/worker.ts",
+    main: "./deploy/dist/deploy/worker.js",
     ...(production ? PRODUCTION : {}),
     workersDev: true,
     assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"] },

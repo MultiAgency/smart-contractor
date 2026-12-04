@@ -11,5 +11,6 @@
     "lib": ["es2024", "dom"],
     "types": ["node", "@cloudflare/workers-types"]
   },
-  "include": ["./**/*.ts", "../alchemy.run.ts"]
+  "include": ["./**/*.ts", "../alchemy.run.ts"],
+  "vibe": { "sidecarDir": "../.vibe/declarations" }
 }

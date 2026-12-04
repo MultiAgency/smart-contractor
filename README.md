@@ -70,7 +70,7 @@ Built with [Vibestack](https://vibestack.fun):
 | `src/demo.vibe` | Scripted budgets: jobs released, a stop, an expired job and a period's end |
 | `test/app.test.vibe` | Journeys through the shell |
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
-| `deploy/worker.ts` | Cloudflare Worker and its Durable Objects, deployed through Alchemy (`alchemy.run.ts`) |
+| `deploy/worker.ts` | Cloudflare Worker, and the Durable Object that keeps each budget's log in SQLite and answers through `src/routes.vibe` and the `Budgets` service; built with Vite (`deploy/vite.config.ts`) and deployed through Alchemy (`alchemy.run.ts`) |
 | `deploy/retainer.ts` | The retainer over x402, through the Blocky402 facilitator |
 
 Proved rules include: the budget is conserved (funded = build fees paid + refunded + committed + uncommitted); refunds
@@ -81,8 +81,7 @@ The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the
 and a retried payment is never charged twice. Not yet built, and tracked on the
 [project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App, posting issues, agents claiming jobs
 and getting paid, reading merges and checks, the escrow contract and funding, writing events to HCS, writing issues
-privately for private repositories, and mainnet. For now the Worker runs the generated core directly rather than through the
-`Budgets` service, and a budget holds at most three jobs.
+privately for private repositories, and mainnet. For now a budget holds at most three jobs.
 
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
