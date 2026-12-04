@@ -1,0 +1,45 @@
+// spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
+import { Contract, ContractFactory, JsonRpcProvider, Wallet, isAddress } from "ethers"
+import { compile, testnetEscrow } from "../../src/hedera/escrow.ts"
+
+export error NoDeployerKey {}
+
+export error BadContractor { contractor: string }
+
+export error NotDeployed { reason: string }
+
+export effect function deployEscrow(contractor: string) {
+  if (!(try Effect.orDie(Effect.try({ try: () => isAddress(contractor), catch: (error) => error })))) throw new BadContractor({ contractor })
+  const key = Option.getOrUndefined(try Config.option(Config.Redacted("ESCROW_DEPLOYER_KEY")))
+  if (key === undefined) throw new NoDeployerKey()
+  const source = try (try FileSystem.FileSystem).readFileString("contracts/Escrow.sol")
+  const { usdc, rpc, chainId, maxJobs, maxReleasePerCall, maxReleasePerDay } = testnetEscrow
+  const { abi, bytecode } = try Effect.try({ try: () => compile({ "Escrow.sol": source }).Escrow, catch: (error) => new NotDeployed({ reason: String(error) }) })
+  const wallet = try Effect.try({ try: () => new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId)), catch: () => new NotDeployed({ reason: "ESCROW_DEPLOYER_KEY is not a hex ECDSA private key" }) })
+  const deployed = try tryPromise({
+    try: async () => {
+      const deploying = await new ContractFactory(abi as never, bytecode, wallet).deploy(usdc, contractor, maxJobs, maxReleasePerCall, maxReleasePerDay, { gasLimit: 2_000_000 })
+      await deploying.waitForDeployment()
+      return { address: await deploying.getAddress(), transaction: deploying.deploymentTransaction()?.hash ?? "" }
+    },
+    catch: (error) => new NotDeployed({ reason: String(error) }),
+  })
+  const associated = try tryPromise({
+    try: async () => {
+      const sent = await new Contract(deployed.address, abi as never, wallet).getFunction("associate")({ gasLimit: 800_000 })
+      await sent.wait()
+      return sent.hash as string
+    },
+    catch: (error) => new NotDeployed({ reason: `deployed at ${deployed.address}, but associating it with USDC failed; call associate() on it rather than deploying again: ${String(error)}` }),
+  })
+  return {
+    address: deployed.address,
+    contractor,
+    usdc,
+    maxJobs,
+    maxReleasePerCall: String(maxReleasePerCall),
+    maxReleasePerDay: String(maxReleasePerDay),
+    deployed: deployed.transaction,
+    associated,
+  }
+}
