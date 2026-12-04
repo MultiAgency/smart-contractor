@@ -287,7 +287,7 @@
                   "type": "function",
                   "function": {
                     "name": "write_issue",
-                    "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [\"An empty config loads as the defaults.\"], \"verifyHow\": \"\", \"cannot\": \"Upgrading zod to 4 changes its API across the code; no CI script checks the parse results.\", \"title\": \"\", \"goal\": \"\", \"context\": \"\", \"files\": [], \"newFiles\": [], \"verifyScript\": \"\"}"
+                    "arguments": "{\"cannot\": \"Upgrading zod to 4 changes its API across the code; no CI script checks the parse results.\"}"
                   }
                 }
               ]
