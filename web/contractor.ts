@@ -1,6 +1,6 @@
 import { config, toUnits } from "./config.ts";
 import type { Wallet } from "./hedera.ts";
-import { paymentHeaders, paymentRequired, settledTransactionId, settlement } from "./x402.ts";
+import { type PaymentRequirements, paymentHeaders, paymentRequired, settledTransactionId, settlement } from "./x402.ts";
 
 export type { PaymentRequirements } from "./x402.ts";
 
@@ -60,6 +60,20 @@ async function refusal(response: Response, what: string): Promise<Error> {
 const postJson = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), credentials: "same-origin" });
 
+/** Why the wallet must not sign what a 402 asks for as the retainer, or undefined when it is the retainer: its amount, in USDC, to MultiAgency, with the facilitator paying the fee. */
+export function retainerMismatch(asked: PaymentRequirements): string | undefined {
+  if (config.multiAgencyAccount === "") return "No MultiAgency account is configured to pay the retainer to";
+  const expected = {
+    amount: toUnits(config.retainer.usdc).toString(),
+    asset: config.network.usdc,
+    payTo: config.multiAgencyAccount,
+    feePayer: config.network.facilitator.feePayer,
+  };
+  const actual = { amount: asked.amount, asset: asked.asset, payTo: asked.payTo, feePayer: asked.extra.feePayer };
+  const wrong = (Object.keys(expected) as (keyof typeof expected)[]).filter((field) => actual[field] !== expected[field]);
+  return wrong.length === 0 ? undefined : `Refusing to sign: the retainer asked for ${wrong.map((field) => `${field} ${String(actual[field])}, not ${expected[field]}`).join("; ")}`;
+}
+
 /** Pays the period's retainer over x402: the route answers 402, the wallet signs, the retry carries the payment (#8). */
 export async function payRetainer(wallet: Wallet, id: string): Promise<string> {
   const { signPayment } = await import("./hedera.ts");
@@ -69,6 +83,8 @@ export async function payRetainer(wallet: Wallet, id: string): Promise<string> {
   const required = await paymentRequired(asked);
   const accepted = required?.accepts.find((option) => option.scheme === "exact" && option.network === config.network.caip2);
   if (required === undefined || accepted === undefined) throw new Error(`The Contractor asked for no payment on ${config.network.caip2}`);
+  const mismatch = retainerMismatch(accepted);
+  if (mismatch !== undefined) throw new Error(mismatch);
   const signed = await signPayment(wallet, accepted);
   const paid = await postJson(budgetPath(id, "retain"), body, paymentHeaders(required, accepted, signed));
   if (!paid.ok) throw await refusal(paid, "The retainer was not recorded");
