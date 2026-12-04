@@ -45,8 +45,8 @@ schema IssueReply {
 schema CommentReply { body?: string; issue_url: string; user: UserReply | null }
 schema TreeEntry { path: string; type: string }
 schema TreeReply { tree: TreeEntry[]; truncated?: boolean }
-schema ReleaseReply { version: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> }
-schema PackumentReply { versions: Record<string, ReleaseReply> }
+schema ReleaseReply { version: string; dependencies?: Schema.Unknown; peerDependencies?: Schema.Unknown }
+schema PackumentReply { versions: Record<string, Schema.Unknown> }
 schema PostedReply { number: number; html_url: string }
 schema CommentedReply { html_url: string }
 
@@ -301,8 +301,13 @@ export interface Release {
 /** Of a package the manifest names: its latest release, and the release its range installs, where the registry has one. */
 export interface Published { readonly latest: Release; readonly installed: Release | undefined }
 
+function ranges(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+}
+
 function releaseOf(reply: ReleaseReply): Release {
-  return { version: reply.version, dependencies: reply.dependencies ?? {}, peers: reply.peerDependencies ?? {} }
+  return { version: reply.version, dependencies: ranges(reply.dependencies), peers: ranges(reply.peerDependencies) }
 }
 
 effect function registryJson<S extends Schema.Constraint>(url: string, shape: S, accept: string) {
@@ -324,9 +329,9 @@ function installOf(range: string, latest: string): Install {
   return pinned === null ? { kind: "Highest" } : { kind: "Pinned", version: pinned }
 }
 
-function highestIn(versions: Readonly<Record<string, ReleaseReply>>, range: string): ReleaseReply | undefined {
+function highestIn(versions: Readonly<Record<string, unknown>>, range: string): ReleaseReply | undefined {
   const best = semver.maxSatisfying(Object.keys(versions), range)
-  return best === null ? undefined : versions[best]
+  return best === null ? undefined : Option.getOrUndefined(Schema.decodeUnknownOption(ReleaseReply)(versions[best]))
 }
 
 /**
@@ -363,7 +368,7 @@ const registryLookups = 8
 /** What the npm registry publishes of each package named, by name, looked up `registryLookups` at a time; a name it does not know is left out. */
 export effect function publishedVersions(dependencies: readonly { name: string; range: string }[]) {
   const registry = try Registry
-  const named = dependencies.filter(({ name }) => /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name))
+  const named = [...new Map(dependencies.map((dependency) => [dependency.name, dependency])).values()].filter(({ name }) => /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name))
   const found = try Effect.forEach(named, ({ name, range }) => publishedOf(`${registry.url}/${name}`, range), { concurrency: registryLookups })
   const published: Record<string, Published> = {}
   named.forEach(({ name }, index) => {
