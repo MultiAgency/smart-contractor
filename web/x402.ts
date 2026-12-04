@@ -1,3 +1,5 @@
+import { config } from "./config.ts";
+
 export interface PaymentRequirements {
   readonly scheme: "exact";
   readonly network: string;
@@ -23,10 +25,6 @@ export interface Settled {
   readonly errorReason?: string;
   readonly errorMessage?: string;
 }
-
-export const facilitator = {
-  testnet: { url: "https://api.testnet.blocky402.com", feePayer: "0.0.7162784" },
-} as const;
 
 const fromBase64Json = (encoded: string): unknown => JSON.parse(atob(encoded));
 const toBase64Json = (value: unknown) => btoa(JSON.stringify(value));
@@ -59,7 +57,7 @@ export const settledTransactionId = (settled: Settled | undefined, signed: strin
 
 /** Settles a signed payment straight with the facilitator: the proof page's path, with no resource server. */
 export async function settle(requirements: PaymentRequirements, payload: { readonly transaction: string }): Promise<Settled> {
-  const response = await fetch(`${facilitator.testnet.url}/settle`, {
+  const response = await fetch(`${config.network.facilitator.url}/settle`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({

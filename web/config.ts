@@ -3,11 +3,13 @@ const networks = {
     caip2: "hedera:testnet",
     hashscan: "https://hashscan.io/testnet",
     usdc: "0.0.429274",
+    facilitator: { url: "https://api.testnet.blocky402.com", feePayer: "0.0.7162784" },
   },
   mainnet: {
     caip2: "hedera:mainnet",
     hashscan: "https://hashscan.io/mainnet",
     usdc: "0.0.456858",
+    facilitator: { url: "https://api.blocky402.com", feePayer: "0.0.10571514" },
   },
 } as const;
 

@@ -2,7 +2,7 @@ import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { config, hashscan } from "./config.ts";
 import { type Wallet, connectWallet, signPayment } from "./hedera.ts";
-import { type PaymentRequirements, facilitator, settle, settledTransactionId } from "./x402.ts";
+import { type PaymentRequirements, settle, settledTransactionId } from "./x402.ts";
 import "./styles.css";
 
 type Step =
@@ -15,7 +15,7 @@ const query = new URLSearchParams(location.search);
 
 function Proof() {
   const [projectId, setProjectId] = useState(query.get("wc") ?? import.meta.env.VITE_WALLETCONNECT_PROJECT_ID ?? "");
-  const [payTo, setPayTo] = useState(query.get("payTo") ?? "0.0.11716572");
+  const [payTo, setPayTo] = useState("0.0.11716572");
   const [asset, setAsset] = useState(config.network.usdc as string);
   const [amount, setAmount] = useState("10000");
   const [wallet, setWallet] = useState<Wallet>();
@@ -41,7 +41,7 @@ function Proof() {
       asset,
       payTo,
       maxTimeoutSeconds: 120,
-      extra: { feePayer: facilitator.testnet.feePayer },
+      extra: { feePayer: config.network.facilitator.feePayer },
     };
     const payload = await signPayment(wallet, requirements);
     setStep({ kind: "busy", what: "Settling through the facilitator" });
@@ -51,7 +51,7 @@ function Proof() {
 
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-4 p-6">
-      <h1 className="text-2xl font-semibold">x402 on Hedera testnet, from a browser wallet</h1>
+      <h1 className="text-2xl font-semibold">x402 on Hedera {config.networkName}, from a browser wallet</h1>
       <label className="flex flex-col gap-1">
         WalletConnect project id
         <input className="field" value={projectId} onChange={(e) => setProjectId(e.target.value)} />
