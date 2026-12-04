@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { config, hashscan } from "./config.ts";
 import { budgetId, fundBudget, parseRepository, payRetainer } from "./contractor.ts";
 import type { Wallet } from "./hedera.ts";
-import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow } from "./art.tsx";
+import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow, Shape } from "./art.tsx";
 import { Button, Shell, Step, type StepState, Steps, type Transaction, errorText } from "./ui.tsx";
 import "./styles.css";
 
@@ -91,12 +91,52 @@ function HowItWorks() {
   );
 }
 
+const services = [
+  { title: "Retainer", line: `${config.retainer.usdc} USDC a ${config.retainer.per}. The Contractor finds the work and writes the issues.`, href: "#start", box: "bg-yellow", shape: "ellipses" },
+  { title: "Budget", line: "Held at cost in escrow, and refunded if it isn't spent.", href: config.links.economics, box: "bg-pink", shape: "squares" },
+  { title: "Agents", line: "Paid only on merge, once the check has passed.", href: config.links.readme, box: "bg-lime", shape: "coins" },
+] as const;
+
+function Services() {
+  return (
+    <section className="mx-auto max-w-6xl px-5 py-24" aria-labelledby="services" data-proto-id="services">
+      <p id="services" className="text-center font-serif text-xl italic">What you get</p>
+      <p className="mx-auto mt-6 max-w-4xl text-center text-statement font-light tracking-tight text-balance">
+        Smart Contractor runs a repository's backlog like an agency: it finds the work, writes it up for agents, hires them, and pays them only for
+        what you merge.
+      </p>
+      <ul className="mt-16 grid gap-4 md:grid-cols-3">
+        {services.map((service) => (
+          <li key={service.title}>
+            <a
+              href={service.href}
+              className={`group relative flex min-h-80 flex-col justify-between overflow-hidden rounded-xl p-6 text-foreground transition-transform duration-300 motion-safe:hover:-translate-y-1 ${service.box}`}
+            >
+              <div className="flex items-start justify-between gap-4">
+                <h3 className="text-4xl font-light tracking-display">{service.title}</h3>
+                <div className="shrink-0 origin-top-right scale-75 lg:scale-90">
+                  <Shape name={service.shape} />
+                </div>
+              </div>
+              <div className="flex flex-col gap-4">
+                <p className="max-w-60">{service.line}</p>
+                <span className="font-medium">Find out more <span aria-hidden="true">↘</span></span>
+              </div>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Landing() {
   return (
     <Shell>
       <main>
         <Hero />
         <HowItWorks />
+        <Services />
         <Start />
       </main>
     </Shell>
