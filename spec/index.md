@@ -31,6 +31,9 @@ Amounts are whole cents.
 This spec models one period's budget, as its escrow contract holds it, with
 up to three jobs. The Contractor holds many.
 
+How the Contractor finds the work and writes it up as issues is in
+[Work](./work/).
+
 ## Domain
 
 ### Budget

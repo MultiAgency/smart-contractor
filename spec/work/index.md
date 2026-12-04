@@ -1,0 +1,108 @@
+# Work
+
+The Contractor finds work worth doing in a customer's repository, from what
+the repository itself shows, and writes each piece up as an issue an agent can
+build and the Contractor can check. Posting the issues needs the GitHub App;
+until then they are written, not posted.
+
+## Domain
+
+### A piece of work comes from one signal of the repository
+
+A signal is a failing CI run on the default branch, an open issue, or an
+outdated dependency. Each candidate names its source and links to it.
+
+```quint
+type Source = FailingRun | OpenIssue | OutdatedDependency
+type Candidate = { source: Source, link: str }
+```
+
+### An issue has seven sections
+
+```quint
+type Section = Goal | DependsOn | Context | Files | AcceptanceCriteria | Verify | OutOfScope
+
+pure val everySection: Set[Section] = Set(Goal, DependsOn, Context, Files, AcceptanceCriteria, Verify, OutOfScope)
+```
+
+### What the writer sees of a repository and of a draft
+
+Of the repository: every path in it on the default branch, directories
+included, and the scripts its CI runs. Of a draft: the sections it fills, the
+files it lists and which of them it marks new, the script it verifies with,
+whether any customer's personal data appears in it, and the jobs it is for.
+
+```quint
+type Repository = { paths: Set[str], ciScripts: Set[str] }
+type Job = { budget: str, number: int }
+type Draft = {
+  sections: Set[Section],
+  files: Set[str],
+  newFiles: Set[str],
+  verifyScript: str,
+  personal: bool,
+  jobs: List[Job],
+}
+type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | NoJob
+
+pure val rValues: Set[Repository] = Set(
+  { paths: Set("src", "src/a.vibe"), ciScripts: Set("check") },
+  { paths: Set("src"), ciScripts: Set() },
+)
+pure val dValues: Set[Draft] = Set(
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/b.vibe"), newFiles: Set("src/b.vibe"), verifyScript: "check", personal: false, jobs: List({ budget: "B1", number: 2 }) },
+  { sections: Set(Goal), files: Set("x"), newFiles: Set("src"), verifyScript: "test", personal: true, jobs: List() },
+  { sections: everySection, files: Set(), newFiles: Set(), verifyScript: "check", personal: false, jobs: List({ budget: "", number: 0 }) },
+)
+```
+
+## Story: Find work
+
+> As the Contractor, I want to find the work a customer's repository needs,
+> from its own failing CI, open issues and outdated dependencies, so that I
+> hire agents only for work the repository shows and never for work I already
+> posted.
+
+### Work already posted is never found again
+
+A posted issue links the source it was written from; a candidate whose
+source a posted issue links is not new.
+
+```quint
+pure def isNew(c: Candidate, postedLinks: Set[str]): bool = not(postedLinks.contains(c.link))
+
+pure def lawPostedWorkIsNotNew(c: Candidate, postedLinks: Set[str]): bool =
+  not(isNew(c, postedLinks.union(Set(c.link))))
+
+pure val cValues = Set({ source: FailingRun, link: "a" }, { source: OpenIssue, link: "b" }, { source: OutdatedDependency, link: "c" })
+pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"))
+```
+
+## Story: Write an issue
+
+> As the Contractor, I want each piece of work written as an issue an agent can
+> build and I can check, traced to the budget that pays for it, so that I pay
+> only for work whose result is checkable, and nobody's personal data is
+> published.
+
+### A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job of a named budget
+
+A draft that is not checkable is reported with its problems, never posted.
+
+```quint
+pure def namedJob(j: Job): bool = j.budget != "" and j.number >= 1
+
+pure def problems(d: Draft, r: Repository): Set[Problem] =
+  (if (everySection.subseteq(d.sections)) Set() else Set(MissingSection))
+    .union(if (d.files.subseteq(r.paths.union(d.newFiles))) Set() else Set(UnknownFile))
+    .union(if (d.newFiles.intersect(r.paths).size() == 0) Set() else Set(NewFileExists))
+    .union(if (r.ciScripts.contains(d.verifyScript)) Set() else Set(VerifyNotInCi))
+    .union(if (d.personal) Set(PersonalData) else Set())
+    .union(if (d.jobs.length() > 0 and d.jobs.foldl(true, (ok, j) => ok and namedJob(j))) Set() else Set(NoJob))
+
+pure def checkable(d: Draft, r: Repository): bool = problems(d, r).size() == 0
+
+pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
+  checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and everySection.subseteq(d.sections))
+```
