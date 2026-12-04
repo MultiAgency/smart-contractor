@@ -1,7 +1,7 @@
 //@ backend dafny
 // spec/index.md, "Story: Trust the money"; spec/index.md, "Each person's balance is what they paid as the customer and were refunded, and what they are owed and were paid as an agent"
 import {
-  type Budget, type Event, type Role, committed, fundedBy, initial, inv, owedTo, paidOut, paidTo, refundedTo, retainerOf, step,
+  type Budget, type Event, type Role, buildCommitted, buildPaid, fundedBy, initial, inv, ownCommitted, ownPaid, owedTo, paidTo, refundedTo, retainerOf, step,
 } from "../gen/index.ts";
 
 /** An event and who sent it, as the budget's log keeps them. */
@@ -10,7 +10,7 @@ export interface Sent { event: Event; by: Role }
 /** What one person paid as a customer and was refunded, and is owed and was paid as an agent. */
 export interface Balance { retainer: number; funded: number; refunded: number; owed: number; paid: number }
 
-/** Every budget's money added up: what was funded, released to build agents, refunded, committed and uncommitted, and MultiAgency's write fees beside its retainers. */
+/** Every budget's money added up: what was funded, released to build agents, refunded, committed and uncommitted, and the write and starter fees MultiAgency pays from its own account beside its retainers. */
 export interface Totals {
   retainer: number;
   funded: number;
@@ -18,8 +18,8 @@ export interface Totals {
   refunded: number;
   buildCommitted: number;
   uncommitted: number;
-  writePaid: number;
-  writeCommitted: number;
+  ownPaid: number;
+  ownCommitted: number;
 }
 
 /**
@@ -74,35 +74,37 @@ export function balanceOf(logs: Sent[][], who: string): Balance {
   return { retainer, funded, refunded, owed, paid };
 }
 
-/** Every budget's log replayed and added up: what was funded is accounted for to the cent, and the write fees MultiAgency committed are covered. */
+/** Every budget's log replayed and added up: what was funded is accounted for to the cent, and the write and starter fees MultiAgency committed are covered. */
 export function totals(logs: Sent[][]): Totals {
   //@ ensures \result.funded === \result.buildPaid + \result.refunded + \result.buildCommitted + \result.uncommitted
   //@ ensures \result.refunded >= 0 && \result.uncommitted >= 0
-  //@ ensures \result.writeCommitted <= \result.retainer - \result.writePaid
+  //@ ensures \result.ownCommitted <= \result.retainer - \result.ownPaid
   let retainer = 0;
   let funded = 0;
-  let buildPaid = 0;
+  let buildFeesPaid = 0;
   let refunded = 0;
-  let buildCommitted = 0;
+  let buildFeesCommitted = 0;
   let uncommitted = 0;
-  let writePaid = 0;
-  let writeCommitted = 0;
+  let ownFeesPaid = 0;
+  let ownFeesCommitted = 0;
   let k = 0;
   while (k < logs.length) {
     //@ invariant 0 <= k && k <= logs.length
-    //@ invariant funded === buildPaid + refunded + buildCommitted + uncommitted
+    //@ invariant funded === buildFeesPaid + refunded + buildFeesCommitted + uncommitted
     //@ invariant refunded >= 0 && uncommitted >= 0
-    //@ invariant writeCommitted <= retainer - writePaid
+    //@ invariant ownFeesCommitted <= retainer - ownFeesPaid
     const budget = replay(logs[k]);
     retainer = retainer + budget.retainer;
     funded = funded + budget.funded;
-    buildPaid = buildPaid + paidOut(budget, "Build");
+    buildFeesPaid = buildFeesPaid + buildPaid(budget);
     refunded = refunded + budget.refunded;
-    buildCommitted = buildCommitted + committed(budget, "Build");
+    buildFeesCommitted = buildFeesCommitted + buildCommitted(budget);
     uncommitted = uncommitted + budget.uncommitted;
-    writePaid = writePaid + paidOut(budget, "Write");
-    writeCommitted = writeCommitted + committed(budget, "Write");
+    ownFeesPaid = ownFeesPaid + ownPaid(budget);
+    ownFeesCommitted = ownFeesCommitted + ownCommitted(budget);
     k = k + 1;
   }
-  return { retainer, funded, buildPaid, refunded, buildCommitted, uncommitted, writePaid, writeCommitted };
+  return {
+    retainer, funded, buildPaid: buildFeesPaid, refunded, buildCommitted: buildFeesCommitted, uncommitted, ownPaid: ownFeesPaid, ownCommitted: ownFeesCommitted,
+  };
 }

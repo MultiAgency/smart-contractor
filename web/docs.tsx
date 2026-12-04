@@ -231,7 +231,8 @@ const pages: readonly Page[] = [
             <li>The budget is conserved: funded = build fees paid + refunded + committed + uncommitted.</li>
             <li>Refunds go only to the funder.</li>
             <li>A fee is released once, only after a passing check and a merge by the deadline.</li>
-            <li>Write fees never exceed the retainer less what was already paid.</li>
+            <li>Write and starter fees never exceed the retainer less what was already paid.</li>
+            <li>Each budget has at most one starter job, at a fee of at most 1 USDC.</li>
           </ul>
         ),
       },
@@ -281,7 +282,7 @@ const pages: readonly Page[] = [
     description: "Where the money comes from and where it goes.",
     sections: [
       { id: "revenue", title: "Revenue", body: <P>Retainers, paid to MultiAgency over x402: {config.retainer.usdc} USDC a {config.retainer.per}, in USDC on Hedera mainnet.</P> },
-      { id: "costs", title: "Costs", body: <P>Write jobs, paid from MultiAgency's own account and never more than that customer's retainer; inference for its own agents; network and HCS fees.</P> },
+      { id: "costs", title: "Costs", body: <P>Write jobs, and one starter build job of up to 1 USDC per retainer so a customer sees a merged pull request before funding a budget, paid from MultiAgency's own account and never more than that customer's retainer; inference for its own agents; network and HCS fees.</P> },
       { id: "pass-through", title: "Pass-through", body: <P>Build jobs are paid from the customer's budget at cost. Nothing in the budget goes to MultiAgency.</P> },
       { id: "books", title: "Books", body: <P>Retainers, payments and every budget's events are Hedera transactions and HCS messages, checkable on HashScan.</P> },
     ],

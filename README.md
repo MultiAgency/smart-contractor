@@ -45,8 +45,9 @@ scope.
 ## Economic model
 
 - **Revenue:** retainers, paid to MultiAgency over x402: 8 USDC a week, in USDC on Hedera mainnet.
-- **Costs:** write jobs, which MultiAgency pays from its own account, never more than that customer's retainer;
-  inference for its own agents, recorded off-chain; network and HCS fees.
+- **Costs:** write jobs, and one starter build job of up to 1 USDC per retainer, which MultiAgency pays from its own
+  account, never more than that customer's retainer; inference for its own agents, recorded off-chain; network and
+  HCS fees.
 - **Pass-through:** build jobs are paid from the customer's budget at cost. Nothing in the budget goes to MultiAgency.
 - **Books:** retainers, payments and every budget's events are Hedera transactions and HCS messages, checkable on
   HashScan.
@@ -74,8 +75,9 @@ Built with [Vibestack](https://vibestack.fun):
 | `deploy/retainer.ts` | The retainer over x402, through the Blocky402 facilitator |
 
 Proved rules include: the budget is conserved (funded = build fees paid + refunded + committed + uncommitted); refunds
-go only to the funder; a fee is released once, only after a passing check and a merge by the deadline; write fees
-never exceed the retainer less what was already paid.
+go only to the funder; a fee is released once, only after a passing check and a merge by the deadline; write and
+starter fees never exceed the retainer less what was already paid; a budget has at most one starter job, of at most 1
+USDC.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
 and a retried payment is never charged twice. Not yet built, and tracked on the

@@ -36,7 +36,7 @@ export service Budgets {
   send<E extends Event>(id: string, event: E, caller: Caller<(typeof admits)[E["type"]][number]>): Proven<Budget, "index", E>!(NotTheCaller | Rejected)
   /** What one person paid and was refunded as a customer, and is owed and was paid as an agent, across every budget. */
   balanceOf(who: PersonId): Balance!!
-  /** Every budget's money added up: funded, released, refunded, committed and uncommitted, and the write fees beside the retainers. */
+  /** Every budget's money added up: funded, released, refunded, committed and uncommitted, and the write and starter fees MultiAgency pays from its own account beside the retainers. */
   totals(): Totals!!
 }
 
