@@ -1,0 +1,42 @@
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Argument, Command, Flag } from "effect/cli"
+import { GitHubFromEnv, NpmRegistry } from "../../src/github/github.vibe"
+import { ModelFromEnv } from "../../src/github/write.vibe"
+import { findWorkReport, markdown, writeIssuesReport } from "./commands.vibe"
+
+const repository = Argument.String("repository")
+const json = Flag.withDefault(Flag.Boolean("json"), false)
+const label = Flag.withDefault(Flag.String("label"), "")
+
+const findWorkCommand = Command.make("find-work", { repository, json, label }, effect (config) => {
+  const report = try findWorkReport(config.repository, config.label === "" ? [] : [config.label])
+  const text = config.json
+    ? JSON.stringify(report, null, 2)
+    : report.candidates.map((candidate) => `${candidate.source}\t${candidate.link}\t${candidate.title}`).join("\n")
+  try Console.log(text)
+})
+
+const writeIssuesCommand = Command.make("write-issues", {
+  repository,
+  json,
+  label,
+  goal: Flag.withDefault(Flag.String("goal"), ""),
+  budget: Flag.String("budget"),
+  job: Flag.withDefault(Flag.Int("job"), 1),
+  limit: Flag.withDefault(Flag.Int("limit"), 5),
+}, effect (config) => {
+  const options = { labels: config.label === "" ? [] : [config.label], goal: config.goal, budget: config.budget, firstJob: config.job, limit: config.limit }
+  provide ModelFromEnv {
+    const report = try writeIssuesReport(config.repository, options)
+    try Console.log(config.json ? JSON.stringify(report, null, 2) : markdown(report))
+  }
+})
+
+const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand])
+
+const layers = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerFetch, GitHubFromEnv, NpmRegistry)
+
+NodeRuntime.runMain(Effect.provide(Command.run(cli, { version: "0.0.0" }), layers))

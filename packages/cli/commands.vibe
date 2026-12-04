@@ -1,0 +1,55 @@
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"
+import { type Found, dependencies, findWork } from "../../src/github/find.vibe"
+import { type Slug, latestVersions, readRepository, slugOf } from "../../src/github/github.vibe"
+import { writeIssues } from "../../src/github/write.vibe"
+
+/** The repository's signals, read on its default branch, as candidates not already posted. */
+export effect function found(slug: Slug, labels: readonly string[]) {
+  const snapshot = try readRepository(slug)
+  const latest = try latestVersions(dependencies(snapshot).map((dependency) => dependency.name))
+  return { snapshot, candidates: findWork(snapshot, latest, { labels }) }
+}
+
+function brief(candidate: Found) {
+  return { source: candidate.source, link: candidate.link, title: candidate.title }
+}
+
+/** `find-work`'s answer: one candidate per signal, each with its source and link. */
+export effect function findWorkReport(input: string, labels: readonly string[]) {
+  const slug = try slugOf(input)
+  const { snapshot, candidates } = try found(slug, labels)
+  return { repository: slug, branch: snapshot.branch, candidates: candidates.map(brief) }
+}
+
+/** The options `write-issues` takes. */
+export interface WriteOptions {
+  readonly labels: readonly string[]
+  readonly goal: string
+  readonly budget: string
+  readonly firstJob: number
+  readonly limit: number
+}
+
+/** `write-issues`' answer: the issues written, ready to post once the GitHub App can, and the candidates reported instead. */
+export effect function writeIssuesReport(input: string, options: WriteOptions) {
+  const slug = try slugOf(input)
+  const { snapshot, candidates } = try found(slug, options.labels)
+  const written = try writeIssues(candidates.slice(0, options.limit), snapshot, options.goal, { budget: options.budget, first: options.firstJob })
+  return {
+    repository: slug,
+    posted: false,
+    issues: written.issues.map((issue) => ({ ...issue, candidate: brief(issue.candidate) })),
+    reported: written.reported.map((report) => ({ ...report, candidate: brief(report.candidate) })),
+    notWritten: candidates.slice(options.limit).map(brief),
+  }
+}
+
+/** `write-issues`' answer as Markdown: each issue in full, then what was reported instead. */
+export function markdown(report: {
+  readonly issues: readonly { readonly title: string; readonly labels: readonly string[]; readonly body: string }[]
+  readonly reported: readonly { readonly candidate: { readonly link: string }; readonly reason: string; readonly problems: readonly string[] }[]
+}): string {
+  const written = report.issues.map((issue) => `# ${issue.title}\n\nLabels: ${issue.labels.join(", ")}\n\n${issue.body}`)
+  const refused = report.reported.map((report) => `- ${report.candidate.link}: ${report.reason}${report.problems.length > 0 ? ` (${report.problems.join(", ")})` : ""}`)
+  return [...written, refused.length > 0 ? `# Reported, not written\n\n${refused.join("\n")}` : ""].filter((part) => part !== "").join("\n\n---\n\n")
+}
