@@ -183,37 +183,29 @@
    }
   }
  ],
- "POST https://api.anthropic.test/v1/messages": [
+ "POST https://api.model.test/v1/chat/completions": [
   {
    "body": {
-    "id": "msg",
-    "type": "message",
-    "role": "assistant",
+    "id": "chatcmpl",
+    "object": "chat.completion",
     "model": "test-model",
-    "stop_reason": "tool_use",
-    "content": [
+    "choices": [
      {
-      "type": "tool_use",
-      "id": "tu",
-      "name": "write_issue",
-      "input": {
-       "dependsOn": "nothing",
-       "outOfScope": "other workflows",
-       "acceptanceCriteria": [
-        "An empty config loads as the defaults."
-       ],
-       "verifyHow": "with a test that loads an empty config",
-       "title": "Fix the failing CI workflow on main",
-       "goal": "CI on main is green again.",
-       "context": "`pnpm test` fails on main since abc1234; the failure is in `src/config.ts`. It parses with @types/node types.",
-       "files": [
-        "src/config.ts",
-        "test/config.test.ts"
-       ],
-       "newFiles": [
-        "test/config.test.ts"
-       ],
-       "verifyScript": "test"
+      "index": 0,
+      "finish_reason": "tool_calls",
+      "message": {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "tu",
+         "type": "function",
+         "function": {
+          "name": "write_issue",
+          "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [\"An empty config loads as the defaults.\"], \"verifyHow\": \"with a test that loads an empty config\", \"title\": \"Fix the failing CI workflow on main\", \"goal\": \"CI on main is green again.\", \"context\": \"`pnpm test` fails on main since abc1234; the failure is in `src/config.ts`. It parses with @types/node types.\", \"files\": [\"src/config.ts\", \"test/config.test.ts\"], \"newFiles\": [\"test/config.test.ts\"], \"verifyScript\": \"test\"}"
+         }
+        }
+       ]
       }
      }
     ]
@@ -221,31 +213,26 @@
   },
   {
    "body": {
-    "id": "msg",
-    "type": "message",
-    "role": "assistant",
+    "id": "chatcmpl",
+    "object": "chat.completion",
     "model": "test-model",
-    "stop_reason": "tool_use",
-    "content": [
+    "choices": [
      {
-      "type": "tool_use",
-      "id": "tu",
-      "name": "write_issue",
-      "input": {
-       "dependsOn": "nothing",
-       "outOfScope": "other workflows",
-       "acceptanceCriteria": [
-        "An empty config loads as the defaults."
-       ],
-       "verifyHow": "with a test that loads an empty config",
-       "title": "Load an empty config",
-       "goal": "An empty config loads.",
-       "context": "See `src/loader.ts`.",
-       "files": [
-        "src/loader.ts"
-       ],
-       "newFiles": [],
-       "verifyScript": "build"
+      "index": 0,
+      "finish_reason": "tool_calls",
+      "message": {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "tu",
+         "type": "function",
+         "function": {
+          "name": "write_issue",
+          "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [\"An empty config loads as the defaults.\"], \"verifyHow\": \"with a test that loads an empty config\", \"title\": \"Load an empty config\", \"goal\": \"An empty config loads.\", \"context\": \"See `src/loader.ts`.\", \"files\": [\"src/loader.ts\"], \"newFiles\": [], \"verifyScript\": \"build\"}"
+         }
+        }
+       ]
       }
      }
     ]
@@ -253,31 +240,26 @@
   },
   {
    "body": {
-    "id": "msg",
-    "type": "message",
-    "role": "assistant",
+    "id": "chatcmpl",
+    "object": "chat.completion",
     "model": "test-model",
-    "stop_reason": "tool_use",
-    "content": [
+    "choices": [
      {
-      "type": "tool_use",
-      "id": "tu",
-      "name": "write_issue",
-      "input": {
-       "dependsOn": "nothing",
-       "outOfScope": "other workflows",
-       "acceptanceCriteria": [
-        "An empty config loads as the defaults."
-       ],
-       "verifyHow": "with a test that loads an empty config",
-       "title": "Document the config file",
-       "goal": "The README lists the config keys.",
-       "context": "Ask @ana-smith which keys matter.",
-       "files": [
-        "README.md"
-       ],
-       "newFiles": [],
-       "verifyScript": "test"
+      "index": 0,
+      "finish_reason": "tool_calls",
+      "message": {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "tu",
+         "type": "function",
+         "function": {
+          "name": "write_issue",
+          "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [\"An empty config loads as the defaults.\"], \"verifyHow\": \"with a test that loads an empty config\", \"title\": \"Document the config file\", \"goal\": \"The README lists the config keys.\", \"context\": \"Ask @ana-smith which keys matter.\", \"files\": [\"README.md\"], \"newFiles\": [], \"verifyScript\": \"test\"}"
+         }
+        }
+       ]
       }
      }
     ]
@@ -285,30 +267,26 @@
   },
   {
    "body": {
-    "id": "msg",
-    "type": "message",
-    "role": "assistant",
+    "id": "chatcmpl",
+    "object": "chat.completion",
     "model": "test-model",
-    "stop_reason": "tool_use",
-    "content": [
+    "choices": [
      {
-      "type": "tool_use",
-      "id": "tu",
-      "name": "write_issue",
-      "input": {
-       "dependsOn": "nothing",
-       "outOfScope": "other workflows",
-       "acceptanceCriteria": [
-        "An empty config loads as the defaults."
-       ],
-       "verifyHow": "",
-       "cannot": "Upgrading zod to 4 changes its API across the code; no CI script checks the parse results.",
-       "title": "",
-       "goal": "",
-       "context": "",
-       "files": [],
-       "newFiles": [],
-       "verifyScript": ""
+      "index": 0,
+      "finish_reason": "tool_calls",
+      "message": {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "tu",
+         "type": "function",
+         "function": {
+          "name": "write_issue",
+          "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [\"An empty config loads as the defaults.\"], \"verifyHow\": \"\", \"cannot\": \"Upgrading zod to 4 changes its API across the code; no CI script checks the parse results.\", \"title\": \"\", \"goal\": \"\", \"context\": \"\", \"files\": [], \"newFiles\": [], \"verifyScript\": \"\"}"
+         }
+        }
+       ]
       }
      }
     ]

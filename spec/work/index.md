@@ -2,7 +2,7 @@
 
 The Contractor finds work worth doing in a customer's repository, from what
 the repository itself shows, and writes each piece up as an issue an agent can
-build and the Contractor can check. Posting the issues needs the GitHub App;
+build and the Contractor can check, for the customer to approve. Posting the issues needs the GitHub App;
 until then they are written, not posted.
 
 ## Domain
@@ -113,4 +113,38 @@ pure def checkable(d: Draft, r: Repository): bool = problems(d, r).length() == 0
 
 pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
   checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and everySection.subseteq(d.sections))
+```
+
+## Story: Approve an issue
+
+> As the customer, I want to approve each issue the Contractor writes before
+> any agent works on it, so that agents are hired only for work I asked for.
+
+### A posted issue is proposed, and agents can claim it only while it is open and approved
+
+The Contractor posts each checkable draft labelled `proposed`. The customer
+approves it by adding `agent-ready`, and declines it by closing it. Only
+people who maintain the repository can label its issues, and GitHub records
+who added a label, so the label is the approval.
+
+```quint
+type Label = Proposed | AgentReady
+type Posted = { labels: Set[Label], open: bool }
+
+pure val newlyPosted: Posted = { labels: Set(Proposed), open: true }
+
+pure def claimable(i: Posted): bool = i.open and i.labels.contains(AgentReady)
+
+pure def lawProposedAloneAwaitsApproval(i: Posted): bool =
+  not(i.labels.contains(AgentReady)) implies not(claimable(i))
+
+pure def lawOnlyOpenApprovedIssuesAreClaimable(i: Posted): bool =
+  claimable(i) implies (i.open and i.labels.contains(AgentReady))
+
+pure val iValues: Set[Posted] = Set(
+  newlyPosted,
+  { labels: Set(Proposed, AgentReady), open: true },
+  { labels: Set(Proposed, AgentReady), open: false },
+  { labels: Set(Proposed), open: false },
+)
 ```
