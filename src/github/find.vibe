@@ -15,24 +15,25 @@ const budgetLine = /^Contractor budget (\S+) job (\d+)\s*$/m
 const linkPattern = /https?:\/\/[^\s)>\]"']+/g
 
 /**
- * An issue counts as posted only while it carries `proposed` or `agent-ready`: only people who maintain the repository
- * can label its issues, so a budget line in an unlabelled issue anyone opened is not trusted.
+ * An issue counts as posted only while it carries `proposed` or `agent-ready`, labels only the repository's maintainers
+ * and the Contractor add. The Contractor labels issues others opened too, so of a posted issue only what the Contractor
+ * wrote on it is trusted: its `notes`, never a body or comment anyone else can write or edit.
  */
 export function isPosted(issue: Issue): boolean {
   return issue.labels.includes("proposed") || issue.labels.includes("agent-ready")
 }
 
-/** The jobs the posted issues among `issues` are for, by their budget lines, whether the issue is open or closed. */
+/** The jobs the posted issues among `issues` are for, by the budget lines the Contractor wrote on them, whether the issue is open or closed. */
 export function postedJobs(issues: readonly Issue[]): Job[] {
-  return issues.filter(isPosted).flatMap((issue) => [...issue.body.matchAll(new RegExp(budgetLine.source, "gm"))].map((line) => ({ budget: line[1], number: Number(line[2]) })))
+  return issues.filter(isPosted).flatMap((issue) => issue.notes.flatMap((note) => [...note.matchAll(new RegExp(budgetLine.source, "gm"))].map((line) => ({ budget: line[1], number: Number(line[2]) }))))
 }
 
-/** Every link the posted issues among `issues` hold, their own included: the sources of work they were written from. */
+/** Every link the Contractor wrote on the posted issues among `issues`, and their own: the sources of work they were written from. */
 export function postedLinks(issues: readonly Issue[]): string[] {
   const links = new Set<string>()
   for (const issue of issues.filter(isPosted)) {
     links.add(issue.link)
-    for (const link of issue.body.match(linkPattern) ?? []) links.add(link)
+    for (const link of issue.notes.flatMap((note) => note.match(linkPattern) ?? [])) links.add(link)
   }
   return [...links]
 }

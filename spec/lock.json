@@ -257,7 +257,7 @@
         "6453406c9c08"
       ],
       "Story: Find work / Work already posted is never found again": [
-        "75fd0ce809f6",
+        "fec39295d9f5",
         "9dee3a224751",
         "28a818f2a4d8"
       ],
@@ -277,7 +277,7 @@
         "ff9ce88a0f42"
       ],
       "Story: Post issues / Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them": [
-        "f087419f98c4",
+        "2a4da923f6cc",
         "6fe68a4f62d6",
         "31f0210d8e73"
       ],
@@ -285,7 +285,7 @@
         "7406b8f7c45c"
       ],
       "Story: Approve an issue / A posted issue is proposed, and agents can claim it only while it is open and approved": [
-        "2377f7e3e192",
+        "7a43011fc61c",
         "3947dd9c996c"
       ]
     }

@@ -73,7 +73,10 @@ pure val dValues: Set[Draft] = Set(
 A posted issue links the source it was written from; a candidate whose
 source the posted issues link is not new. An issue counts as posted only while
 it carries `proposed` or `agent-ready`, labels only the repository's
-maintainers can add, so a budget line in an issue anyone opened is not trusted. An open issue counts as posted once
+maintainers and the Contractor add. The Contractor labels issues others opened
+when it posts on them in place, and anyone can comment, or edit an issue they
+opened, so a job line or a link counts only in text the Contractor wrote: the
+body of an issue it opened, or its own comment on a labelled issue. An open issue counts as posted once
 any posted issue links it, open or closed. A failing workflow or an outdated
 package counts only while an open posted issue links it, since either can
 fail or fall behind again once that issue is closed. A candidate's link names
@@ -148,7 +151,9 @@ pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
 
 ### Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them
 
-A run that may post nothing posts nothing and says why.
+A run that may post nothing posts nothing and says why. An open issue is
+posted in place: its write-up as the Contractor's comment on it, and the issue
+labelled `proposed`. Other work is posted as a new issue.
 
 ```quint
 pure def retained(retainer: int): bool = retainer > 0
@@ -170,8 +175,9 @@ pure def lawPostsOnlyForAPaidRetainerWithinTheLimit(retainer: int, limit: int, c
 
 The Contractor posts each checkable draft labelled `proposed`. The customer
 approves it by adding `agent-ready`, and declines it by closing it. Only
-people who maintain the repository can label its issues, and GitHub records
-who added a label, so the label is the approval.
+people who maintain the repository, and the Contractor, can label its issues,
+the Contractor never adds `agent-ready`, and GitHub records who added a label,
+so `agent-ready` is the approval.
 
 ```quint
 type Label = Proposed | AgentReady
