@@ -1,0 +1,61 @@
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Argument, CliError, Command, Flag } from "effect/cli"
+import { GitHubFromEnv, NpmRegistry, RateLimited } from "../../src/github/github.vibe"
+import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
+import { findWorkReport, markdown, writeIssuesReport } from "./commands.vibe"
+
+const repository = Argument.String("repository")
+const json = Flag.withDefault(Flag.Boolean("json"), false)
+const label = Flag.withDefault(Flag.String("label"), "")
+
+function limited(error: RateLimited) {
+  const until = error.resetsAt === "" ? "" : ` until ${error.resetsAt}`
+  const hint = error.token ? "" : "; set GITHUB_TOKEN in .env to read with a higher limit"
+  return new CliError.UserError({ cause: error, userMessage: `GitHub's rate limit refused ${error.url}${until}${hint}` })
+}
+
+const findWorkCommand = Command.make("find-work", { repository, json, label }, effect (config) => {
+  const find = effect {
+    const report = try findWorkReport(config.repository, config.label === "" ? [] : [config.label])
+    const text = config.json
+      ? JSON.stringify(report, null, 2)
+      : [...report.candidates.map((candidate) => `${candidate.source}\t${candidate.link}\t${candidate.title}`), ...report.warnings.map((warning) => `warning: ${warning}`)].join("\n")
+    try Console.log(text)
+  }
+  find catch effect (error) => match (error) {
+    when RateLimited: throw limited(error);
+    default: throw error;
+  }
+})
+
+const writeIssuesCommand = Command.make("write-issues", {
+  repository,
+  json,
+  label,
+  goal: Flag.withDefault(Flag.String("goal"), ""),
+  budget: Flag.String("budget"),
+  job: Flag.withDefault(Flag.Int("job"), 1),
+  limit: Flag.withDefault(Flag.Int("limit"), 5),
+}, effect (config) => {
+  const options = { labels: config.label === "" ? [] : [config.label], goal: config.goal, budget: config.budget, firstJob: config.job, limit: config.limit }
+  const write = effect {
+    provide ModelFromEnv {
+      const report = try writeIssuesReport(config.repository, options)
+      try Console.log(config.json ? JSON.stringify(report, null, 2) : markdown(report))
+    }
+  }
+  write catch effect (error) => match (error) {
+    when NoModel: throw new CliError.UserError({ cause: error, userMessage: `write-issues needs ${error.missing.join(" and ")}: set them in .env (see .env.example)` });
+    when RateLimited: throw limited(error);
+    default: throw error;
+  }
+})
+
+const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand])
+
+const layers = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerFetch, GitHubFromEnv, NpmRegistry)
+
+NodeRuntime.runMain(Effect.provide(Command.run(cli, { version: "0.0.0" }), layers))

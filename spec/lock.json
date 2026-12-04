@@ -3,7 +3,7 @@
   "specs": {
     "spec/index.md": {
       "@document": [
-        "968182a41091"
+        "263620d4c0bd"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -216,6 +216,43 @@
         "e3b0c44298fc",
         "7a71389c8e81",
         "dd4ea3604954"
+      ]
+    },
+    "spec/work/index.md": {
+      "@document": [
+        "716e26621b93"
+      ],
+      "## Domain": [
+        "e3b0c44298fc"
+      ],
+      "Domain / A piece of work comes from one signal of the repository": [
+        "641029684619",
+        "515651f65ab1"
+      ],
+      "Domain / An issue has seven sections": [
+        "e3b0c44298fc",
+        "7c2007433905"
+      ],
+      "Domain / What the writer sees of a repository and of a draft": [
+        "ed06e0d8a7d3",
+        "4c157124499a",
+        "8323ebd2d70b"
+      ],
+      "## Story: Find work": [
+        "6453406c9c08"
+      ],
+      "Story: Find work / Work already posted is never found again": [
+        "a4a1c5db1fa1",
+        "9dee3a224751",
+        "28a818f2a4d8"
+      ],
+      "## Story: Write an issue": [
+        "453be1496fa6"
+      ],
+      "Story: Write an issue / A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job of a named budget": [
+        "7775d38e57a8",
+        "51cf226fab11",
+        "60530e779770"
       ]
     }
   },

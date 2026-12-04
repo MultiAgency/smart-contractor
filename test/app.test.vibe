@@ -3,6 +3,11 @@ import { type PersonId, type Role } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
 import { signedIn } from "../src/sign-in.auth.vibe"
+import { findWorkReport, markdown, writeIssuesReport } from "../packages/cli/commands.vibe"
+import { GitHubAccess, NpmRegistry, RateLimited } from "../src/github/github.vibe"
+import { Model, ModelFromEnv, NoModel } from "../src/github/write.vibe"
+import { recorded } from "./recorded.ts"
+import widgets from "./recorded/acme-widgets.json" with { type: "json" }
 
 /** Sends `input` to budget `id`, from `who` signed in as `by`. */
 effect function send(id: string, input: unknown, by: Role, who: PersonId) { return try (try Budgets).dispatch(id, input, signedIn(by, who)) }
@@ -117,4 +122,109 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
       ["ana", ["NotThisSender", "NotAnEvent", "NoRoute"], "Committed"],
     ))
   })
+})
+
+/** acme/widgets as GitHub, npm and the model answered for it: a failing run, open issues and outdated dependencies. */
+function widgetsRecorded() {
+  const client = recorded(widgets)
+  const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token: undefined })
+  const model = Layer.succeed(Model, { name: "test-model", key: Redacted.make("test-key"), api: "https://api.anthropic.test" })
+  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model), asked: client.asked }
+}
+
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
+it.effect("Find work: one candidate per signal of acme/widgets, none already posted, and nothing written", () => effect {
+  const { layer, asked } = widgetsRecorded()
+  provide layer {
+    const all = try findWorkReport("acme/widgets", [])
+    const docs = try findWorkReport("acme/widgets", ["docs"])
+    const refused = findWorkReport("acme/../widgets", []) catch (error) => error._tag
+    const limited = findWorkReport("acme/busy", []) catch (error) => match (error) {
+      when RateLimited: [error.url, error.resetsAt, error.token];
+      default: error._tag;
+    }
+    try Effect.try(() => assert.deepStrictEqual(
+      [
+        all,
+        docs.candidates.map((candidate) => candidate.link),
+        refused,
+        limited,
+        asked.filter((request) => request.url === "https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100").length,
+        asked.filter((request) => request.method !== "GET"),
+      ],
+      [
+        {
+          repository: "acme/widgets",
+          branch: "main",
+          candidates: [
+            { source: "FailingRun", link: "https://github.com/acme/widgets/actions/workflows/ci.yml", title: "Fix the failing CI workflow on main" },
+            { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/1", title: "Crash on an empty config" },
+            { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/5", title: "Document the config file" },
+            { source: "OutdatedDependency", link: "https://www.npmjs.com/package/zod", title: "Upgrade zod to 4.1.12" },
+          ],
+          warnings: ["GitHub truncated the file tree: a listed file missing from it is looked up on its own."],
+        },
+        ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
+        "NotASlug",
+        ["https://api.github.com/repos/acme/busy", "2025-12-06T05:46:40.000Z", false],
+        3,
+        [],
+      ],
+    ))
+  }
+})
+
+// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job of a named budget"
+it.effect("Write an issue: acme/widgets' candidates written up for budget B7, the uncheckable ones reported, nothing posted", () => effect {
+  const { layer, asked } = widgetsRecorded()
+  provide layer {
+    const report = try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 3, limit: 5 })
+    const env = effect (vars: Record<string, string>) => {
+      const named = effect {
+        provide Layer.provide(ModelFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try Model).name }
+      }
+      return named catch (error) => match (error) {
+        when NoModel: error.missing;
+        default: error._tag;
+      }
+    }
+    const fromEnv = [
+      try env({ CONTRACTOR_MODEL: "", ANTHROPIC_API_KEY: "" }),
+      try env({ CONTRACTOR_MODEL: "test-model" }),
+      try env({ CONTRACTOR_MODEL: "test-model", ANTHROPIC_API_KEY: "test-key" }),
+    ]
+    const toModel = asked.filter((request) => request.url === "https://api.anthropic.test/v1/messages").map((request) => request.body).join("\n")
+    try Effect.try(() => assert.deepStrictEqual(
+      [
+        report.posted,
+        report.issues.map((issue) => [issue.candidate.link, issue.title, issue.labels]),
+        report.issues[0]?.body.split("\n\n").map((part) => part.split(":**")[0]),
+        report.issues[0]?.body.split("\n").slice(-2),
+        report.issues[0]?.body.includes("**Files:** `src/config.ts`; new: `test/config.test.ts`"),
+        report.issues[0]?.body.includes("**Verify:** `pnpm test` passes;"),
+        report.reported.map((reported) => [reported.candidate.link, reported.problems]),
+        [toModel.includes("ana@example.com"), toModel.includes("@ana-smith"), toModel.includes("Keep the config loader solid.")],
+        markdown(report).startsWith("# Fix the failing CI workflow on main"),
+        fromEnv,
+        asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.anthropic.test/")),
+      ],
+      [
+        false,
+        [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["agent-ready"]]],
+        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Contractor budget B7 job 3\nContractor budget B7 job 4"],
+        ["Contractor budget B7 job 3", "Contractor budget B7 job 4"],
+        true,
+        true,
+        [
+          ["https://github.com/acme/widgets/issues/1", ["UnknownFile", "VerifyNotInCi"]],
+          ["https://github.com/acme/widgets/issues/5", ["PersonalData"]],
+          ["https://www.npmjs.com/package/zod", []],
+        ],
+        [false, false, true],
+        true,
+        [["CONTRACTOR_MODEL", "ANTHROPIC_API_KEY"], ["ANTHROPIC_API_KEY"], "test-model"],
+        [],
+      ],
+    ))
+  }
 })

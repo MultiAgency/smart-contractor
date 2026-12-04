@@ -24,7 +24,8 @@
     "new": "spec new",
     "studio": "spec studio",
     "dev": "spec studio",
-    "postinstall": "vibestack link"
+    "postinstall": "vibestack link",
+    "cli": "node --env-file-if-exists=.env --import vibelang/register packages/cli/main.vibe"
   },
   "dependencies": {
     "@effect/platform-node": "4.1.1",

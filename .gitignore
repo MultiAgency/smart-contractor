@@ -29,4 +29,5 @@ test/__traces__/
 
 # secrets
 *.vars
+.env
 .env*.local
