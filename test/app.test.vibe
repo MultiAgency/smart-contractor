@@ -153,7 +153,12 @@ const recordedEvidence = {
   key: "answer-key",
   replyKey: "reply-key",
   nonce: "request-nonce",
-  attestation: { report: { nonce: "report-nonce", signer: { signingAlgo: "ed25519" as const, signingAddress: "test" }, intelQuote: "quote", eventLog: "", appCompose: "" }, clientBinding: { nonce: "report-nonce" } },
+  attestation: {
+    report: { nonce: "report-nonce", signer: { signingAlgo: "ed25519" as const, signingAddress: "test" }, intelQuote: "quote", eventLog: "", appCompose: "" },
+    clientBinding: { nonce: "report-nonce" },
+    collateral: { model: { pck_crl_issuer_chain: "chain", root_ca_crl: "root-crl", pck_crl: "pck-crl", tcb_info_issuer_chain: "chain", tcb_info: "tcb-info", tcb_info_signature: "tcb-signature", qe_identity_issuer_chain: "chain", qe_identity: "qe-identity", qe_identity_signature: "qe-signature" } },
+    verifiedAt: 1796400000,
+  },
 }
 
 /**
@@ -370,21 +375,8 @@ it.effect("Write an issue: the writer encrypts as NEAR AI's E2EE v4 vectors do, 
   ))
 })
 
-/**
- * Intel's verdicts on the recorded bundle's TDX quotes, as its PCCS gave them on the day, and NVIDIA's on its GPU
- * evidence, which it accepted: every other check of the attestation is the SDK's own.
- */
-const recordedAttestor = Layer.succeed(Attestor, {
-  verifiers: {
-    tdxQuote: (quote: string) => {
-      const report = proved.bundle.attestation.report
-      const verdict = quote === report.intelQuote ? proved.quotes.model : quote === report.composeManagerAttestation.intelQuote ? proved.quotes.composeManager : undefined
-      if (verdict === undefined) return Promise.reject(new Error("Intel's verdict on this quote was not recorded"))
-      return { ...verdict, tcbStatus: "UpToDate" as const, reportData: bytes(verdict.reportData), mrConfigId: bytes(verdict.mrConfigId), rtMr3: bytes(verdict.rtMr3) }
-    },
-    gpuEvidence: () => undefined,
-  },
-})
+/** NVIDIA's verdict on the recorded bundle's GPU evidence, which it accepted on the day: the quotes are verified for real, offline. */
+const recordedAttestor = Layer.succeed(Attestor, { gpuEvidence: () => undefined })
 
 /** GitHub answering as recorded, read without a token, beside the recorded attestation services. */
 function gitHubServing(replies: Record<string, Reply[]>) {
@@ -393,7 +385,7 @@ function gitHubServing(replies: Record<string, Reply[]>) {
 }
 
 // spec/work/index.md, "Story: Prove an issue"; spec/work/index.md, "An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed"
-it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle, and names the first check that fails for an edited issue, a changed answer, a changed signature, another answer's key, and a receipt line naming another model or completion; an open issue's write-up posted as a comment proves alike", () => effect {
+it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle, and names the first check that fails for an edited issue, a changed answer, a changed signature, another answer's key, its time moved two years later, no collateral for a quote, and a receipt line naming another model or completion; an open issue's write-up posted as a comment proves alike", () => effect {
   const link = "https://github.com/MultiAgency/smart-contractor/issues/9054"
   const read = "GET https://api.github.com/repos/MultiAgency/smart-contractor/issues/9054"
   const { issue, bundle } = proved
@@ -424,6 +416,8 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
       try verify(issue, { ...bundle, receipt: { ...bundle.receipt, signature } }),
       try verify(issue, { ...bundle, receipt: { ...bundle.receipt, signatureKind: "gateway" } }),
       try verify(issue, { ...bundle, key: proved.otherKey }),
+      try verify(issue, { ...bundle, attestation: { ...bundle.attestation, verifiedAt: bundle.attestation.verifiedAt + 2 * 365 * 86400 } }),
+      try verify(issue, { ...bundle, attestation: { ...bundle.attestation, collateral: { model: bundle.attestation.collateral.model } } }),
       try verify(...forged({ model: "z-ai/glm-5.3" })),
       try verify(...forged({ completionId: "chatcmpl-other" })),
       try verify(issue, { ...bundle, made: { ...bundle.made, runner: "npm run" } }),
@@ -457,6 +451,8 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
       ["Attestation", [read]],
       ["Attestation", [read]],
       ["Decrypts", [read]],
+      ["Attestation", [read]],
+      ["Attestation", [read]],
       ["Hashes", [read]],
       ["Matches", [read]],
       ["Matches", [read]],
