@@ -2,7 +2,7 @@
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { type Draft, type Problem, type Repository, type Section, problems } from "../../gen/work.effect.vibe"
 import { type Found, ciScripts, scripts } from "./find.vibe"
-import type { Snapshot } from "./github.vibe"
+import { type Snapshot, existingPaths } from "./github.vibe"
 
 /** The model that writes issues, the key it is called with and where its API answers, all from the environment. */
 export service Model {
@@ -198,6 +198,14 @@ export function draftOf(written: Written, title: string, body: string, jobs: Job
   }
 }
 
+/** What the writer knows of the repository for a draft: when GitHub truncated the tree, the draft's files it lacks are looked up. */
+effect function repositoryFor(snapshot: Snapshot, draft: Draft) {
+  const known = repositoryOf(snapshot)
+  if (!snapshot.truncated) return known
+  const looked = try existingPaths(snapshot, draft.files.filter((path) => !known.paths.includes(path)))
+  return { ...known, paths: [...known.paths, ...looked] } satisfies Repository
+}
+
 /** One candidate written up: an issue if the spec finds the draft checkable, otherwise a report of its problems. */
 export effect function writeOne(candidate: Found, snapshot: Snapshot, goal: string, jobs: Jobs) {
   const written = try ask(candidate, snapshot, goal)
@@ -205,7 +213,8 @@ export effect function writeOne(candidate: Found, snapshot: Snapshot, goal: stri
     return { kind: "reported" as const, report: { candidate, problems: [], reason: written.cannot } satisfies Reported }
   }
   const body = render(written, candidate, snapshot, jobs)
-  const found = problems(draftOf(written, written.title, body, jobs), repositoryOf(snapshot))
+  const draft = draftOf(written, written.title, body, jobs)
+  const found = problems(draft, try repositoryFor(snapshot, draft))
   if (found.length > 0) {
     return { kind: "reported" as const, report: { candidate, problems: found, reason: "the draft is not checkable" } satisfies Reported }
   }
@@ -218,10 +227,10 @@ export effect function writeIssues(candidates: readonly Found[], snapshot: Snaps
   const reported: Reported[] = []
   for (const candidate of candidates) {
     const next = { budget: jobs.budget, first: jobs.first + issues.length * 2 }
-    const result = writeOne(candidate, snapshot, goal, next) catch (error) => ({
-      kind: "reported" as const,
-      report: { candidate, problems: [], reason: error.reason } satisfies Reported,
-    })
+    const result = writeOne(candidate, snapshot, goal, next) catch effect (error) => match (error) {
+      when Unwritten: ({ kind: "reported" as const, report: { candidate, problems: [], reason: error.reason } satisfies Reported });
+      default: throw error;
+    }
     if (result.kind === "issue") issues.push(result.issue)
     else reported.push(result.report)
   }

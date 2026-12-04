@@ -1,5 +1,5 @@
 // spec/work/index.md, "Story: Find work"
-import { HttpClient, HttpClientRequest } from "effect/http"
+import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 
 /** A repository named `owner/name` on GitHub. */
 export type Slug = string & { readonly __brand: "Slug" }
@@ -10,6 +10,9 @@ export error NotASlug { input: string }
 /** GitHub or the npm registry answered something other than what was asked for. */
 export error Unreadable { url: string; reason: string }
 
+/** GitHub refused the request for its rate limit, which resets at `resetsAt` (empty when GitHub did not say), read with or without a token. */
+export error RateLimited { url: string; resetsAt: string; token: boolean }
+
 /** `input` as a repository slug, which is safe to put in a URL path. */
 export effect function slugOf(input: string): Slug!NotASlug {
   if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(input) || input.includes("..")) throw new NotASlug({ input })
@@ -17,7 +20,7 @@ export effect function slugOf(input: string): Slug!NotASlug {
 }
 
 schema RepoReply { default_branch: string }
-schema RunReply { workflow_id: number; name: string; event: string; status: string; conclusion: string | null; html_url: string; head_sha: string }
+schema RunReply { workflow_id: number; name: string; path: string; event: string; status: string; conclusion: string | null; html_url: string; head_sha: string }
 schema RunsReply { workflow_runs: RunReply[] }
 schema LabelReply { name: string }
 schema IssueReply {
@@ -30,11 +33,11 @@ schema IssueReply {
   pull_request?: Schema.Unknown
 }
 schema TreeEntry { path: string; type: string }
-schema TreeReply { tree: TreeEntry[] }
+schema TreeReply { tree: TreeEntry[]; truncated?: boolean }
 schema LatestReply { version: string }
 
-/** The latest completed run of one workflow on the default branch. */
-export interface Run { readonly workflow: string; readonly link: string; readonly failed: boolean; readonly sha: string }
+/** The latest completed run of one workflow on the default branch, and the workflow file it ran. */
+export interface Run { readonly workflow: string; readonly path: string; readonly link: string; readonly failed: boolean; readonly sha: string }
 
 /** An issue of the repository, open or closed; pull requests are left out. */
 export interface Issue {
@@ -56,8 +59,10 @@ export interface Snapshot {
   readonly runs: readonly Run[]
   readonly issues: readonly Issue[]
   readonly paths: readonly string[]
+  readonly truncated: boolean
   readonly manifest: FileText | undefined
   readonly workflows: readonly FileText[]
+  readonly warnings: readonly string[]
 }
 
 /** Where GitHub's API answers, and the token it is read with, if any. */
@@ -72,6 +77,21 @@ export const GitHubFromEnv = Layer.effect(GitHubAccess, effect {
   return { api: "https://api.github.com", token: Option.getOrUndefined(token) }
 })
 
+const longestRetry = 5
+
+function header(response: HttpClientResponse.HttpClientResponse, name: string): string | undefined {
+  return response.headers[name]
+}
+
+function isLimited(response: HttpClientResponse.HttpClientResponse): boolean {
+  return response.status === 429 || (response.status === 403 && (header(response, "x-ratelimit-remaining") === "0" || header(response, "retry-after") !== undefined))
+}
+
+function resetsAt(response: HttpClientResponse.HttpClientResponse): string {
+  const reset = Number(header(response, "x-ratelimit-reset"))
+  return Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : ""
+}
+
 effect function fetch(url: string, raw: boolean) {
   const access = try GitHubAccess
   const headers: Record<string, string> = {
@@ -81,22 +101,54 @@ effect function fetch(url: string, raw: boolean) {
   }
   const request = HttpClientRequest.setHeaders(HttpClientRequest.get(url), headers)
   const authorized = access.token === undefined ? request : HttpClientRequest.bearerToken(request, access.token)
-  return try Effect.mapError(HttpClient.execute(authorized), (error) => new Unreadable({ url, reason: error.message }))
+  const send = Effect.mapError(HttpClient.execute(authorized), (error) => new Unreadable({ url, reason: error.message }))
+  const first = try send
+  const wait = Number(header(first, "retry-after"))
+  const canRetry = isLimited(first) && Number.isInteger(wait) && wait >= 0 && wait <= longestRetry
+  if (canRetry) try Effect.sleep(Duration.seconds(wait))
+  const response = canRetry ? try send : first
+  if (isLimited(response)) throw new RateLimited({ url, resetsAt: resetsAt(response), token: access.token !== undefined })
+  return response
 }
 
-effect function getJson<S extends Schema.Constraint>(url: string, shape: S) {
+function nextPage(response: HttpClientResponse.HttpClientResponse): string | undefined {
+  return /<([^>]+)>;\s*rel="next"/.exec(header(response, "link") ?? "")?.[1]
+}
+
+effect function getPage<S extends Schema.Constraint>(url: string, shape: S) {
   const response = try fetch(url, false)
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
   const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
-  return try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
+  const value = try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
+  return { value, next: nextPage(response) }
 }
 
-effect function getText(url: string): (string | undefined)!Unreadable!(GitHubAccess | HttpClient.HttpClient) {
+effect function getJson<S extends Schema.Constraint>(url: string, shape: S) {
+  return (try getPage(url, shape)).value
+}
+
+/** Every page of a list, following GitHub's `next` links on its own API up to `most` pages; `complete` says whether it got to the end. */
+effect function getPages<S extends Schema.Constraint>(url: string, shape: S, most: number) {
+  const access = try GitHubAccess
+  const values: S["Type"][] = []
+  let next: string | undefined = url
+  while (next !== undefined && next.startsWith(`${access.api}/`) && values.length < most) {
+    const page: { value: S["Type"]; next: string | undefined } = try getPage(next, shape)
+    values.push(page.value)
+    next = page.next
+  }
+  return { values, complete: next === undefined }
+}
+
+effect function getText(url: string): (string | undefined)!(Unreadable | RateLimited)!(GitHubAccess | HttpClient.HttpClient) {
   const response = try fetch(url, true)
   if (response.status === 404) return undefined
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
   return try Effect.mapError(response.text, (error) => new Unreadable({ url, reason: error.message }))
 }
+
+const runPages = 3
+const issuePages = 10
 
 /** The latest completed run of each of the repository's own workflows, newest first as GitHub lists them; GitHub's dynamic runs, such as Dependabot's, are not its CI. */
 export function latestRuns(runs: readonly RunReply[]): Run[] {
@@ -105,7 +157,7 @@ export function latestRuns(runs: readonly RunReply[]): Run[] {
   for (const run of runs) {
     if (run.status !== "completed" || run.event === "dynamic" || seen.has(run.workflow_id)) continue
     seen.add(run.workflow_id)
-    latest.push({ workflow: run.name, link: run.html_url, failed: run.conclusion === "failure", sha: run.head_sha })
+    latest.push({ workflow: run.name, path: run.path, link: run.html_url, failed: run.conclusion === "failure", sha: run.head_sha })
   }
   return latest
 }
@@ -117,10 +169,16 @@ export effect function readRepository(slug: Slug) {
   const repo = try getJson(base, RepoReply)
   const branch = encodeURIComponent(repo.default_branch)
   const [runs, issues, tree] = try.all [
-    getJson(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply),
-    getJson(`${base}/issues?state=all&per_page=100`, Schema.Array(IssueReply)),
+    getPages(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply, runPages),
+    getPages(`${base}/issues?state=all&per_page=100`, Schema.Array(IssueReply), issuePages),
     getJson(`${base}/git/trees/${branch}?recursive=1`, TreeReply),
   ]
+  const truncated = tree.truncated === true
+  const warnings = [
+    runs.complete ? "" : `Read the latest ${runPages * 100} runs only: a workflow that last ran before them is not checked.`,
+    issues.complete ? "" : `Read the latest ${issuePages * 100} issues and pull requests only: work posted in an older issue can be found again.`,
+    truncated ? "GitHub truncated the file tree: a listed file missing from it is looked up on its own." : "",
+  ].filter((warning) => warning !== "")
   const paths = tree.tree.map((entry) => entry.path)
   const workflowPaths = paths.filter((path) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path))
   const read = effect (path: string) => {
@@ -136,8 +194,8 @@ export effect function readRepository(slug: Slug) {
   const snapshot: Snapshot = {
     slug,
     branch: repo.default_branch,
-    runs: latestRuns(runs.workflow_runs),
-    issues: issues.filter((issue) => issue.pull_request === undefined).map((issue) => ({
+    runs: latestRuns(runs.values.flatMap((page) => page.workflow_runs)),
+    issues: issues.values.flat().filter((issue) => issue.pull_request === undefined).map((issue) => ({
       number: issue.number,
       title: issue.title,
       body: issue.body ?? "",
@@ -146,10 +204,25 @@ export effect function readRepository(slug: Slug) {
       labels: issue.labels.map((label) => label.name),
     })),
     paths,
+    truncated,
     manifest,
     workflows,
+    warnings,
   }
   return snapshot
+}
+
+/** Of `paths`, those that exist on the repository's default branch, each looked up on its own; a path with `..` in it never does. */
+export effect function existingPaths(snapshot: Snapshot, paths: readonly string[]) {
+  const access = try GitHubAccess
+  const found: string[] = []
+  for (const path of paths) {
+    const segments = path.split("/")
+    if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) continue
+    const url = `${access.api}/repos/${snapshot.slug}/contents/${segments.map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(snapshot.branch)}`
+    if ((try getText(url)) !== undefined) found.push(path)
+  }
+  return found
 }
 
 /** Where the npm registry answers. */

@@ -18,7 +18,7 @@ function brief(candidate: Found) {
 export effect function findWorkReport(input: string, labels: readonly string[]) {
   const slug = try slugOf(input)
   const { snapshot, candidates } = try found(slug, labels)
-  return { repository: slug, branch: snapshot.branch, candidates: candidates.map(brief) }
+  return { repository: slug, branch: snapshot.branch, candidates: candidates.map(brief), warnings: snapshot.warnings }
 }
 
 /** The options `write-issues` takes. */
@@ -41,6 +41,7 @@ export effect function writeIssuesReport(input: string, options: WriteOptions) {
     issues: written.issues.map((issue) => ({ ...issue, candidate: brief(issue.candidate) })),
     reported: written.reported.map((report) => ({ ...report, candidate: brief(report.candidate) })),
     notWritten: candidates.slice(options.limit).map(brief),
+    warnings: snapshot.warnings,
   }
 }
 

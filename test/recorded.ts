@@ -1,8 +1,8 @@
 import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-/** One recorded answer: its status, 200 unless said, and its body, JSON unless it is already text. */
-export interface Reply { status?: number; body: unknown }
+/** One recorded answer: its status, 200 unless said, its headers, and its body, JSON unless it is already text. */
+export interface Reply { status?: number; headers?: Partial<Record<string, string>>; body: unknown }
 
 /** A request the recorded client was asked, with the body it carried. */
 export interface Asked { method: string; url: string; body: string }
@@ -21,7 +21,7 @@ export function recorded(replies: Record<string, Reply[]>): { layer: Layer.Layer
     const reply = queue.length > 1 ? queue.shift() : queue[0];
     const response = reply === undefined
       ? new Response("not recorded", { status: 404 })
-      : new Response(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body), { status: reply.status ?? 200 });
+      : new Response(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body), { status: reply.status ?? 200, headers: Object.entries(reply.headers ?? {}).flatMap(([name, value]) => value === undefined ? [] : [[name, value] as [string, string]]) });
     return Effect.succeed(HttpClientResponse.fromWeb(request, response));
   });
   return { layer: Layer.succeed(HttpClient.HttpClient, client), asked };
