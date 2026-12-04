@@ -5,7 +5,10 @@ import {
   type Role,
   committed,
   enabled,
+  grace,
   instances,
+  jobAt,
+  maxJobs,
   paidOut,
   parseEvent,
   parseSender,
@@ -131,9 +134,38 @@ const readJsonBounded = async (
   }
 };
 
-export class BudgetDO extends DurableObject<RetainerEnv> {
-  private cache?: { budget: Budget; log: Sent[] };
+interface Loaded {
+  readonly budget: Budget;
+  readonly log: readonly Sent[];
+  readonly origin: number | undefined;
+}
+
+const DAY_LENGTH_MS = /^[1-9][0-9]{0,10}$/;
+
+const dueDays = (budget: Budget): number[] => [
+  ...Array.from({ length: maxJobs }, (_, index) => jobAt(budget, index + 1))
+    .filter((job) => job.status === "Committed")
+    .flatMap((job) => [job.deadline + 1, job.deadline + grace + 1]),
+  ...(budget.status === "Active" ? [budget.periodEnd + 1] : []),
+];
+
+const nextDueDay = (budget: Budget): number | undefined => {
+  const later = dueDays(budget).filter((day) => day > budget.now);
+  return later.length === 0 ? undefined : Math.min(...later);
+};
+
+type BudgetEnv = RetainerEnv & { readonly DAY_LENGTH_MS: string };
+
+export class BudgetDO extends DurableObject<BudgetEnv> {
+  private cache?: Loaded;
   private tableReady = false;
+  private readonly dayMs: number;
+
+  constructor(ctx: DurableObjectState, env: BudgetEnv) {
+    super(ctx, env);
+    if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
+    this.dayMs = Number(env.DAY_LENGTH_MS);
+  }
 
   private ensureTable(): void {
     if (this.tableReady) return;
@@ -141,12 +173,20 @@ export class BudgetDO extends DurableObject<RetainerEnv> {
       "CREATE TABLE IF NOT EXISTS budget_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)",
     );
     this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)",
     );
     this.tableReady = true;
   }
 
-  private ensureLoaded(): { budget: Budget; log: Sent[] } {
+  private startClock(origin: number): number {
+    this.ctx.storage.sql.exec("INSERT INTO budget_clock (id, origin_ms) VALUES (0, ?)", origin);
+    return origin;
+  }
+
+  private ensureLoaded(): Loaded {
     if (this.cache) return this.cache;
     this.ensureTable();
     const rows = this.ctx.storage.sql
@@ -158,8 +198,51 @@ export class BudgetDO extends DurableObject<RetainerEnv> {
       if (event === undefined || by === undefined) throw new Error(`stored event does not parse: ${row.event} by ${row.by_role}`);
       return { event, by };
     });
-    this.cache = { budget: replay(log), log };
+    const budget = replay(log);
+    const stored = this.ctx.storage.sql.exec<{ origin_ms: number }>("SELECT origin_ms FROM budget_clock WHERE id = 0").toArray()[0]?.origin_ms;
+    const origin = stored ?? (log.length === 0 ? undefined : this.startClock(Date.now() - budget.now * this.dayMs));
+    this.cache = { budget, log, origin };
     return this.cache;
+  }
+
+  private today({ budget, origin }: Loaded): number {
+    return origin === undefined ? budget.now : Math.floor((Date.now() - origin) / this.dayMs);
+  }
+
+  private append(current: Loaded, event: Event, by: Role): Loaded {
+    let origin = current.origin;
+    try {
+      this.ctx.storage.transactionSync(() => {
+        origin ??= this.startClock(Date.now());
+        this.ctx.storage.sql.exec("INSERT INTO budget_events (event, by_role) VALUES (?, ?)", JSON.stringify(event), by);
+      });
+    } catch (error) {
+      this.cache = undefined;
+      throw error;
+    }
+    this.cache = { budget: step(current.budget, event, by), log: [...current.log, { event, by }], origin };
+    return this.cache;
+  }
+
+  // spec/index.md, "Time passes"
+  private advance(current: Loaded): Loaded {
+    const days = this.today(current) - current.budget.now;
+    return days > 0 ? this.append(current, { type: "tick", days }, "Contractor") : current;
+  }
+
+  private async schedule({ budget, origin }: Loaded): Promise<void> {
+    if (origin === undefined) return;
+    const day = nextDueDay(budget);
+    if (day === undefined) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(origin + day * this.dayMs);
+  }
+
+  private async settle(): Promise<Loaded> {
+    const woke = this.cache === undefined;
+    const loaded = this.ensureLoaded();
+    const current = this.advance(loaded);
+    if (woke || current !== loaded) await this.schedule(current);
+    return current;
   }
 
   private snapshotOf(id: string, budget: Budget, log: readonly Sent[]): BudgetSnapshot {
@@ -173,12 +256,12 @@ export class BudgetDO extends DurableObject<RetainerEnv> {
   }
 
   async getSnapshot(id: string): Promise<BudgetSnapshot> {
-    const current = this.ensureLoaded();
+    const current = await this.settle();
     return this.snapshotOf(id, current.budget, current.log);
   }
 
   async dispatch(id: string, event: Event, by: Role): Promise<DispatchResult> {
-    const current = this.ensureLoaded();
+    const current = await this.settle();
     if (!enabled(current.budget, event, by)) {
       return {
         ok: false,
@@ -186,20 +269,13 @@ export class BudgetDO extends DurableObject<RetainerEnv> {
         snapshot: this.snapshotOf(id, current.budget, current.log),
       };
     }
-    const nextBudget = step(current.budget, event, by);
-    try {
-      this.ctx.storage.sql.exec(
-        "INSERT INTO budget_events (event, by_role) VALUES (?, ?)",
-        JSON.stringify(event),
-        by,
-      );
-    } catch (error) {
-      this.cache = undefined;
-      throw error;
-    }
-    const nextLog: Sent[] = [...current.log, { event, by }];
-    this.cache = { budget: nextBudget, log: nextLog };
-    return { ok: true, snapshot: this.snapshotOf(id, nextBudget, nextLog) };
+    const after = this.append(current, event, by);
+    await this.schedule(after);
+    return { ok: true, snapshot: this.snapshotOf(id, after.budget, after.log) };
+  }
+
+  override async alarm(): Promise<void> {
+    await this.schedule(this.advance(this.ensureLoaded()));
   }
 
   private payment({ transaction, fingerprint }: PaymentIdentity): { answer: string | null } | undefined {
@@ -222,7 +298,7 @@ export class BudgetDO extends DurableObject<RetainerEnv> {
       const seen = this.payment(held.identity);
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
       const event: Event = { type: "retain", amount: RETAINER_CENTS, who: held.payer };
-      const current = this.ensureLoaded();
+      const current = await this.settle();
       if (seen === undefined) {
         if (!enabled(current.budget, event, "Customer")) {
           const error = `retain is not allowed for this ${current.budget.status} budget from ${held.payer}`;

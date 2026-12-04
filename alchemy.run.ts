@@ -30,7 +30,10 @@ const SenderTokens = Effect.all({
   Agent: Alchemy.makeRandom("AgentToken"),
 });
 
-const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>) =>
+const DAY_MS = 86_400_000;
+const TEST_DAY_MS = 1_000;
+
+const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>, dayMs: number) =>
   Workers.Worker("ContractorWorker", {
     main: "./deploy/worker.ts",
     workersDev: true,
@@ -44,6 +47,7 @@ const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>) =>
       PAYMENTS: Workers.DurableObject<PaymentsDO>("PaymentsDO", {
         className: "PaymentsDO",
       }),
+      DAY_LENGTH_MS: String(dayMs),
       SENDER_TOKENS: Output.map(
         Output.all(tokens.Customer, tokens.Contractor, tokens.Agent),
         ([customer, contractor, agent]) =>
@@ -144,7 +148,9 @@ export default Alchemy.Stack(
     const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
     assertStageGuard(stageTarget, {});
     const senderTokens = yield* SenderTokens;
-    const worker = yield* ContractorWorker(senderTokens).pipe(Alchemy.AdoptPolicy.adopt(true));
+    const worker = yield* ContractorWorker(senderTokens, stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS).pipe(
+      Alchemy.AdoptPolicy.adopt(true),
+    );
     if (ctx.dev) {
       return {
         url: worker.url.as<string>(),
