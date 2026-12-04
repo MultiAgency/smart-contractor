@@ -368,7 +368,7 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
   const rerun = try posting("test-token", { ...afterFirst, [askModel]: widgets[askModel].slice(1) }, {})
   const resumed = try posting("test-token", { ...afterFirst, [postIssue]: [{ status: 201, body: { number: 9, html_url: "https://github.com/acme/widgets/issues/9" } }] }, { limit: 1 })
   const full = try posting("test-token", afterFirst, { limit: 1, firstJob: 4 })
-  const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, labels: [] }
+  const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, labels: [], assignees: [] }
   const contractorAt = effect (vars: Record<string, string>) => {
     provide Layer.provide(ContractorApiFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try ContractorApi).url }
   }
