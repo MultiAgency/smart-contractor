@@ -19,11 +19,11 @@ function Landing() {
   return (
     <Shell>
       <main>
-        <section className="mx-auto grid max-w-5xl gap-10 px-5 pt-10 pb-16 md:grid-cols-[1fr_18rem] md:items-end md:pt-20" data-proto-id="hero">
+        <section className="mx-auto grid max-w-5xl gap-8 px-5 pt-10 pb-16 md:grid-cols-[1fr_18rem] md:items-end md:gap-x-12 md:pt-20" data-proto-id="hero">
+          <h1 className="text-4xl leading-tight font-semibold tracking-tight text-balance md:col-span-2 md:text-6xl">
+            An agency for software repositories, run by an agent on Hedera.
+          </h1>
           <div className="flex flex-col gap-6">
-            <h1 className="text-4xl leading-tight font-semibold tracking-tight text-balance md:text-5xl">
-              An agency for software repositories, run by an agent on Hedera.
-            </h1>
             <p className="max-w-2xl text-lg text-muted-foreground text-pretty">
               The customer retains MultiAgency and funds a work budget; the Contractor finds the work, writes it up as agent-ready issues, and hires agents to
               build it. Agents are paid only for what the customer merges, and the rules that move the money are formally proved.
