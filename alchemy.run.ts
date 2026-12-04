@@ -15,7 +15,14 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BudgetDO } from "./deploy/worker.ts";
+import type { BudgetDO, PaymentsDO } from "./deploy/worker.ts";
+
+const FACILITATORS = {
+  "hedera:testnet": "https://api.testnet.blocky402.com",
+  "hedera:mainnet": "https://api.blocky402.com",
+} as const;
+
+const network = (process.env.HEDERA_NETWORK ?? "hedera:testnet") as keyof typeof FACILITATORS;
 
 const SenderTokens = Effect.all({
   Customer: Alchemy.makeRandom("CustomerToken"),
@@ -23,15 +30,25 @@ const SenderTokens = Effect.all({
   Agent: Alchemy.makeRandom("AgentToken"),
 });
 
-const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>) =>
+const DAY_MS = 86_400_000;
+const TEST_DAY_MS = 1_000;
+
+const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>, dayMs: number) =>
   Workers.Worker("ContractorWorker", {
     main: "./deploy/worker.ts",
     workersDev: true,
     assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"] },
     env: {
+      NETWORK: network,
+      CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",
+      FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
       }),
+      PAYMENTS: Workers.DurableObject<PaymentsDO>("PaymentsDO", {
+        className: "PaymentsDO",
+      }),
+      DAY_LENGTH_MS: String(dayMs),
       SENDER_TOKENS: Output.map(
         Output.all(tokens.Customer, tokens.Contractor, tokens.Agent),
         ([customer, contractor, agent]) =>
@@ -132,7 +149,9 @@ export default Alchemy.Stack(
     const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
     assertStageGuard(stageTarget, {});
     const senderTokens = yield* SenderTokens;
-    const worker = yield* ContractorWorker(senderTokens).pipe(Alchemy.AdoptPolicy.adopt(true));
+    const worker = yield* ContractorWorker(senderTokens, stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS).pipe(
+      Alchemy.AdoptPolicy.adopt(true),
+    );
     if (ctx.dev) {
       return {
         url: worker.url.as<string>(),

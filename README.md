@@ -68,10 +68,16 @@ Proved rules include: the budget is conserved (funded = build fees paid + refund
 go only to the funder; a fee is released once, only after a passing check and a merge by the deadline; write fees
 never exceed the retainer less what was already paid.
 
-Not yet built, and tracked on the [project board](https://github.com/orgs/MultiAgency/projects/7): the x402
-retainer, the escrow contract, reading and writing GitHub, writing events to HCS, and the clock that advances a
-deployed budget's day. For now the Worker runs the generated core directly rather than through the `Budgets`
-service, and a budget holds at most three jobs.
+The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
+and a retried payment is never charged twice. Not yet built, and tracked on the
+[project board](https://github.com/orgs/MultiAgency/projects/7): mainnet, the escrow contract, reading and writing
+GitHub, and writing events to HCS. For now the Worker runs the generated core directly rather than through the
+`Budgets` service, and a budget holds at most three jobs.
+
+The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
+Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
+Durable Object sets an alarm for the next day on which a hired job's deadline or grace, or the period, passes, so a
+due refund becomes possible without anyone calling.
 
 The shell is [VibeLang](https://github.com/smithersai/vibelang): TypeScript syntax in which an `effect` function
 returns an [Effect](https://effect.website). `gen/index.ts` and `src/ledger.ts` stay TypeScript, because they are what

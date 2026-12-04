@@ -5,7 +5,10 @@ import {
   type Role,
   committed,
   enabled,
+  grace,
   instances,
+  jobAt,
+  maxJobs,
   paidOut,
   parseEvent,
   parseSender,
@@ -13,6 +16,7 @@ import {
 } from "../gen/index.ts";
 import { type Sent, replay } from "../src/ledger.ts";
 import type { ContractorWorkerEnv } from "../alchemy.run.ts";
+import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
@@ -45,8 +49,14 @@ const jsonHeaders = {
   ...securityHeaders,
 };
 
-const jsonResponse = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: jsonHeaders });
+const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { ...jsonHeaders, ...headers } });
+
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+  readonly headers: Record<string, string>;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -95,19 +105,59 @@ const readJsonBounded = async (
   }
 };
 
-export class BudgetDO extends DurableObject {
-  private cache?: { budget: Budget; log: Sent[] };
+interface Loaded {
+  readonly budget: Budget;
+  readonly log: readonly Sent[];
+  readonly origin: number | undefined;
+}
+
+const DAY_LENGTH_MS = /^[1-9][0-9]{0,10}$/;
+
+const dueDays = (budget: Budget): number[] => [
+  ...Array.from({ length: maxJobs }, (_, index) => jobAt(budget, index + 1))
+    .filter((job) => job.status === "Committed")
+    .flatMap((job) => [job.deadline + 1, job.deadline + grace + 1]),
+  ...(budget.status === "Active" ? [budget.periodEnd + 1] : []),
+];
+
+const nextDueDay = (budget: Budget): number | undefined => {
+  const later = dueDays(budget).filter((day) => day > budget.now);
+  return later.length === 0 ? undefined : Math.min(...later);
+};
+
+type BudgetEnv = RetainerEnv & { readonly DAY_LENGTH_MS: string };
+
+export class BudgetDO extends DurableObject<BudgetEnv> {
+  private cache?: Loaded;
   private tableReady = false;
+  private readonly dayMs: number;
+
+  constructor(ctx: DurableObjectState, env: BudgetEnv) {
+    super(ctx, env);
+    if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
+    this.dayMs = Number(env.DAY_LENGTH_MS);
+  }
 
   private ensureTable(): void {
     if (this.tableReady) return;
     this.ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS budget_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)",
     );
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)",
+    );
     this.tableReady = true;
   }
 
-  private ensureLoaded(): { budget: Budget; log: Sent[] } {
+  private startClock(origin: number): number {
+    this.ctx.storage.sql.exec("INSERT INTO budget_clock (id, origin_ms) VALUES (0, ?)", origin);
+    return origin;
+  }
+
+  private ensureLoaded(): Loaded {
     if (this.cache) return this.cache;
     this.ensureTable();
     const rows = this.ctx.storage.sql
@@ -119,8 +169,51 @@ export class BudgetDO extends DurableObject {
       if (event === undefined || by === undefined) throw new Error(`stored event does not parse: ${row.event} by ${row.by_role}`);
       return { event, by };
     });
-    this.cache = { budget: replay(log), log };
+    const budget = replay(log);
+    const stored = this.ctx.storage.sql.exec<{ origin_ms: number }>("SELECT origin_ms FROM budget_clock WHERE id = 0").toArray()[0]?.origin_ms;
+    const origin = stored ?? (log.length === 0 ? undefined : this.startClock(Date.now() - budget.now * this.dayMs));
+    this.cache = { budget, log, origin };
     return this.cache;
+  }
+
+  private today({ budget, origin }: Loaded): number {
+    return origin === undefined ? budget.now : Math.floor((Date.now() - origin) / this.dayMs);
+  }
+
+  private append(current: Loaded, event: Event, by: Role): Loaded {
+    let origin = current.origin;
+    try {
+      this.ctx.storage.transactionSync(() => {
+        origin ??= this.startClock(Date.now());
+        this.ctx.storage.sql.exec("INSERT INTO budget_events (event, by_role) VALUES (?, ?)", JSON.stringify(event), by);
+      });
+    } catch (error) {
+      this.cache = undefined;
+      throw error;
+    }
+    this.cache = { budget: step(current.budget, event, by), log: [...current.log, { event, by }], origin };
+    return this.cache;
+  }
+
+  // spec/index.md, "Time passes"
+  private advance(current: Loaded): Loaded {
+    const days = this.today(current) - current.budget.now;
+    return days > 0 ? this.append(current, { type: "tick", days }, "Contractor") : current;
+  }
+
+  private async schedule({ budget, origin }: Loaded): Promise<void> {
+    if (origin === undefined) return;
+    const day = nextDueDay(budget);
+    if (day === undefined) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(origin + day * this.dayMs);
+  }
+
+  private async settle(): Promise<Loaded> {
+    const woke = this.cache === undefined;
+    const loaded = this.ensureLoaded();
+    const current = this.advance(loaded);
+    if (woke || current !== loaded) await this.schedule(current);
+    return current;
   }
 
   private snapshotOf(id: string, budget: Budget, log: readonly Sent[]): BudgetSnapshot {
@@ -134,12 +227,12 @@ export class BudgetDO extends DurableObject {
   }
 
   async getSnapshot(id: string): Promise<BudgetSnapshot> {
-    const current = this.ensureLoaded();
+    const current = await this.settle();
     return this.snapshotOf(id, current.budget, current.log);
   }
 
   async dispatch(id: string, event: Event, by: Role): Promise<DispatchResult> {
-    const current = this.ensureLoaded();
+    const current = await this.settle();
     if (!enabled(current.budget, event, by)) {
       return {
         ok: false,
@@ -147,20 +240,93 @@ export class BudgetDO extends DurableObject {
         snapshot: this.snapshotOf(id, current.budget, current.log),
       };
     }
-    const nextBudget = step(current.budget, event, by);
-    try {
-      this.ctx.storage.sql.exec(
-        "INSERT INTO budget_events (event, by_role) VALUES (?, ?)",
-        JSON.stringify(event),
-        by,
-      );
-    } catch (error) {
-      this.cache = undefined;
-      throw error;
-    }
-    const nextLog: Sent[] = [...current.log, { event, by }];
-    this.cache = { budget: nextBudget, log: nextLog };
-    return { ok: true, snapshot: this.snapshotOf(id, nextBudget, nextLog) };
+    const after = this.append(current, event, by);
+    await this.schedule(after);
+    return { ok: true, snapshot: this.snapshotOf(id, after.budget, after.log) };
+  }
+
+  override async alarm(): Promise<void> {
+    await this.schedule(this.advance(this.ensureLoaded()));
+  }
+
+  private payment({ transaction, fingerprint }: PaymentIdentity): { answer: string | null } | undefined {
+    const [row] = this.ctx.storage.sql
+      .exec<{ fingerprint: string; answer: string | null }>("SELECT fingerprint, answer FROM payments WHERE transaction_id = ?", transaction)
+      .toArray();
+    if (row === undefined) return undefined;
+    if (row.fingerprint !== fingerprint) throw new Error(`payment ${transaction} is recorded with other signed bytes`);
+    return { answer: row.answer };
+  }
+
+  private settled(identity: PaymentIdentity, answer: Answer): Answer {
+    this.ctx.storage.sql.exec("UPDATE payments SET answer = ? WHERE transaction_id = ?", JSON.stringify(answer), identity.transaction);
+    return answer;
+  }
+
+  async retain(id: string, held: Held): Promise<Answer> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      this.ensureTable();
+      const seen = this.payment(held.identity);
+      if (seen?.answer) return JSON.parse(seen.answer) as Answer;
+      const event: Event = { type: "retain", amount: RETAINER_CENTS, who: held.payer };
+      const current = await this.settle();
+      if (seen === undefined) {
+        if (!enabled(current.budget, event, "Customer")) {
+          const error = `retain is not allowed for this ${current.budget.status} budget from ${held.payer}`;
+          return { status: 409, body: { ok: false, error, ...this.snapshotOf(id, current.budget, current.log) }, headers: {} };
+        }
+        this.ctx.storage.sql.exec(
+          "INSERT INTO payments (transaction_id, fingerprint, answer) VALUES (?, ?, NULL)",
+          held.identity.transaction,
+          held.identity.fingerprint,
+        );
+      }
+      const settlement = await collect(this.env, held).catch((error: unknown) => {
+        console.error("settle", error);
+        return undefined;
+      });
+      let transaction = settlement?.success ? settlement.transaction : undefined;
+      if (transaction === undefined) {
+        const inDoubt = settlement === undefined || /DUPLICATE_TRANSACTION/.test(settlement.errorMessage ?? "");
+        const paid = inDoubt ? await credited(this.env, held, 6) : false;
+        if (paid === undefined) {
+          const message = "The payment may still go through. Retry with the same payment: it is never charged twice.";
+          return { status: 503, body: { error: "payment_unconfirmed", message }, headers: {} };
+        }
+        if (paid) transaction = held.identity.transaction;
+      }
+      if (transaction === undefined) {
+        this.ctx.storage.sql.exec("DELETE FROM payments WHERE transaction_id = ? AND answer IS NULL", held.identity.transaction);
+        if (settlement === undefined || settlement.success) return { status: 502, body: { error: "facilitator_unavailable" }, headers: {} };
+        const error = { error: settlement.errorReason, message: settlement.errorMessage ?? "The payment could not be collected." };
+        return { status: settlement.response.status, body: error, headers: settlement.headers };
+      }
+      const headers = settlement?.success ? settlement.headers : {};
+      const recorded = await this.dispatch(id, event, "Customer");
+      if (!recorded.ok) {
+        console.error("retain paid but refused", id, transaction);
+        return this.settled(held.identity, { status: 409, body: { ...recorded, transaction }, headers });
+      }
+      return this.settled(held.identity, { status: 200, body: { ok: true, transaction, ...recorded.snapshot }, headers });
+    });
+  }
+}
+
+export class PaymentsDO extends DurableObject {
+  async claim({ transaction, fingerprint }: PaymentIdentity, budget: string): Promise<string | undefined> {
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS claims (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, budget TEXT NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
+      "INSERT INTO claims (transaction_id, fingerprint, budget) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+      transaction,
+      fingerprint,
+      budget,
+    );
+    const [row] = this.ctx.storage.sql
+      .exec<{ fingerprint: string; budget: string }>("SELECT fingerprint, budget FROM claims WHERE transaction_id = ?", transaction)
+      .toArray();
+    return row?.fingerprint === fingerprint ? row.budget : undefined;
   }
 }
 
@@ -230,6 +396,19 @@ export default {
     const stub = env.BUDGETS.getByName(id);
     if (endpoint.method === "Get") {
       return jsonResponse(await stub.getSnapshot(id));
+    }
+    if (endpoint.does === "retain") {
+      const held = await hold(request, env);
+      if (held.kind === "answer") {
+        const { status, headers } = held.response;
+        return jsonResponse(await held.response.json(), status, Object.fromEntries(headers));
+      }
+      const owner = await env.PAYMENTS.getByName("payments").claim(held.held.identity, id);
+      if (owner !== id) {
+        return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
+      }
+      const { status, body, headers } = await stub.retain(id, held.held);
+      return jsonResponse(body, status, headers);
     }
     const caller = senderOf(request, env);
     if (caller === undefined) {
