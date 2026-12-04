@@ -1,6 +1,8 @@
-// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
+import { postCount } from "../../gen/work.effect.vibe"
 import { type Found, dependencies, findWork } from "../../src/github/find.vibe"
 import { type Slug, latestVersions, readRepository, slugOf } from "../../src/github/github.vibe"
+import { postIssues, readyToPost } from "../../src/github/post.vibe"
 import { writeIssues } from "../../src/github/write.vibe"
 
 /** The repository's signals, read on its default branch, as candidates not already posted. */
@@ -28,16 +30,22 @@ export interface WriteOptions {
   readonly budget: string
   readonly firstJob: number
   readonly limit: number
+  readonly post: boolean
 }
 
-/** `write-issues`' answer: the issues written, ready to post once the GitHub App can, and the candidates reported instead. */
+/**
+ * `write-issues`' answer: the issues written, those posted with their number and link, and the candidates reported
+ * instead. With `post`, nothing is read or written before a token to post with and the budget's paid retainer are found.
+ */
 export effect function writeIssuesReport(input: string, options: WriteOptions) {
   const slug = try slugOf(input)
+  const retainer = options.post ? try readyToPost(slug, options.budget) : 0
   const { snapshot, candidates } = try found(slug, options.labels)
   const written = try writeIssues(candidates.slice(0, options.limit), snapshot, options.goal, { budget: options.budget, first: options.firstJob })
+  const posted = try postIssues(slug, written.issues.slice(0, postCount(retainer, options.limit, written.issues.length)))
   return {
     repository: slug,
-    posted: false,
+    posted,
     issues: written.issues.map((issue) => ({ ...issue, candidate: brief(issue.candidate) })),
     reported: written.reported.map((report) => ({ ...report, candidate: brief(report.candidate) })),
     notWritten: candidates.slice(options.limit).map(brief),
@@ -45,12 +53,15 @@ export effect function writeIssuesReport(input: string, options: WriteOptions) {
   }
 }
 
-/** `write-issues`' answer as Markdown: each issue in full, then what was reported instead. */
+/** `write-issues`' answer as Markdown: each issue posted by its number and link, or each written in full, then what was reported instead. */
 export function markdown(report: {
+  readonly posted: readonly { readonly number: number; readonly link: string; readonly title: string }[]
   readonly issues: readonly { readonly title: string; readonly labels: readonly string[]; readonly body: string }[]
   readonly reported: readonly { readonly candidate: { readonly link: string }; readonly reason: string; readonly problems: readonly string[] }[]
 }): string {
-  const written = report.issues.map((issue) => `# ${issue.title}\n\nLabels: ${issue.labels.join(", ")}\n\n${issue.body}`)
+  const written = report.posted.length > 0
+    ? [`# Posted\n\n${report.posted.map((issue) => `- #${issue.number} ${issue.link} ${issue.title}`).join("\n")}`]
+    : report.issues.map((issue) => `# ${issue.title}\n\nLabels: ${issue.labels.join(", ")}\n\n${issue.body}`)
   const refused = report.reported.map((report) => `- ${report.candidate.link}: ${report.reason}${report.problems.length > 0 ? ` (${report.problems.join(", ")})` : ""}`)
   return [...written, refused.length > 0 ? `# Reported, not written\n\n${refused.join("\n")}` : ""].filter((part) => part !== "").join("\n\n---\n\n")
 }

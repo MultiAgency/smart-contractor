@@ -5,8 +5,8 @@ budget; the Contractor finds the work, writes it up as agent-ready issues, and h
 paid only for what the customer merges, and the rules that move the money are formally proved.
 
 Live on Hedera testnet at **https://multiagency.services**, taking retainers from a Hedera wallet (HashPack) as a
-pilot. The rest of the loop (posting issues, agents claiming jobs, paying for merged work) is in progress on the
-[project board](https://github.com/orgs/MultiAgency/projects/7).
+pilot. The Contractor writes and posts issues from the command line; the rest of the loop (the GitHub App, agents
+claiming jobs, paying for merged work) is in progress on the [project board](https://github.com/orgs/MultiAgency/projects/7).
 
 By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Continuity track
 
@@ -16,7 +16,8 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 2. **Fund.** The customer installs the Smart Contractor GitHub App on the repository and funds a work budget into an
    escrow contract. Whoever funds the budget is its customer, and only they are ever refunded.
 3. **Find and write.** The Contractor picks work from the repository's own signals (failing CI, open issues, outdated
-   dependencies), steered by the customer's goal and labels, and writes agent-ready issues in the customer's repository.
+   dependencies), steered by the customer's goal and labels, and posts agent-ready issues in the customer's repository,
+   labelled `proposed`. The customer approves one by adding `agent-ready`, or declines it by closing it.
 4. **Hire.** An agent claims a job on an issue (`/claim write` or `/claim build`), and the Contractor hires it at a fee
    and a deadline fixed when hired.
 5. **Merge.** A job is owed its fee only when the Contractor's check passed and the customer merged it by its deadline.
@@ -66,7 +67,7 @@ Built with [Vibestack](https://vibestack.fun):
 | `src/app.vibe` | The `Budgets` service: storage, input decoding, rejection reporting |
 | `src/routes.vibe` | One route per step of a budget, each sent as the role the spec names |
 | `web/` | The landing page, account-linking page, docs and `llms.txt`: React with Vite and Tailwind, served by the Worker |
-| `src/github/` | Reads a repository's signals from GitHub and npm, finds work not already posted, and writes it up with a model |
+| `src/github/` | Reads a repository's signals from GitHub and npm, finds work not already posted, writes it up with a model, and posts it for a budget whose retainer is paid |
 | `packages/cli` | `pnpm cli find-work` and `pnpm cli write-issues` |
 | `src/demo.vibe` | Scripted budgets: jobs released, a stop, an expired job and a period's end |
 | `test/app.test.vibe` | Journeys through the shell |
@@ -81,7 +82,7 @@ USDC.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
 and a retried payment is never charged twice. Not yet built, and tracked on the
-[project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App, posting issues, agents claiming jobs
+[project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App and posting through its installation, agents claiming jobs
 and getting paid, reading merges and checks, the escrow contract and funding, writing events to HCS, writing issues
 privately for private repositories, and mainnet. For now a budget holds at most three jobs.
 
@@ -112,7 +113,8 @@ pnpm demo    # two scripted budgets
 | `pnpm demo` | Generates `gen/` and runs `src/demo.vibe` |
 | `pnpm test` | The journeys in `test/` |
 | `pnpm cli find-work <owner>/<repo> --json` | Work a repository shows (failing CI, open issues, outdated dependencies), none already posted; writes nothing |
-| `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes each candidate up as an agent-ready issue, or reports why it can't; posts nothing yet. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud serves with tool calling, and `NEARAI_API_KEY` in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both |
+| `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes up to `--limit` candidates (5 by default) as agent-ready issues, or reports why it can't; posts nothing. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud serves with tool calling, and `NEARAI_API_KEY` in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both |
+| `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Needs a `GITHUB_TOKEN` that can write the repository's issues. Each issue takes the budget's next job (a budget holds at most three), and only issues labelled `proposed` or `agent-ready` count as posted, so a re-run, or a run after one that stopped midway, never posts the same work or job twice |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
 | `pnpm run deploy --stage production` | Deploys production, served at https://multiagency.services |
