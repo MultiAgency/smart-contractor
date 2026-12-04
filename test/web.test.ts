@@ -1,3 +1,5 @@
+import { proto } from "@hiero-ledger/proto";
+import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hiero-ledger/sdk";
 import { describe, expect, it } from "vitest";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 
@@ -22,5 +24,20 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
     expect(ids.map((id) => id.length <= 64 && /^[a-z0-9._-]+$/.test(id))).toEqual([true, true, true]);
     expect(ids.map((id) => id.slice(-8))).toEqual(["-2026-49", "-2026-50", "-2026-49"]);
     expect(new Set(ids).size).toBe(3);
+  });
+
+  it("has the wallet sign exactly the bytes the Hedera SDK submits", () => {
+    const usdc = TokenId.fromString("0.0.429274");
+    const node = AccountId.fromString("0.0.3");
+    const transfer = new TransferTransaction()
+      .setTransactionId(TransactionId.generate(AccountId.fromString("0.0.7162784")))
+      .setNodeAccountIds([node])
+      .addTokenTransfer(usdc, AccountId.fromString("0.0.11716642"), -8_000_000n)
+      .addTokenTransfer(usdc, AccountId.fromString("0.0.11716572"), 8_000_000n)
+      .freeze();
+    const [submitted] = proto.TransactionList.decode(transfer.toBytes()).transactionList;
+    const submittedBody = proto.SignedTransaction.decode(submitted.signedTransactionBytes!).bodyBytes;
+    const body = (transfer as unknown as { _makeTransactionBody(node: AccountId): proto.ITransactionBody })._makeTransactionBody(node);
+    expect(Buffer.from(proto.TransactionBody.encode(body).finish()).toString("hex")).toBe(Buffer.from(submittedBody!).toString("hex"));
   });
 });
