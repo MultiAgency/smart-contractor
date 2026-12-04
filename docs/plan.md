@@ -22,11 +22,11 @@ A demo video of two to four minutes, showing the agent earning and spending.
 ## Order of work
 
 1. **The paying path:** a retainer over x402, tested on testnet and taken on mainnet (#8); the Worker on the
-   `Budgets` service (#21); agent-ready issues written (#14); a write agent paid (#22); every event on HCS (#12).
+   `Budgets` service (#21); agent-ready issues written (#13); a write agent paid (#22); every event on HCS (#12).
 2. **Customers (#3):** hackathon teams with a public repository, starting Friday. The retainer is 8 USDC a week, in real
    USDC on mainnet.
 3. **The escrow contract (#2):** first a testnet check that a contract can hold USDC through the ERC-20 facade; then
-   budgets, build jobs and release on merge.
+   budgets, build jobs and release on merge (#19).
 4. **Deployed** on Workers through Alchemy.
 5. **README, video (#5), submission.**
 

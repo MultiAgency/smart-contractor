@@ -1,4 +1,11 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { PrivateKey } from "@hiero-ledger/sdk";
+import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
+import { createClientHederaSigner } from "@x402/hedera";
+import { ExactHederaScheme } from "@x402/hedera/exact/client";
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
 import { expect } from "@effect/vitest";
@@ -8,6 +15,31 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
+
+const settlements: string[] = [];
+const facilitator = createServer((request, response) => {
+  let raw = "";
+  request.on("data", (chunk) => (raw += chunk));
+  request.on("end", () => {
+    const reply = (body: unknown) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+    if (request.url === "/supported") {
+      return reply({ kinds: [{ x402Version: 2, scheme: "exact", network: "hedera:testnet", extra: { feePayer: "0.0.7162784" } }], extensions: [], signers: {} });
+    }
+    const { paymentPayload } = JSON.parse(raw) as { paymentPayload: PaymentPayload };
+    if (request.url === "/verify") return reply({ isValid: true });
+    const transaction = `0.0.7162784@${1_800_000_000 + settlements.length}.000000001`;
+    settlements.push(JSON.stringify(paymentPayload.payload));
+    return reply({ success: true, transaction, network: "hedera:testnet" });
+  });
+});
+await new Promise<void>((resolve) => facilitator.listen(0, "127.0.0.1", resolve));
+process.env.FACILITATOR_URL = `http://127.0.0.1:${(facilitator.address() as AddressInfo).port}`;
+
+const pay = async (requirements: PaymentRequirements, payer: string, amount = requirements.amount): Promise<string> => {
+  const signer = createClientHederaSigner(payer, PrivateKey.generateECDSA());
+  const { payload } = await new ExactHederaScheme(signer).createPaymentPayload(2, { ...requirements, amount });
+  return encodePaymentSignatureHeader({ x402Version: 2, accepted: requirements, payload } as PaymentPayload);
+};
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
 const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
@@ -21,6 +53,55 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 
 const stack = beforeAll(deploy(Stack));
 afterAll(destroy(Stack));
+afterAll(Effect.sync(() => void facilitator.close()));
+
+test(
+  'takes the retainer over x402, once, and only from the budget\'s customer (spec/index.md, "Story: Pay the retainer")',
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const retain = `${url.replace(/\/$/, "")}/api/budgets/acme-app-${Date.now()}/retain`;
+    const post = (headers: Record<string, string> = {}) => HttpClient.post(retain, { body: HttpBody.jsonUnsafe({}), headers });
+
+    const unpaid = yield* post();
+    expect(unpaid.status).toBe(402);
+    const [requirements] = decodePaymentRequiredHeader(unpaid.headers["payment-required"]).accepts;
+    yield* unpaid.text;
+    expect(requirements).toMatchObject({ network: "hedera:testnet", asset: "0.0.429274", amount: "8000000", payTo: "0.0.11716572" });
+
+    const customer = "0.0.11716642";
+    const payment = yield* Effect.promise(() => pay(requirements, customer));
+    const paid = yield* post({ "payment-signature": payment });
+    expect(paid.status).toBe(200);
+    const body = (yield* paid.json) as { budget: { customer: string; retainer: number }; transaction: string };
+    expect(body.budget).toMatchObject({ customer, retainer: 800 });
+    expect(settlements).toHaveLength(1);
+
+    const again = yield* post({ "payment-signature": payment });
+    expect(again.status).toBe(200);
+    expect(yield* again.json).toEqual(body);
+    expect(settlements).toHaveLength(1);
+
+    const stranger = yield* Effect.promise(() => pay(requirements, "0.0.9999999"));
+    const refused = yield* post({ "payment-signature": stranger });
+    expect(refused.status).toBe(409);
+    yield* refused.text;
+    expect(settlements).toHaveLength(1);
+
+    const short = yield* Effect.promise(() => pay(requirements, customer, "1000000"));
+    const underpaid = yield* post({ "payment-signature": short });
+    expect(underpaid.status).toBe(400);
+    yield* underpaid.text;
+    expect(settlements).toHaveLength(1);
+
+    const elsewhere = yield* HttpClient.post(retain.replace("acme-app-", "other-app-"), {
+      body: HttpBody.jsonUnsafe({}),
+      headers: { "payment-signature": payment },
+    });
+    expect(elsewhere.status).toBe(409);
+    yield* elsewhere.text;
+    expect(settlements).toHaveLength(1);
+  }),
+);
 
 test(
   "serves inspector page and health check with security headers in local workerd",

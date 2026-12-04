@@ -26,6 +26,9 @@
   },
   "dependencies": {
     "@effect/platform-node": "4.1.1",
+    "@hiero-ledger/sdk": "2.90.1",
+    "@x402/core": "2.33.0",
+    "@x402/hedera": "2.33.0",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },
@@ -44,7 +47,8 @@
   },
   "pnpm": {
     "overrides": {
-      "@effect/platform-node-shared": "4.1.1"
+      "@effect/platform-node-shared": "4.1.1",
+      "ws": ">=8.23.0"
     }
   }
 }

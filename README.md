@@ -68,8 +68,9 @@ Proved rules include: the budget is conserved (funded = build fees paid + refund
 go only to the funder; a fee is released once, only after a passing check and a merge by the deadline; write fees
 never exceed the retainer less what was already paid.
 
-Not yet built, and tracked on the [project board](https://github.com/orgs/MultiAgency/projects/7): the x402
-retainer, the escrow contract, reading and writing GitHub, writing events to HCS, and the clock that advances a
+The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
+and a retried payment is never charged twice. Not yet built, and tracked on the
+[project board](https://github.com/orgs/MultiAgency/projects/7): mainnet, the escrow contract, reading and writing GitHub, writing events to HCS, and the clock that advances a
 deployed budget's day. For now the Worker runs the generated core directly rather than through the `Budgets`
 service, and a budget holds at most three jobs.
 
