@@ -368,14 +368,12 @@ const registryLookups = 8
 /** What the npm registry publishes of each package named, by name, looked up `registryLookups` at a time; a name it does not know is left out. */
 export effect function publishedVersions(dependencies: readonly { name: string; range: string }[]) {
   const registry = try Registry
-  const named = [...new Map(dependencies.map((dependency) => [dependency.name, dependency])).values()].filter(({ name }) => /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name))
+  const named = dependencies.filter(({ name }) => /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name))
   const found = try Effect.forEach(named, ({ name, range }) => publishedOf(`${registry.url}/${name}`, range), { concurrency: registryLookups })
-  const published: Record<string, Published> = {}
-  named.forEach(({ name }, index) => {
+  return new Map(named.flatMap(({ name }, index) => {
     const entry = found[index]
-    if (entry !== undefined) published[name] = entry
-  })
-  return published
+    return entry === undefined ? [] : [[name, entry] as const]
+  }))
 }
 
 /** A label of the repository, made with this color and description where the repository has none of that name. */

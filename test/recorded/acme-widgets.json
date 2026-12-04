@@ -163,7 +163,7 @@
   ],
   "GET https://api.github.com/repos/acme/widgets/contents/package.json?ref=main": [
     {
-      "body": "{\n  \"name\": \"widgets\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"lint\": \"eslint .\",\n    \"build\": \"tsc\"\n  },\n  \"dependencies\": {\n    \"left-pad\": \"^1.0.0\",\n    \"zod\": \"^3.22.0\",\n    \"react\": \"^18.2.0\",\n    \"react-dom\": \"18.3.1\",\n    \"react-select\": \"^5.8.0\"\n  },\n  \"devDependencies\": {\n    \"vitest\": \"^2.0.0\",\n    \"local-thing\": \"workspace:*\"\n  }\n}"
+      "body": "{\n  \"name\": \"widgets\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"lint\": \"eslint .\",\n    \"build\": \"tsc\"\n  },\n  \"dependencies\": {\n    \"left-pad\": \"^1.0.0\",\n    \"zod\": \"^3.22.0\",\n    \"react\": \"^18.2.0\",\n    \"react-dom\": \"18.3.1\",\n    \"react-select\": \"^5.8.0\"\n  },\n  \"devDependencies\": {\n    \"vitest\": \"^2.0.0\",\n    \"local-thing\": \"workspace:*\",\n    \"constructor\": \"^1.0.0\"\n  }\n}"
     }
   ],
   "GET https://api.github.com/repos/acme/widgets/contents/.github/workflows/ci.yml?ref=main": [

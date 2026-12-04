@@ -1,7 +1,7 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "An open issue someone is assigned to is not found"
 import { type Candidate, type Job, isNew, unassigned } from "../../gen/work.effect.vibe"
 import semver from "semver"
-import type { Issue, Published, Snapshot } from "./github.vibe"
+import type { Issue, Published, Release, Snapshot } from "./github.vibe"
 
 /** A piece of work the repository shows: its source and link, and what a writer needs to know of it. */
 export interface Found extends Candidate {
@@ -55,10 +55,11 @@ function entries(value: unknown): [string, string][] {
   return Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string")
 }
 
-/** The dependencies and development dependencies the manifest names. */
+/** The dependencies and development dependencies the manifest names, each once: a dependency's range over a development one's. */
 export function dependencies(snapshot: Snapshot): Dependency[] {
   const manifest = manifestOf(snapshot)
-  return [...entries(manifest.dependencies), ...entries(manifest.devDependencies)].map(([name, range]) => ({ name, range }))
+  const listed = [...entries(manifest.dependencies), ...entries(manifest.devDependencies)]
+  return listed.filter(([name], index) => listed.findIndex(([other]) => other === name) === index).map(([name, range]) => ({ name, range }))
 }
 
 /** The scripts the manifest defines. */
@@ -91,28 +92,44 @@ export function isOutdated(range: string, latest: string): boolean {
   return newest[0] > pinned[0] || (newest[0] === 0 && pinned[0] === 0 && newest[1] > pinned[1])
 }
 
-/** Another dependency whose installed release asks for a package in a range its latest version is outside of. */
-export interface Blocker { readonly name: string; readonly version: string; readonly range: string; readonly peer: boolean }
-
 /**
- * Each of the repository's other dependencies whose installed release asks for `name`, as a dependency or a peer, in a
- * range `version` does not satisfy. A range semver cannot read, such as `workspace:*` or an `npm:` alias, blocks nothing.
+ * What keeps a dependency from its latest version: another dependency's installed release asking for it, as a
+ * dependency or a peer, in a range the latest is outside of, or the latest release asking for another dependency as a
+ * peer in a range that dependency's installed release is outside of.
  */
-export function blockers(name: string, version: string, published: Readonly<Record<string, Published>>): Blocker[] {
-  return Object.entries(published).flatMap(([other, { installed }]) => {
+export type Blocker =
+  | { readonly kind: "Dependent"; readonly name: string; readonly version: string; readonly range: string; readonly peer: boolean }
+  | { readonly kind: "Peer"; readonly name: string; readonly installed: string; readonly range: string }
+
+function outside(version: string, range: string | undefined): range is string {
+  return range !== undefined && semver.validRange(range) !== null && !semver.satisfies(version, range, { includePrerelease: true })
+}
+
+function own(record: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined
+}
+
+/** What blocks `name` at `latest` among the repository's other dependencies; a range semver cannot read, such as `workspace:*` or an `npm:` alias, blocks nothing. */
+export function blockers(name: string, latest: Release, published: ReadonlyMap<string, Published>): Blocker[] {
+  return [...published].flatMap(([other, { installed }]): Blocker[] => {
     if (other === name || installed === undefined) return []
     const asked = [
-      { range: installed.peers[name], peer: true },
-      { range: installed.dependencies[name], peer: false },
+      { range: own(installed.peers, name), peer: true },
+      { range: own(installed.dependencies, name), peer: false },
     ]
-    return asked
-      .filter((ask): ask is { range: string; peer: boolean } => ask.range !== undefined && semver.validRange(ask.range) !== null && !semver.satisfies(version, ask.range))
-      .map((ask) => ({ name: other, version: installed.version, range: ask.range, peer: ask.peer }))
+    const dependents: Blocker[] = asked.flatMap((ask) => outside(latest.version, ask.range) ? [{ kind: "Dependent", name: other, version: installed.version, range: ask.range, peer: ask.peer }] : [])
+    const peer = own(latest.peers, other)
+    return outside(installed.version, peer) ? [...dependents, { kind: "Peer", name: other, installed: installed.version, range: peer }] : dependents
   })
 }
 
 function blockedWarning(name: string, version: string, found: readonly Blocker[]): string {
-  const asks = found.map((blocker) => `${blocker.name} ${blocker.version} asks for ${name} ${blocker.range} as a ${blocker.peer ? "peer" : "dependency"}`)
+  const asks = found.map((blocker) => {
+    switch (blocker.kind) {
+      case "Dependent": return `${blocker.name} ${blocker.version} asks for ${name} ${blocker.range} as a ${blocker.peer ? "peer" : "dependency"}`
+      case "Peer": return `it asks for ${blocker.name} ${blocker.range} as a peer, and ${blocker.name} ${blocker.installed} is installed`
+    }
+  })
   return `Not proposing ${name} ${version}: ${asks.join("; ")}.`
 }
 
@@ -126,7 +143,7 @@ export interface Steer { readonly labels: readonly string[] }
  * one occurrence of it: the failing workflow, not its run, and the package, not its version. An upgrade another
  * dependency blocks is a warning naming what blocks it. Nothing is written.
  */
-export function findWork(snapshot: Snapshot, published: Readonly<Record<string, Published>>, steer: Steer): { candidates: Found[]; warnings: string[] } {
+export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Published>, steer: Steer): { candidates: Found[]; warnings: string[] } {
   const repo = `https://github.com/${snapshot.slug}`
   const failing: Found[] = snapshot.runs.filter((run) => run.failed).map((run) => ({
     source: "FailingRun",
@@ -139,8 +156,8 @@ export function findWork(snapshot: Snapshot, published: Readonly<Record<string, 
     .filter((issue) => steer.labels.length === 0 || issue.labels.some((label) => steer.labels.includes(label)))
     .map((issue) => ({ source: "OpenIssue", link: issue.link, title: issue.title, detail: issue.body }))
   const upgrades = dependencies(snapshot).flatMap((dependency) => {
-    const latest = published[dependency.name]?.latest.version
-    return latest !== undefined && isOutdated(dependency.range, latest) ? [{ ...dependency, latest, blockedBy: blockers(dependency.name, latest, published) }] : []
+    const release = published.get(dependency.name)?.latest
+    return release !== undefined && isOutdated(dependency.range, release.version) ? [{ ...dependency, latest: release.version, blockedBy: blockers(dependency.name, release, published) }] : []
   })
   const warnings = upgrades.filter((upgrade) => upgrade.blockedBy.length > 0).map((upgrade) => blockedWarning(upgrade.name, upgrade.latest, upgrade.blockedBy))
   const outdated: Found[] = upgrades
