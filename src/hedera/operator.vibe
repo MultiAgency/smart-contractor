@@ -1,0 +1,34 @@
+// spec/index.md, "Story: Trust the money"
+import { Client, PrivateKey } from "@hiero-ledger/sdk-x402"
+
+/**
+ * MultiAgency's operator on Hedera: the one account whose key the Worker holds. It pays the fee of every transaction
+ * the Worker sends, its key is the HCS topic's submit key, and it spends USDC only through the allowance the revenue
+ * account granted it. It never holds the retainers.
+ */
+export interface OperatorConfig {
+  readonly NETWORK: string
+  readonly OPERATOR_ACCOUNT?: string
+  readonly OPERATOR_KEY?: string
+  /** A gRPC-web proxy of one consensus node, node 0.0.3, in place of the network's own: a local node's. */
+  readonly HEDERA_NODE?: string
+}
+
+/** The operator's account and a client signing as it, made afresh for each use, or undefined where it is not configured. */
+export interface Operator {
+  readonly account: string
+  client(): Client
+}
+
+export function hederaOperator(config: OperatorConfig): Operator | undefined {
+  const { NETWORK, OPERATOR_ACCOUNT, OPERATOR_KEY, HEDERA_NODE } = config
+  if (!OPERATOR_ACCOUNT || !OPERATOR_KEY) return undefined
+  const key = PrivateKey.fromStringECDSA(OPERATOR_KEY)
+  return {
+    account: OPERATOR_ACCOUNT,
+    client: () => {
+      const network = HEDERA_NODE ? Client.forNetwork({ [HEDERA_NODE]: "0.0.3" }) : NETWORK === "hedera:mainnet" ? Client.forMainnet() : Client.forTestnet()
+      return network.setOperator(OPERATOR_ACCOUNT, key)
+    },
+  }
+}

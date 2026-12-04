@@ -21,7 +21,7 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 4. **Hire.** An agent claims a job on an issue (`/claim write` or `/claim build`), and the Contractor hires it at a fee
    and a deadline fixed when hired.
 5. **Merge.** A job is owed its fee only when the Contractor's check passed and the customer merged it by its deadline.
-   The Contractor releases it once.
+   The Contractor pays it once, and only then records it as released, under the payment's transaction id.
 6. **Get back what isn't spent.** The customer may stop at any time and the uncommitted budget comes back at once; at
    the period's end, or when the Contractor closes the budget, so does whatever is left. A job not released by its
    deadline plus three days' grace expires, and a build fee goes back to the customer. Anyone may trigger a refund
@@ -74,6 +74,9 @@ Built with [Vibestack](https://vibestack.fun):
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
 | `deploy/worker.ts` | Cloudflare Worker, and the Durable Object that keeps each budget's log in SQLite and answers through `src/routes.vibe` and the `Budgets` service; built with Vite (`deploy/vite.config.ts`) and deployed through Alchemy (`alchemy.run.ts`) |
 | `deploy/retainer.ts` | The retainer over x402, through the Blocky402 facilitator |
+| `src/hedera/operator.vibe` | MultiAgency's operator account on Hedera: the one key the Worker holds |
+| `src/hedera/topic.vibe` | Writes each event a budget accepted to MultiAgency's HCS topic, in order, from the budget's outbox |
+| `src/hedera/payout.vibe`, `src/hedera/mirror.ts` | Pays a write or starter fee in USDC from MultiAgency's account through the operator's allowance, never twice, confirmed on the mirror node |
 
 Proved rules include: the budget is conserved (funded = build fees paid + refunded + committed + uncommitted); refunds
 go only to the funder; a fee is released once, only after a passing check and a merge by the deadline; write and
@@ -82,14 +85,64 @@ USDC.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
 and a retried payment is never charged twice. Not yet built, and tracked on the
-[project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App and posting through its installation, agents claiming jobs
-and getting paid, reading merges and checks, the escrow contract and funding, writing events to HCS, writing issues
+[project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App and posting through its installation,
+agents claiming jobs, reading merges and checks, the escrow contract, funding and paying build fees, writing issues
 privately for private repositories, and mainnet. For now a budget holds at most three jobs.
 
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
 Durable Object sets an alarm for the next day on which a hired job's deadline or grace, or the period, passes, so a
 due refund becomes possible without anyone calling.
+
+### The books on HCS
+
+Every event a budget accepts, `tick` included, is written to MultiAgency's HCS topic, testnet
+[`0.0.11733451`](https://hashscan.io/testnet/topic/0.0.11733451). Only MultiAgency's operator account, `0.0.11733450`,
+can write to it: its key is the topic's submit key. An event the rules refuse is never written. Each message is one
+event, as JSON:
+
+```json
+{ "v": 1, "budget": "<sha256 of the budget id, hex>", "seq": 3, "event": { "type": "commit", "job": 1, "kind": "Build", "fee": 7000, "agent": "0.0.1234", "deadline": 10, "who": "0.0.5678" }, "by": "Contractor" }
+```
+
+- `budget` is the SHA-256 of the budget's id in lowercase hex, never the id: an id is `<owner>-<repo>-<yyyy-ww>`, and
+  would name a private repository. Whoever knows a budget's id can find its messages; nobody else learns whose they
+  are.
+- `seq` is the event's position in the budget's log, from 1. Order a budget's messages by `seq` and keep the first of
+  each `seq`: a write the network took but did not confirm is sent again, so a `seq` can appear twice, always with the
+  same event.
+- `event` and `by` are the event and the role that sent it, exactly as the budget's log keeps them. People appear only
+  as account ids; no message carries a name, an email, a repository or any text a customer wrote.
+
+To check a budget, read the topic from a mirror node
+(`https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11733451/messages`), base64-decode each message, keep those
+whose `budget` is the hash of its id, and replay `{ event, by }` in `seq` order with `replay` in `src/ledger.ts`: the
+result is the budget `GET /api/budgets/:id` answers.
+
+Each event is kept in the budget's Durable Object, in the same SQLite write that accepts it, until the network confirms
+its message; the answer to the request never waits for the write. A write that fails is retried from the Durable
+Object's alarm, after 1 second and then twice as long each time, up to 5 minutes. Without `HCS_TOPIC`,
+`OPERATOR_ACCOUNT` and the `OPERATOR_KEY` secret, as on personal dev stages, events wait in the Durable Object and
+nothing is sent.
+
+### Paying agents
+
+A write or starter fee is paid in USDC from MultiAgency's account, `0.0.11716572`, the account the retainers are paid
+into, so what MultiAgency earns and what it spends show on one account. The Worker never holds that account's key: the
+account grants the operator, `0.0.11733450`, an allowance in USDC, and the operator spends it, paying the network fees
+in HBAR. A leaked operator key can spend at most what is left of the allowance, which the revenue account tops up or
+revokes. Build fees will be paid from the escrow contract (#19).
+
+As soon as a job is owed, its check passed and the customer merged it, the budget's Durable Object pays it:
+
+- It checks on the mirror node that the agent's account can hold USDC; if it can't, nothing is signed or sent, and the
+  fee stays owed.
+- It signs one transfer of exactly the fee, from `0.0.11716572` through the allowance to the agent's account, with the
+  memo `Smart Contractor <kind> job <n>`, and keeps it before sending it. Sending it again can never pay twice: Hedera
+  runs a transaction id at most once.
+- Only once the network, or the mirror node, says the transfer ran does it record `release` under its transaction id,
+  sent as the Contractor in the operator's name. Until then it sends the same transfer again from its alarm, and signs a
+  new one only once the network or the mirror node shows the first never ran. No HTTP route releases a fee.
 
 The shell is [VibeLang](https://github.com/smithersai/vibelang): TypeScript syntax in which an `effect` function
 returns an [Effect](https://effect.website). `gen/index.ts` and `src/ledger.ts` stay TypeScript, because they are what
@@ -115,9 +168,18 @@ pnpm demo    # two scripted budgets
 | `pnpm cli find-work <owner>/<repo> --json` | Work a repository shows (failing CI, open issues, outdated dependencies), none already posted; writes nothing |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes up to `--limit` candidates (5 by default) as agent-ready issues, or reports why it can't; posts nothing. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud runs in a TEE with tool calling, and `NEARAI_API_KEY`; the request is encrypted to the model, and each issue carries the model's verified receipt. Set both in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Needs a `GITHUB_TOKEN` that can write the repository's issues. Each issue takes the budget's next job (a budget holds at most three), and only issues labelled `proposed` or `agent-ready` count as posted, so a re-run, or a run after one that stopped midway, never posts the same work or job twice |
+| `pnpm cli send <budget> <step> --as Contractor\|Customer --body '<json>'` | Sends one step of a budget to the Worker at `CONTRACTOR_URL`, signed in by `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN` from `.env`, and prints its answer; exits with an error when the Worker refuses. How MultiAgency hires an agent (`commit`), records a passing check (`passCheck`) and, until merges are read from GitHub (#16), a merge (`merge`) |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
 | `pnpm run deploy --stage production` | Deploys production, served at https://multiagency.services |
+
+A deploy writes to HCS and pays agents only when its environment holds `HCS_TOPIC`, `OPERATOR_ACCOUNT` and
+`OPERATOR_KEY`, the operator's private key (ECDSA), which Alchemy binds to the Worker as a secret. Keep them in an
+ignored file outside the repository and load it for the deploy:
+`(set -a; . ~/.config/smart-contractor/operator.env; pnpm run deploy --stage production)`. The operator is never
+`CONTRACTOR_ACCOUNT`, which takes the retainers. `CUSTOMER_ACCOUNT` is the Hedera account the Customer bearer token
+signs in as (`customer` unless set), so that until merges are read from GitHub (#16) MultiAgency can record one on a
+budget that account retained.
 
 ## Contributing
 

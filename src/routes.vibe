@@ -1,7 +1,7 @@
 // spec/index.md, "Story: Reach the Contractor over HTTP"
 import {
   type Event, type admits, closeRoute, commitRoute, decodeEvent, endPeriodRoute, expireRoute, fundRoute, mergeRoute, passCheckRoute,
-  releaseRoute, retainRoute, stopRoute,
+  retainRoute, stopRoute,
 } from "../gen/index.effect.vibe"
 import { Budgets } from "./app.vibe"
 import { idOn, route } from "./kinds/endpoint.vibe"
@@ -14,7 +14,7 @@ effect function send<E extends Event>(id: string, event: E, caller: Caller<(type
 /** One route for each thing that can be done to a budget, each sent as the spec says (spec/index.md, "Story: Reach the Contractor over HTTP"). */
 export const routes = [
   route(retainRoute, decodeEvent, send), route(fundRoute, decodeEvent, send), route(commitRoute, decodeEvent, send),
-  route(passCheckRoute, decodeEvent, send), route(mergeRoute, decodeEvent, send), route(releaseRoute, decodeEvent, send),
+  route(passCheckRoute, decodeEvent, send), route(mergeRoute, decodeEvent, send),
   route(stopRoute, decodeEvent, send), route(closeRoute, decodeEvent, send), route(expireRoute, decodeEvent, send),
   route(endPeriodRoute, decodeEvent, send),
 ]

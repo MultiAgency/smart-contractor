@@ -11,7 +11,7 @@ Every route below exists now. A POST is sent with `Authorization: Bearer <token>
 - `GET /api/health`: liveness. Open to anyone.
 - `GET /api/budgets/:id`: a budget's state, jobs and money. Open to anyone who has its id.
 - `POST /api/budgets/:id/retain`, `/fund`, `/merge`, `/stop`, `/expire` and `/endPeriod`: sent as the budget's customer. `stop` returns the uncommitted budget at once.
-- `POST /api/budgets/:id/commit`, `/passCheck`, `/release` and `/close`: sent as the Contractor.
+- `POST /api/budgets/:id/commit`, `/passCheck` and `/close`: sent as the Contractor. A fee is released by the Contractor itself, once it has paid it.
 
 ## Coming
 

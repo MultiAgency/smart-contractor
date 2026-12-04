@@ -1,11 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
-import { Data, Effect, Layer, ManagedRuntime } from "effect";
+import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { type Budget, buildCommitted, buildPaid, enabled, grace, instances, jobAt, maxJobs, ownCommitted, ownPaid } from "../gen/index.ts";
 import type { Sent } from "../src/ledger.ts";
 import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
+import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe";
+import { type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
+import { type Logged, type Outbox, type Topic, hederaTopic, publish } from "../src/hedera/topic.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
 import { posted } from "../src/routes.vibe";
-import { type Caller, bearer, clock, payer } from "../src/sign-in.auth.vibe";
+import { type Caller, bearer, clock, payer, paymaster } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
 
@@ -117,10 +120,54 @@ const nextDueDay = (budget: Budget): number | undefined => {
   return later.length === 0 ? undefined : Math.min(...later);
 };
 
-type BudgetEnv = RetainerEnv & { readonly DAY_LENGTH_MS: string; readonly SENDER_TOKENS: string };
+type BudgetEnv = RetainerEnv &
+  OperatorConfig &
+  PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
 
-/** The Durable Object's SQLite: the log of the one budget it holds, whatever id it is asked by, and the moment its day 0 began. */
-class BudgetStore implements Logs {
+const FIRST_RETRY_MS = 1_000;
+const LAST_RETRY_MS = 300_000;
+
+/** When work that failed is tried again: after 1 second, then twice as long each time, up to 5 minutes. */
+class Backoff {
+  private failures = 0;
+  private at: number | undefined;
+
+  failed(): void {
+    this.failures += 1;
+    this.at = Date.now() + Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** (this.failures - 1));
+  }
+
+  succeeded(): void {
+    this.failures = 0;
+    this.at = undefined;
+  }
+
+  waiting(): boolean {
+    return (this.at ?? 0) > Date.now();
+  }
+
+  /** When to try again: once the wait ends, or soon, in case the try under way never ends. */
+  next(): number {
+    return this.at ?? Date.now() + FIRST_RETRY_MS;
+  }
+}
+
+/** The jobs whose fee MultiAgency pays from its own account and owes now: hired, checked, merged and not yet released. */
+const owed = (budget: Budget, who: string): number[] =>
+  Array.from({ length: maxJobs }, (_, index) => index + 1).filter(
+    (job) => jobAt(budget, job).kind !== "Build" && enabled(budget, { type: "release", job, tx: "unsent", who }, "Contractor"),
+  );
+
+const sha256 = async (text: string): Promise<string> => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+
+/**
+ * The Durable Object's SQLite: the log of the one budget it holds, whatever id it is asked by, and the moment its day 0
+ * began. The log is also the outbox of the HCS topic: an event is unwritten until `hcs_written` holds its position.
+ */
+class BudgetStore implements Logs, Outbox {
   constructor(
     private readonly storage: DurableObjectStorage,
     private readonly dayMs: number,
@@ -128,6 +175,44 @@ class BudgetStore implements Logs {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS hcs_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
+  }
+
+  /** The payout signed for a job, kept from before it was first sent until the network says it never ran. */
+  payout(job: number): Signed | undefined {
+    const [row] = this.storage.sql.exec<{ signed: string }>("SELECT signed FROM payouts WHERE job = ?", job).toArray();
+    return row === undefined ? undefined : (JSON.parse(row.signed) as Signed);
+  }
+
+  keepPayout(job: number, signed: Signed): void {
+    this.storage.sql.exec("INSERT INTO payouts (job, signed) VALUES (?, ?)", job, JSON.stringify(signed));
+  }
+
+  dropPayout(job: number): void {
+    this.storage.sql.exec("DELETE FROM payouts WHERE job = ?", job);
+  }
+
+  private pending(limit: number): Logged[] {
+    return this.storage.sql
+      .exec<{ seq: number; event: string; by_role: string }>(
+        "SELECT seq, event, by_role FROM budget_events WHERE seq NOT IN (SELECT seq FROM hcs_written) ORDER BY seq ASC LIMIT ?",
+        limit,
+      )
+      .toArray()
+      .map((row) => ({ seq: row.seq, event: JSON.parse(row.event) as unknown, by: row.by_role }));
+  }
+
+  unwritten() {
+    return Effect.sync(() => this.pending(-1));
+  }
+
+  hasUnwritten(): boolean {
+    return this.pending(1).length > 0;
+  }
+
+  written(seq: number, transaction: string) {
+    return Effect.sync(() => void this.storage.sql.exec("INSERT INTO hcs_written (seq, transaction_id) VALUES (?, ?)", seq, transaction));
   }
 
   private kept(): Kept[] {
@@ -194,7 +279,14 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   private readonly dayMs: number;
   private readonly store: BudgetStore;
   private readonly budgets: ManagedRuntime.ManagedRuntime<Budgets, never>;
+  private readonly topic: Topic | undefined;
+  private readonly payer: Payer | undefined;
+  private readonly operator: string | undefined;
   private scheduled = false;
+  private writing: Promise<void> | undefined;
+  private paying: Promise<void> | undefined;
+  private readonly writes = new Backoff();
+  private readonly payouts = new Backoff();
 
   constructor(ctx: DurableObjectState, env: BudgetEnv) {
     super(ctx, env);
@@ -202,10 +294,130 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     this.dayMs = Number(env.DAY_LENGTH_MS);
     this.store = new BudgetStore(ctx.storage, this.dayMs);
     this.budgets = ManagedRuntime.make(Layer.effect(Budgets, budgetsIn(this.store)));
+    const operator = hederaOperator(env);
+    this.topic = hederaTopic(env.HCS_TOPIC, operator);
+    this.payer = hederaPayer(env, operator);
+    this.operator = operator?.account;
   }
 
   private run<A, E>(effect: Effect.Effect<A, E, Budgets>): Promise<A> {
     return this.budgets.runPromise(effect);
+  }
+
+  private current(): Promise<Budget> {
+    return this.run(Budgets.use((budgets) => budgets.get(OWN)));
+  }
+
+  /** Runs `work` with no other request or alarm of the budget in between, then pays what it owes and writes what it accepted, without waiting for either. */
+  private gated<A>(work: () => Promise<A>): Promise<A> {
+    return this.ctx.blockConcurrencyWhile(work).finally(() => this.ctx.waitUntil(this.afterwards()));
+  }
+
+  /** Pays each fee owed, then writes what the budget accepted, its releases included, to the topic. */
+  private afterwards(): Promise<void> {
+    return this.pay().then(() => this.write());
+  }
+
+  private name(): string {
+    const name = this.ctx.id.name;
+    if (name === undefined) throw new Error("a budget's Durable Object is reached by its budget's id");
+    return name;
+  }
+
+  /** Pays the fees owed, one run at a time. */
+  private pay(): Promise<void> {
+    this.paying ??= this.payOwed().finally(() => {
+      this.paying = undefined;
+    });
+    return this.paying;
+  }
+
+  // spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
+  private async payOwed(): Promise<void> {
+    const { payer, operator } = this;
+    if (payer === undefined || operator === undefined || this.payouts.waiting()) return;
+    let unpaid = 0;
+    for (const job of owed(await this.ctx.blockConcurrencyWhile(() => this.settle()), operator)) {
+      if (!(await this.payJob(payer, operator, job))) unpaid += 1;
+    }
+    if (unpaid === 0) this.payouts.succeeded();
+    else this.payouts.failed();
+    await this.ctx.blockConcurrencyWhile(async () => this.schedule(await this.current()));
+  }
+
+  /**
+   * Pays one owed fee and releases it under the payment's transaction id; false while it is not known to be paid. A
+   * payout is kept before it is first sent and only ever sent again, so a fee is never paid twice; it is signed anew
+   * only once the network says it never ran. Nothing waits on the network while the budget is held.
+   */
+  private async payJob(payer: Payer, operator: string, job: number): Promise<boolean> {
+    let signed = this.store.payout(job);
+    if (signed === undefined) {
+      const { kind, agent, fee } = jobAt(await this.current(), job);
+      const exit = await Effect.runPromiseExit(payer.sign({ to: agent, cents: fee, memo: `Smart Contractor ${kind} job ${job}` }));
+      if (Exit.isFailure(exit)) {
+        console.error("payout", job, JSON.stringify(Cause.squash(exit.cause)));
+        return false;
+      }
+      signed = exit.value;
+      this.store.keepPayout(job, signed);
+    }
+    const sent = await Effect.runPromiseExit(payer.send(signed));
+    if (Exit.isFailure(sent)) {
+      console.error("payout", job, signed.transaction, JSON.stringify(Cause.squash(sent.cause)));
+      return false;
+    }
+    if (sent.value === "failed") this.store.dropPayout(job);
+    if (sent.value !== "paid") return false;
+    const tx = signed.transaction;
+    return this.ctx.blockConcurrencyWhile(async () => {
+      await this.settle();
+      return this.run(Budgets.use((budgets) => budgets.send(OWN, { type: "release", job, tx, who: operator }, paymaster(operator)))).then(
+        () => true,
+        (error: unknown) => {
+          console.error("paid but not released", job, tx, error);
+          return false;
+        },
+      );
+    });
+  }
+
+  /** Writes the outbox to the topic, one write at a time. */
+  private write(): Promise<void> {
+    this.writing ??= this.drain().finally(() => {
+      this.writing = undefined;
+    });
+    return this.writing;
+  }
+
+  // spec/index.md, "Story: Trust the money"
+  private async drain(): Promise<void> {
+    if (this.topic === undefined || !this.store.hasUnwritten() || this.writes.waiting()) return;
+    const exit = await Effect.runPromiseExit(publish(await sha256(this.name()), this.store, this.topic));
+    if (Exit.isSuccess(exit)) {
+      this.writes.succeeded();
+    } else {
+      console.error("hcs", JSON.stringify(Cause.squash(exit.cause)));
+      this.writes.failed();
+    }
+    await this.schedule(await this.current());
+  }
+
+  /** When the budget's next due day begins, if one is ahead. */
+  private clockAt(budget: Budget): number | undefined {
+    const origin = this.store.origin(budget.now);
+    const day = nextDueDay(budget);
+    return origin === undefined || day === undefined ? undefined : origin + day * this.dayMs;
+  }
+
+  /** When the outbox is next written, while it holds an event. */
+  private writeAt(): number | undefined {
+    return this.topic === undefined || !this.store.hasUnwritten() ? undefined : this.writes.next();
+  }
+
+  /** When the fees owed are next paid, while any is. */
+  private payAt(budget: Budget): number | undefined {
+    return this.payer === undefined || this.operator === undefined || owed(budget, this.operator).length === 0 ? undefined : this.payouts.next();
   }
 
   private async snapshot(id: string): Promise<BudgetSnapshot> {
@@ -214,18 +426,18 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return { id, budget, money, log };
   }
 
+  /** The alarm, at the earliest of the next due day, the next payout and the next write to the topic. */
   private async schedule(budget: Budget): Promise<void> {
-    const origin = this.store.origin(budget.now);
-    if (origin === undefined) return;
-    const day = nextDueDay(budget);
-    if (day === undefined) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(origin + day * this.dayMs);
+    if (this.store.origin(budget.now) === undefined) return;
+    const due = [this.clockAt(budget), this.payAt(budget), this.writeAt()].filter((at) => at !== undefined);
+    if (due.length === 0) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(Math.min(...due));
     this.scheduled = true;
   }
 
   // spec/index.md, "Time passes"
   private async settle(): Promise<Budget> {
-    const budget = await this.run(Budgets.use((budgets) => budgets.get(OWN)));
+    const budget = await this.current();
     const origin = this.store.origin(budget.now);
     const days = origin === undefined ? 0 : Math.floor((Date.now() - origin) / this.dayMs) - budget.now;
     const today = days > 0 ? await this.run(Budgets.use((budgets) => budgets.send(OWN, { type: "tick", days }, clock))) : budget;
@@ -250,16 +462,16 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   async read(id: string): Promise<BudgetSnapshot> {
-    return this.ctx.blockConcurrencyWhile(async () => {
+    return this.gated(async () => {
       await this.settle();
       return this.snapshot(id);
     });
   }
 
   async post(id: string, pathname: string, authorization: string | null, read: BodyRead): Promise<Answer> {
-    const caller = await this.run(bearer(this.env.SENDER_TOKENS, authorization));
+    const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
     if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
-    return this.ctx.blockConcurrencyWhile(async () => {
+    return this.gated(async () => {
       await this.settle();
       const outcome = await this.step(pathname, carried(read), caller);
       if (outcome.status === 404) return { status: 404, body: { error: outcome.error }, headers: {} };
@@ -269,13 +481,19 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     });
   }
 
+  /** The alarm is the clock's when a due day has begun, and otherwise the payouts' and the outbox's: a retry never moves the clock. */
   override async alarm(): Promise<void> {
     this.scheduled = false;
-    await this.ctx.blockConcurrencyWhile(() => this.settle());
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const budget = await this.current();
+      if ((this.clockAt(budget) ?? Infinity) <= Date.now()) await this.settle();
+      else await this.schedule(budget);
+    });
+    await this.afterwards();
   }
 
   async retain(id: string, pathname: string, held: Held): Promise<Answer> {
-    return this.ctx.blockConcurrencyWhile(async () => {
+    return this.gated(async () => {
       const seen = this.store.payment(held.identity);
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
       const budget = await this.settle();
