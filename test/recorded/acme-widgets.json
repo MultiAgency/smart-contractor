@@ -239,7 +239,7 @@
        "verifyHow": "with a test that loads an empty config",
        "title": "Fix the failing CI workflow on main",
        "goal": "CI on main is green again.",
-       "context": "`pnpm test` fails on main since abc1234; the failure is in `src/config.ts`.",
+       "context": "`pnpm test` fails on main since abc1234; the failure is in `src/config.ts`. It parses with @types/node types.",
        "files": [
         "src/config.ts",
         "test/config.test.ts"

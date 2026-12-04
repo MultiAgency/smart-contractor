@@ -49,7 +49,7 @@ export interface Issue { readonly candidate: Found; readonly title: string; read
 export interface Reported { readonly candidate: Found; readonly problems: readonly Problem[]; readonly reason: string }
 
 const emailPattern = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
-const mentionPattern = /(^|[^A-Za-z0-9`/])@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\b/g
+const mentionPattern = /(^|[^A-Za-z0-9`/])@[A-Za-z0-9][A-Za-z0-9-]{0,38}(?![A-Za-z0-9/-])/g
 const phonePattern = /\+\d[\d ().-]{7,}\d|\(\d{3}\) ?\d{3}-\d{4}/g
 
 /** Text with email addresses, @mentions and phone numbers taken out, before any of it reaches the model. */
