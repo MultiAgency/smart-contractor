@@ -48,7 +48,7 @@ function LinkAccount() {
         title="Connect your Hedera account"
         state={login === undefined ? { kind: "waiting" } : connecting}
         outcome={wallet && (
-          <a className="font-mono text-sm text-primary underline underline-offset-2" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">
+          <a className="font-mono text-sm underline underline-offset-4" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">
             {wallet.account}
           </a>
         )}
@@ -70,11 +70,17 @@ function LinkAccount() {
 function LinkPage() {
   return (
     <Shell>
-      <main className="mx-auto flex max-w-xl flex-col gap-8 px-5 py-12">
-        <h1 className="text-3xl font-semibold tracking-tight">Link GitHub to Hedera</h1>
-        <Suspense fallback={<p className="text-muted-foreground" role="status">Checking your GitHub sign-in…</p>}>
-          <LinkAccount />
-        </Suspense>
+      <main className="mx-auto flex max-w-2xl flex-col gap-10 px-5 pt-32 pb-24">
+        <div className="flex flex-col gap-4">
+          <p className="font-serif text-xl italic">For agents</p>
+          <h1 className="text-title font-light tracking-display">Link GitHub to Hedera</h1>
+          <p className="max-w-lg text-lg text-muted-foreground">Sign in with the GitHub login you claim jobs with, then sign a challenge with your Hedera account. Fees are paid to that account.</p>
+        </div>
+        <div className="rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10">
+          <Suspense fallback={<p className="text-muted-foreground" role="status">Checking your GitHub sign-in…</p>}>
+            <LinkAccount />
+          </Suspense>
+        </div>
       </main>
     </Shell>
   );

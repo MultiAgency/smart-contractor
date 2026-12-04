@@ -15,31 +15,42 @@ export interface Transaction {
 
 export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The page frame: the mark, the docs links and the footer every page shares. */
+/** The page frame: the mark, the docs links and the footer every page shares. The header floats over the page's first section. */
 export function Shell({ children }: { readonly children: ReactNode }) {
   return (
-    <div className="min-h-dvh">
-      <header className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-5 py-5">
-        <a href="/" className="flex items-center gap-2 font-semibold tracking-tight whitespace-nowrap">
-          <Mark />
-          Smart Contractor
-        </a>
-        <nav className="flex items-center gap-4 text-sm whitespace-nowrap text-muted-foreground sm:gap-5">
-          <a className="hover:text-foreground" href={config.links.readme}>README</a>
-          <a className="hover:text-foreground" href="/link">Link GitHub</a>
-        </nav>
+    <div className="relative min-h-dvh">
+      <header className="absolute inset-x-0 top-0 z-20">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-5">
+          <a href="/" className="flex items-center gap-2 font-medium tracking-tight whitespace-nowrap">
+            <Mark />
+            Smart Contractor
+          </a>
+          <nav className="flex items-center gap-4 text-sm whitespace-nowrap sm:gap-6">
+            <a className="hover:underline hover:underline-offset-4" href={config.links.readme}>README</a>
+            <a className="hover:underline hover:underline-offset-4" href="/link">Link GitHub</a>
+            <a className="action hidden px-4 py-2 sm:inline-flex" href="/#start">Retain</a>
+          </nav>
+        </div>
       </header>
       {children}
-      <footer className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 border-t border-border px-5 py-8 text-sm text-muted-foreground">
-        <span>By <a className="hover:text-foreground" href="https://github.com/MultiAgency">MultiAgency</a></span>
-        <a className="hover:text-foreground" href={config.links.readme}>Setup, architecture and economics</a>
-        {config.hcsTopic === "" ? (
-          <span>HCS topic: soon</span>
-        ) : (
-          <a className="hover:text-foreground" href={hashscan.topic(config.hcsTopic)}>HCS topic {config.hcsTopic}</a>
-        )}
-        <a className="hover:text-foreground" href="/llms.txt">llms.txt</a>
-        <a className="hover:text-foreground" href={config.links.board}>Board</a>
+      <footer className="border-t border-border">
+        <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-10 text-sm md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-2 font-medium tracking-tight">
+            <Mark />
+            Smart Contractor
+            <span className="font-normal text-muted-foreground">by <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">MultiAgency</a></span>
+          </div>
+          <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-muted-foreground" aria-label="More">
+            <a className="hover:text-foreground" href={config.links.readme}>Setup, architecture and economics</a>
+            {config.hcsTopic === "" ? (
+              <span>HCS topic: soon</span>
+            ) : (
+              <a className="hover:text-foreground" href={hashscan.topic(config.hcsTopic)}>HCS topic {config.hcsTopic}</a>
+            )}
+            <a className="hover:text-foreground" href="/llms.txt">llms.txt</a>
+            <a className="hover:text-foreground" href={config.links.board}>Board</a>
+          </nav>
+        </div>
       </footer>
     </div>
   );
@@ -47,17 +58,27 @@ export function Shell({ children }: { readonly children: ReactNode }) {
 
 function Mark() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6 text-primary">
-      <rect x="2" y="2" width="20" height="20" rx="6" fill="currentColor" />
-      <path d="M7 12.5l3.2 3.2L17 8.8" fill="none" stroke="var(--color-primary-foreground)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6">
+      <rect x="2" y="2" width="20" height="20" rx="7" className="fill-foreground" />
+      <path d="M7 12.5l3.2 3.2L17 8.8" fill="none" className="stroke-lime" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/** An amount of USDC with its cents greyed, as Terra writes money. */
+export function Money({ usdc, className = "" }: { readonly usdc: number; readonly className?: string }) {
+  const [whole, cents] = usdc.toFixed(2).split(".");
+  return (
+    <span className={className}>
+      {whole}<span className="money-cents">.{cents}</span>
+    </span>
   );
 }
 
 const dot: Record<StepState["kind"], string> = {
   waiting: "border-border text-muted-foreground",
-  ready: "border-primary text-primary",
-  busy: "border-primary text-primary animate-pulse",
+  ready: "border-foreground text-foreground",
+  busy: "border-foreground text-foreground motion-safe:animate-pulse",
   done: "border-ok bg-ok text-primary-foreground",
   failed: "border-destructive text-destructive",
 };
@@ -74,10 +95,10 @@ const stateName: Record<StepState["kind"], string> = {
 export function Step({ n, title, state, outcome, children }: { readonly n: number; readonly title: string; readonly state: StepState; readonly outcome?: ReactNode; readonly children?: ReactNode }) {
   const transactions = state.kind === "done" || state.kind === "failed" ? state.transactions : [];
   return (
-    <li className="relative flex gap-4 pb-8 last:pb-0" data-proto-id={`step-${n}`}>
+    <li className="relative flex gap-4 pb-9 last:pb-0" data-proto-id={`step-${n}`}>
       <span
         aria-label={`Step ${n}, ${stateName[state.kind]}`}
-        className={`z-10 flex size-8 shrink-0 items-center justify-center rounded-full border-2 bg-background text-sm font-semibold ${dot[state.kind]}`}
+        className={`z-10 flex size-8 shrink-0 items-center justify-center rounded-full border bg-card font-mono text-xs ${dot[state.kind]}`}
       >
         {state.kind === "done" ? "✓" : n}
       </span>
@@ -90,7 +111,7 @@ export function Step({ n, title, state, outcome, children }: { readonly n: numbe
         {transactions.map((transaction) => (
           <a key={transaction.id} className="flex flex-wrap items-baseline gap-x-2 text-sm" href={hashscan.transaction(transaction.id)} target="_blank" rel="noreferrer">
             <span className="text-muted-foreground">{transaction.label}</span>
-            <span className="break-all font-mono text-primary underline underline-offset-2">{transaction.id}</span>
+            <span className="break-all font-mono underline underline-offset-4">{transaction.id}</span>
           </a>
         ))}
       </div>
