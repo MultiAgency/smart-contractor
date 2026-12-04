@@ -95,8 +95,8 @@ body { @apply bg-background font-sans text-foreground antialiased; }
   .steps:has(> li:is(:hover, :focus-within)) > li:is(:hover, :focus-within) { flex-grow: 3; opacity: 1; }
   .step-title { font-size: 1.875rem; transition: font-size 0.72s var(--ease-spring); }
   .steps > li:is(:hover, :focus-within) .step-title { font-size: 3.75rem; }
-  .step-detail { opacity: 0; transition: opacity 0.4s ease-out; }
-  .steps > li:is(:hover, :focus-within) .step-detail { opacity: 1; }
+  .step-detail { transition: opacity 0.4s ease-out; }
+  .steps:has(> li:is(:hover, :focus-within)) > li:not(:hover, :focus-within) .step-detail { opacity: 0; }
 }
 
 @keyframes word {
