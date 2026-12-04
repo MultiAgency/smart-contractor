@@ -13,7 +13,7 @@ export error Unreadable { url: string; reason: string }
 /** Posting needs a token that can write the repository's issues, and none was given. */
 export error NoToken { slug: string }
 
-/** GitHub did not take an issue or label the Contractor posted to the repository. */
+/** GitHub did not take an issue, comment or label the Contractor posted to the repository. */
 export error CannotPost { slug: string; url: string; status: number }
 
 /** GitHub refused the request for its rate limit, which resets at `resetsAt` (empty when GitHub did not say), read with or without a token. */
@@ -29,7 +29,7 @@ schema RepoReply { default_branch: string }
 schema RunReply { workflow_id: number; name: string; path: string; event: string; status: string; conclusion: string | null; html_url: string; head_sha: string }
 schema RunsReply { workflow_runs: RunReply[] }
 schema LabelReply { name: string }
-schema AssigneeReply { login: string }
+schema UserReply { login: string }
 schema IssueReply {
   number: number
   title: string
@@ -37,13 +37,16 @@ schema IssueReply {
   html_url: string
   state: string
   labels: LabelReply[]
-  assignees?: AssigneeReply[]
+  user: UserReply | null
+  assignees?: UserReply[]
   pull_request?: Schema.Unknown
 }
+schema CommentReply { body?: string; issue_url: string; user: UserReply | null }
 schema TreeEntry { path: string; type: string }
 schema TreeReply { tree: TreeEntry[]; truncated?: boolean }
 schema LatestReply { version: string }
 schema PostedReply { number: number; html_url: string }
+schema CommentedReply { html_url: string }
 
 /** The latest completed run of one workflow on the default branch, and the workflow file it ran. */
 export interface Run { readonly workflow: string; readonly path: string; readonly link: string; readonly failed: boolean; readonly sha: string }
@@ -58,6 +61,8 @@ export interface Issue {
   readonly labels: readonly string[]
   /** The logins of the people assigned to it. */
   readonly assignees: readonly string[]
+  /** What the Contractor wrote on it: its body, where the Contractor opened it, and each of its own comments on it. */
+  readonly notes: readonly string[]
 }
 
 /** A file's text, by its path in the repository. */
@@ -127,10 +132,15 @@ effect function fetch(url: string, raw: boolean) {
   return try execute(HttpClientRequest.get(url), raw)
 }
 
-effect function post(slug: Slug, url: string, payload: unknown) {
+effect function post(slug: Slug, url: string, payload: unknown, answered: number) {
   const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), payload), false)
-  if (response.status !== 201) throw new CannotPost({ slug, url, status: response.status })
+  if (response.status !== answered) throw new CannotPost({ slug, url, status: response.status })
   return response
+}
+
+effect function decoded<S extends Schema.Constraint>(url: string, response: HttpClientResponse.HttpClientResponse, shape: S) {
+  const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
+  return try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
 }
 
 function nextPage(response: HttpClientResponse.HttpClientResponse): string | undefined {
@@ -140,9 +150,7 @@ function nextPage(response: HttpClientResponse.HttpClientResponse): string | und
 effect function getPage<S extends Schema.Constraint>(url: string, shape: S) {
   const response = try fetch(url, false)
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
-  const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
-  const value = try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
-  return { value, next: nextPage(response) }
+  return { value: try decoded(url, response, shape), next: nextPage(response) }
 }
 
 effect function getJson<S extends Schema.Constraint>(url: string, shape: S) {
@@ -171,6 +179,7 @@ effect function getText(url: string): (string | undefined)!(Unreadable | RateLim
 
 const runPages = 3
 const issuePages = 10
+const commentPages = 10
 
 /** The latest completed run of each of the repository's own workflows, newest first as GitHub lists them; GitHub's dynamic runs, such as Dependabot's, are not its CI. */
 export function latestRuns(runs: readonly RunReply[]): Run[] {
@@ -184,21 +193,40 @@ export function latestRuns(runs: readonly RunReply[]): Run[] {
   return latest
 }
 
-/** Reads what the Contractor needs of a repository, on its default branch. Nothing is written. */
+/** The newest comments `contractor` wrote on the repository's issues, by the issue's number; none where its account is unknown. */
+effect function notesBy(base: string, contractor: string | undefined) {
+  const notes = new Map<number, string[]>()
+  if (contractor === undefined) return { notes, complete: true }
+  const comments = try getPages(`${base}/issues/comments?sort=created&direction=desc&per_page=100`, Schema.Array(CommentReply), commentPages)
+  for (const comment of comments.values.flat()) {
+    if (comment.user?.login !== contractor) continue
+    const issue = Number(comment.issue_url.split("/").pop())
+    notes.set(issue, [...(notes.get(issue) ?? []), comment.body ?? ""])
+  }
+  return { notes, complete: comments.complete }
+}
+
+/**
+ * Reads what the Contractor needs of a repository, on its default branch, and what its own account, the token's, wrote
+ * on the repository's issues; without a token that account is unknown, and nothing counts as its own. Nothing is written.
+ */
 export effect function readRepository(slug: Slug) {
   const access = try GitHubAccess
   const base = `${access.api}/repos/${slug}`
+  const contractor = access.token === undefined ? undefined : (try getJson(`${access.api}/user`, UserReply)).login
   const repo = try getJson(base, RepoReply)
   const branch = encodeURIComponent(repo.default_branch)
-  const [runs, issues, tree] = try.all [
+  const [runs, issues, comments, tree] = try.all [
     getPages(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply, runPages),
     getPages(`${base}/issues?state=all&per_page=100`, Schema.Array(IssueReply), issuePages),
+    notesBy(base, contractor),
     getJson(`${base}/git/trees/${branch}?recursive=1`, TreeReply),
   ]
   const truncated = tree.truncated === true
   const warnings = [
     runs.complete ? "" : `Read the latest ${runPages * 100} runs only: a workflow that last ran before them is not checked.`,
     issues.complete ? "" : `Read the latest ${issuePages * 100} issues and pull requests only: work posted in an older issue can be found again.`,
+    comments.complete ? "" : `Read the latest ${commentPages * 100} comments only: work posted in an older comment can be found again.`,
     truncated ? "GitHub truncated the file tree: a listed file missing from it is looked up on its own." : "",
   ].filter((warning) => warning !== "")
   const paths = tree.tree.map((entry) => entry.path)
@@ -225,6 +253,7 @@ export effect function readRepository(slug: Slug) {
       open: issue.state === "open",
       labels: issue.labels.map((label) => label.name),
       assignees: (issue.assignees ?? []).map((assignee) => assignee.login),
+      notes: [...(contractor !== undefined && issue.user?.login === contractor ? [issue.body ?? ""] : []), ...(comments.notes.get(issue.number) ?? [])],
     })),
     paths,
     truncated,
@@ -284,15 +313,26 @@ export effect function ensureLabel(slug: Slug, label: { name: string; color: str
   const found = try fetch(url, false)
   if (found.status === 200) return
   if (found.status !== 404) throw new CannotPost({ slug, url, status: found.status })
-  try post(slug, labels, label)
+  try post(slug, labels, label, 201)
 }
 
 /** Opens an issue in the repository, and answers its number and link. */
 export effect function openIssue(slug: Slug, issue: { title: string; body: string; labels: readonly string[] }) {
   const access = try GitHubAccess
   const url = `${access.api}/repos/${slug}/issues`
-  const response = try post(slug, url, { title: issue.title, body: issue.body, labels: issue.labels })
-  const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
-  const reply = try Effect.mapError(Schema.decodeUnknownEffect(PostedReply)(body), (error) => new Unreadable({ url, reason: error.message }))
+  const reply = try decoded(url, try post(slug, url, { title: issue.title, body: issue.body, labels: issue.labels }, 201), PostedReply)
   return { number: reply.number, link: reply.html_url }
+}
+
+/** Comments on an issue of the repository, and answers the comment's link. */
+export effect function commentOn(slug: Slug, number: number, body: string) {
+  const access = try GitHubAccess
+  const url = `${access.api}/repos/${slug}/issues/${number}/comments`
+  return (try decoded(url, try post(slug, url, { body }, 201), CommentedReply)).html_url
+}
+
+/** Adds labels to an issue of the repository, beside those it has. */
+export effect function addLabels(slug: Slug, number: number, labels: readonly string[]) {
+  const access = try GitHubAccess
+  try post(slug, `${access.api}/repos/${slug}/issues/${number}/labels`, { labels }, 200)
 }

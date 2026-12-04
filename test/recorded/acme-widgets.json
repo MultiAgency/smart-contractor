@@ -1,4 +1,11 @@
 {
+  "GET https://api.github.com/user": [
+    {
+      "body": {
+        "login": "smart-contractor"
+      }
+    }
+  ],
   "GET https://api.github.com/repos/acme/widgets": [
     {
       "body": {
@@ -70,6 +77,9 @@
           "title": "Crash on an empty config",
           "body": "Loading an empty config throws. Reported by ana@example.com, cc @ana-smith.",
           "html_url": "https://github.com/acme/widgets/issues/1",
+          "user": {
+            "login": "ana"
+          },
           "state": "open",
           "labels": []
         },
@@ -78,6 +88,9 @@
           "title": "Add a dark theme",
           "body": "**Goal:** ...",
           "html_url": "https://github.com/acme/widgets/issues/2",
+          "user": {
+            "login": "cy"
+          },
           "state": "open",
           "labels": [
             {
@@ -90,6 +103,9 @@
           "title": "Fix the failing Release workflow",
           "body": "Source: https://github.com/acme/widgets/actions/workflows/release.yml and https://www.npmjs.com/package/vitest\n\nContractor budget B0 job 1\nContractor budget B0 job 2",
           "html_url": "https://github.com/acme/widgets/issues/3",
+          "user": {
+            "login": "smart-contractor"
+          },
           "state": "open",
           "labels": [
             {
@@ -354,6 +370,9 @@
           "title": "Bump eslint",
           "body": "",
           "html_url": "https://github.com/acme/widgets/issues/4",
+          "user": {
+            "login": "dependabot[bot]"
+          },
           "state": "open",
           "labels": [],
           "pull_request": {
@@ -365,6 +384,9 @@
           "title": "Document the config file",
           "body": "The README does not say which keys the config takes.",
           "html_url": "https://github.com/acme/widgets/issues/5",
+          "user": {
+            "login": "ana"
+          },
           "state": "open",
           "labels": [
             {
@@ -377,6 +399,9 @@
           "title": "Fix the failing CI workflow",
           "body": "Source: https://github.com/acme/widgets/actions/workflows/ci.yml and https://github.com/acme/widgets/issues/7\n\nContractor budget B0 job 3\nContractor budget B0 job 4",
           "html_url": "https://github.com/acme/widgets/issues/6",
+          "user": {
+            "login": "smart-contractor"
+          },
           "state": "closed",
           "labels": [
             {
@@ -389,6 +414,9 @@
           "title": "Retry a failed save",
           "body": "Saving fails once in a while.",
           "html_url": "https://github.com/acme/widgets/issues/7",
+          "user": {
+            "login": "cy"
+          },
           "state": "open",
           "labels": []
         },
@@ -397,9 +425,32 @@
           "title": "Record the release video",
           "body": "A walkthrough of the new config loader.",
           "html_url": "https://github.com/acme/widgets/issues/8",
+          "user": {
+            "login": "ben"
+          },
           "state": "open",
           "labels": [],
           "assignees": [{ "login": "ben" }]
+        }
+      ]
+    }
+  ],
+  "GET https://api.github.com/repos/acme/widgets/issues/comments?sort=created&direction=desc&per_page=100": [
+    {
+      "body": [
+        {
+          "body": "Taking this one.\n\nContractor budget B7 job 1",
+          "issue_url": "https://api.github.com/repos/acme/widgets/issues/3",
+          "user": {
+            "login": "cy"
+          }
+        },
+        {
+          "body": "Approved, thanks.",
+          "issue_url": "https://api.github.com/repos/acme/widgets/issues/2",
+          "user": {
+            "login": "ana"
+          }
         }
       ]
     }
@@ -472,6 +523,45 @@
         "html_url": "https://github.com/acme/widgets/issues/8",
         "state": "open"
       }
+    }
+  ],
+  "POST https://api.github.com/repos/acme/widgets/issues/1/comments": [
+    {
+      "status": 201,
+      "body": {
+        "id": 101,
+        "html_url": "https://github.com/acme/widgets/issues/1#issuecomment-101"
+      }
+    }
+  ],
+  "POST https://api.github.com/repos/acme/widgets/issues/1/labels": [
+    {
+      "body": [
+        {
+          "name": "proposed"
+        }
+      ]
+    }
+  ],
+  "POST https://api.github.com/repos/acme/widgets/issues/5/comments": [
+    {
+      "status": 201,
+      "body": {
+        "id": 102,
+        "html_url": "https://github.com/acme/widgets/issues/5#issuecomment-102"
+      }
+    }
+  ],
+  "POST https://api.github.com/repos/acme/widgets/issues/5/labels": [
+    {
+      "body": [
+        {
+          "name": "docs"
+        },
+        {
+          "name": "proposed"
+        }
+      ]
     }
   ]
 }

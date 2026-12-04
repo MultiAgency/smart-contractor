@@ -1,7 +1,7 @@
 // spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { retained } from "../../gen/work.effect.vibe"
-import { GitHubAccess, NoToken, type Slug, Unreadable, ensureLabel, openIssue } from "./github.vibe"
+import { GitHubAccess, NoToken, type Slug, Unreadable, addLabels, commentOn, ensureLabel, openIssue } from "./github.vibe"
 import { type Issue, proposed } from "./write.vibe"
 
 /** Where the Contractor's Worker answers, which keeps each budget. */
@@ -61,14 +61,26 @@ export effect function readyToPost(slug: Slug, budget: string) {
   return retainer
 }
 
-/** Opens each issue in the repository, one at a time, labelled as written, after making the `proposed` label where it is missing. */
+/** An open issue's write-up posted in place: the Contractor's comment on it, under the written title, and the issue labelled as written. */
+effect function rewrite(slug: Slug, issue: Issue) {
+  const number = Number(issue.candidate.link.split("/").pop())
+  const link = try commentOn(slug, number, `### ${issue.title}\n\n${issue.body}`)
+  try addLabels(slug, number, issue.labels)
+  return { number, link }
+}
+
+/**
+ * Posts each issue in the repository, one at a time, labelled as written, after making the `proposed` label where it is
+ * missing: an open issue's in place, any other work's as a new issue. Answers each by the number of the issue it is
+ * posted on and the link of what was posted.
+ */
 export effect function postIssues(slug: Slug, issues: readonly Issue[]) {
   if (issues.length === 0) return []
   try ensureLabel(slug, proposed)
   const posted: { number: number; link: string; title: string; source: string }[] = []
   for (const issue of issues) {
-    const opened = try openIssue(slug, issue)
-    posted.push({ ...opened, title: issue.title, source: issue.candidate.link })
+    const done = issue.candidate.source === "OpenIssue" ? try rewrite(slug, issue) : try openIssue(slug, issue)
+    posted.push({ ...done, title: issue.title, source: issue.candidate.link })
   }
   return posted
 }
