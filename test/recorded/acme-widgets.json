@@ -393,9 +393,17 @@
     {
      "number": 6,
      "title": "Fix the failing CI workflow",
-     "body": "Source: https://github.com/acme/widgets/actions/workflows/ci.yml\n\nContractor budget B0 job 3\nContractor budget B0 job 4",
+     "body": "Source: https://github.com/acme/widgets/actions/workflows/ci.yml and https://github.com/acme/widgets/issues/7\n\nContractor budget B0 job 3\nContractor budget B0 job 4",
      "html_url": "https://github.com/acme/widgets/issues/6",
      "state": "closed",
+     "labels": []
+    },
+    {
+     "number": 7,
+     "title": "Retry a failed save",
+     "body": "Saving fails once in a while.",
+     "html_url": "https://github.com/acme/widgets/issues/7",
+     "state": "open",
      "labels": []
     }
    ]

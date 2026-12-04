@@ -19,10 +19,10 @@ export function isPosted(issue: Issue): boolean {
   return budgetLine.test(issue.body) || issue.labels.includes("agent-ready")
 }
 
-/** Every link an open posted issue holds, its own included: the sources of work posted and not yet closed. */
+/** Every link the posted issues among `issues` hold, their own included: the sources of work they were written from. */
 export function postedLinks(issues: readonly Issue[]): string[] {
   const links = new Set<string>()
-  for (const issue of issues.filter((issue) => issue.open && isPosted(issue))) {
+  for (const issue of issues.filter(isPosted)) {
     links.add(issue.link)
     for (const link of issue.body.match(linkPattern) ?? []) links.add(link)
   }
@@ -86,14 +86,15 @@ export interface Steer { readonly labels: readonly string[] }
 
 /**
  * One candidate per signal: each latest run that failed on the default branch, each open issue not posted already and
- * each outdated dependency, leaving out any whose source an open posted issue links. A candidate links the work, not one
- * occurrence of it: the failing workflow, not its run, and the package, not its version. Nothing is written.
+ * each outdated dependency, leaving out an issue any posted issue links, and a workflow or package an open posted issue
+ * links. A candidate links the work, not one occurrence of it: the failing workflow, not its run, and the package, not
+ * its version. Nothing is written.
  */
 export function findWork(snapshot: Snapshot, latest: Record<string, string>, steer: Steer): Found[] {
   const repo = `https://github.com/${snapshot.slug}`
   const failing: Found[] = snapshot.runs.filter((run) => run.failed).map((run) => ({
     source: "FailingRun",
-    link: `${repo}/actions/workflows/${run.path.split("/").pop()}`,
+    link: `${repo}/actions/workflows/${run.path.replace(/@.*$/, "").split("/").pop()}`,
     title: `Fix the failing ${run.workflow} workflow on ${snapshot.branch}`,
     detail: `The latest run of the ${run.workflow} workflow (${run.path}) on ${snapshot.branch}, at commit ${run.sha}, failed: ${run.link}`,
   }))
@@ -109,6 +110,11 @@ export function findWork(snapshot: Snapshot, latest: Record<string, string>, ste
       title: `Upgrade ${dependency.name} to ${latest[dependency.name]}`,
       detail: `${repo}/blob/${snapshot.branch}/package.json pins ${dependency.name} at ${dependency.range}; the latest is ${latest[dependency.name]}.`,
     }))
-  const posted = postedLinks(snapshot.issues)
-  return [...failing, ...issues, ...outdated].filter((found) => isNew(found, posted))
+  const everPosted = postedLinks(snapshot.issues)
+  const stillPosted = postedLinks(snapshot.issues.filter((issue) => issue.open))
+  return [
+    ...failing.filter((found) => isNew(found, stillPosted)),
+    ...issues.filter((found) => isNew(found, everPosted)),
+    ...outdated.filter((found) => isNew(found, stillPosted)),
+  ]
 }
