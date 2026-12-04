@@ -8,9 +8,12 @@ import { type WriteOptions, findWorkReport, markdown, writeIssuesReport } from "
 import { isPosted, postedJobs } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited } from "../src/github/github.vibe"
 import { Model, ModelFromEnv, NoModel } from "../src/github/write.vibe"
+import { answerAad, answerKey, encryptRequest, open, openAnswer, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
+import { ed25519, x25519 } from "@noble/curves/ed25519.js"
 import { ContractorApi, ContractorApiFromEnv } from "../src/github/post.vibe"
 import { type Reply, recorded } from "./recorded.ts"
 import widgets from "./recorded/acme-widgets.json" with { type: "json" }
+import vectors from "./fixtures/e2ee-v4.json" with { type: "json" }
 
 /** Sends `input` to budget `id`, from `who` signed in as `by`. */
 effect function send(id: string, input: unknown, by: Role, who: PersonId) { return try (try Budgets).dispatch(id, input, signedIn(by, who)) }
@@ -152,7 +155,7 @@ function recordedModel() {
       effect complete(request) {
         const response = try Effect.orDie(http.execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("https://api.model.test/v1/chat/completions"), { ...request, model: "test-model" })))
         const reply = try Effect.orDie(response.json)
-        return { reply, receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: response.headers["x-signature-kind"] ?? "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" } }
+        return { reply, receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: response.headers["x-signature-kind"] ?? "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" }, wire: { request: "request", answer: "answer", key: "key" } }
       },
     }
   })
@@ -271,6 +274,60 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       ],
     ))
   }
+})
+
+function bytes(hex: string): Uint8Array { return Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16)) }
+function hexOf(data: Uint8Array): string { return Array.from(data, (byte) => byte.toString(16).padStart(2, "0")).join("") }
+
+// spec/work/index.md, "Story: Write an issue"
+it.effect("Write an issue: the writer encrypts as NEAR AI's E2EE v4 vectors do, and opens each answer with its own key alone", () => effect {
+  const suite = vectors.suites.ed25519
+  const replyKey = bytes(suite.canonical_reply_public_key_hex)
+  const nonce = bytes(suite.request_nonce_hex)
+  const secret = bytes(suite.request.shared_secret_hex)
+  const request = bytes(suite.request.ciphertext_hex)
+  const aad = requestAad(replyKey, suite.model)
+  const frame = requestFrame(new TextEncoder().encode(JSON.stringify(suite.request.inner_json)), suite.unix_secs, nonce)
+  const encrypted = try encryptRequest(secret, request.subarray(32, 56), aad, frame)
+  const answer = bytes(suite.json_response.ciphertext_hex)
+  const key = try answerKey(secret, answer.subarray(0, 16), replyKey, nonce)
+  const streamedKey = try answerKey(bytes(suite.stream_request.shared_secret_hex), bytes(suite.sse.events[0].ciphertext_hex).subarray(0, 16), replyKey, nonce)
+  const opening = { secret, nonce, replyKey }
+  const opened = try open(JSON.stringify({ id: "chatcmpl-v4-vec", encrypted_response: suite.json_response.ciphertext_hex }), opening)
+  const tampered = answer.slice()
+  tampered[answer.length - 1] ^= 1
+  const refused = [
+    openAnswer(answer, bytes(suite.sse.response_key_hex), replyKey, nonce) catch (error) => error.step,
+    openAnswer(tampered, key, replyKey, nonce) catch (error) => error.step,
+  ]
+  const asked = { model: suite.model, messages: [{ role: "user", content: "Write an issue." }] }
+  const sealed = try seal(asked, suite.model_public_key_hex, suite.unix_secs)
+  const sent = try Effect.try(() => JSON.parse(sealed.body) as { model: string; stream: boolean; encrypted_request: string })
+  const toModel = bytes(sent.encrypted_request)
+  const modelSecret = try Effect.try(() => x25519.getSharedSecret(ed25519.utils.toMontgomerySecret(bytes(suite.model_private_key_hex)), toModel.subarray(0, 32)))
+  const resealed = try encryptRequest(modelSecret, toModel.subarray(32, 56), requestAad(bytes(sealed.replyKey), suite.model), requestFrame(new TextEncoder().encode(JSON.stringify({ ...asked, stream: false })), suite.unix_secs, sealed.opening.nonce))
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      vectors.padme_cases.map((c) => [padme(c.input), padded(c.input, 256), padded(c.input, 64)]),
+      hexOf(aad),
+      hexOf(answerAad(replyKey, nonce, answer.subarray(0, 16))),
+      hexOf(encrypted) === hexOf(request.subarray(56)),
+      [hexOf(key), hexOf(streamedKey)],
+      opened,
+      refused,
+      [sent.model, sent.stream, hexOf(modelSecret) === hexOf(sealed.opening.secret), hexOf(resealed) === hexOf(toModel.subarray(56))],
+    ],
+    [
+      vectors.padme_cases.map((c) => [c.padme, c.req_padded, c.resp_padded]),
+      suite.request.aad_hex,
+      suite.json_response.aad_hex,
+      true,
+      [suite.json_response.response_key_hex, suite.sse.response_key_hex],
+      { answer: JSON.stringify(suite.json_response.plaintext), key: suite.json_response.response_key_hex },
+      ["open the answer", "open the answer"],
+      [suite.model, false, true, true],
+    ],
+  ))
 })
 
 const listIssues = "GET https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100"

@@ -1,9 +1,11 @@
 // spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
-import { InferenceClient } from "@nearai/inference-sdk/node"
+import { AttestationClient, DEFAULT_NEAR_AI_CLOUD_BASE_URL, InferenceClient, createPinnedTlsFetch, verifyGatewayResponse, verifyModelResponse } from "@nearai/inference-sdk/node"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { maxJobs } from "../../gen/index.effect.vibe"
 import { type Draft, type Problem, type Repository, type Section, problems } from "../../gen/work.effect.vibe"
 import { type Found, ciScripts, postedJobs, scripts } from "./find.vibe"
 import { type Snapshot, Unreadable, existingPaths } from "./github.vibe"
+import { chatPath, open, seal } from "./e2ee.vibe"
 
 /**
  * A reply receipt as NEAR AI's Verification Center reads it: the completion and its model, whether the model signed it
@@ -20,8 +22,11 @@ export interface Receipt {
   readonly signature: string
 }
 
-/** A completion as the model answered it, and its verified receipt. */
-export interface Completed { readonly reply: unknown; readonly receipt: Receipt }
+/** What the receipt's hashes cover, as sent and received, and the key that opens this answer and no other. */
+export interface Wire { readonly request: string; readonly answer: string; readonly key: string }
+
+/** A completion as the model answered it, its verified receipt, and the bytes and key that prove the answer later. */
+export interface Completed { readonly reply: unknown; readonly receipt: Receipt; readonly wire: Wire }
 
 /** What the writer asks the model: everything of a chat completion but the model, which the service names. */
 export type Asked = Omit<Parameters<InferenceClient["chat"]["completions"]["create"]>[0], "model" | "stream">
@@ -45,18 +50,56 @@ export const ModelFromEnv = Layer.effect(Model, effect {
   const key = try read("NEARAI_API_KEY")
   const missing = [name === "" ? "CONTRACTOR_MODEL" : "", key === "" ? "NEARAI_API_KEY" : ""].filter((variable) => variable !== "")
   if (missing.length > 0) throw new NoModel({ missing })
-  const client = try Effect.orDie(Effect.try(() => new InferenceClient({ apiKey: key, e2ee: true })))
+  const client = try Effect.orDie(Effect.try(() => new InferenceClient({ apiKey: key })))
   const failed = (step: string) => (error: unknown) => new Unwritten({ reason: `NEAR AI Cloud ${step}: ${causes(error).map((said) => said.replace(/\.$/, "")).join(": ").slice(0, 300)}` })
   return {
     name,
     effect complete(request) {
-      const reply = try tryPromise({ try: () => client.chat.completions.create({ ...request, model: name, stream: false }), catch: failed("did not answer") })
-      const verified = try tryPromise({ try: () => client.verifyResponse(reply.id), catch: failed("did not verify the answer") })
-      const { signer, signedText, signature } = verified.signature
-      return { reply, receipt: { completionId: verified.id, model: name, signatureKind: verified.signatureKind, signingAlgo: signer.signingAlgo, signingAddress: signer.signingAddress, signedText, signature } }
+      const attested = try tryPromise({ try: () => client.verify(name), catch: failed("did not attest the model") })
+      const report = attested.models.find((candidate) => candidate.signer.signingAlgo === "ed25519" && candidate.signingPublicKey !== undefined)
+      if (report?.signingPublicKey === undefined) throw new Unwritten({ reason: `NEAR AI Cloud attested no encryption key for ${name}` })
+      const binding = attested.gateway.tlsBinding
+      if (binding.kind !== "attested") throw new Unwritten({ reason: "NEAR AI Cloud's gateway is not bound to its TLS key" })
+      const pinned = try Effect.try({ try: () => createPinnedTlsFetch(binding.spkiFingerprint), catch: failed("could not pin its gateway") })
+      const now = try Clock.currentTimeMillis
+      const sealed = try Effect.mapError(seal({ ...request, model: name }, report.signingPublicKey, Math.floor(now / 1000)), (error) => new Unwritten({ reason: `could not ${error.step}` }))
+      const sent = HttpClientRequest.setHeaders(HttpClientRequest.bodyText(HttpClientRequest.post(new URL(chatPath, DEFAULT_NEAR_AI_CLOUD_BASE_URL).href), sealed.body, "application/json"), {
+        authorization: `Bearer ${key}`,
+        "x-signing-algo": "ed25519",
+        "x-client-pub-key": sealed.replyKey,
+        "x-model-pub-key": report.signingPublicKey,
+        "x-encryption-version": "4",
+        "x-no-aliasing": "true",
+      })
+      const answer = try effect {
+        provide FetchHttpClient.layer, FetchHttpClient.Fetch = pinned {
+          const response = try Effect.mapError(HttpClient.execute(sent), failed("did not answer"))
+          const text = try Effect.mapError(response.text, failed("did not answer"))
+          if (response.status !== 200) throw new Unwritten({ reason: `NEAR AI Cloud answered status ${response.status}: ${text.slice(0, 300)}` })
+          return text
+        }
+      }
+      const opened = try Effect.mapError(open(answer, sealed.opening), (error) => new Unwritten({ reason: `could not ${error.step}` }))
+      const reply = try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(opened.answer), (error) => new Unwritten({ reason: error.message }))
+      const { id } = try Effect.mapError(Schema.decodeUnknownEffect(Answered)(reply), (error) => new Unwritten({ reason: error.message }))
+      const signatures = try Effect.orDie(Effect.try(() => new AttestationClient({ apiKey: key, fetch: pinned })))
+      const signature = try tryPromise({ try: () => signatures.fetchCompletionSignature({ completionId: id, signingAlgo: "ed25519" }), catch: failed("gave no signature") })
+      const signed = { requestBody: new TextEncoder().encode(sealed.body), responseBody: new TextEncoder().encode(answer), signature }
+      try Effect.try({
+        try: () => signature.kind === "provider_tee" ? verifyModelResponse({ ...signed, attestation: report }) : verifyGatewayResponse({ ...signed, attestation: attested.gateway }),
+        catch: failed("did not verify the answer"),
+      })
+      const { signer, signedText } = signature
+      return {
+        reply,
+        receipt: { completionId: id, model: name, signatureKind: signature.kind, signingAlgo: signer.signingAlgo, signingAddress: signer.signingAddress, signedText, signature: signature.signature },
+        wire: { request: sealed.body, answer, key: opened.key },
+      }
     },
   }
 })
+
+schema Answered { id: string }
 
 /** What an error says, then what each error that caused it says, as the SDK wraps a refused attestation in a connection error. */
 function causes(error: unknown): string[] {
