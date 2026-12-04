@@ -43,7 +43,7 @@ await new Promise<void>((resolve) => facilitator.listen(0, "127.0.0.1", resolve)
 process.env.FACILITATOR_URL = `http://127.0.0.1:${(facilitator.address() as AddressInfo).port}`;
 
 const topic = {
-  written: [] as { topic: string; text: string }[],
+  written: [] as { topic: string; payer: string; text: string }[],
   refused: [] as string[],
   refuseNextFor: undefined as string | undefined,
 };
@@ -67,7 +67,7 @@ const consensusNode = createServer((request, response) => {
         topic.refuseNextFor = undefined;
         topic.refused.push(text);
       } else {
-        topic.written.push({ topic: String(submitted.topicId), text });
+        topic.written.push({ topic: String(submitted.topicId), payer: String(submitted.transactionId?.accountId), text });
       }
       const code = refuse ? proto.ResponseCodeEnum.INSUFFICIENT_PAYER_BALANCE : proto.ResponseCodeEnum.OK;
       return response.end(grpcWeb(proto.TransactionResponse.encode({ nodeTransactionPrecheckCode: code }).finish()));
@@ -81,7 +81,9 @@ const consensusNode = createServer((request, response) => {
 });
 await new Promise<void>((resolve) => consensusNode.listen(0, "127.0.0.1", resolve));
 process.env.HEDERA_NODE = `http://127.0.0.1:${(consensusNode.address() as AddressInfo).port}`;
-process.env.CONTRACTOR_KEY = PrivateKey.generateECDSA().toStringRaw();
+process.env.HCS_TOPIC = "0.0.5005";
+process.env.HCS_ACCOUNT = "0.0.5006";
+process.env.HCS_KEY = PrivateKey.generateECDSA().toStringRaw();
 
 const pay = async (requirements: PaymentRequirements, payer: string, amount = requirements.amount): Promise<string> => {
   const signer = createClientHederaSigner(payer, PrivateKey.generateECDSA());
@@ -276,7 +278,7 @@ test(
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
     );
     expect(topic.refused.filter((text) => text.includes(hashed))).toHaveLength(1);
-    expect(onTopic.every((message) => message.topic === "0.0.11716641" && !message.text.includes("private-repo"))).toBe(true);
+    expect(onTopic.every((message) => message.topic === "0.0.5005" && message.payer === "0.0.5006" && !message.text.includes("private-repo"))).toBe(true);
     const messages = onTopic.map(({ text }) => JSON.parse(text) as Message);
     expect(messages.map(({ seq }) => seq)).toEqual(messages.map((_, index) => index + 1));
     const replayed = messages.slice(0, snapshot.log.length).map(({ event, by }) => ({ event, by }) as Sent);

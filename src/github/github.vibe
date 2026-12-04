@@ -1,4 +1,4 @@
-// spec/work/index.md, "Story: Find work"
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Post issues"
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 
 /** A repository named `owner/name` on GitHub. */
@@ -9,6 +9,12 @@ export error NotASlug { input: string }
 
 /** GitHub or the npm registry answered something other than what was asked for. */
 export error Unreadable { url: string; reason: string }
+
+/** Posting needs a token that can write the repository's issues, and none was given. */
+export error NoToken { slug: string }
+
+/** GitHub did not take an issue or label the Contractor posted to the repository. */
+export error CannotPost { slug: string; url: string; status: number }
 
 /** GitHub refused the request for its rate limit, which resets at `resetsAt` (empty when GitHub did not say), read with or without a token. */
 export error RateLimited { url: string; resetsAt: string; token: boolean }
@@ -35,6 +41,7 @@ schema IssueReply {
 schema TreeEntry { path: string; type: string }
 schema TreeReply { tree: TreeEntry[]; truncated?: boolean }
 schema LatestReply { version: string }
+schema PostedReply { number: number; html_url: string }
 
 /** The latest completed run of one workflow on the default branch, and the workflow file it ran. */
 export interface Run { readonly workflow: string; readonly path: string; readonly link: string; readonly failed: boolean; readonly sha: string }
@@ -65,7 +72,7 @@ export interface Snapshot {
   readonly warnings: readonly string[]
 }
 
-/** Where GitHub's API answers, and the token it is read with, if any. */
+/** Where GitHub's API answers, and the token it is read and written with, if any: one that can write a repository's issues is what posting needs. */
 export service GitHubAccess {
   readonly api: string
   readonly token: string | undefined
@@ -92,14 +99,15 @@ function resetsAt(response: HttpClientResponse.HttpClientResponse): string {
   return Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : ""
 }
 
-effect function fetch(url: string, raw: boolean) {
+effect function execute(plain: HttpClientRequest.HttpClientRequest, raw: boolean) {
   const access = try GitHubAccess
+  const url = plain.url
   const headers: Record<string, string> = {
     accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
     "x-github-api-version": "2022-11-28",
     "user-agent": "smart-contractor",
   }
-  const request = HttpClientRequest.setHeaders(HttpClientRequest.get(url), headers)
+  const request = HttpClientRequest.setHeaders(plain, headers)
   const authorized = access.token === undefined ? request : HttpClientRequest.bearerToken(request, access.token)
   const send = Effect.mapError(HttpClient.execute(authorized), (error) => new Unreadable({ url, reason: error.message }))
   const first = try send
@@ -108,6 +116,16 @@ effect function fetch(url: string, raw: boolean) {
   if (canRetry) try Effect.sleep(Duration.seconds(wait))
   const response = canRetry ? try send : first
   if (isLimited(response)) throw new RateLimited({ url, resetsAt: resetsAt(response), token: access.token !== undefined })
+  return response
+}
+
+effect function fetch(url: string, raw: boolean) {
+  return try execute(HttpClientRequest.get(url), raw)
+}
+
+effect function post(slug: Slug, url: string, payload: unknown) {
+  const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), payload), false)
+  if (response.status !== 201) throw new CannotPost({ slug, url, status: response.status })
   return response
 }
 
@@ -253,3 +271,23 @@ export effect function latestVersions(names: readonly string[]) {
   return versions
 }
 
+/** A label of the repository, made with this color and description where the repository has none of that name. */
+export effect function ensureLabel(slug: Slug, label: { name: string; color: string; description: string }) {
+  const access = try GitHubAccess
+  const labels = `${access.api}/repos/${slug}/labels`
+  const url = `${labels}/${encodeURIComponent(label.name)}`
+  const found = try fetch(url, false)
+  if (found.status === 200) return
+  if (found.status !== 404) throw new CannotPost({ slug, url, status: found.status })
+  try post(slug, labels, label)
+}
+
+/** Opens an issue in the repository, and answers its number and link. */
+export effect function openIssue(slug: Slug, issue: { title: string; body: string; labels: readonly string[] }) {
+  const access = try GitHubAccess
+  const url = `${access.api}/repos/${slug}/issues`
+  const response = try post(slug, url, { title: issue.title, body: issue.body, labels: issue.labels })
+  const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
+  const reply = try Effect.mapError(Schema.decodeUnknownEffect(PostedReply)(body), (error) => new Unreadable({ url, reason: error.message }))
+  return { number: reply.number, link: reply.html_url }
+}

@@ -235,7 +235,7 @@
     },
     "spec/work/index.md": {
       "@document": [
-        "e3862b0f349e"
+        "0059ca683cb5"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -249,25 +249,33 @@
         "7c2007433905"
       ],
       "Domain / What the writer sees of a repository and of a draft": [
-        "ed06e0d8a7d3",
-        "4c157124499a",
+        "57a482cc41a3",
+        "0befa29f287e",
         "8323ebd2d70b"
       ],
       "## Story: Find work": [
         "6453406c9c08"
       ],
       "Story: Find work / Work already posted is never found again": [
-        "a4a1c5db1fa1",
+        "75fd0ce809f6",
         "9dee3a224751",
         "28a818f2a4d8"
       ],
       "## Story: Write an issue": [
         "453be1496fa6"
       ],
-      "Story: Write an issue / A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job of a named budget": [
-        "7775d38e57a8",
-        "51cf226fab11",
-        "60530e779770"
+      "Story: Write an issue / A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job, each of a named budget and none that a posted issue is for": [
+        "d77d14d9457c",
+        "6b42f6d6cd23",
+        "c0ceb886127b"
+      ],
+      "## Story: Post issues": [
+        "ff9ce88a0f42"
+      ],
+      "Story: Post issues / Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them": [
+        "f087419f98c4",
+        "6fe68a4f62d6",
+        "8e753b82f7f8"
       ],
       "## Story: Approve an issue": [
         "7406b8f7c45c"

@@ -35,23 +35,26 @@ export interface Topic {
   submit(message: string): string!NotWritten
 }
 
-/** What writing to MultiAgency's topic takes: the network, the topic, the account that pays for each message and its key. */
+/**
+ * What writing to MultiAgency's topic takes: the network, the topic, and the publisher account that pays for each
+ * message, whose key is the topic's submit key. The publisher holds only enough HBAR for messages, never the retainers.
+ */
 export interface TopicConfig {
   readonly NETWORK: string
-  readonly CONTRACTOR_ACCOUNT: string
   readonly HCS_TOPIC?: string
-  readonly CONTRACTOR_KEY?: string
+  readonly HCS_ACCOUNT?: string
+  readonly HCS_KEY?: string
   /** A gRPC-web proxy of one consensus node, node 0.0.3, in place of the network's own: a local node's. */
   readonly HEDERA_NODE?: string
 }
 
-/** MultiAgency's topic on Hedera, or undefined where the topic or the key is not configured: events then wait in the outbox. */
+/** MultiAgency's topic on Hedera, or undefined where the topic or the publisher is not configured: events then wait in the outbox. */
 export function hederaTopic(config: TopicConfig): Topic | undefined {
-  const { NETWORK, CONTRACTOR_ACCOUNT, HCS_TOPIC, CONTRACTOR_KEY, HEDERA_NODE } = config
-  if (!HCS_TOPIC || !CONTRACTOR_KEY) return undefined
+  const { NETWORK, HCS_TOPIC, HCS_ACCOUNT, HCS_KEY, HEDERA_NODE } = config
+  if (!HCS_TOPIC || !HCS_ACCOUNT || !HCS_KEY) return undefined
   const client = () => {
     const network = HEDERA_NODE ? Client.forNetwork({ [HEDERA_NODE]: "0.0.3" }) : NETWORK === "hedera:mainnet" ? Client.forMainnet() : Client.forTestnet()
-    return network.setOperator(CONTRACTOR_ACCOUNT, PrivateKey.fromStringECDSA(CONTRACTOR_KEY))
+    return network.setOperator(HCS_ACCOUNT, PrivateKey.fromStringECDSA(HCS_KEY))
   }
   return {
     effect submit(message) {

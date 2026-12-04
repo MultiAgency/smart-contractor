@@ -26,8 +26,6 @@ const FACILITATORS = {
 
 const network = (process.env.HEDERA_NETWORK ?? "hedera:testnet") as keyof typeof FACILITATORS;
 
-const topic = process.env.HCS_TOPIC ?? (network === "hedera:testnet" ? "0.0.11716641" : undefined);
-
 const SenderTokens = Effect.all({
   Customer: Alchemy.makeRandom("CustomerToken"),
   Contractor: Alchemy.makeRandom("ContractorToken"),
@@ -41,7 +39,7 @@ const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } 
 
 const SmartContractor = (
   tokens: Effect.Success<typeof SenderTokens>,
-  contractorKey: Option.Option<Redacted.Redacted<string>>,
+  hcsKey: Option.Option<Redacted.Redacted<string>>,
   dayMs: number,
   production: boolean,
 ) =>
@@ -53,8 +51,9 @@ const SmartContractor = (
     env: {
       NETWORK: network,
       CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",
-      ...(topic === undefined ? {} : { HCS_TOPIC: topic }),
-      ...(Option.isSome(contractorKey) ? { CONTRACTOR_KEY: contractorKey.value } : {}),
+      ...(process.env.HCS_TOPIC ? { HCS_TOPIC: process.env.HCS_TOPIC } : {}),
+      ...(process.env.HCS_ACCOUNT ? { HCS_ACCOUNT: process.env.HCS_ACCOUNT } : {}),
+      ...(Option.isSome(hcsKey) ? { HCS_KEY: hcsKey.value } : {}),
       ...(process.env.HEDERA_NODE ? { HEDERA_NODE: process.env.HEDERA_NODE } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
@@ -178,8 +177,8 @@ export default Alchemy.Stack(
     assertStageGuard(stageTarget, {});
     const senderTokens = yield* SenderTokens;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
-    const contractorKey = yield* Config.option(Config.Redacted("CONTRACTOR_KEY"));
-    const worker = yield* SmartContractor(senderTokens, contractorKey, dayMs, stageTarget.kind === "production").pipe(
+    const hcsKey = yield* Config.option(Config.Redacted("HCS_KEY"));
+    const worker = yield* SmartContractor(senderTokens, hcsKey, dayMs, stageTarget.kind === "production").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {

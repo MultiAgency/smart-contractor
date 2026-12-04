@@ -1,0 +1,50 @@
+// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"
+import { HttpClient } from "effect/http"
+import { retained } from "../../gen/work.effect.vibe"
+import { GitHubAccess, NoToken, type Slug, Unreadable, ensureLabel, openIssue } from "./github.vibe"
+import { type Issue, proposed } from "./write.vibe"
+
+/** Where the Contractor's Worker answers, which keeps each budget. */
+export service ContractorApi { readonly url: string }
+
+/** `CONTRACTOR_URL`, or the production Worker where the environment gives none. */
+export const ContractorApiFromEnv = Layer.effect(ContractorApi, effect {
+  const url = Option.getOrElse(try Config.option(Config.String("CONTRACTOR_URL")), () => "").trim()
+  return { url: url === "" ? "https://multiagency.services" : url.replace(/\/+$/, "") }
+})
+
+/** The budget's retainer is not paid, so nothing is posted for it. */
+export error NotRetained { budget: string; retainer: number }
+
+schema RetainerReply { retainer: number }
+schema BudgetReply { budget: RetainerReply }
+
+/** The retainer paid for the budget this period, as the Worker keeps it: 0 for a budget nobody retained. */
+export effect function retainerOf(budget: string) {
+  const api = try ContractorApi
+  const url = `${api.url}/api/budgets/${encodeURIComponent(budget)}`
+  const response = try Effect.mapError(HttpClient.get(url), (error) => new Unreadable({ url, reason: error.message }))
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
+  return (try Effect.mapError(Schema.decodeUnknownEffect(BudgetReply)(body), (error) => new Unreadable({ url, reason: error.message }))).budget.retainer
+}
+
+/** The budget's retainer, once there is a token to post with and the retainer is paid; otherwise why nothing may be posted. */
+export effect function readyToPost(slug: Slug, budget: string) {
+  if ((try GitHubAccess).token === undefined) throw new NoToken({ slug })
+  const retainer = try retainerOf(budget)
+  if (!retained(retainer)) throw new NotRetained({ budget, retainer })
+  return retainer
+}
+
+/** Opens each issue in the repository, one at a time, labelled as written, after making the `proposed` label where it is missing. */
+export effect function postIssues(slug: Slug, issues: readonly Issue[]) {
+  if (issues.length === 0) return []
+  try ensureLabel(slug, proposed)
+  const posted: { number: number; link: string; title: string; source: string }[] = []
+  for (const issue of issues) {
+    const opened = try openIssue(slug, issue)
+    posted.push({ ...opened, title: issue.title, source: issue.candidate.link })
+  }
+  return posted
+}

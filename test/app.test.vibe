@@ -3,10 +3,12 @@ import { type PersonId, type Role } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
 import { signedIn } from "../src/sign-in.auth.vibe"
-import { findWorkReport, markdown, writeIssuesReport } from "../packages/cli/commands.vibe"
+import { type WriteOptions, findWorkReport, markdown, writeIssuesReport } from "../packages/cli/commands.vibe"
+import { isPosted, postedJobs } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited } from "../src/github/github.vibe"
 import { Model, ModelFromEnv, NoModel } from "../src/github/write.vibe"
-import { recorded } from "./recorded.ts"
+import { ContractorApi, ContractorApiFromEnv } from "../src/github/post.vibe"
+import { type Reply, recorded } from "./recorded.ts"
 import widgets from "./recorded/acme-widgets.json" with { type: "json" }
 
 /** Sends `input` to budget `id`, from `who` signed in as `by`. */
@@ -137,12 +139,16 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
   })
 })
 
-/** acme/widgets as GitHub, npm and the model answered for it: a failing run, open issues and outdated dependencies. */
-function widgetsRecorded() {
-  const client = recorded(widgets)
-  const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token: undefined })
+/**
+ * acme/widgets as GitHub, npm, the model and the Contractor's Worker answered for it: a failing run, open issues and
+ * outdated dependencies, budget B7 retained and B8 not; `overrides` replace what some requests are answered.
+ */
+function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}) {
+  const client = recorded({ ...widgets, ...overrides })
+  const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token })
   const model = Layer.succeed(Model, { name: "test-model", key: Redacted.make("test-key"), api: "https://api.model.test/v1" })
-  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model), asked: client.asked }
+  const contractor = Layer.succeed(ContractorApi, { url: "https://contractor.test" })
+  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor), asked: client.asked }
 }
 
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
@@ -187,11 +193,11 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
   }
 })
 
-// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job of a named budget"
+// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job, each of a named budget and none that a posted issue is for"
 it.effect("Write an issue: acme/widgets' candidates written up for budget B7, the uncheckable ones reported, nothing posted", () => effect {
   const { layer, asked } = widgetsRecorded()
   provide layer {
-    const report = try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 3, limit: 5 })
+    const report = try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false })
     const env = effect (vars: Record<string, string>) => {
       const named = effect {
         provide Layer.provide(ModelFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try Model).name }
@@ -212,7 +218,7 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
         report.posted,
         report.issues.map((issue) => [issue.candidate.link, issue.title, issue.labels]),
         report.issues[0]?.body.split("\n\n").map((part) => part.split(":**")[0]),
-        report.issues[0]?.body.split("\n").slice(-2),
+        report.issues[0]?.body.split("\n").slice(-1),
         report.issues[0]?.body.includes("**Files:** `src/config.ts`; new: `test/config.test.ts`"),
         report.issues[0]?.body.includes("**Verify:** `pnpm test` passes;"),
         report.reported.map((reported) => [reported.candidate.link, reported.problems]),
@@ -222,10 +228,10 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
         asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.model.test/")),
       ],
       [
-        false,
-        [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["agent-ready"]]],
-        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Contractor budget B7 job 3\nContractor budget B7 job 4"],
-        ["Contractor budget B7 job 3", "Contractor budget B7 job 4"],
+        [],
+        [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["proposed"]]],
+        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Contractor budget B7 job 1"],
+        ["Contractor budget B7 job 1"],
         true,
         true,
         [
@@ -240,4 +246,86 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       ],
     ))
   }
+})
+
+const listIssues = "GET https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100"
+const askModel = "POST https://api.model.test/v1/chat/completions"
+const postIssue = "POST https://api.github.com/repos/acme/widgets/issues"
+const toPost: WriteOptions = { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: true }
+
+/** `write-issues --post` on acme/widgets as recorded: its report, or what it failed with, every request it asked, and what it sent. */
+effect function posting(token: string | undefined, overrides: Record<string, Reply[]>, options: Partial<WriteOptions>) {
+  const { layer, asked } = widgetsRecorded(token, overrides)
+  const run = effect {
+    provide layer { return try writeIssuesReport("acme/widgets", { ...toPost, ...options }) }
+  }
+  const report = run catch (error) => error._tag
+  const sent = asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.model.test/"))
+  return {
+    report: typeof report === "string" ? undefined : report,
+    failed: typeof report === "string" ? report : undefined,
+    asked: asked.map((request) => `${request.method} ${request.url}`),
+    sent: sent.map((request) => `${request.method} ${request.url}`),
+    bodies: sent.map((request) => request.body),
+  }
+}
+
+// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"; spec/work/index.md, "Work already posted is never found again"
+it.effect("Post issues: nothing without a token or a paid retainer; B7's checkable draft posted as proposed, its label made; a re-run posts no work and no job twice", () => effect {
+  const noToken = try posting(undefined, {}, {})
+  const unpaid = try posting("test-token", {}, { budget: "B8" })
+  const first = try posting("test-token", {}, {})
+  const opened = try Effect.try(() => JSON.parse(first.bodies[1] ?? "") as { title: string; body: string; labels: string[] })
+  const label: unknown = try Effect.try(() => JSON.parse(first.bodies[0] ?? ""))
+  const page: Reply = widgets[listIssues][1]
+  const eight = { number: 8, title: opened.title, body: opened.body, html_url: "https://github.com/acme/widgets/issues/8", state: "open", labels: [{ name: "proposed" }] }
+  const afterFirst: Record<string, Reply[]> = {
+    [listIssues]: [{ ...page, body: [...(page.body as unknown[]), eight] }],
+    "GET https://api.github.com/repos/acme/widgets/labels/proposed": [{ body: { name: "proposed" } }],
+  }
+  const rerun = try posting("test-token", { ...afterFirst, [askModel]: widgets[askModel].slice(1) }, {})
+  const resumed = try posting("test-token", { ...afterFirst, [postIssue]: [{ status: 201, body: { number: 9, html_url: "https://github.com/acme/widgets/issues/9" } }] }, { limit: 1 })
+  const full = try posting("test-token", afterFirst, { limit: 1, firstJob: 4 })
+  const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, labels: [] }
+  const contractorAt = effect (vars: Record<string, string>) => {
+    provide Layer.provide(ContractorApiFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try ContractorApi).url }
+  }
+  const urls = [try contractorAt({ CONTRACTOR_URL: "" }), try contractorAt({ CONTRACTOR_URL: "https://staging.test/" })]
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      [noToken.failed, noToken.asked],
+      [unpaid.failed, unpaid.asked],
+      first.report?.posted,
+      first.report?.reported.map((reported) => reported.candidate.link),
+      first.sent,
+      label,
+      [opened.labels, opened.body.split("\n").slice(-1)],
+      first.report === undefined ? [] : markdown(first.report).split("\n\n").slice(0, 2),
+      [rerun.report?.posted, rerun.report?.issues, rerun.report?.reported.map((reported) => reported.candidate.link), rerun.sent],
+      [resumed.report?.posted, resumed.report?.issues[0]?.body.split("\n").slice(-1), resumed.report?.notWritten.map((candidate) => candidate.link), resumed.sent],
+      [full.report?.posted, full.report?.reported.map((reported) => [reported.candidate.link, reported.reason]), full.asked.some((request) => request.startsWith("POST https://api.model.test/")), full.sent],
+      [isPosted(forged), postedJobs([forged])],
+      urls,
+    ],
+    [
+      ["NoToken", []],
+      ["NotRetained", ["GET https://contractor.test/api/budgets/B8"]],
+      [{ number: 8, link: "https://github.com/acme/widgets/issues/8", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/actions/workflows/ci.yml" }],
+      ["https://github.com/acme/widgets/issues/1", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
+      ["POST https://api.github.com/repos/acme/widgets/labels", postIssue],
+      { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" },
+      [["proposed"], ["Contractor budget B7 job 1"]],
+      ["# Posted", "- #8 https://github.com/acme/widgets/issues/8 Fix the failing CI workflow on main"],
+      [[], [], ["https://github.com/acme/widgets/issues/1", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"], []],
+      [
+        [{ number: 9, link: "https://github.com/acme/widgets/issues/9", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/issues/1" }],
+        ["Contractor budget B7 job 2"],
+        ["https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
+        [postIssue],
+      ],
+      [[], [["https://github.com/acme/widgets/issues/1", "budget B7 holds at most 3 jobs"]], false, []],
+      [false, []],
+      ["https://multiagency.services", "https://staging.test"],
+    ],
+  ))
 })

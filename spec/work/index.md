@@ -1,9 +1,9 @@
 # Work
 
 The Contractor finds work worth doing in a customer's repository, from what
-the repository itself shows, and writes each piece up as an issue an agent can
-build and the Contractor can check, for the customer to approve. Posting the issues needs the GitHub App;
-until then they are written, not posted.
+the repository itself shows, writes each piece up as an issue an agent can
+build and the Contractor can check, and posts it in the repository for the
+customer to approve.
 
 ## Domain
 
@@ -28,13 +28,14 @@ pure val everySection: Set[Section] = Set(Goal, DependsOn, Context, Files, Accep
 ### What the writer sees of a repository and of a draft
 
 Of the repository: every path in it on the default branch, directories
-included, and the scripts its CI runs. Of a draft: the sections it fills, the
-files it lists and which of them it marks new, the script it verifies with,
-whether any customer's personal data appears in it, and the jobs it is for.
+included, the scripts its CI runs, and the jobs its posted issues are for. Of
+a draft: the sections it fills, the files it lists and which of them it marks
+new, the script it verifies with, whether any customer's personal data appears
+in it, and the jobs it is for.
 
 ```quint
-type Repository = { paths: Set[str], ciScripts: Set[str] }
 type Job = { budget: str, number: int }
+type Repository = { paths: Set[str], ciScripts: Set[str], jobs: List[Job] }
 type Draft = {
   sections: Set[Section],
   files: Set[str],
@@ -43,11 +44,11 @@ type Draft = {
   personal: bool,
   jobs: List[Job],
 }
-type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | NoJob
+type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | NoJob | JobTaken
 
 pure val rValues: Set[Repository] = Set(
-  { paths: Set("src", "src/a.vibe"), ciScripts: Set("check") },
-  { paths: Set("src"), ciScripts: Set() },
+  { paths: Set("src", "src/a.vibe"), ciScripts: Set("check"), jobs: List() },
+  { paths: Set("src"), ciScripts: Set(), jobs: List({ budget: "B1", number: 2 }) },
 )
 pure val dValues: Set[Draft] = Set(
   { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, jobs: List({ budget: "B1", number: 1 }) },
@@ -67,7 +68,9 @@ pure val dValues: Set[Draft] = Set(
 ### Work already posted is never found again
 
 A posted issue links the source it was written from; a candidate whose
-source the posted issues link is not new. An open issue counts as posted once
+source the posted issues link is not new. An issue counts as posted only while
+it carries `proposed` or `agent-ready`, labels only the repository's
+maintainers can add, so a budget line in an issue anyone opened is not trusted. An open issue counts as posted once
 any posted issue links it, open or closed. A failing workflow or an outdated
 package counts only while an open posted issue links it, since either can
 fail or fall behind again once that issue is closed. A candidate's link names
@@ -92,9 +95,10 @@ pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"), Set("a", "b", "
 > only for work whose result is checkable, and nobody's personal data is
 > published.
 
-### A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job of a named budget
+### A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job, each of a named budget and none that a posted issue is for
 
-A draft that is not checkable is reported with its problems, never posted.
+A draft that is not checkable is reported with its problems, never posted. A
+job a posted issue is for, open or closed, is never the job of another.
 
 ```quint
 pure def namedJob(j: Job): bool = j.budget != "" and j.number >= 1
@@ -108,11 +112,33 @@ pure def problems(d: Draft, r: Repository): List[Problem] =
     .concat(problemIf(not(r.ciScripts.contains(d.verifyScript)), VerifyNotInCi))
     .concat(problemIf(d.personal, PersonalData))
     .concat(problemIf(d.jobs.length() == 0 or d.jobs.some(j => not(namedJob(j))), NoJob))
+    .concat(problemIf(d.jobs.some(j => r.jobs.includes(j)), JobTaken))
 
 pure def checkable(d: Draft, r: Repository): bool = problems(d, r).length() == 0
 
 pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
   checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and everySection.subseteq(d.sections))
+```
+
+## Story: Post issues
+
+> As the Contractor, I want to post the issues I write in the customer's
+> repository once their retainer is paid, so that the retainer buys work the
+> customer can see and approve.
+
+### Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them
+
+A run that may post nothing posts nothing and says why.
+
+```quint
+pure def retained(retainer: int): bool = retainer > 0
+
+pure def postCount(retainer: int, limit: int, checkable: int): int =
+  if (not(retained(retainer)) or limit < 1 or checkable < 1) 0 else if (checkable < limit) checkable else limit
+
+pure def lawPostsOnlyForAPaidRetainerWithinTheLimit(retainer: int, limit: int, checkable: int): bool =
+  val n = postCount(retainer, limit, checkable)
+  n >= 0 and (n > 0 implies (retained(retainer) and n <= limit and n <= checkable))
 ```
 
 ## Story: Approve an issue
