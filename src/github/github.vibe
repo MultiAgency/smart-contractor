@@ -17,7 +17,7 @@ export effect function slugOf(input: string): Slug!NotASlug {
 }
 
 schema RepoReply { default_branch: string }
-schema RunReply { workflow_id: number; name: string; status: string; conclusion: string | null; html_url: string; head_sha: string }
+schema RunReply { workflow_id: number; name: string; event: string; status: string; conclusion: string | null; html_url: string; head_sha: string }
 schema RunsReply { workflow_runs: RunReply[] }
 schema LabelReply { name: string }
 schema IssueReply {
@@ -98,12 +98,12 @@ effect function getText(url: string): (string | undefined)!Unreadable!(GitHubAcc
   return try Effect.mapError(response.text, (error) => new Unreadable({ url, reason: error.message }))
 }
 
-/** The latest completed run of each workflow, newest first as GitHub lists them. */
+/** The latest completed run of each of the repository's own workflows, newest first as GitHub lists them; GitHub's dynamic runs, such as Dependabot's, are not its CI. */
 export function latestRuns(runs: readonly RunReply[]): Run[] {
   const seen = new Set<number>()
   const latest: Run[] = []
   for (const run of runs) {
-    if (run.status !== "completed" || seen.has(run.workflow_id)) continue
+    if (run.status !== "completed" || run.event === "dynamic" || seen.has(run.workflow_id)) continue
     seen.add(run.workflow_id)
     latest.push({ workflow: run.name, link: run.html_url, failed: run.conclusion === "failure", sha: run.head_sha })
   }

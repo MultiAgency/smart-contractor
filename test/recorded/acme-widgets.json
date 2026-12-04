@@ -13,12 +13,22 @@
     "total_count": 5,
     "workflow_runs": [
      {
+      "workflow_id": 9,
+      "name": "npm_and_yarn in /. for left-pad",
+      "event": "dynamic",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://github.com/acme/widgets/actions/runs/91",
+      "head_sha": "abc1234"
+     },
+     {
       "workflow_id": 1,
       "name": "CI",
       "status": "completed",
       "conclusion": "failure",
       "html_url": "https://github.com/acme/widgets/actions/runs/11",
-      "head_sha": "abc1234"
+      "head_sha": "abc1234",
+      "event": "push"
      },
      {
       "workflow_id": 2,
@@ -26,7 +36,8 @@
       "status": "completed",
       "conclusion": "failure",
       "html_url": "https://github.com/acme/widgets/actions/runs/21",
-      "head_sha": "abc1234"
+      "head_sha": "abc1234",
+      "event": "push"
      },
      {
       "workflow_id": 3,
@@ -34,7 +45,8 @@
       "status": "completed",
       "conclusion": "success",
       "html_url": "https://github.com/acme/widgets/actions/runs/31",
-      "head_sha": "abc1234"
+      "head_sha": "abc1234",
+      "event": "push"
      },
      {
       "workflow_id": 1,
@@ -42,7 +54,8 @@
       "status": "completed",
       "conclusion": "success",
       "html_url": "https://github.com/acme/widgets/actions/runs/10",
-      "head_sha": "0001111"
+      "head_sha": "0001111",
+      "event": "push"
      },
      {
       "workflow_id": 3,
@@ -50,7 +63,8 @@
       "status": "in_progress",
       "conclusion": null,
       "html_url": "https://github.com/acme/widgets/actions/runs/32",
-      "head_sha": "abc1235"
+      "head_sha": "abc1235",
+      "event": "push"
      }
     ]
    }
