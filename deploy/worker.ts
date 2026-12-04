@@ -1,20 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
-import {
-  type Budget,
-  type Event,
-  type Role,
-  committed,
-  enabled,
-  grace,
-  instances,
-  jobAt,
-  maxJobs,
-  paidOut,
-  parseEvent,
-  parseSender,
-  step,
-} from "../gen/index.ts";
-import { type Sent, replay } from "../src/ledger.ts";
+import { Data, Effect, Layer, ManagedRuntime } from "effect";
+import { type Budget, committed, enabled, grace, instances, jobAt, maxJobs, paidOut } from "../gen/index.ts";
+import type { Sent } from "../src/ledger.ts";
+import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
+import { idOn } from "../src/kinds/endpoint.vibe";
+import { posted } from "../src/routes.vibe";
+import { type Caller, bearer, clock, payer } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
 
@@ -29,10 +20,6 @@ interface BudgetSnapshot {
   };
   readonly log: readonly Sent[];
 }
-
-type DispatchResult =
-  | { readonly ok: true; readonly snapshot: BudgetSnapshot }
-  | { readonly ok: false; readonly error: string; readonly snapshot: BudgetSnapshot };
 
 const MAX_BODY_BYTES = 16_384;
 const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
@@ -61,10 +48,11 @@ interface Answer {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const readJsonBounded = async (
-  request: Request,
-  maxBytes: number,
-): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly status: 400 | 413; readonly error: string }> => {
+type BodyRead =
+  | { readonly ok: true; readonly data: unknown }
+  | { readonly ok: false; readonly status: 400 | 413; readonly error: string };
+
+const readJsonBounded = async (request: Request, maxBytes: number): Promise<BodyRead> => {
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     const parsedLength = Number(contentLength);
@@ -105,11 +93,15 @@ const readJsonBounded = async (
   }
 };
 
-interface Loaded {
-  readonly budget: Budget;
-  readonly log: readonly Sent[];
-  readonly origin: number | undefined;
-}
+class Unreadable extends Data.TaggedError("Unreadable")<{ readonly status: 400 | 413; readonly error: string }> {}
+
+/** What the request's body carries for a step, judged only once the caller may send that step. */
+const carried = (read: BodyRead): Effect.Effect<Record<string, unknown>, Unreadable> => {
+  if (!read.ok) return Effect.fail(new Unreadable({ status: read.status, error: read.error }));
+  if (!isRecord(read.data)) return Effect.fail(new Unreadable({ status: 400, error: "body must be a JSON object with what the step carries" }));
+  if ("by" in read.data || "who" in read.data) return Effect.fail(new Unreadable({ status: 400, error: "the sender comes from sign-in, not from the body" }));
+  return Effect.succeed(read.data);
+};
 
 const DAY_LENGTH_MS = /^[1-9][0-9]{0,10}$/;
 
@@ -125,98 +117,99 @@ const nextDueDay = (budget: Budget): number | undefined => {
   return later.length === 0 ? undefined : Math.min(...later);
 };
 
-type BudgetEnv = RetainerEnv & { readonly DAY_LENGTH_MS: string };
+type BudgetEnv = RetainerEnv & { readonly DAY_LENGTH_MS: string; readonly SENDER_TOKENS: string };
+
+/** The Durable Object's SQLite: the log of the one budget it holds, whatever id it is asked by, and the moment its day 0 began. */
+class BudgetStore implements Logs {
+  constructor(
+    private readonly storage: DurableObjectStorage,
+    private readonly dayMs: number,
+  ) {
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)");
+  }
+
+  private kept(): Kept[] {
+    return this.storage.sql
+      .exec<{ event: string; by_role: string }>("SELECT event, by_role FROM budget_events ORDER BY seq ASC")
+      .toArray()
+      .map((row) => ({ event: JSON.parse(row.event) as unknown, by: row.by_role }));
+  }
+
+  read() {
+    return Effect.sync(() => this.kept());
+  }
+
+  append(_id: string, { event, by }: Sent) {
+    return Effect.sync(() =>
+      this.storage.transactionSync(() => {
+        this.storage.sql.exec("INSERT OR IGNORE INTO budget_clock (id, origin_ms) VALUES (0, ?)", Date.now());
+        this.storage.sql.exec("INSERT INTO budget_events (event, by_role) VALUES (?, ?)", JSON.stringify(event), by);
+      }),
+    );
+  }
+
+  every() {
+    return Effect.sync(() => [this.kept()]);
+  }
+
+  /** When day 0 began: at the budget's first event, or for a log kept before the clock, `now` whole days ago. */
+  origin(now: number): number | undefined {
+    const [stored] = this.storage.sql.exec<{ origin_ms: number }>("SELECT origin_ms FROM budget_clock WHERE id = 0").toArray();
+    if (stored !== undefined) return stored.origin_ms;
+    if (this.storage.sql.exec("SELECT 1 FROM budget_events LIMIT 1").toArray().length === 0) return undefined;
+    const origin = Date.now() - now * this.dayMs;
+    this.storage.sql.exec("INSERT INTO budget_clock (id, origin_ms) VALUES (0, ?)", origin);
+    return origin;
+  }
+
+  payment({ transaction, fingerprint }: PaymentIdentity): { answer: string | null } | undefined {
+    const [row] = this.storage.sql
+      .exec<{ fingerprint: string; answer: string | null }>("SELECT fingerprint, answer FROM payments WHERE transaction_id = ?", transaction)
+      .toArray();
+    if (row === undefined) return undefined;
+    if (row.fingerprint !== fingerprint) throw new Error(`payment ${transaction} is recorded with other signed bytes`);
+    return { answer: row.answer };
+  }
+
+  hold({ transaction, fingerprint }: PaymentIdentity): void {
+    this.storage.sql.exec("INSERT INTO payments (transaction_id, fingerprint, answer) VALUES (?, ?, NULL)", transaction, fingerprint);
+  }
+
+  release({ transaction }: PaymentIdentity): void {
+    this.storage.sql.exec("DELETE FROM payments WHERE transaction_id = ? AND answer IS NULL", transaction);
+  }
+
+  settled({ transaction }: PaymentIdentity, answer: Answer): Answer {
+    this.storage.sql.exec("UPDATE payments SET answer = ? WHERE transaction_id = ?", JSON.stringify(answer), transaction);
+    return answer;
+  }
+}
+
+/** The key the `Budgets` service knows a Durable Object's own budget by: its log is the only one it keeps. */
+const OWN = "";
 
 export class BudgetDO extends DurableObject<BudgetEnv> {
-  private cache?: Loaded;
-  private tableReady = false;
   private readonly dayMs: number;
+  private readonly store: BudgetStore;
+  private readonly budgets: ManagedRuntime.ManagedRuntime<Budgets, never>;
+  private scheduled = false;
 
   constructor(ctx: DurableObjectState, env: BudgetEnv) {
     super(ctx, env);
     if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
     this.dayMs = Number(env.DAY_LENGTH_MS);
+    this.store = new BudgetStore(ctx.storage, this.dayMs);
+    this.budgets = ManagedRuntime.make(Layer.effect(Budgets, budgetsIn(this.store)));
   }
 
-  private ensureTable(): void {
-    if (this.tableReady) return;
-    this.ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS budget_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)",
-    );
-    this.ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)",
-    );
-    this.ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)",
-    );
-    this.tableReady = true;
+  private run<A, E>(effect: Effect.Effect<A, E, Budgets>): Promise<A> {
+    return this.budgets.runPromise(effect);
   }
 
-  private startClock(origin: number): number {
-    this.ctx.storage.sql.exec("INSERT INTO budget_clock (id, origin_ms) VALUES (0, ?)", origin);
-    return origin;
-  }
-
-  private ensureLoaded(): Loaded {
-    if (this.cache) return this.cache;
-    this.ensureTable();
-    const rows = this.ctx.storage.sql
-      .exec<{ event: string; by_role: string }>("SELECT event, by_role FROM budget_events ORDER BY seq ASC")
-      .toArray();
-    const log: Sent[] = rows.map((row) => {
-      const event = parseEvent(JSON.parse(row.event));
-      const by = parseSender(row.by_role);
-      if (event === undefined || by === undefined) throw new Error(`stored event does not parse: ${row.event} by ${row.by_role}`);
-      return { event, by };
-    });
-    const budget = replay(log);
-    const stored = this.ctx.storage.sql.exec<{ origin_ms: number }>("SELECT origin_ms FROM budget_clock WHERE id = 0").toArray()[0]?.origin_ms;
-    const origin = stored ?? (log.length === 0 ? undefined : this.startClock(Date.now() - budget.now * this.dayMs));
-    this.cache = { budget, log, origin };
-    return this.cache;
-  }
-
-  private today({ budget, origin }: Loaded): number {
-    return origin === undefined ? budget.now : Math.floor((Date.now() - origin) / this.dayMs);
-  }
-
-  private append(current: Loaded, event: Event, by: Role): Loaded {
-    let origin = current.origin;
-    try {
-      this.ctx.storage.transactionSync(() => {
-        origin ??= this.startClock(Date.now());
-        this.ctx.storage.sql.exec("INSERT INTO budget_events (event, by_role) VALUES (?, ?)", JSON.stringify(event), by);
-      });
-    } catch (error) {
-      this.cache = undefined;
-      throw error;
-    }
-    this.cache = { budget: step(current.budget, event, by), log: [...current.log, { event, by }], origin };
-    return this.cache;
-  }
-
-  // spec/index.md, "Time passes"
-  private advance(current: Loaded): Loaded {
-    const days = this.today(current) - current.budget.now;
-    return days > 0 ? this.append(current, { type: "tick", days }, "Contractor") : current;
-  }
-
-  private async schedule({ budget, origin }: Loaded): Promise<void> {
-    if (origin === undefined) return;
-    const day = nextDueDay(budget);
-    if (day === undefined) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(origin + day * this.dayMs);
-  }
-
-  private async settle(): Promise<Loaded> {
-    const woke = this.cache === undefined;
-    const loaded = this.ensureLoaded();
-    const current = this.advance(loaded);
-    if (woke || current !== loaded) await this.schedule(current);
-    return current;
-  }
-
-  private snapshotOf(id: string, budget: Budget, log: readonly Sent[]): BudgetSnapshot {
+  private async snapshot(id: string): Promise<BudgetSnapshot> {
+    const { budget, log } = await this.run(Budgets.use((budgets) => Effect.all({ budget: budgets.get(OWN), log: budgets.log(OWN) })));
     const money = {
       buildCommitted: committed(budget, "Build"),
       buildPaid: paidOut(budget, "Build"),
@@ -226,60 +219,77 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return { id, budget, money, log };
   }
 
-  async getSnapshot(id: string): Promise<BudgetSnapshot> {
-    const current = await this.settle();
-    return this.snapshotOf(id, current.budget, current.log);
+  private async schedule(budget: Budget): Promise<void> {
+    const origin = this.store.origin(budget.now);
+    if (origin === undefined) return;
+    const day = nextDueDay(budget);
+    if (day === undefined) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(origin + day * this.dayMs);
+    this.scheduled = true;
   }
 
-  async dispatch(id: string, event: Event, by: Role): Promise<DispatchResult> {
-    const current = await this.settle();
-    if (!enabled(current.budget, event, by)) {
-      return {
-        ok: false,
-        error: `${event.type} is not allowed for this ${current.budget.status} budget`,
-        snapshot: this.snapshotOf(id, current.budget, current.log),
-      };
-    }
-    const after = this.append(current, event, by);
-    await this.schedule(after);
-    return { ok: true, snapshot: this.snapshotOf(id, after.budget, after.log) };
+  // spec/index.md, "Time passes"
+  private async settle(): Promise<Budget> {
+    const budget = await this.run(Budgets.use((budgets) => budgets.get(OWN)));
+    const origin = this.store.origin(budget.now);
+    const days = origin === undefined ? 0 : Math.floor((Date.now() - origin) / this.dayMs) - budget.now;
+    const today = days > 0 ? await this.run(Budgets.use((budgets) => budgets.send(OWN, { type: "tick", days }, clock))) : budget;
+    if (!this.scheduled || days > 0) await this.schedule(today);
+    return today;
+  }
+
+  /** The step at `pathname`, sent through the routes of the spec as `caller`, with what `body` carries. */
+  private step(pathname: string, body: Effect.Effect<unknown, Unreadable>, caller: Caller) {
+    return this.run(
+      posted(pathname, body, caller).pipe(
+        Effect.flatMap((budget) => Effect.as(Effect.promise(() => this.schedule(budget)), { status: 200 as const })),
+        Effect.catchTags({
+          Unreadable: ({ status, error }) => Effect.succeed({ status, error }),
+          NotThisSender: ({ path, as }) => Effect.succeed({ status: 403 as const, error: `${path} is sent as ${as}` }),
+          NotAnEvent: ({ input }) => Effect.succeed({ status: 400 as const, error: `not what ${isRecord(input) ? String(input.type) : "the step"} carries` }),
+          Rejected: (error) => Effect.succeed({ status: 409 as const, error: reason(error) }),
+          NoRoute: () => Effect.succeed({ status: 404 as const, error: "not found" }),
+        }),
+      ),
+    );
+  }
+
+  async read(id: string): Promise<BudgetSnapshot> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      await this.settle();
+      return this.snapshot(id);
+    });
+  }
+
+  async post(id: string, pathname: string, authorization: string | null, read: BodyRead): Promise<Answer> {
+    const caller = await this.run(bearer(this.env.SENDER_TOKENS, authorization));
+    if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
+    return this.ctx.blockConcurrencyWhile(async () => {
+      await this.settle();
+      const outcome = await this.step(pathname, carried(read), caller);
+      if (outcome.status === 404) return { status: 404, body: { error: outcome.error }, headers: {} };
+      if (outcome.status === 200) return { status: 200, body: { ok: true, ...(await this.snapshot(id)) }, headers: {} };
+      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
+      return { status: outcome.status, body: { ok: false, error: outcome.error }, headers: {} };
+    });
   }
 
   override async alarm(): Promise<void> {
-    await this.schedule(this.advance(this.ensureLoaded()));
+    this.scheduled = false;
+    await this.ctx.blockConcurrencyWhile(() => this.settle());
   }
 
-  private payment({ transaction, fingerprint }: PaymentIdentity): { answer: string | null } | undefined {
-    const [row] = this.ctx.storage.sql
-      .exec<{ fingerprint: string; answer: string | null }>("SELECT fingerprint, answer FROM payments WHERE transaction_id = ?", transaction)
-      .toArray();
-    if (row === undefined) return undefined;
-    if (row.fingerprint !== fingerprint) throw new Error(`payment ${transaction} is recorded with other signed bytes`);
-    return { answer: row.answer };
-  }
-
-  private settled(identity: PaymentIdentity, answer: Answer): Answer {
-    this.ctx.storage.sql.exec("UPDATE payments SET answer = ? WHERE transaction_id = ?", JSON.stringify(answer), identity.transaction);
-    return answer;
-  }
-
-  async retain(id: string, held: Held): Promise<Answer> {
+  async retain(id: string, pathname: string, held: Held): Promise<Answer> {
     return this.ctx.blockConcurrencyWhile(async () => {
-      this.ensureTable();
-      const seen = this.payment(held.identity);
+      const seen = this.store.payment(held.identity);
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
-      const event: Event = { type: "retain", amount: RETAINER_CENTS, who: held.payer };
-      const current = await this.settle();
+      const budget = await this.settle();
       if (seen === undefined) {
-        if (!enabled(current.budget, event, "Customer")) {
-          const error = `retain is not allowed for this ${current.budget.status} budget from ${held.payer}`;
-          return { status: 409, body: { ok: false, error, ...this.snapshotOf(id, current.budget, current.log) }, headers: {} };
+        if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
+          const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
+          return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
         }
-        this.ctx.storage.sql.exec(
-          "INSERT INTO payments (transaction_id, fingerprint, answer) VALUES (?, ?, NULL)",
-          held.identity.transaction,
-          held.identity.fingerprint,
-        );
+        this.store.hold(held.identity);
       }
       const settlement = await collect(this.env, held).catch((error: unknown) => {
         console.error("settle", error);
@@ -296,18 +306,19 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
         if (paid) transaction = held.identity.transaction;
       }
       if (transaction === undefined) {
-        this.ctx.storage.sql.exec("DELETE FROM payments WHERE transaction_id = ? AND answer IS NULL", held.identity.transaction);
+        this.store.release(held.identity);
         if (settlement === undefined || settlement.success) return { status: 502, body: { error: "facilitator_unavailable" }, headers: {} };
         const error = { error: settlement.errorReason, message: settlement.errorMessage ?? "The payment could not be collected." };
         return { status: settlement.response.status, body: error, headers: settlement.headers };
       }
       const headers = settlement?.success ? settlement.headers : {};
-      const recorded = await this.dispatch(id, event, "Customer");
-      if (!recorded.ok) {
-        console.error("retain paid but refused", id, transaction);
-        return this.settled(held.identity, { status: 409, body: { ...recorded, transaction }, headers });
-      }
-      return this.settled(held.identity, { status: 200, body: { ok: true, transaction, ...recorded.snapshot }, headers });
+      await this.settle();
+      const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
+      const snapshot = await this.snapshot(id);
+      if (outcome.status === 200) return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...snapshot }, headers });
+      if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
+      console.error("retain paid but refused", id, transaction);
+      return this.store.settled(held.identity, { status: 409, body: { ok: false, error: outcome.error, snapshot, transaction }, headers });
     });
   }
 }
@@ -342,10 +353,8 @@ type BudgetRoute =
 const parseBudgetPath = (method: string, pathname: string): BudgetRoute => {
   let found: BudgetRoute = { kind: "none" };
   for (const endpoint of instances.Endpoint) {
-    const [before, after] = endpoint.path.split(":id");
-    if (!pathname.startsWith(before) || !pathname.endsWith(after) || pathname.length <= before.length + after.length) continue;
-    const raw = pathname.slice(before.length, pathname.length - after.length);
-    if (raw.includes("/")) continue;
+    const raw = idOn(endpoint, pathname);
+    if (raw === undefined) continue;
     let id: string;
     try {
       id = decodeURIComponent(raw);
@@ -357,23 +366,6 @@ const parseBudgetPath = (method: string, pathname: string): BudgetRoute => {
     found = { kind: "other method" };
   }
   return found;
-};
-
-interface Caller { readonly by: Role; readonly who: string }
-
-let senders: ReadonlyMap<string, Caller> | undefined;
-
-/** Who a request is from, the role and the person, as its token says: never what its body says. */
-const senderOf = (request: Request, env: SmartContractorEnv): Caller | undefined => {
-  senders ??= new Map(
-    Object.entries(JSON.parse(env.SENDER_TOKENS) as Record<string, unknown>).flatMap(([token, signedIn]) => {
-      if (!isRecord(signedIn) || typeof signedIn.who !== "string" || signedIn.who === "") return [];
-      const by = parseSender(signedIn.role);
-      return by === undefined ? [] : [[token, { by, who: signedIn.who }] as const];
-    }),
-  );
-  const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-  return token === undefined ? undefined : senders.get(token);
 };
 
 export default {
@@ -395,7 +387,7 @@ export default {
     const { id, endpoint } = route;
     const stub = env.BUDGETS.getByName(id);
     if (endpoint.method === "Get") {
-      return jsonResponse(await stub.getSnapshot(id));
+      return jsonResponse(await stub.read(id));
     }
     if (endpoint.does === "retain") {
       const held = await hold(request, env);
@@ -407,32 +399,11 @@ export default {
       if (owner !== id) {
         return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
       }
-      const { status, body, headers } = await stub.retain(id, held.held);
+      const { status, body, headers } = await stub.retain(id, url.pathname, held.held);
       return jsonResponse(body, status, headers);
     }
-    const caller = senderOf(request, env);
-    if (caller === undefined) {
-      return jsonResponse({ ok: false, error: "sign in: send Authorization: Bearer <token>" }, 401);
-    }
-    if (caller.by !== endpoint.as) {
-      return jsonResponse({ ok: false, error: `${endpoint.path} is sent as ${endpoint.as}` }, 403);
-    }
-    const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
-    if (!parsed.ok) {
-      return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
-    }
-    const body = parsed.data;
-    if (!isRecord(body)) {
-      return jsonResponse({ ok: false, error: "body must be a JSON object with what the step carries" }, 400);
-    }
-    if ("by" in body || "who" in body) {
-      return jsonResponse({ ok: false, error: "the sender comes from sign-in, not from the body" }, 400);
-    }
-    const event = parseEvent({ ...body, type: endpoint.does, who: caller.who });
-    if (event === undefined) {
-      return jsonResponse({ ok: false, error: `not what ${endpoint.does} carries` }, 400);
-    }
-    const { snapshot, ...outcome } = await stub.dispatch(id, event, caller.by);
-    return jsonResponse({ ...outcome, ...snapshot }, outcome.ok ? 200 : 409);
+    const read = await readJsonBounded(request, MAX_BODY_BYTES);
+    const { status, body } = await stub.post(id, url.pathname, request.headers.get("authorization"), read);
+    return jsonResponse(body, status);
   },
 } satisfies ExportedHandler<SmartContractorEnv>;

@@ -26,10 +26,10 @@ export interface SignedIn<By extends string> {
 export interface Route<I extends Endpoint, Proof, Failure, Needs> {
   readonly endpoint: I
   /**
-   * The body as the endpoint's event, sent as the caller where that is who the endpoint is sent as. The event names
-   * the caller's own person, whatever the body says.
+   * The body as the endpoint's event, sent as the caller where that is who the endpoint is sent as: the body is read
+   * only then. The event names the caller's own person, whatever the body says.
    */
-  readonly answer: (id: string, body: unknown, caller: SignedIn<string>) => Proof!(Failure | NotThisSender)!Needs
+  readonly answer: <Unread, Reads>(id: string, body: unknown!Unread!Reads, caller: SignedIn<string>) => Proof!(Failure | NotThisSender | Unread)!(Needs | Reads)
 }
 
 /**
@@ -48,7 +48,8 @@ export function route<I extends Endpoint, In, Ev extends { readonly type: string
     endpoint,
     effect answer(id, body, caller) {
       if (!sentAs(caller)) throw new NotThisSender({ path: endpoint.path, as: endpoint.as })
-      const event = try decode({ ...(typeof body === "object" ? body : undefined), type: endpoint.does, who: caller.who })
+      const read = try body
+      const event = try decode({ ...(typeof read === "object" ? read : undefined), type: endpoint.does, who: caller.who })
       return sends(event) ? try send(id, event, caller) : try die(`${endpoint.path} decoded another event than ${endpoint.does}`)
     },
   }
