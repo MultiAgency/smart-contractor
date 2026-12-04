@@ -94,8 +94,9 @@ due refund becomes possible without anyone calling.
 
 ### The books on HCS
 
-Every event a budget accepts, `tick` included, is written to MultiAgency's HCS topic (`HCS_TOPIC`). Only MultiAgency's
-publisher account (`HCS_ACCOUNT`) can write to it: its key is the topic's submit key, and it holds only the HBAR the
+Every event a budget accepts, `tick` included, is written to MultiAgency's HCS topic, testnet
+[`0.0.11733451`](https://hashscan.io/testnet/topic/0.0.11733451). Only MultiAgency's publisher account, `0.0.11733450`,
+can write to it: its key is the topic's submit key, and it holds only the HBAR the
 messages cost, never the retainers. An event the rules refuse is never written. Each message is one event, as JSON:
 
 ```json
@@ -112,7 +113,7 @@ messages cost, never the retainers. An event the rules refuse is never written. 
   as account ids; no message carries a name, an email, a repository or any text a customer wrote.
 
 To check a budget, read the topic from a mirror node
-(`https://testnet.mirrornode.hedera.com/api/v1/topics/<HCS_TOPIC>/messages`), base64-decode each message, keep those
+(`https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11733451/messages`), base64-decode each message, keep those
 whose `budget` is the hash of its id, and replay `{ event, by }` in `seq` order with `replay` in `src/ledger.ts`: the
 result is the budget `GET /api/budgets/:id` answers.
 
