@@ -15,7 +15,7 @@ import {
   step,
 } from "../gen/index.ts";
 import { type Sent, replay } from "../src/ledger.ts";
-import type { ContractorWorkerEnv } from "../alchemy.run.ts";
+import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
 
 interface BudgetSnapshot {
@@ -364,7 +364,7 @@ interface Caller { readonly by: Role; readonly who: string }
 let senders: ReadonlyMap<string, Caller> | undefined;
 
 /** Who a request is from, the role and the person, as its token says: never what its body says. */
-const senderOf = (request: Request, env: ContractorWorkerEnv): Caller | undefined => {
+const senderOf = (request: Request, env: SmartContractorEnv): Caller | undefined => {
   senders ??= new Map(
     Object.entries(JSON.parse(env.SENDER_TOKENS) as Record<string, unknown>).flatMap(([token, signedIn]) => {
       if (!isRecord(signedIn) || typeof signedIn.who !== "string" || signedIn.who === "") return [];
@@ -435,4 +435,4 @@ export default {
     const { snapshot, ...outcome } = await stub.dispatch(id, event, caller.by);
     return jsonResponse({ ...outcome, ...snapshot }, outcome.ok ? 200 : 409);
   },
-} satisfies ExportedHandler<ContractorWorkerEnv>;
+} satisfies ExportedHandler<SmartContractorEnv>;
