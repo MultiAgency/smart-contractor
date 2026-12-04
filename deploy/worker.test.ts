@@ -1,4 +1,11 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { PrivateKey } from "@hiero-ledger/sdk-x402";
+import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
+import { createClientHederaSigner } from "@x402/hedera";
+import { ExactHederaScheme } from "@x402/hedera/exact/client";
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
 import { expect } from "@effect/vitest";
@@ -6,8 +13,34 @@ import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
+
+const settlements: string[] = [];
+const facilitator = createServer((request, response) => {
+  let raw = "";
+  request.on("data", (chunk) => (raw += chunk));
+  request.on("end", () => {
+    const reply = (body: unknown) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+    if (request.url === "/supported") {
+      return reply({ kinds: [{ x402Version: 2, scheme: "exact", network: "hedera:testnet", extra: { feePayer: "0.0.7162784" } }], extensions: [], signers: {} });
+    }
+    const { paymentPayload } = JSON.parse(raw) as { paymentPayload: PaymentPayload };
+    if (request.url === "/verify") return reply({ isValid: true });
+    const transaction = `0.0.7162784@${1_800_000_000 + settlements.length}.000000001`;
+    settlements.push(JSON.stringify(paymentPayload.payload));
+    return reply({ success: true, transaction, network: "hedera:testnet" });
+  });
+});
+await new Promise<void>((resolve) => facilitator.listen(0, "127.0.0.1", resolve));
+process.env.FACILITATOR_URL = `http://127.0.0.1:${(facilitator.address() as AddressInfo).port}`;
+
+const pay = async (requirements: PaymentRequirements, payer: string, amount = requirements.amount): Promise<string> => {
+  const signer = createClientHederaSigner(payer, PrivateKey.generateECDSA());
+  const { payload } = await new ExactHederaScheme(signer).createPaymentPayload(2, { ...requirements, amount });
+  return encodePaymentSignatureHeader({ x402Version: 2, accepted: requirements, payload } as PaymentPayload);
+};
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
 const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
@@ -21,9 +54,58 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 
 const stack = beforeAll(deploy(Stack));
 afterAll(destroy(Stack));
+afterAll(Effect.sync(() => void facilitator.close()));
 
 test(
-  "serves inspector page and health check with security headers in local workerd",
+  'takes the retainer over x402, once, and only from the budget\'s customer (spec/index.md, "Story: Pay the retainer")',
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const retain = `${url.replace(/\/$/, "")}/api/budgets/acme-app-${Date.now()}/retain`;
+    const post = (headers: Record<string, string> = {}) => HttpClient.post(retain, { body: HttpBody.jsonUnsafe({}), headers });
+
+    const unpaid = yield* post();
+    expect(unpaid.status).toBe(402);
+    const [requirements] = decodePaymentRequiredHeader(unpaid.headers["payment-required"]).accepts;
+    yield* unpaid.text;
+    expect(requirements).toMatchObject({ network: "hedera:testnet", asset: "0.0.429274", amount: "8000000", payTo: "0.0.11716572" });
+
+    const customer = "0.0.11716642";
+    const payment = yield* Effect.promise(() => pay(requirements, customer));
+    const paid = yield* post({ "payment-signature": payment });
+    expect(paid.status).toBe(200);
+    const body = (yield* paid.json) as { budget: { customer: string; retainer: number }; transaction: string };
+    expect(body.budget).toMatchObject({ customer, retainer: 800 });
+    expect(settlements).toHaveLength(1);
+
+    const again = yield* post({ "payment-signature": payment });
+    expect(again.status).toBe(200);
+    expect(yield* again.json).toEqual(body);
+    expect(settlements).toHaveLength(1);
+
+    const stranger = yield* Effect.promise(() => pay(requirements, "0.0.9999999"));
+    const refused = yield* post({ "payment-signature": stranger });
+    expect(refused.status).toBe(409);
+    yield* refused.text;
+    expect(settlements).toHaveLength(1);
+
+    const short = yield* Effect.promise(() => pay(requirements, customer, "1000000"));
+    const underpaid = yield* post({ "payment-signature": short });
+    expect(underpaid.status).toBe(400);
+    yield* underpaid.text;
+    expect(settlements).toHaveLength(1);
+
+    const elsewhere = yield* HttpClient.post(retain.replace("acme-app-", "other-app-"), {
+      body: HttpBody.jsonUnsafe({}),
+      headers: { "payment-signature": payment },
+    });
+    expect(elsewhere.status).toBe(409);
+    yield* elsewhere.text;
+    expect(settlements).toHaveLength(1);
+  }),
+);
+
+test(
+  "serves the landing page, the link page, the docs, llms.txt and the health check with security headers in local workerd",
   Effect.gen(function* () {
     const { url } = yield* stack;
     expect(url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
@@ -32,6 +114,16 @@ test(
     expect(page.headers["x-content-type-options"]).toBe("nosniff");
     expect(page.headers["x-frame-options"]).toBe("DENY");
     expect(yield* page.text).toContain("Smart Contractor");
+    const link = yield* HttpClient.get(`${url}/link`);
+    expect(link.status).toBe(200);
+    expect(yield* link.text).toContain("Link GitHub to Hedera");
+    const docs = yield* HttpClient.get(`${url}/docs`);
+    expect(docs.status).toBe(200);
+    expect(yield* docs.text).toContain("Docs · Smart Contractor");
+    const llms = yield* HttpClient.get(`${url}/llms.txt`);
+    expect(llms.status).toBe(200);
+    expect(llms.headers["content-type"]).toContain("text/plain");
+    expect(yield* llms.text).toContain("POST /api/budgets/:id/retain");
     const health = yield* HttpClient.get(`${url}/api/health`);
     expect(health.status).toBe(200);
     expect(health.headers["x-content-type-options"]).toBe("nosniff");
@@ -110,5 +202,63 @@ test(
       budget: { status: "Stopped", customer: "customer", funded: 10000, uncommitted: 0, refunded: 3000, first: { status: "Paid", agent: "agent", fee: 7000 } },
       money: { buildCommitted: 0, buildPaid: 7000, writeCommitted: 0, writePaid: 0 },
     });
+  }),
+);
+
+const Clocked = Schema.Struct({
+  budget: Schema.Struct({ now: Schema.Number }),
+  log: Schema.Array(Schema.Struct({ event: Schema.Struct({ type: Schema.String, days: Schema.optional(Schema.Number) }), by: Schema.String })),
+});
+const decodeClocked = Schema.decodeUnknownEffect(Clocked);
+const tickDays = (snapshot: typeof Clocked.Type) =>
+  snapshot.log.flatMap((sent) => (sent.event.type === "tick" ? [{ days: sent.event.days, by: sent.by }] : []));
+
+test(
+  `advances each budget's day from the clock, so a job past its deadline and grace expires (spec/index.md, "Time passes"; spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer")`,
+  Effect.gen(function* () {
+    const { url, senderTokens } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const id = `clock-${Date.now()}`;
+    const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof senderTokens) =>
+      HttpClient.post(`${base}/api/budgets/${id}/${type}`, {
+        body: HttpBody.jsonUnsafe(carried),
+        headers: { authorization: `Bearer ${Redacted.value(senderTokens[by])}` },
+      }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    const read = HttpClient.get(`${base}/api/budgets/${id}`).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.flatMap(decodeClocked),
+    );
+
+    const funded = yield* send({ type: "fund", amount: 10000, periodEnd: 4 }, "Customer");
+    expect(funded).toMatchObject({ status: 200, body: { budget: { now: 0 } } });
+    const hired = yield* send({ type: "commit", job: 1, kind: "Build", fee: 4000, agent: "agent", deadline: 2 }, "Contractor");
+    expect(hired.status).toBe(200);
+    const tooEarly = yield* send({ type: "expire", job: 1 }, "Customer");
+    expect(tooEarly.status).toBe(409);
+
+    yield* Effect.sleep("6500 millis");
+    const pastGrace = yield* read;
+    expect(pastGrace.budget.now).toBeGreaterThanOrEqual(6);
+    expect(tickDays(pastGrace).slice(0, 2)).toEqual([{ days: 3, by: "Contractor" }, { days: 2, by: "Contractor" }]);
+
+    const expired = yield* send({ type: "expire", job: 1 }, "Customer");
+    expect(expired).toMatchObject({ status: 200, body: { ok: true, budget: { first: { status: "Expired" }, refunded: 4000 } } });
+    const ended = yield* send({ type: "endPeriod" }, "Customer");
+    expect(ended).toMatchObject({ status: 200, body: { ok: true, budget: { status: "Ended", uncommitted: 0, refunded: 10000 } } });
+    const settled = yield* decodeClocked(ended.body);
+
+    yield* Effect.sleep("1500 millis");
+    const refused = yield* send({ type: "expire", job: 1 }, "Customer");
+    expect(refused.status).toBe(409);
+    const afterRefusal = yield* decodeClocked(refused.body);
+    expect(afterRefusal.budget.now).toBeGreaterThan(settled.budget.now);
+
+    yield* Effect.sleep("1500 millis");
+    const later = yield* read;
+    expect(later.budget.now).toBeGreaterThan(afterRefusal.budget.now);
+
+    const ticks = tickDays(later);
+    expect(ticks.every((tick) => tick.by === "Contractor" && (tick.days ?? 0) > 0)).toBe(true);
+    expect(ticks.reduce((days, tick) => days + (tick.days ?? 0), 0)).toBe(later.budget.now);
   }),
 );

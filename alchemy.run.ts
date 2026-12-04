@@ -15,7 +15,14 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BudgetDO } from "./deploy/worker.ts";
+import type { BudgetDO, PaymentsDO } from "./deploy/worker.ts";
+
+const FACILITATORS = {
+  "hedera:testnet": "https://api.testnet.blocky402.com",
+  "hedera:mainnet": "https://api.blocky402.com",
+} as const;
+
+const network = (process.env.HEDERA_NETWORK ?? "hedera:testnet") as keyof typeof FACILITATORS;
 
 const SenderTokens = Effect.all({
   Customer: Alchemy.makeRandom("CustomerToken"),
@@ -23,14 +30,28 @@ const SenderTokens = Effect.all({
   Agent: Alchemy.makeRandom("AgentToken"),
 });
 
-const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>) =>
-  Workers.Worker("ContractorWorker", {
+const DAY_MS = 86_400_000;
+const TEST_DAY_MS = 1_000;
+
+const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } as const;
+
+const SmartContractor = (tokens: Effect.Success<typeof SenderTokens>, dayMs: number, production: boolean) =>
+  Workers.Worker("SmartContractor", {
     main: "./deploy/worker.ts",
+    ...(production ? PRODUCTION : {}),
     workersDev: true,
+    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"] },
     env: {
+      NETWORK: network,
+      CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",
+      FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
       }),
+      PAYMENTS: Workers.DurableObject<PaymentsDO>("PaymentsDO", {
+        className: "PaymentsDO",
+      }),
+      DAY_LENGTH_MS: String(dayMs),
       SENDER_TOKENS: Output.map(
         Output.all(tokens.Customer, tokens.Contractor, tokens.Agent),
         ([customer, contractor, agent]) =>
@@ -45,7 +66,7 @@ const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>) =>
     },
   });
 
-export type ContractorWorkerEnv = Workers.InferEnv<ReturnType<typeof ContractorWorker>>;
+export type SmartContractorEnv = Workers.InferEnv<ReturnType<typeof SmartContractor>>;
 
 const requestJson = (
   url: string,
@@ -69,7 +90,14 @@ type Role = "Customer" | "Contractor" | "Agent";
 
 const VerifyDeploy = Alchemy.Action(
   "VerifyDeploy",
-  (input: { url: string; workerName: string; customer: Redacted.Redacted<string>; contractor: Redacted.Redacted<string>; agent: Redacted.Redacted<string> }) =>
+  (input: {
+    url: string;
+    workerName: string;
+    readOnly: boolean;
+    customer: Redacted.Redacted<string>;
+    contractor: Redacted.Redacted<string>;
+    agent: Redacted.Redacted<string>;
+  }) =>
     Effect.gen(function* () {
       const base = input.url.replace(/\/$/, "");
       const health = yield* requestJson(`${base}/api/health`, "GET").pipe(
@@ -83,11 +111,17 @@ const VerifyDeploy = Alchemy.Action(
         }),
       );
       const budgetId = `smoke-${Date.now()}`;
+      const expectStatus = (step: string, status: number) => (res: { status: number }) =>
+        res.status === status ? Effect.void : Effect.fail(new Error(`${step}: expected ${status}, got ${res.status}`));
+      if (input.readOnly) {
+        const page = yield* HttpClient.get(base).pipe(Effect.map((response) => ({ status: response.status })));
+        yield* expectStatus("page", 200)(page);
+        yield* expectStatus("unpaid retainer", 402)(yield* requestJson(`${base}/api/budgets/${budgetId}/retain`, "POST", {}));
+        return { verified: true, healthStatus: health.status, budgetId, finalStatus: "read only", buildPaid: 0 };
+      }
       const tokens = { Customer: input.customer, Contractor: input.contractor, Agent: input.agent };
       const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: Role) =>
         requestJson(`${base}/api/budgets/${budgetId}/${type}`, "POST", carried, tokens[by]);
-      const expectStatus = (step: string, status: number) => (res: { status: number }) =>
-        res.status === status ? Effect.void : Effect.fail(new Error(`${step}: expected ${status}, got ${res.status}`));
       const anonymous = yield* requestJson(`${base}/api/budgets/${budgetId}/fund`, "POST", { amount: 10000, periodEnd: 30 });
       yield* expectStatus("unsigned fund", 401)(anonymous);
       yield* expectStatus("fund", 200)(yield* send({ type: "fund", amount: 10000, periodEnd: 30 }, "Customer"));
@@ -131,7 +165,10 @@ export default Alchemy.Stack(
     const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
     assertStageGuard(stageTarget, {});
     const senderTokens = yield* SenderTokens;
-    const worker = yield* ContractorWorker(senderTokens).pipe(Alchemy.AdoptPolicy.adopt(true));
+    const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
+    const worker = yield* SmartContractor(senderTokens, dayMs, stageTarget.kind === "production").pipe(
+      Alchemy.AdoptPolicy.adopt(true),
+    );
     if (ctx.dev) {
       return {
         url: worker.url.as<string>(),
@@ -143,6 +180,7 @@ export default Alchemy.Stack(
     const verification = yield* VerifyDeploy({
       url: worker.url.as<string>(),
       workerName: worker.workerName,
+      readOnly: stageTarget.kind === "production",
       customer: senderTokens.Customer,
       contractor: senderTokens.Contractor,
       agent: senderTokens.Agent,
