@@ -2,9 +2,9 @@
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { Argument, Command, Flag } from "effect/cli"
+import { Argument, CliError, Command, Flag } from "effect/cli"
 import { GitHubFromEnv, NpmRegistry } from "../../src/github/github.vibe"
-import { ModelFromEnv } from "../../src/github/write.vibe"
+import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
 import { findWorkReport, markdown, writeIssuesReport } from "./commands.vibe"
 
 const repository = Argument.String("repository")
@@ -29,9 +29,15 @@ const writeIssuesCommand = Command.make("write-issues", {
   limit: Flag.withDefault(Flag.Int("limit"), 5),
 }, effect (config) => {
   const options = { labels: config.label === "" ? [] : [config.label], goal: config.goal, budget: config.budget, firstJob: config.job, limit: config.limit }
-  provide ModelFromEnv {
-    const report = try writeIssuesReport(config.repository, options)
-    try Console.log(config.json ? JSON.stringify(report, null, 2) : markdown(report))
+  const write = effect {
+    provide ModelFromEnv {
+      const report = try writeIssuesReport(config.repository, options)
+      try Console.log(config.json ? JSON.stringify(report, null, 2) : markdown(report))
+    }
+  }
+  write catch effect (error) => match (error) {
+    when NoModel: throw new CliError.UserError({ cause: error, userMessage: `write-issues needs ${error.missing.join(" and ")}: set them in .env (see .env.example)` });
+    default: throw error;
   }
 })
 

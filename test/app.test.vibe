@@ -5,7 +5,7 @@ import { posted } from "../src/routes.vibe"
 import { signedIn } from "../src/sign-in.auth.vibe"
 import { findWorkReport, markdown, writeIssuesReport } from "../packages/cli/commands.vibe"
 import { GitHubAccess, NpmRegistry } from "../src/github/github.vibe"
-import { Model } from "../src/github/write.vibe"
+import { Model, ModelFromEnv, NoModel } from "../src/github/write.vibe"
 import { recorded } from "./recorded.ts"
 import widgets from "./recorded/acme-widgets.json" with { type: "json" }
 
@@ -165,6 +165,20 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
   const { layer, asked } = widgetsRecorded()
   provide layer {
     const report = try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 3, limit: 5 })
+    const env = effect (vars: Record<string, string>) => {
+      const named = effect {
+        provide Layer.provide(ModelFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try Model).name }
+      }
+      return named catch (error) => match (error) {
+        when NoModel: error.missing;
+        default: error._tag;
+      }
+    }
+    const fromEnv = [
+      try env({ CONTRACTOR_MODEL: "", ANTHROPIC_API_KEY: "" }),
+      try env({ CONTRACTOR_MODEL: "test-model" }),
+      try env({ CONTRACTOR_MODEL: "test-model", ANTHROPIC_API_KEY: "test-key" }),
+    ]
     const toModel = asked.filter((request) => request.url === "https://api.anthropic.test/v1/messages").map((request) => request.body).join("\n")
     try Effect.try(() => assert.deepStrictEqual(
       [
@@ -177,6 +191,7 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
         report.reported.map((reported) => [reported.candidate.link, reported.problems]),
         [toModel.includes("ana@example.com"), toModel.includes("@ana-smith"), toModel.includes("Keep the config loader solid.")],
         markdown(report).startsWith("# Fix the failing CI workflow on main"),
+        fromEnv,
         asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.anthropic.test/")),
       ],
       [
@@ -193,6 +208,7 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
         ],
         [false, false, true],
         true,
+        [["CONTRACTOR_MODEL", "ANTHROPIC_API_KEY"], ["ANTHROPIC_API_KEY"], "test-model"],
         [],
       ],
     ))
