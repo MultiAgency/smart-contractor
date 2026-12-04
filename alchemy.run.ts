@@ -26,7 +26,7 @@ const FACILITATORS = {
 
 const network = (process.env.HEDERA_NETWORK ?? "hedera:testnet") as keyof typeof FACILITATORS;
 
-const SenderTokens = Effect.all({
+const BearerTokens = Effect.all({
   Customer: Alchemy.makeRandom("CustomerToken"),
   Contractor: Alchemy.makeRandom("ContractorToken"),
   Agent: Alchemy.makeRandom("AgentToken"),
@@ -38,7 +38,7 @@ const TEST_DAY_MS = 1_000;
 const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } as const;
 
 const SmartContractor = (
-  tokens: Effect.Success<typeof SenderTokens>,
+  tokens: Effect.Success<typeof BearerTokens>,
   operatorKey: Option.Option<Redacted.Redacted<string>>,
   dayMs: number,
   production: boolean,
@@ -64,12 +64,12 @@ const SmartContractor = (
         className: "PaymentsDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
-      SENDER_TOKENS: Output.map(
+      BEARER_TOKENS: Output.map(
         Output.all(tokens.Customer, tokens.Contractor, tokens.Agent),
         ([customer, contractor, agent]) =>
           Redacted.make(
             JSON.stringify({
-              [Redacted.value(customer)]: { role: "Customer", who: process.env.SENDER_CUSTOMER ?? "customer" },
+              [Redacted.value(customer)]: { role: "Customer", who: process.env.CUSTOMER_ACCOUNT ?? "customer" },
               [Redacted.value(contractor)]: { role: "Contractor", who: "contractor" },
               [Redacted.value(agent)]: { role: "Agent", who: "agent" },
             }),
@@ -168,10 +168,10 @@ export default Alchemy.Stack(
     const stageName = yield* Alchemy.Stage;
     const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
     assertStageGuard(stageTarget, {});
-    const senderTokens = yield* SenderTokens;
+    const bearerTokens = yield* BearerTokens;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
     const operatorKey = yield* Config.option(Config.Redacted("OPERATOR_KEY"));
-    const worker = yield* SmartContractor(senderTokens, operatorKey, dayMs, stageTarget.kind === "production").pipe(
+    const worker = yield* SmartContractor(bearerTokens, operatorKey, dayMs, stageTarget.kind === "production").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {
@@ -179,22 +179,22 @@ export default Alchemy.Stack(
         url: worker.url.as<string>(),
         workerName: worker.workerName,
         verified: false,
-        senderTokens,
+        bearerTokens,
       };
     }
     const verification = yield* VerifyDeploy({
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       readOnly: stageTarget.kind === "production",
-      customer: senderTokens.Customer,
-      contractor: senderTokens.Contractor,
-      agent: senderTokens.Agent,
+      customer: bearerTokens.Customer,
+      contractor: bearerTokens.Contractor,
+      agent: bearerTokens.Agent,
     });
     return {
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       verified: verification.verified,
-      senderTokens,
+      bearerTokens,
     };
   }),
 );

@@ -131,7 +131,7 @@ await new Promise<void>((resolve) => mirrorNode.listen(0, "127.0.0.1", resolve))
 process.env.MIRROR_NODE = `http://127.0.0.1:${(mirrorNode.address() as AddressInfo).port}`;
 
 const CUSTOMER = "0.0.11716642";
-process.env.SENDER_CUSTOMER = CUSTOMER;
+process.env.CUSTOMER_ACCOUNT = CUSTOMER;
 
 const pay = async (requirements: PaymentRequirements, payer: string, amount = requirements.amount): Promise<string> => {
   const signer = createClientHederaSigner(payer, PrivateKey.generateECDSA());
@@ -158,7 +158,7 @@ afterAll(Effect.sync(() => void mirrorNode.close()));
 test(
   'takes the retainer over x402, once, and only from the budget\'s customer, hires its one starter job before any funding, and pays it once it is merged, once, from MultiAgency\'s account through the allowance, to an agent that can hold USDC (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")',
   Effect.gen(function* () {
-    const { url, senderTokens } = yield* stack;
+    const { url, bearerTokens } = yield* stack;
     const id = `acme-app-${Date.now()}`;
     const retain = `${url.replace(/\/$/, "")}/api/budgets/${id}/retain`;
     const post = (headers: Record<string, string> = {}) => HttpClient.post(retain, { body: HttpBody.jsonUnsafe({}), headers });
@@ -206,7 +206,7 @@ test(
     const hire = (job: number) =>
       HttpClient.post(retain.replace(/retain$/, "commit"), {
         body: HttpBody.jsonUnsafe({ job, kind: "Starter", fee: 100, agent: AGENT, deadline: today.budget.now + 7 }),
-        headers: { authorization: `Bearer ${Redacted.value(senderTokens.Contractor)}` },
+        headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` },
       });
     const starter = yield* hire(1);
     expect(starter.status).toBe(200);
@@ -221,7 +221,7 @@ test(
     const step = (budget: string, type: string, body: unknown, by: "Contractor" | "Customer") =>
       HttpClient.post(`${url.replace(/\/$/, "")}/api/budgets/${budget}/${type}`, {
         body: HttpBody.jsonUnsafe(body),
-        headers: { authorization: `Bearer ${Redacted.value(senderTokens[by])}` },
+        headers: { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` },
       }).pipe(Effect.flatMap((answer) => Effect.map(answer.json, (json) => ({ status: answer.status, json }))));
     const checkAndMerge = (budget: string) =>
       Effect.gen(function* () {
@@ -304,15 +304,15 @@ test(
 test(
   `persists a budget from funding to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
-    const { url, senderTokens } = yield* stack;
+    const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const id = `acme-private-repo-2026-49-${Date.now()}`;
     topic.refuseNextFor = createHash("sha256").update(id).digest("hex");
 
     const post = (step: string, body: unknown, headers: Record<string, string> = {}) =>
       HttpClient.post(`${base}/api/budgets/${id}/${step}`, { body: HttpBody.jsonUnsafe(body), headers });
-    const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof senderTokens) =>
-      post(type, carried, { authorization: `Bearer ${Redacted.value(senderTokens[by])}` });
+    const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
+      post(type, carried, { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` });
 
     const unsigned = yield* post("fund", { amount: 10000, periodEnd: 30 });
     expect(unsigned.status).toBe(401);
@@ -329,7 +329,7 @@ test(
     const bodySender = yield* post(
       "fund",
       { amount: 10000, periodEnd: 30, by: "Customer" },
-      { authorization: `Bearer ${Redacted.value(senderTokens.Customer)}` },
+      { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` },
     );
     expect(bodySender.status).toBe(400);
     expect(yield* bodySender.json).toMatchObject({ ok: false, error: "the sender comes from sign-in, not from the body" });
@@ -400,13 +400,13 @@ const tickDays = (snapshot: typeof Clocked.Type) =>
 test(
   `advances each budget's day from the clock, so a job past its deadline and grace expires (spec/index.md, "Time passes"; spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer")`,
   Effect.gen(function* () {
-    const { url, senderTokens } = yield* stack;
+    const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const id = `clock-${Date.now()}`;
-    const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof senderTokens) =>
+    const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
       HttpClient.post(`${base}/api/budgets/${id}/${type}`, {
         body: HttpBody.jsonUnsafe(carried),
-        headers: { authorization: `Bearer ${Redacted.value(senderTokens[by])}` },
+        headers: { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` },
       }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
     const read = HttpClient.get(`${base}/api/budgets/${id}`).pipe(
       Effect.flatMap((response) => response.json),

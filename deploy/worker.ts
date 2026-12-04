@@ -122,7 +122,7 @@ const nextDueDay = (budget: Budget): number | undefined => {
 
 type BudgetEnv = RetainerEnv &
   OperatorConfig &
-  PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly SENDER_TOKENS: string };
+  PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
 
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 300_000;
@@ -469,7 +469,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   async post(id: string, pathname: string, authorization: string | null, read: BodyRead): Promise<Answer> {
-    const caller = await this.run(bearer(this.env.SENDER_TOKENS, authorization));
+    const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
     if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
     return this.gated(async () => {
       await this.settle();

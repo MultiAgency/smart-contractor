@@ -176,8 +176,9 @@ A deploy writes to HCS and pays agents only when its environment holds `HCS_TOPI
 `OPERATOR_KEY`, the operator's private key (ECDSA), which Alchemy binds to the Worker as a secret. Keep them in an
 ignored file outside the repository and load it for the deploy:
 `(set -a; . ~/.config/smart-contractor/operator.env; pnpm run deploy --stage production)`. The operator is never
-`CONTRACTOR_ACCOUNT`, which takes the retainers. `SENDER_CUSTOMER` names the person the Customer bearer token signs in
-as (`customer` unless set).
+`CONTRACTOR_ACCOUNT`, which takes the retainers. `CUSTOMER_ACCOUNT` is the Hedera account the Customer bearer token
+signs in as (`customer` unless set), so that until merges are read from GitHub (#16) MultiAgency can record one on a
+budget that account retained.
 
 ## Contributing
 
