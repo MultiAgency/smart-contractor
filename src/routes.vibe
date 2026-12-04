@@ -21,8 +21,8 @@ export const routes = [
 /** No route of the Contractor is posted to at this path. */
 export error NoRoute { path: string }
 
-/** What a signed-in caller's POST does: the step of the route at that path, sent as the caller. */
-export effect function posted(pathname: string, body: unknown, caller: Caller) {
+/** What a signed-in caller's POST does: the step of the route at that path, sent as the caller, its body read only once the caller may send it. */
+export effect function posted<Unread, Reads>(pathname: string, body: unknown!Unread!Reads, caller: Caller) {
   for (const { endpoint, answer } of routes) {
     const id = idOn(endpoint, pathname)
     if (id !== undefined) return try answer(id, body, caller)
