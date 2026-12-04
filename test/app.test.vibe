@@ -188,15 +188,20 @@ function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}
 
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
 it.effect("Find work: one candidate per signal of acme/widgets, none already posted, and nothing written", () => effect {
-  const { layer, asked } = widgetsRecorded()
+  const { layer, asked } = widgetsRecorded("test-token")
+  const limited = try effect {
+    provide widgetsRecorded().layer {
+      const failed = findWorkReport("acme/busy", []) catch (error) => match (error) {
+        when RateLimited: [error.url, error.resetsAt, error.token];
+        default: error._tag;
+      }
+      return failed
+    }
+  }
   provide layer {
     const all = try findWorkReport("acme/widgets", [])
     const docs = try findWorkReport("acme/widgets", ["docs"])
     const refused = findWorkReport("acme/../widgets", []) catch (error) => error._tag
-    const limited = findWorkReport("acme/busy", []) catch (error) => match (error) {
-      when RateLimited: [error.url, error.resetsAt, error.token];
-      default: error._tag;
-    }
     try Effect.try(() => assert.deepStrictEqual(
       [
         all,
@@ -230,7 +235,7 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
 
 // spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
 it.effect("Write an issue: acme/widgets' candidates written up for budget B7, the uncheckable ones reported, nothing posted", () => effect {
-  const { layer, asked } = widgetsRecorded()
+  const { layer, asked } = widgetsRecorded("test-token")
   provide layer {
     const fs = try FileSystem.FileSystem
     const bundles = `${try fs.makeTempDirectoryScoped()}/bundles`
@@ -254,7 +259,7 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       try env({ CONTRACTOR_MODEL: "test-model", NEARAI_API_KEY: "test-key" }),
     ]
     const toModel = asked.filter((request) => request.url === "https://api.model.test/v1/chat/completions").map((request) => request.body).join("\n")
-    const gatewaySigned = widgetsRecorded(undefined, { [askModel]: [{ ...widgets[askModel][0], headers: { "x-signature-kind": "gateway" } }, ...widgets[askModel].slice(1)] })
+    const gatewaySigned = widgetsRecorded("test-token", { [askModel]: [{ ...widgets[askModel][0], headers: { "x-signature-kind": "gateway" } }, ...widgets[askModel].slice(1)] })
     const unattested = try effect {
       provide gatewaySigned.layer { return try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false, bundles }) }
     }
@@ -388,7 +393,7 @@ function gitHubServing(replies: Record<string, Reply[]>) {
 }
 
 // spec/work/index.md, "Story: Prove an issue"; spec/work/index.md, "An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed"
-it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle, and names the first check that fails for an edited issue, a changed answer, a changed signature, another answer's key, and a receipt line naming another model or completion", () => effect {
+it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle, and names the first check that fails for an edited issue, a changed answer, a changed signature, another answer's key, and a receipt line naming another model or completion; an open issue's write-up posted as a comment proves alike", () => effect {
   const link = "https://github.com/MultiAgency/smart-contractor/issues/9054"
   const read = "GET https://api.github.com/repos/MultiAgency/smart-contractor/issues/9054"
   const { issue, bundle } = proved
@@ -405,7 +410,7 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
     const file = `${try fs.makeTempDirectoryScoped()}/bundle.json`
     const verify = effect (shown: { title: string; body: string }, kept: unknown) => {
       try fs.writeFileString(file, try Effect.try(() => JSON.stringify(kept)))
-      const github = gitHubServing({ [read]: [{ body: { number: 9054, ...shown, html_url: link, state: "open", labels: [{ name: "proposed" }] } }] })
+      const github = gitHubServing({ [read]: [{ body: { number: 9054, ...shown, html_url: link, state: "open", labels: [{ name: "proposed" }], user: { login: "contractor" } } }] })
       provide github.layer {
         const report = try verifyIssueReport(link, file)
         return [report.failed ?? "proved", github.asked.map((request) => `${request.method} ${request.url}`)]
@@ -422,6 +427,22 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
       try verify(...forged({ model: "z-ai/glm-5.3" })),
       try verify(...forged({ completionId: "chatcmpl-other" })),
       try verify(issue, { ...bundle, made: { ...bundle.made, runner: "npm run" } }),
+    ]
+    const commentLink = `${link}#issuecomment-77`
+    const readComment = "GET https://api.github.com/repos/MultiAgency/smart-contractor/issues/comments/77"
+    const inPlace = effect (body: string, onIssue: number) => {
+      try fs.writeFileString(file, try Effect.try(() => JSON.stringify(bundle)))
+      const github = gitHubServing({ [readComment]: [{ body: { body, issue_url: `https://api.github.com/repos/MultiAgency/smart-contractor/issues/${onIssue}`, user: { login: "contractor" } } }] })
+      provide github.layer {
+        const report = verifyIssueReport(commentLink, file) catch (error) => ({ failed: error._tag })
+        return [report.failed ?? "proved", github.asked.map((request) => `${request.method} ${request.url}`)]
+      }
+    }
+    const posted = `### ${issue.title}\n\n${issue.body}`
+    const comments = [
+      try inPlace(posted, 9054),
+      try inPlace(`${posted}\n`, 9054),
+      try inPlace(posted, 1),
     ]
     const notALink = effect {
       provide gitHubServing({}).layer {
@@ -440,12 +461,13 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
       ["Matches", [read]],
       ["Matches", [read]],
     ]))
-    try Effect.try(() => assert.strictEqual(notALink, "NotAnIssue"))
+    try Effect.try(() => assert.deepStrictEqual([notALink, comments], ["NotAnIssue", [["proved", [readComment]], ["Matches", [readComment]], ["NotAnIssue", [readComment]]]]))
   }
 }, 60000)
 
 const listIssues = "GET https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100"
 const askModel = "POST https://api.model.test/v1/chat/completions"
+const listComments = "GET https://api.github.com/repos/acme/widgets/issues/comments?sort=created&direction=desc&per_page=100"
 const postIssue = "POST https://api.github.com/repos/acme/widgets/issues"
 const toPost: Omit<WriteOptions, "bundles"> = { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: true }
 
@@ -470,22 +492,37 @@ effect function posting(token: string | undefined, overrides: Record<string, Rep
 }
 
 // spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"; spec/work/index.md, "Work already posted is never found again"
-it.effect("Post issues: nothing without a token or a paid retainer; B7's checkable draft posted as proposed, its label made; a re-run posts no work and no job twice", () => effect {
+it.effect("Post issues: nothing without a token or a paid retainer; B7's checkable drafts posted as proposed, its label made, a failing run as a new issue and an open issue in place; only what the Contractor wrote takes a job or hides work; a re-run posts no work and no job twice", () => effect {
   const noToken = try posting(undefined, {}, {})
   const unpaid = try posting("test-token", {}, { budget: "B8" })
-  const first = try posting("test-token", {}, {})
-  const opened = try Effect.try(() => JSON.parse(first.bodies[1] ?? "") as { title: string; body: string; labels: string[] })
+  const [checkable, , personal, declined] = widgets[askModel]
+  const first = try posting("test-token", { [askModel]: [checkable, checkable, personal, declined] }, {})
   const label: unknown = try Effect.try(() => JSON.parse(first.bodies[0] ?? ""))
+  const opened = try Effect.try(() => JSON.parse(first.bodies[1] ?? "") as { title: string; body: string; labels: string[] })
+  const commented = try Effect.try(() => JSON.parse(first.bodies[2] ?? "") as { body: string })
+  const labelled: unknown = try Effect.try(() => JSON.parse(first.bodies[3] ?? ""))
+  const inPlace = first.report?.issues[1]
   const page: Reply = widgets[listIssues][1]
-  const eight = { number: 8, title: opened.title, body: opened.body, html_url: "https://github.com/acme/widgets/issues/8", state: "open", labels: [{ name: "proposed" }] }
+  const rewritten = (page.body as { number: number; body: string }[]).map((issue) => issue.number !== 1 ? issue : {
+    ...issue,
+    body: `${issue.body}\n\nSource: https://www.npmjs.com/package/zod\n\nContractor budget B7 job 3`,
+    labels: [{ name: "proposed" }],
+  })
+  const eight = { number: 8, title: opened.title, body: opened.body, html_url: "https://github.com/acme/widgets/issues/8", user: { login: "smart-contractor" }, state: "open", labels: [{ name: "proposed" }] }
+  const comments = widgets[listComments][0].body
   const afterFirst: Record<string, Reply[]> = {
-    [listIssues]: [{ ...page, body: [...(page.body as unknown[]), eight] }],
+    [listIssues]: [{ ...page, body: [...rewritten, eight] }],
+    [listComments]: [{ body: [
+      ...comments,
+      { body: commented.body, issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "smart-contractor" } },
+      { body: "Contractor budget B7 job 3", issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "cy" } },
+    ] }],
     "GET https://api.github.com/repos/acme/widgets/labels/proposed": [{ body: { name: "proposed" } }],
   }
-  const rerun = try posting("test-token", { ...afterFirst, [askModel]: widgets[askModel].slice(1) }, {})
-  const resumed = try posting("test-token", { ...afterFirst, [postIssue]: [{ status: 201, body: { number: 9, html_url: "https://github.com/acme/widgets/issues/9" } }] }, { limit: 1 })
+  const rerun = try posting("test-token", { ...afterFirst, [askModel]: [personal, declined] }, {})
+  const resumed = try posting("test-token", { ...afterFirst, [askModel]: [checkable] }, { limit: 1 })
   const full = try posting("test-token", afterFirst, { limit: 1, firstJob: 4 })
-  const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, labels: [], assignees: [] }
+  const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, labels: [], assignees: [], notes: [] }
   const contractorAt = effect (vars: Record<string, string>) => {
     provide Layer.provide(ContractorApiFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try ContractorApi).url }
   }
@@ -499,6 +536,7 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
       first.sent,
       label,
       [opened.labels, opened.body.split("\n").slice(-1), first.bodies.some((body) => Object.values(recordedEvidence).some((kept) => typeof kept === "string" && body.includes(kept)))],
+      [commented.body === `### ${inPlace?.title}\n\n${inPlace?.body}`, commented.body.split("\n").slice(-1), labelled],
       first.report === undefined ? [] : markdown(first.report).split("\n\n").slice(0, 2),
       [rerun.report?.posted, rerun.report?.issues, rerun.report?.reported.map((reported) => reported.candidate.link), rerun.sent],
       [resumed.report?.posted, resumed.report?.issues[0]?.body.split("\n").slice(-1), resumed.report?.notWritten.map((candidate) => candidate.link), resumed.sent],
@@ -509,20 +547,24 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
     [
       ["NoToken", []],
       ["NotRetained", ["GET https://contractor.test/api/budgets/B8"]],
-      [{ number: 8, link: "https://github.com/acme/widgets/issues/8", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/actions/workflows/ci.yml" }],
-      ["https://github.com/acme/widgets/issues/1", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
-      ["POST https://api.github.com/repos/acme/widgets/labels", postIssue],
+      [
+        { number: 8, link: "https://github.com/acme/widgets/issues/8", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/actions/workflows/ci.yml" },
+        { number: 1, link: "https://github.com/acme/widgets/issues/1#issuecomment-101", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/issues/1" },
+      ],
+      ["https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
+      ["POST https://api.github.com/repos/acme/widgets/labels", postIssue, "POST https://api.github.com/repos/acme/widgets/issues/1/comments", "POST https://api.github.com/repos/acme/widgets/issues/1/labels"],
       { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" },
       [["proposed"], ["Contractor budget B7 job 1"], false],
-      ["# Posted", "- #8 https://github.com/acme/widgets/issues/8 Fix the failing CI workflow on main"],
-      [[], [], ["https://github.com/acme/widgets/issues/1", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"], []],
+      [true, ["Contractor budget B7 job 2"], { labels: ["proposed"] }],
+      ["# Posted", "- #8 https://github.com/acme/widgets/issues/8 Fix the failing CI workflow on main\n- #1 https://github.com/acme/widgets/issues/1#issuecomment-101 Fix the failing CI workflow on main"],
+      [[], [], ["https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"], []],
       [
-        [{ number: 9, link: "https://github.com/acme/widgets/issues/9", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/issues/1" }],
-        ["Contractor budget B7 job 2"],
-        ["https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
-        [postIssue],
+        [{ number: 5, link: "https://github.com/acme/widgets/issues/5#issuecomment-102", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/issues/5" }],
+        ["Contractor budget B7 job 3"],
+        ["https://www.npmjs.com/package/zod"],
+        ["POST https://api.github.com/repos/acme/widgets/issues/5/comments", "POST https://api.github.com/repos/acme/widgets/issues/5/labels"],
       ],
-      [[], [["https://github.com/acme/widgets/issues/1", "budget B7 holds at most 3 jobs"]], false, []],
+      [[], [["https://github.com/acme/widgets/issues/5", "budget B7 holds at most 3 jobs"]], false, []],
       [false, []],
       ["https://multiagency.services", "https://staging.test"],
     ],
