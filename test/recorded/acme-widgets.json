@@ -391,6 +391,15 @@
           "html_url": "https://github.com/acme/widgets/issues/7",
           "state": "open",
           "labels": []
+        },
+        {
+          "number": 8,
+          "title": "Record the release video",
+          "body": "A walkthrough of the new config loader.",
+          "html_url": "https://github.com/acme/widgets/issues/8",
+          "state": "open",
+          "labels": [],
+          "assignees": [{ "login": "ben" }]
         }
       ]
     }

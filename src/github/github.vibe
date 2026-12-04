@@ -29,6 +29,7 @@ schema RepoReply { default_branch: string }
 schema RunReply { workflow_id: number; name: string; path: string; event: string; status: string; conclusion: string | null; html_url: string; head_sha: string }
 schema RunsReply { workflow_runs: RunReply[] }
 schema LabelReply { name: string }
+schema AssigneeReply { login: string }
 schema IssueReply {
   number: number
   title: string
@@ -36,6 +37,7 @@ schema IssueReply {
   html_url: string
   state: string
   labels: LabelReply[]
+  assignees?: AssigneeReply[]
   pull_request?: Schema.Unknown
 }
 schema TreeEntry { path: string; type: string }
@@ -54,6 +56,8 @@ export interface Issue {
   readonly link: string
   readonly open: boolean
   readonly labels: readonly string[]
+  /** The logins of the people assigned to it. */
+  readonly assignees: readonly string[]
 }
 
 /** A file's text, by its path in the repository. */
@@ -220,6 +224,7 @@ export effect function readRepository(slug: Slug) {
       link: issue.html_url,
       open: issue.state === "open",
       labels: issue.labels.map((label) => label.name),
+      assignees: (issue.assignees ?? []).map((assignee) => assignee.login),
     })),
     paths,
     truncated,

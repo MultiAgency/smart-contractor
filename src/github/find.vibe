@@ -1,5 +1,5 @@
-// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
-import { type Candidate, type Job, isNew } from "../../gen/work.effect.vibe"
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "An open issue someone is assigned to is not found"
+import { type Candidate, type Job, isNew, unassigned } from "../../gen/work.effect.vibe"
 import type { Issue, Snapshot } from "./github.vibe"
 
 /** A piece of work the repository shows: its source and link, and what a writer needs to know of it. */
@@ -107,7 +107,7 @@ export function findWork(snapshot: Snapshot, latest: Record<string, string>, ste
     detail: `The latest run of the ${run.workflow} workflow (${run.path}) on ${snapshot.branch}, at commit ${run.sha}, failed: ${run.link}`,
   }))
   const issues: Found[] = snapshot.issues
-    .filter((issue) => issue.open && !isPosted(issue))
+    .filter((issue) => issue.open && !isPosted(issue) && unassigned([...issue.assignees]))
     .filter((issue) => steer.labels.length === 0 || issue.labels.some((label) => steer.labels.includes(label)))
     .map((issue) => ({ source: "OpenIssue", link: issue.link, title: issue.title, detail: issue.body }))
   const outdated: Found[] = dependencies(snapshot)
