@@ -186,6 +186,10 @@ pure def retain(b: Budget, amount: int, who: PersonId, by: Role): Budget =
 > the Contractor can hire agents with it, and only I can get back what is not
 > spent.
 
+Funding is recorded only from the escrow's confirmed `Funded` event for the
+budget, sent as the account that funded it. The request names only the
+transaction: what was funded, until when and by whom is what the event says.
+
 ### Only a customer funds a budget, once, a positive amount for a period that ends after today, and the funder is the budget's customer
 
 ```quint
@@ -605,7 +609,9 @@ pure val readRoute: Endpoint = { method: Get, path: "/api/budgets/:id", does: ""
 
 ### Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer
 
-The customer may also expire a job or end the period, as anyone may.
+The customer may also expire a job or end the period, as anyone may. Funding
+is recorded only from the escrow's confirmed `Funded` event for the budget,
+sent as the account that funded it; the request names only the transaction.
 
 ```quint
 pure val retainRoute: Endpoint = { method: Post, path: "/api/budgets/:id/retain", does: "retain", as: senderName(Customer), machine: reflected }

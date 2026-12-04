@@ -180,7 +180,10 @@ ignored file outside the repository and load it for the deploy:
 `(set -a; . ~/.config/smart-contractor/operator.env; pnpm run deploy --stage production)`. The operator is never
 `CONTRACTOR_ACCOUNT`, which takes the retainers. `CUSTOMER_ACCOUNT` is the Hedera account the Customer bearer token
 signs in as (`customer` unless set), so that until merges are read from GitHub (#16) MultiAgency can record one on a
-budget that account retained.
+budget that account retained. `ESCROW_CONTRACT` is the escrow's contract id (`0.0.x`): `POST /api/budgets/:id/fund`
+takes `{ "transaction": "<transaction id>" }` and records the funding only from that contract's confirmed `Funded`
+event for the budget, read from the mirror node, as the account that funded it. Without it, `fund` answers 503
+`escrow_not_configured`.
 
 ## Contributing
 

@@ -56,6 +56,7 @@ const SmartContractor = (
       ...(Option.isSome(operatorKey) ? { OPERATOR_KEY: operatorKey.value } : {}),
       ...(process.env.HEDERA_NODE ? { HEDERA_NODE: process.env.HEDERA_NODE } : {}),
       ...(process.env.MIRROR_NODE ? { MIRROR_NODE: process.env.MIRROR_NODE } : {}),
+      ...(process.env.ESCROW_CONTRACT ? { ESCROW_CONTRACT: process.env.ESCROW_CONTRACT } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
@@ -98,17 +99,14 @@ const requestJson = (
     return { status: response.status, data };
   });
 
-type Role = "Customer" | "Contractor" | "Agent";
-
 const VerifyDeploy = Alchemy.Action(
   "VerifyDeploy",
   (input: {
     url: string;
     workerName: string;
     readOnly: boolean;
+    escrow: boolean;
     customer: Redacted.Redacted<string>;
-    contractor: Redacted.Redacted<string>;
-    agent: Redacted.Redacted<string>;
   }) =>
     Effect.gen(function* () {
       const base = input.url.replace(/\/$/, "");
@@ -131,22 +129,16 @@ const VerifyDeploy = Alchemy.Action(
         yield* expectStatus("unpaid retainer", 402)(yield* requestJson(`${base}/api/budgets/${budgetId}/retain`, "POST", {}));
         return { verified: true, healthStatus: health.status, budgetId, finalStatus: "read only", buildPaid: 0 };
       }
-      const tokens = { Customer: input.customer, Contractor: input.contractor, Agent: input.agent };
-      const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: Role) =>
-        requestJson(`${base}/api/budgets/${budgetId}/${type}`, "POST", carried, tokens[by]);
-      const anonymous = yield* requestJson(`${base}/api/budgets/${budgetId}/fund`, "POST", { amount: 10000, periodEnd: 30 });
-      yield* expectStatus("unsigned fund", 401)(anonymous);
-      yield* expectStatus("fund", 200)(yield* send({ type: "fund", amount: 10000, periodEnd: 30 }, "Customer"));
-      yield* expectStatus("commit", 200)(yield* send({ type: "commit", job: 1, kind: "Build", fee: 7000, agent: "agent", deadline: 10 }, "Contractor"));
-      yield* expectStatus("passCheck", 200)(yield* send({ type: "passCheck", job: 1 }, "Contractor"));
-      const merged = yield* send({ type: "merge", job: 1 }, "Customer");
-      const body = merged.data as { readonly budget?: { readonly first?: { readonly status?: string; readonly passed?: boolean; readonly merged?: boolean } } };
-      const first = body.budget?.first;
-      if (merged.status !== 200 || first?.status !== "Committed" || !first.passed || !first.merged) {
-        return yield* Effect.fail(new Error(`expected the build job checked and merged, got ${JSON.stringify(body)}`));
+      const claimed = yield* requestJson(`${base}/api/budgets/${budgetId}/fund`, "POST", { amount: 10000, periodEnd: 30 }, input.customer);
+      if (!input.escrow) {
+        const error = (claimed.data as { readonly error?: unknown }).error;
+        if (claimed.status !== 503 || error !== "escrow_not_configured") {
+          return yield* Effect.fail(new Error(`fund without an escrow: expected 503 escrow_not_configured, got ${claimed.status} ${JSON.stringify(claimed.data)}`));
+        }
+        return { verified: true, healthStatus: health.status, budgetId, finalStatus: "escrow not configured", buildPaid: 0 };
       }
-      yield* expectStatus("release has no route", 404)(yield* send({ type: "release", job: 1, tx: `smoke-${budgetId}` }, "Contractor"));
-      return { verified: true, healthStatus: health.status, budgetId, finalStatus: first.status, buildPaid: 0 };
+      yield* expectStatus("fund claimed by a token", 400)(claimed);
+      return { verified: true, healthStatus: health.status, budgetId, finalStatus: "Unfunded", buildPaid: 0 };
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -186,9 +178,8 @@ export default Alchemy.Stack(
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       readOnly: stageTarget.kind === "production",
+      escrow: Boolean(process.env.ESCROW_CONTRACT),
       customer: bearerTokens.Customer,
-      contractor: bearerTokens.Contractor,
-      agent: bearerTokens.Agent,
     });
     return {
       url: worker.url.as<string>(),

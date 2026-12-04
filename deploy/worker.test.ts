@@ -7,6 +7,7 @@ import { PrivateKey, TopicMessageSubmitTransaction, Transaction, TransferTransac
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { createClientHederaSigner } from "@x402/hedera";
+import { id as topicOf } from "ethers";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
@@ -112,10 +113,41 @@ process.env.OPERATOR_KEY = PrivateKey.generateECDSA().toStringRaw();
 
 const AGENT = "0.0.7777";
 const UNASSOCIATED = "0.0.8888";
+const CUSTOMER = "0.0.11716642";
+process.env.CUSTOMER_ACCOUNT = CUSTOMER;
+const CUSTOMER_EVM = `0x${"c1".repeat(20)}`;
+const ESCROW = "0.0.6006";
+process.env.ESCROW_CONTRACT = ESCROW;
+const FUNDED = topicOf("Funded(bytes32,address,uint64,uint64)");
+const UNITS_PER_CENT = 10_000n;
+
 const mirrorId = (transaction: string) => transaction.replace("@", "-").replace(/\.(\d+)$/, (_, nanos: string) => `-${nanos.padStart(9, "0")}`);
+const hashOf = (budget: string) => createHash("sha256").update(budget).digest("hex");
+const word = (value: bigint) => value.toString(16).padStart(64, "0");
+
+const escrowCalls = new Map<string, unknown>();
+let escrowTransactions = 0;
+const escrowTransaction = () => `${CUSTOMER}@${1_900_000_000 + escrowTransactions++}.000000001`;
+const fundInEscrow = ({
+  budget,
+  units,
+  periodEnd,
+  contract = ESCROW,
+  funds = hashOf(budget),
+  transaction = escrowTransaction(),
+}: { budget: string; units: bigint; periodEnd: number; contract?: string; funds?: string; transaction?: string }) => {
+  const topics = [FUNDED, `0x${funds}`, `0x${"0".repeat(24)}${CUSTOMER_EVM.slice(2)}`];
+  const logs = [{ contract_id: contract, address: `0x${"0".repeat(36)}1776`, topics, data: `0x${word(units)}${word(BigInt(periodEnd))}` }];
+  escrowCalls.set(mirrorId(transaction), { contract_id: contract, result: "SUCCESS", logs });
+  return transaction;
+};
+
 const mirrorNode = createServer((request, response) => {
   const reply = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
   const url = new URL(request.url ?? "/", "http://mirror");
+  const contractCall = /^\/api\/v1\/contracts\/results\/([\d.-]+)$/.exec(url.pathname);
+  if (contractCall) return escrowCalls.has(contractCall[1]) ? reply(200, escrowCalls.get(contractCall[1])) : reply(404, {});
+  if (url.pathname === `/api/v1/accounts/${CUSTOMER_EVM}`) return reply(200, { account: CUSTOMER, evm_address: CUSTOMER_EVM });
   const account = /^\/api\/v1\/accounts\/([\d.]+)(\/tokens)?$/.exec(url.pathname);
   if (account?.[2]) return reply(200, { tokens: account[1] === AGENT ? [{ token_id: "0.0.429274" }] : [] });
   if (account) return reply(200, { max_automatic_token_associations: 0 });
@@ -129,9 +161,6 @@ const mirrorNode = createServer((request, response) => {
 });
 await new Promise<void>((resolve) => mirrorNode.listen(0, "127.0.0.1", resolve));
 process.env.MIRROR_NODE = `http://127.0.0.1:${(mirrorNode.address() as AddressInfo).port}`;
-
-const CUSTOMER = "0.0.11716642";
-process.env.CUSTOMER_ACCOUNT = CUSTOMER;
 
 const pay = async (requirements: PaymentRequirements, payer: string, amount = requirements.amount): Promise<string> => {
   const signer = createClientHederaSigner(payer, PrivateKey.generateECDSA());
@@ -154,6 +183,11 @@ afterAll(destroy(Stack));
 afterAll(Effect.sync(() => void facilitator.close()));
 afterAll(Effect.sync(() => void consensusNode.close()));
 afterAll(Effect.sync(() => void mirrorNode.close()));
+
+const fund = (base: string, budget: string, body: unknown, headers: Record<string, string> = {}) =>
+  HttpClient.post(`${base}/api/budgets/${budget}/fund`, { body: HttpBody.jsonUnsafe(body), headers }).pipe(
+    Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json }))),
+  );
 
 test(
   'takes the retainer over x402, once, and only from the budget\'s customer, hires its one starter job before any funding, and pays it once it is merged, once, from MultiAgency\'s account through the allowance, to an agent that can hold USDC (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")',
@@ -302,7 +336,7 @@ test(
 );
 
 test(
-  `persists a budget from funding to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Trust the money")`,
+  `funds a budget only from the escrow's confirmed Funded event, once, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -314,10 +348,10 @@ test(
     const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
       post(type, carried, { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` });
 
-    const unsigned = yield* post("fund", { amount: 10000, periodEnd: 30 });
+    const unsigned = yield* post("stop", {});
     expect(unsigned.status).toBe(401);
     yield* unsigned.text;
-    const forged = yield* post("fund", { amount: 10000, periodEnd: 30 }, { authorization: "Bearer forged" });
+    const forged = yield* post("stop", {}, { authorization: "Bearer forged" });
     expect(forged.status).toBe(401);
     yield* forged.text;
     const noRoute = yield* send({ type: "pay" }, "Contractor");
@@ -326,20 +360,38 @@ test(
     const otherMethod = yield* HttpClient.get(`${base}/api/budgets/${id}/fund`);
     expect(otherMethod.status).toBe(405);
     yield* otherMethod.text;
-    const bodySender = yield* post(
-      "fund",
-      { amount: 10000, periodEnd: 30, by: "Customer" },
-      { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` },
-    );
+    const bodySender = yield* post("stop", { by: "Customer" }, { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` });
     expect(bodySender.status).toBe(400);
     expect(yield* bodySender.json).toMatchObject({ ok: false, error: "the sender comes from sign-in, not from the body" });
-    const bodyPerson = yield* send({ type: "fund", amount: 10000, periodEnd: 30, who: "agent" }, "Customer");
+    const bodyPerson = yield* send({ type: "stop", who: "agent" }, "Customer");
     expect(bodyPerson.status).toBe(400);
     yield* bodyPerson.text;
 
-    const funded = yield* send({ type: "fund", amount: 10000, periodEnd: 30 }, "Customer");
+    const units = 10000n * UNITS_PER_CENT;
+    const periodEnd = Math.floor(Date.now() / 1000) + 31;
+    const claimed = yield* fund(base, id, { amount: 10000, periodEnd: 30 }, { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` });
+    const elsewhere = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd, contract: "0.0.6007" }) });
+    const otherBudget = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd, funds: hashOf(`${id}-other`) }) });
+    const partCent = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: units + 1n, periodEnd }) });
+    const transaction = escrowTransaction();
+    const unconfirmed = yield* fund(base, id, { transaction });
+    expect([claimed, elsewhere, otherBudget, partCent, unconfirmed].map(({ status }) => status)).toEqual([400, 400, 400, 400, 503]);
+    expect(unconfirmed.body).toMatchObject({ error: "funding_unconfirmed" });
+    expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded" }, log: [] });
+
+    fundInEscrow({ budget: id, units, periodEnd, transaction });
+    const before = Date.now();
+    const funded = yield* fund(base, id, { transaction });
+    const after = Date.now();
     expect(funded.status).toBe(200);
-    expect(yield* funded.json).toMatchObject({ ok: true, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
+    const fundedBody = funded.body as unknown as { transaction: string; budget: Budget; log: Sent[] };
+    expect(fundedBody).toMatchObject({ ok: true, transaction, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
+    expect(fundedBody.log).toEqual([{ event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
+    expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.floor((periodEnd * 1000 - after) / 1000));
+    expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - before) / 1000));
+    expect(yield* fund(base, id, { transaction })).toEqual(funded);
+    const twice = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd }) });
+    expect(twice).toMatchObject({ status: 409, body: { ok: false, budget: { funded: 10000 }, log: fundedBody.log } });
 
     const agentCommits = yield* send({ type: "commit", job: 1, kind: "Build", fee: 7000, agent: "agent", deadline: 10 }, "Agent");
     expect(agentCommits.status).toBe(403);
@@ -413,8 +465,10 @@ test(
       Effect.flatMap(decodeClocked),
     );
 
-    const funded = yield* send({ type: "fund", amount: 10000, periodEnd: 4 }, "Customer");
-    expect(funded).toMatchObject({ status: 200, body: { budget: { now: 0 } } });
+    yield* Effect.sleep(`${1000 - (Date.now() % 1000)} millis`);
+    const periodEnd = Math.floor(Date.now() / 1000) + 5;
+    const funded = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: 10000n * UNITS_PER_CENT, periodEnd }) });
+    expect(funded).toMatchObject({ status: 200, body: { budget: { now: 0, periodEnd: 4 } } });
     const hired = yield* send({ type: "commit", job: 1, kind: "Build", fee: 4000, agent: "agent", deadline: 2 }, "Contractor");
     expect(hired.status).toBe(200);
     const tooEarly = yield* send({ type: "expire", job: 1 }, "Customer");
