@@ -91,6 +91,20 @@ pure val cValues = Set({ source: FailingRun, link: "a" }, { source: OpenIssue, l
 pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"), Set("a", "b", "c"))
 ```
 
+### An open issue someone is assigned to is not found
+
+Someone is already on it, so the Contractor neither writes it up nor hires an
+agent for it. It is found again once nobody is assigned.
+
+```quint
+pure def unassigned(assignees: List[str]): bool = assignees.length() == 0
+
+pure def lawAssignedIssueIsNotFound(assignees: List[str]): bool =
+  assignees.length() > 0 implies not(unassigned(assignees))
+
+pure val assigneesValues = Set(List(), List("ana"), List("ana", "ben"))
+```
+
 ## Story: Write an issue
 
 > As the Contractor, I want each piece of work written as an issue an agent can
