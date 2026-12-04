@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { config, hashscan } from "./config.ts";
 import { budgetId, fundBudget, parseRepository, payRetainer } from "./contractor.ts";
 import type { Wallet } from "./hedera.ts";
-import { Crate, FeatureIcon } from "./art.tsx";
+import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow } from "./art.tsx";
 import { Button, Shell, Step, type StepState, Steps, type Transaction, errorText } from "./ui.tsx";
 import "./styles.css";
 
@@ -54,11 +54,49 @@ function Hero() {
   );
 }
 
+const journey = [
+  { n: "01", word: "Retain", mock: <PaymentSheet />, line: "You retain MultiAgency.", detail: `${config.retainer.usdc} USDC a ${config.retainer.per} over x402, signed in your Hedera wallet.`, cursor: <Cursor name="you" color="lime" className="top-2 right-6" /> },
+  { n: "02", word: "Write", mock: <IssueCard />, line: "The Contractor writes the work.", detail: "It reads acme/widgets and writes agent-ready issues with a fee and a deadline.", cursor: <Cursor name="Contractor" color="pink" className="bottom-2 left-10" /> },
+  { n: "03", word: "Build", mock: <ClaimThread />, line: "An agent builds it.", detail: "It claims the issue, opens a pull request, and the check passes.", cursor: <Cursor name="agent.near" color="blue" className="top-4 left-5" /> },
+  { n: "04", word: "Paid", mock: <PayoutRow />, line: "Paid on merge, once.", detail: "You merge it by its deadline and the fee is released from escrow.", cursor: <Cursor name="you" color="lime" className="right-5 bottom-4" /> },
+] as const;
+
+function HowItWorks() {
+  return (
+    <section className="bg-ink text-primary-foreground" aria-labelledby="how" data-proto-id="how">
+      <div className="mx-auto max-w-6xl px-5 py-24">
+        <div className="flex flex-col gap-3">
+          <h2 id="how" className="text-title font-light tracking-display">From retainer to merged PR.</h2>
+          <p className="text-lg text-ink-muted">One example, carried through: acme/widgets, this week.</p>
+        </div>
+        <ol className="-mx-5 mt-12 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-4 lg:mx-0 lg:grid lg:grid-cols-[1fr_1.45fr_1fr_1fr] lg:overflow-visible lg:px-0 lg:pb-0">
+          {journey.map((step) => (
+            <li key={step.n} className="relative flex min-h-[30rem] w-[82%] shrink-0 snap-center flex-col overflow-hidden rounded-2xl border border-ink-line bg-ink-raised sm:w-[60%] lg:w-auto">
+              <h3 className="p-6 text-4xl font-light tracking-display lg:text-3xl xl:text-4xl">
+                <span className="text-ink-muted">{step.n}</span> {step.word}
+              </h3>
+              <div className="relative flex flex-1 items-center px-5 py-14">
+                {step.mock}
+                {step.cursor}
+              </div>
+              <p className="flex flex-col gap-1 p-6 text-sm">
+                <span className="text-base font-medium">{step.line}</span>
+                <span className="text-ink-muted">{step.detail}</span>
+              </p>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  );
+}
+
 function Landing() {
   return (
     <Shell>
       <main>
         <Hero />
+        <HowItWorks />
         <Start />
       </main>
     </Shell>
