@@ -130,6 +130,7 @@ export effect function ask(candidate: Found, snapshot: Snapshot, goal: string) {
   const request = HttpClientRequest.setHeaders(
     HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), {
       model: model.name,
+      max_tokens: 4096,
       messages: [{ role: "system", content: instructions }, { role: "user", content: prompt(candidate, snapshot, goal) }],
       tools: [{ type: "function", function: tool }],
       tool_choice: { type: "function", function: { name: tool.name } },
