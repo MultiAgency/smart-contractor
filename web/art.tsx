@@ -4,7 +4,7 @@ import { Money } from "./ui.tsx";
 /** The hero's open crate: an agent-ready issue, a merged pull request, a USDC coin and a HashScan receipt packed into it. */
 export function Crate() {
   return (
-    <div aria-hidden="true" className="relative h-60 w-72 shrink-0 text-base leading-normal font-normal tracking-normal sm:h-72 sm:w-80">
+    <div aria-hidden="true" className="relative h-56 w-64 shrink-0 text-base leading-normal font-normal tracking-normal sm:h-72 sm:w-80">
       <div className="drift-slow absolute inset-0">
         <div className="absolute top-4 left-2 w-40 -rotate-8 rounded-lg border border-border bg-card p-3 text-left shadow-md">
           <p className="font-mono text-micro text-muted-foreground">acme/widgets #41</p>

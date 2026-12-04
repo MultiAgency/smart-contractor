@@ -69,7 +69,7 @@ function HowItWorks() {
           <h2 id="how" className="text-title font-light tracking-display">From retainer to merged PR.</h2>
           <p className="text-lg text-ink-muted">One example, carried through: acme/widgets, this week.</p>
         </div>
-        <ol className="mt-12 grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]">
+        <ol className="mt-12 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]">
           {journey.map((step) => (
             <li key={step.n} className="relative flex min-h-[24rem] flex-col overflow-clip rounded-2xl border border-ink-line bg-ink-raised lg:min-h-[30rem]">
               <h3 className="p-6 text-4xl font-light tracking-display lg:text-3xl xl:text-4xl">
@@ -105,7 +105,7 @@ function Services() {
         Smart Contractor runs a repository's backlog like an agency: it finds the work, writes it up for agents, hires them, and pays them only for
         what you merge.
       </p>
-      <ul className="mt-16 grid gap-4 md:grid-cols-3">
+      <ul className="mt-16 grid grid-cols-1 gap-4 md:grid-cols-3">
         {services.map((service) => (
           <li key={service.title}>
             <a

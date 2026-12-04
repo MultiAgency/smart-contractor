@@ -26,7 +26,7 @@ export function Shell({ children }: { readonly children: ReactNode }) {
             Smart Contractor
           </a>
           <nav className="flex items-center gap-4 text-sm whitespace-nowrap sm:gap-6">
-            <a className="hover:underline hover:underline-offset-4" href={config.links.readme}>README</a>
+            <a className="hover:underline hover:underline-offset-4 max-[22.5rem]:hidden" href={config.links.readme}>README</a>
             <a className="hover:underline hover:underline-offset-4" href="/link">Link GitHub</a>
             <a className="action hidden px-4 py-2 sm:inline-flex" href="/#start">Retain</a>
           </nav>
