@@ -1,7 +1,7 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
 import { postCount } from "../../gen/work.effect.vibe"
 import { type Found, dependencies, findWork } from "../../src/github/find.vibe"
-import { type Slug, latestVersions, readIssue, readRepository, slugOf } from "../../src/github/github.vibe"
+import { type Slug, publishedVersions, readIssue, readRepository, slugOf } from "../../src/github/github.vibe"
 import { postIssues, readyToPost } from "../../src/github/post.vibe"
 import { prove } from "../../src/github/prove.vibe"
 import { Bundle, type Issue, writeIssues } from "../../src/github/write.vibe"
@@ -9,8 +9,8 @@ import { Bundle, type Issue, writeIssues } from "../../src/github/write.vibe"
 /** The repository's signals, read on its default branch, as candidates not already posted. */
 export effect function found(slug: Slug, labels: readonly string[]) {
   const snapshot = try readRepository(slug)
-  const latest = try latestVersions(dependencies(snapshot).map((dependency) => dependency.name))
-  return { snapshot, candidates: findWork(snapshot, latest, { labels }) }
+  const work = findWork(snapshot, try publishedVersions(dependencies(snapshot)), { labels })
+  return { snapshot, candidates: work.candidates, warnings: [...snapshot.warnings, ...work.warnings] }
 }
 
 function brief(candidate: Found) {
@@ -20,8 +20,8 @@ function brief(candidate: Found) {
 /** `find-work`'s answer: one candidate per signal, each with its source and link. */
 export effect function findWorkReport(input: string, labels: readonly string[]) {
   const slug = try slugOf(input)
-  const { snapshot, candidates } = try found(slug, labels)
-  return { repository: slug, branch: snapshot.branch, candidates: candidates.map(brief), warnings: snapshot.warnings }
+  const { snapshot, candidates, warnings } = try found(slug, labels)
+  return { repository: slug, branch: snapshot.branch, candidates: candidates.map(brief), warnings }
 }
 
 /** The options `write-issues` takes. */
@@ -62,7 +62,7 @@ effect function saveBundles(dir: string, issues: readonly Issue[]) {
 export effect function writeIssuesReport(input: string, options: WriteOptions) {
   const slug = try slugOf(input)
   const retainer = options.post ? try readyToPost(slug, options.budget) : 0
-  const { snapshot, candidates } = try found(slug, options.labels)
+  const { snapshot, candidates, warnings } = try found(slug, options.labels)
   const written = try writeIssues(candidates.slice(0, options.limit), snapshot, options.goal, { budget: options.budget, first: options.firstJob })
   const bundles = try saveBundles(options.bundles, written.issues)
   const posted = try postIssues(slug, written.issues.slice(0, postCount(retainer, options.limit, written.issues.length)))
@@ -73,7 +73,7 @@ export effect function writeIssuesReport(input: string, options: WriteOptions) {
     issues: written.issues.map(({ bundle: _, ...issue }) => ({ ...issue, candidate: brief(issue.candidate) })),
     reported: written.reported.map((report) => ({ ...report, candidate: brief(report.candidate) })),
     notWritten: candidates.slice(options.limit).map(brief),
-    warnings: snapshot.warnings,
+    warnings,
   }
 }
 

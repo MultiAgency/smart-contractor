@@ -1,6 +1,7 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "An open issue someone is assigned to is not found"
 import { type Candidate, type Job, isNew, unassigned } from "../../gen/work.effect.vibe"
-import type { Issue, Snapshot } from "./github.vibe"
+import semver from "semver"
+import type { Issue, Published, Snapshot } from "./github.vibe"
 
 /** A piece of work the repository shows: its source and link, and what a writer needs to know of it. */
 export interface Found extends Candidate {
@@ -90,16 +91,42 @@ export function isOutdated(range: string, latest: string): boolean {
   return newest[0] > pinned[0] || (newest[0] === 0 && pinned[0] === 0 && newest[1] > pinned[1])
 }
 
+/** Another dependency whose installed release asks for a package in a range its latest version is outside of. */
+export interface Blocker { readonly name: string; readonly version: string; readonly range: string; readonly peer: boolean }
+
+/**
+ * Each of the repository's other dependencies whose installed release asks for `name`, as a dependency or a peer, in a
+ * range `version` does not satisfy. A range semver cannot read, such as `workspace:*` or an `npm:` alias, blocks nothing.
+ */
+export function blockers(name: string, version: string, published: Readonly<Record<string, Published>>): Blocker[] {
+  return Object.entries(published).flatMap(([other, { installed }]) => {
+    if (other === name || installed === undefined) return []
+    const asked = [
+      { range: installed.peers[name], peer: true },
+      { range: installed.dependencies[name], peer: false },
+    ]
+    return asked
+      .filter((ask): ask is { range: string; peer: boolean } => ask.range !== undefined && semver.validRange(ask.range) !== null && !semver.satisfies(version, ask.range))
+      .map((ask) => ({ name: other, version: installed.version, range: ask.range, peer: ask.peer }))
+  })
+}
+
+function blockedWarning(name: string, version: string, found: readonly Blocker[]): string {
+  const asks = found.map((blocker) => `${blocker.name} ${blocker.version} asks for ${name} ${blocker.range} as a ${blocker.peer ? "peer" : "dependency"}`)
+  return `Not proposing ${name} ${version}: ${asks.join("; ")}.`
+}
+
 /** Which of the repository's open issues to consider: all, or only those with one of these labels. */
 export interface Steer { readonly labels: readonly string[] }
 
 /**
  * One candidate per signal: each latest run that failed on the default branch, each open issue not posted already and
- * each outdated dependency, leaving out an issue any posted issue links, and a workflow or package an open posted issue
- * links. A candidate links the work, not one occurrence of it: the failing workflow, not its run, and the package, not
- * its version. Nothing is written.
+ * each outdated dependency whose latest version every other dependency's installed release accepts, leaving out an
+ * issue any posted issue links, and a workflow or package an open posted issue links. A candidate links the work, not
+ * one occurrence of it: the failing workflow, not its run, and the package, not its version. An upgrade another
+ * dependency blocks is a warning naming what blocks it. Nothing is written.
  */
-export function findWork(snapshot: Snapshot, latest: Record<string, string>, steer: Steer): Found[] {
+export function findWork(snapshot: Snapshot, published: Readonly<Record<string, Published>>, steer: Steer): { candidates: Found[]; warnings: string[] } {
   const repo = `https://github.com/${snapshot.slug}`
   const failing: Found[] = snapshot.runs.filter((run) => run.failed).map((run) => ({
     source: "FailingRun",
@@ -111,19 +138,25 @@ export function findWork(snapshot: Snapshot, latest: Record<string, string>, ste
     .filter((issue) => issue.open && !isPosted(issue) && unassigned([...issue.assignees]))
     .filter((issue) => steer.labels.length === 0 || issue.labels.some((label) => steer.labels.includes(label)))
     .map((issue) => ({ source: "OpenIssue", link: issue.link, title: issue.title, detail: issue.body }))
-  const outdated: Found[] = dependencies(snapshot)
-    .filter((dependency) => latest[dependency.name] !== undefined && isOutdated(dependency.range, latest[dependency.name]))
-    .map((dependency) => ({
+  const upgrades = dependencies(snapshot).flatMap((dependency) => {
+    const latest = published[dependency.name]?.latest.version
+    return latest !== undefined && isOutdated(dependency.range, latest) ? [{ ...dependency, latest, blockedBy: blockers(dependency.name, latest, published) }] : []
+  })
+  const warnings = upgrades.filter((upgrade) => upgrade.blockedBy.length > 0).map((upgrade) => blockedWarning(upgrade.name, upgrade.latest, upgrade.blockedBy))
+  const outdated: Found[] = upgrades
+    .filter((upgrade) => upgrade.blockedBy.length === 0)
+    .map((upgrade) => ({
       source: "OutdatedDependency",
-      link: `https://www.npmjs.com/package/${dependency.name}`,
-      title: `Upgrade ${dependency.name} to ${latest[dependency.name]}`,
-      detail: `${repo}/blob/${snapshot.branch}/package.json pins ${dependency.name} at ${dependency.range}; the latest is ${latest[dependency.name]}.`,
+      link: `https://www.npmjs.com/package/${upgrade.name}`,
+      title: `Upgrade ${upgrade.name} to ${upgrade.latest}`,
+      detail: `${repo}/blob/${snapshot.branch}/package.json pins ${upgrade.name} at ${upgrade.range}; the latest is ${upgrade.latest}, which every other dependency accepts.`,
     }))
   const everPosted = postedLinks(snapshot.issues)
   const stillPosted = postedLinks(snapshot.issues.filter((issue) => issue.open))
-  return [
+  const candidates = [
     ...failing.filter((found) => isNew(found, stillPosted)),
     ...issues.filter((found) => isNew(found, everPosted)),
     ...outdated.filter((found) => isNew(found, stillPosted)),
   ]
+  return { candidates, warnings }
 }

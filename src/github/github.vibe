@@ -1,5 +1,6 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Post issues"
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import semver from "semver"
 
 /** A repository named `owner/name` on GitHub. */
 export type Slug = string & { readonly __brand: "Slug" }
@@ -44,7 +45,8 @@ schema IssueReply {
 schema CommentReply { body?: string; issue_url: string; user: UserReply | null }
 schema TreeEntry { path: string; type: string }
 schema TreeReply { tree: TreeEntry[]; truncated?: boolean }
-schema LatestReply { version: string }
+schema ReleaseReply { version: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> }
+schema PackumentReply { versions: Record<string, ReleaseReply> }
 schema PostedReply { number: number; html_url: string }
 schema CommentedReply { html_url: string }
 
@@ -289,20 +291,86 @@ export service Registry { readonly url: string }
 
 export const NpmRegistry = Layer.succeed(Registry, { url: "https://registry.npmjs.org" })
 
-/** The latest version the npm registry has of each package named, by name; a name it does not know is left out. */
-export effect function latestVersions(names: readonly string[]) {
-  const registry = try Registry
-  const versions: Record<string, string> = {}
-  for (const name of names) {
-    if (!/^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name)) continue
-    const url = `${registry.url}/${name}/latest`
-    const response = try Effect.mapError(HttpClient.get(url), (error) => new Unreadable({ url, reason: error.message }))
-    if (response.status === 404) continue
-    if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
-    const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
-    versions[name] = (try Effect.mapError(Schema.decodeUnknownEffect(LatestReply)(body), (error) => new Unreadable({ url, reason: error.message }))).version
+/** A published version of a package, and the ranges it asks of other packages as a dependency and as a peer. */
+export interface Release {
+  readonly version: string
+  readonly dependencies: Readonly<Record<string, string>>
+  readonly peers: Readonly<Record<string, string>>
+}
+
+/** Of a package the manifest names: its latest release, and the release its range installs, where the registry has one. */
+export interface Published { readonly latest: Release; readonly installed: Release | undefined }
+
+function releaseOf(reply: ReleaseReply): Release {
+  return { version: reply.version, dependencies: reply.dependencies ?? {}, peers: reply.peerDependencies ?? {} }
+}
+
+effect function registryJson<S extends Schema.Constraint>(url: string, shape: S, accept: string) {
+  const request = HttpClientRequest.setHeaders(HttpClientRequest.get(url), { accept })
+  const response = try Effect.mapError(HttpClient.execute(request), (error) => new Unreadable({ url, reason: error.message }))
+  if (response.status === 404) return undefined
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  const reply: S["Type"] = try decoded(url, response, shape)
+  return reply
+}
+
+/** Where the release a range installs is found: nowhere, the latest release, one pinned version, or the highest version in range. */
+type Install = { readonly kind: "None" } | { readonly kind: "Latest" } | { readonly kind: "Pinned"; readonly version: string } | { readonly kind: "Highest" }
+
+function installOf(range: string, latest: string): Install {
+  if (semver.validRange(range) === null) return { kind: "None" }
+  if (semver.satisfies(latest, range)) return { kind: "Latest" }
+  const pinned = semver.valid(range)
+  return pinned === null ? { kind: "Highest" } : { kind: "Pinned", version: pinned }
+}
+
+function highestIn(versions: Readonly<Record<string, ReleaseReply>>, range: string): ReleaseReply | undefined {
+  const best = semver.maxSatisfying(Object.keys(versions), range)
+  return best === null ? undefined : versions[best]
+}
+
+/**
+ * The release a range installs: the latest where it is in range, the version itself where the range is one, else the
+ * highest version in range the registry lists. A range semver cannot read, such as `workspace:*`, has none.
+ */
+effect function installedRelease(base: string, range: string, latest: Release) {
+  const install = installOf(range, latest.version)
+  switch (install.kind) {
+    case "None": return undefined
+    case "Latest": return latest
+    case "Pinned": {
+      const reply = try registryJson(`${base}/${install.version}`, ReleaseReply, "application/json")
+      return reply === undefined ? undefined : releaseOf(reply)
+    }
+    case "Highest": {
+      const packument = try registryJson(base, PackumentReply, "application/vnd.npm.install-v1+json")
+      const reply = packument === undefined ? undefined : highestIn(packument.versions, range)
+      return reply === undefined ? undefined : releaseOf(reply)
+    }
   }
-  return versions
+}
+
+effect function publishedOf(base: string, range: string) {
+  const reply = try registryJson(`${base}/latest`, ReleaseReply, "application/json")
+  if (reply === undefined) return undefined
+  const latest = releaseOf(reply)
+  const published: Published = { latest, installed: try installedRelease(base, range, latest) }
+  return published
+}
+
+const registryLookups = 8
+
+/** What the npm registry publishes of each package named, by name, looked up `registryLookups` at a time; a name it does not know is left out. */
+export effect function publishedVersions(dependencies: readonly { name: string; range: string }[]) {
+  const registry = try Registry
+  const named = dependencies.filter(({ name }) => /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name))
+  const found = try Effect.forEach(named, ({ name, range }) => publishedOf(`${registry.url}/${name}`, range), { concurrency: registryLookups })
+  const published: Record<string, Published> = {}
+  named.forEach(({ name }, index) => {
+    const entry = found[index]
+    if (entry !== undefined) published[name] = entry
+  })
+  return published
 }
 
 /** A label of the repository, made with this color and description where the repository has none of that name. */

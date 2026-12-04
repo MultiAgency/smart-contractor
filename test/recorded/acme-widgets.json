@@ -163,7 +163,7 @@
   ],
   "GET https://api.github.com/repos/acme/widgets/contents/package.json?ref=main": [
     {
-      "body": "{\n  \"name\": \"widgets\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"lint\": \"eslint .\",\n    \"build\": \"tsc\"\n  },\n  \"dependencies\": {\n    \"left-pad\": \"^1.0.0\",\n    \"zod\": \"^3.22.0\"\n  },\n  \"devDependencies\": {\n    \"vitest\": \"^2.0.0\",\n    \"local-thing\": \"workspace:*\"\n  }\n}"
+      "body": "{\n  \"name\": \"widgets\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"lint\": \"eslint .\",\n    \"build\": \"tsc\"\n  },\n  \"dependencies\": {\n    \"left-pad\": \"^1.0.0\",\n    \"zod\": \"^3.22.0\",\n    \"react\": \"^18.2.0\",\n    \"react-dom\": \"18.3.1\",\n    \"react-select\": \"^5.8.0\"\n  },\n  \"devDependencies\": {\n    \"vitest\": \"^2.0.0\",\n    \"local-thing\": \"workspace:*\"\n  }\n}"
     }
   ],
   "GET https://api.github.com/repos/acme/widgets/contents/.github/workflows/ci.yml?ref=main": [
@@ -184,6 +184,90 @@
       "body": {
         "name": "zod",
         "version": "4.1.12"
+      }
+    }
+  ],
+  "GET https://registry.npmjs.org/zod": [
+    {
+      "body": {
+        "name": "zod",
+        "versions": {
+          "3.22.0": {
+            "version": "3.22.0"
+          },
+          "3.25.76": {
+            "version": "3.25.76"
+          },
+          "4.1.12": {
+            "version": "4.1.12"
+          }
+        }
+      }
+    }
+  ],
+  "GET https://registry.npmjs.org/react/latest": [
+    {
+      "body": {
+        "name": "react",
+        "version": "19.2.0"
+      }
+    }
+  ],
+  "GET https://registry.npmjs.org/react": [
+    {
+      "body": {
+        "name": "react",
+        "versions": {
+          "18.2.0": {
+            "version": "18.2.0"
+          },
+          "18.3.1": {
+            "version": "18.3.1"
+          },
+          "19.2.0": {
+            "version": "19.2.0"
+          }
+        }
+      }
+    }
+  ],
+  "GET https://registry.npmjs.org/react-dom/latest": [
+    {
+      "body": {
+        "name": "react-dom",
+        "version": "19.2.0",
+        "dependencies": {
+          "scheduler": "^0.27.0"
+        },
+        "peerDependencies": {
+          "react": "^19.2.0"
+        }
+      }
+    }
+  ],
+  "GET https://registry.npmjs.org/react-dom/18.3.1": [
+    {
+      "body": {
+        "name": "react-dom",
+        "version": "18.3.1",
+        "dependencies": {
+          "scheduler": "^0.23.2"
+        },
+        "peerDependencies": {
+          "react": "^18.3.1"
+        }
+      }
+    }
+  ],
+  "GET https://registry.npmjs.org/react-select/latest": [
+    {
+      "body": {
+        "name": "react-select",
+        "version": "5.10.0",
+        "peerDependencies": {
+          "react": "^16.8.0 || ^17.0.0 || ^18.0.0",
+          "react-dom": "^16.8.0 || ^17.0.0 || ^18.0.0"
+        }
       }
     }
   ],
@@ -430,7 +514,11 @@
           },
           "state": "open",
           "labels": [],
-          "assignees": [{ "login": "ben" }]
+          "assignees": [
+            {
+              "login": "ben"
+            }
+          ]
         }
       ]
     }

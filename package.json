@@ -49,6 +49,7 @@
     "ethers": "^6.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "semver": "^7.8.6",
     "vibelang-runtime": "0.0.13"
   },
   "devDependencies": {
@@ -61,6 +62,7 @@
     "@types/node": "^26.0.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/semver": "^7.8.0",
     "@vitejs/plugin-react": "^6.3.1",
     "alchemy": "2.0.0-beta.85",
     "tailwindcss": "^4.3.5",
