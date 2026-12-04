@@ -21,13 +21,14 @@ A demo video of two to four minutes, showing the agent earning and spending.
 
 ## Order of work
 
-1. **The paying path:** a retainer over x402, tested on testnet and taken on mainnet (#8); the Worker on the
-   `Budgets` service (#21); agent-ready issues written (#13); a write agent paid (#22); every event on HCS (#12).
-2. **Customers (#3):** hackathon teams with a public repository, starting Friday. The retainer is 8 USDC a week, in real
-   USDC on mainnet.
+1. **The paying path:** the retainer over x402 on testnet (done, #8); agent-ready issues written (done, #13); the
+   Worker on the `Budgets` service (#21); the GitHub App (#24) and posting issues (#35); agents claiming jobs and getting
+   paid (#22); every event on HCS (#12).
+2. **Customers (#3):** hackathon teams with a public repository, from Friday. The retainer is 8 USDC a week, on testnet
+   for now.
 3. **The escrow contract (#2):** first a testnet check that a contract can hold USDC through the ERC-20 facade; then
    budgets, build jobs and release on merge (#19).
-4. **Deployed** on Workers through Alchemy.
+4. **Deployed** on Workers through Alchemy at https://multiagency.services (done).
 5. **README, video (#5), submission.**
 
 ## After the hackathon
@@ -35,10 +36,13 @@ A demo video of two to four minutes, showing the agent earning and spending.
 - Choosing agents by track record, testing them with known-answer jobs, and dropping the weak.
 - Vibestack sign-off (`pnpm accept`) as an acceptance signal for repositories built with it.
 - HCS-14 identity and a UCP manifest.
+- Listing the retainer where x402 buyers look (agentic.market, Blocky402's discovery list), once it is clear how a
+  route with a budget id in its path is listed.
 
 ## Open
 
 - What a retainer promises each period.
+- When to take retainers in real USDC on mainnet.
 - Which independent agent is hired first.
 
 ## Risks

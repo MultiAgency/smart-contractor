@@ -4,6 +4,8 @@ An agency for software repositories, run by an agent on Hedera. The customer ret
 budget; the Contractor finds the work, writes it up as agent-ready issues, and hires agents to build it. Agents are
 paid only for what the customer merges, and the rules that move the money are formally proved.
 
+Live on Hedera testnet at **https://multiagency.services**: retain the Contractor with a Hedera wallet (HashPack).
+
 By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Continuity track
 
 ## How it works
@@ -60,12 +62,14 @@ Built with [Vibestack](https://vibestack.fun):
 | `src/ledger.ts` | Event replay into each person's balance and every budget's totals, with proved contracts |
 | `src/app.vibe` | The `Budgets` service: storage, input decoding, rejection reporting |
 | `src/routes.vibe` | One route per step of a budget, each sent as the role the spec names |
+| `web/` | The landing page, account-linking page, docs and `llms.txt`: React with Vite and Tailwind, served by the Worker |
 | `src/github/` | Reads a repository's signals from GitHub and npm, finds work not already posted, and writes it up with a model |
 | `packages/cli` | `pnpm cli find-work` and `pnpm cli write-issues` |
 | `src/demo.vibe` | Scripted budgets: jobs released, a stop, an expired job and a period's end |
 | `test/app.test.vibe` | Journeys through the shell |
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
-| `deploy/worker.ts` | Cloudflare Worker and Durable Object, deployed through Alchemy (`alchemy.run.ts`) |
+| `deploy/worker.ts` | Cloudflare Worker and its Durable Objects, deployed through Alchemy (`alchemy.run.ts`) |
+| `deploy/retainer.ts` | The retainer over x402, through the Blocky402 facilitator |
 
 Proved rules include: the budget is conserved (funded = build fees paid + refunded + committed + uncommitted); refunds
 go only to the funder; a fee is released once, only after a passing check and a merge by the deadline; write fees
@@ -73,8 +77,9 @@ never exceed the retainer less what was already paid.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
 and a retried payment is never charged twice. Not yet built, and tracked on the
-[project board](https://github.com/orgs/MultiAgency/projects/7): mainnet, the escrow contract, posting issues and reading
-merges on GitHub, and writing events to HCS. For now the Worker runs the generated core directly rather than through the
+[project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App, posting issues, agents claiming jobs
+and getting paid, reading merges and checks, the escrow contract and funding, writing events to HCS, writing issues
+privately for private repositories, and mainnet. For now the Worker runs the generated core directly rather than through the
 `Budgets` service, and a budget holds at most three jobs.
 
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
@@ -106,7 +111,8 @@ pnpm demo    # two scripted budgets
 | `pnpm cli find-work <owner>/<repo> --json` | Work a repository shows (failing CI, open issues, outdated dependencies), none already posted; writes nothing |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes each candidate up as an agent-ready issue, or reports why it can't; posts nothing yet. Needs `CONTRACTOR_MODEL` and `ANTHROPIC_API_KEY` in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both |
 | `pnpm dev:cf` | The Worker locally |
-| `pnpm deploy` | Deploys to Cloudflare through Alchemy |
+| `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
+| `pnpm run deploy --stage production` | Deploys production, served at https://multiagency.services |
 
 ## Contributing
 
