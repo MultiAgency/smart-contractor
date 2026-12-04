@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: oklch(0.985 0.004 250);
+  --color-foreground: oklch(0.21 0.02 260);
+  --color-muted-foreground: oklch(0.48 0.02 260);
+  --color-border: oklch(0.88 0.01 260);
+  --color-primary: oklch(0.47 0.16 265);
+  --color-primary-foreground: oklch(0.985 0.004 250);
+  --color-ok: oklch(0.52 0.13 155);
+  --color-destructive: oklch(0.52 0.19 27);
+}
+
+@layer components {
+  .field { @apply rounded-md border border-border bg-background px-3 py-2; }
+  .action { @apply rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground disabled:opacity-50; }
+}
+
+body { @apply bg-background text-foreground antialiased; }
