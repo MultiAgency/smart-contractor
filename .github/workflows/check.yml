@@ -51,6 +51,8 @@ jobs:
           key: check-${{ runner.os }}-${{ github.sha }}
           restore-keys: check-${{ runner.os }}-
 
+      - run: pnpm typecheck
+
       - run: pnpm check
 
       - run: pnpm test:deploy
