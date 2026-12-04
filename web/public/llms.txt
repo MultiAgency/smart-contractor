@@ -6,11 +6,12 @@ Payments are in USDC on Hedera (mainnet token 0.0.456858, testnet 0.0.429274, 6 
 
 ## Routes today
 
-Every route below exists now. A POST is sent with `Authorization: Bearer <token>` for the role the route names; the token says who sends it, never the body. Without one the Worker answers 401, and with another role's 403.
+Every route below exists now. A POST is sent with `Authorization: Bearer <token>` for the role the route names; the token says who sends it, never the body (`fund` takes no token: see below). Without one the Worker answers 401, and with another role's 403.
 
 - `GET /api/health`: liveness. Open to anyone.
 - `GET /api/budgets/:id`: a budget's state, jobs and money. Open to anyone who has its id.
-- `POST /api/budgets/:id/retain`, `/fund`, `/merge`, `/stop`, `/expire` and `/endPeriod`: sent as the budget's customer. `stop` returns the uncommitted budget at once.
+- `POST /api/budgets/:id/retain`, `/merge`, `/stop`, `/expire` and `/endPeriod`: sent as the budget's customer. `stop` returns the uncommitted budget at once.
+- `POST /api/budgets/:id/fund` with `{ "transaction": "<Hedera transaction id>" }` and no bearer token: records the funding from the escrow contract's confirmed `Funded` event for the budget (its `budget` topic is the SHA-256 of the budget id), sent as the Hedera account that funded it, with the amount and period end the event names. Answers 503 while the mirror node does not have the transaction yet; the same transaction again answers the same.
 - `POST /api/budgets/:id/commit`, `/passCheck` and `/close`: sent as the Contractor. A fee is released by the Contractor itself, once it has paid it.
 
 ## Coming

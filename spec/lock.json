@@ -42,7 +42,7 @@
         "4f2c69d4a0a6"
       ],
       "## Story: Fund a budget": [
-        "32e94b9299a4"
+        "22f4b9e89ae8"
       ],
       "Story: Fund a budget / Only a customer funds a budget, once, a positive amount for a period that ends after today, and the funder is the budget's customer": [
         "e3b0c44298fc",
@@ -223,7 +223,7 @@
         "e5a159acca1d"
       ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
-        "fbfe6c470ad1",
+        "08bbb019a005",
         "4f2fc64bbb99",
         "5679bffac72c"
       ],
