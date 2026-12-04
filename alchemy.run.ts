@@ -37,6 +37,7 @@ const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>, dayMs: nu
   Workers.Worker("ContractorWorker", {
     main: "./deploy/worker.ts",
     workersDev: true,
+    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"] },
     env: {
       NETWORK: network,
       CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",

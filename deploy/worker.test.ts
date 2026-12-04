@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { PrivateKey } from "@hiero-ledger/sdk";
+import { PrivateKey } from "@hiero-ledger/sdk-x402";
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { createClientHederaSigner } from "@x402/hedera";
@@ -105,7 +105,7 @@ test(
 );
 
 test(
-  "serves inspector page and health check with security headers in local workerd",
+  "serves the landing page, the link page, the docs, llms.txt and the health check with security headers in local workerd",
   Effect.gen(function* () {
     const { url } = yield* stack;
     expect(url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
@@ -114,6 +114,16 @@ test(
     expect(page.headers["x-content-type-options"]).toBe("nosniff");
     expect(page.headers["x-frame-options"]).toBe("DENY");
     expect(yield* page.text).toContain("Smart Contractor");
+    const link = yield* HttpClient.get(`${url}/link`);
+    expect(link.status).toBe(200);
+    expect(yield* link.text).toContain("Link GitHub to Hedera");
+    const docs = yield* HttpClient.get(`${url}/docs`);
+    expect(docs.status).toBe(200);
+    expect(yield* docs.text).toContain("Docs · Smart Contractor");
+    const llms = yield* HttpClient.get(`${url}/llms.txt`);
+    expect(llms.status).toBe(200);
+    expect(llms.headers["content-type"]).toContain("text/plain");
+    expect(yield* llms.text).toContain("POST /api/budgets/:id/retain");
     const health = yield* HttpClient.get(`${url}/api/health`);
     expect(health.status).toBe(200);
     expect(health.headers["x-content-type-options"]).toBe("nosniff");

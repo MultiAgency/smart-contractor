@@ -6,7 +6,7 @@
     "incremental": true,
     "tsBuildInfoFile": ".cache/tsbuildinfo/tsconfig.tsbuildinfo",
     "skipLibCheck": true,
-    "types": ["node"],
+    "types": ["node", "vite/client"],
     "rootDir": ".",
     "rootDirs": [".", ".vibe/declarations"],
     "outDir": "dist",
