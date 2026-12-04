@@ -15,7 +15,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BudgetDO } from "./deploy/worker.ts";
+import type { BudgetDO, PaymentsDO } from "./deploy/worker.ts";
 
 const FACILITATORS = {
   "hedera:testnet": "https://api.testnet.blocky402.com",
@@ -40,6 +40,9 @@ const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>) =>
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
+      }),
+      PAYMENTS: Workers.DurableObject<PaymentsDO>("PaymentsDO", {
+        className: "PaymentsDO",
       }),
       SENDER_TOKENS: Output.map(
         Output.all(tokens.Customer, tokens.Contractor, tokens.Agent),

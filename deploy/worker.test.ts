@@ -35,9 +35,9 @@ const facilitator = createServer((request, response) => {
 await new Promise<void>((resolve) => facilitator.listen(0, "127.0.0.1", resolve));
 process.env.FACILITATOR_URL = `http://127.0.0.1:${(facilitator.address() as AddressInfo).port}`;
 
-const pay = async (requirements: PaymentRequirements, payer: string): Promise<string> => {
+const pay = async (requirements: PaymentRequirements, payer: string, amount = requirements.amount): Promise<string> => {
   const signer = createClientHederaSigner(payer, PrivateKey.generateECDSA());
-  const { payload } = await new ExactHederaScheme(signer).createPaymentPayload(2, requirements);
+  const { payload } = await new ExactHederaScheme(signer).createPaymentPayload(2, { ...requirements, amount });
   return encodePaymentSignatureHeader({ x402Version: 2, accepted: requirements, payload } as PaymentPayload);
 };
 
@@ -85,6 +85,20 @@ test(
     const refused = yield* post({ "payment-signature": stranger });
     expect(refused.status).toBe(409);
     yield* refused.text;
+    expect(settlements).toHaveLength(1);
+
+    const short = yield* Effect.promise(() => pay(requirements, customer, "1000000"));
+    const underpaid = yield* post({ "payment-signature": short });
+    expect(underpaid.status).toBe(400);
+    yield* underpaid.text;
+    expect(settlements).toHaveLength(1);
+
+    const elsewhere = yield* HttpClient.post(retain.replace("acme-app-", "other-app-"), {
+      body: HttpBody.jsonUnsafe({}),
+      headers: { "payment-signature": payment },
+    });
+    expect(elsewhere.status).toBe(409);
+    yield* elsewhere.text;
     expect(settlements).toHaveLength(1);
   }),
 );

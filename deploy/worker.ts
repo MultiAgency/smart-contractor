@@ -265,6 +265,24 @@ export class BudgetDO extends DurableObject<RetainerEnv> {
   }
 }
 
+export class PaymentsDO extends DurableObject {
+  async claim({ transaction, fingerprint }: PaymentIdentity, budget: string): Promise<string | undefined> {
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS claims (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, budget TEXT NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
+      "INSERT INTO claims (transaction_id, fingerprint, budget) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+      transaction,
+      fingerprint,
+      budget,
+    );
+    const [row] = this.ctx.storage.sql
+      .exec<{ fingerprint: string; budget: string }>("SELECT fingerprint, budget FROM claims WHERE transaction_id = ?", transaction)
+      .toArray();
+    return row?.fingerprint === fingerprint ? row.budget : undefined;
+  }
+}
+
 type Endpoint = (typeof instances.Endpoint)[number];
 
 type BudgetRoute =
@@ -340,6 +358,10 @@ export default {
       if (held.kind === "answer") {
         const { status, headers } = held.response;
         return jsonResponse(await held.response.json(), status, Object.fromEntries(headers));
+      }
+      const owner = await env.PAYMENTS.getByName("payments").claim(held.held.identity, id);
+      if (owner !== id) {
+        return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
       }
       const { status, body, headers } = await stub.retain(id, held.held);
       return jsonResponse(body, status, headers);

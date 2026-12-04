@@ -122,11 +122,12 @@ const identify = async (payload: PaymentPayload): Promise<PaymentIdentity | unde
   return { transaction: inspectHederaTransaction(signed).transactionId, fingerprint };
 };
 
-const payerOf = (payload: PaymentPayload, asset: string): string | undefined => {
+const payerOf = (payload: PaymentPayload, { asset, payTo, amount }: PaymentRequirements): string | undefined => {
   if (!isCryptoTransferPayload(payload.payload)) return undefined;
   const transfers = inspectHederaTransaction(payload.payload.transaction).tokenTransfers[asset] ?? [];
+  const credited = transfers.filter((t) => t.accountId === payTo).reduce((sum, t) => sum + BigInt(t.amount), 0n);
   const debited = transfers.filter((t) => BigInt(t.amount) < 0n).map((t) => t.accountId);
-  return debited.length === 1 ? debited[0] : undefined;
+  return credited >= BigInt(amount) && debited.length === 1 ? debited[0] : undefined;
 };
 
 export const offered = (request: Request): PaymentPayload | undefined => {
@@ -154,9 +155,9 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
   }
   const { paymentPayload: payload, paymentRequirements: requirements } = result;
   const identity = await identify(payload);
-  const payer = payerOf(payload, requirements.asset);
+  const payer = payerOf(payload, requirements);
   if (identity === undefined || payer === undefined) {
-    return { kind: "answer", response: answer({ error: "the payment must be one USDC transfer from the customer's account" }, 400) };
+    return { kind: "answer", response: answer({ error: "the payment must be one transfer of the retainer, in USDC, from the customer's account to MultiAgency" }, 400) };
   }
   return { kind: "held", held: { payload, requirements, payer, identity } };
 };
