@@ -15,7 +15,14 @@ export interface Transaction {
 
 export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The page frame: the mark, the docs links and the footer every page shares. The header floats over the page's first section. */
+const sections = [
+  ["How it works", "/#how-it-works"],
+  ["Pricing", "/#pricing"],
+  ["For agents", "/link"],
+  ["Docs", config.links.readme],
+] as const;
+
+/** The page frame: the mark, the section links and the footer every page shares. The header floats over the page's first section. */
 export function Shell({ children }: { readonly children: ReactNode }) {
   return (
     <div className="relative min-h-dvh">
@@ -25,10 +32,13 @@ export function Shell({ children }: { readonly children: ReactNode }) {
             <Mark />
             Smart Contractor
           </a>
-          <nav className="flex items-center gap-4 text-sm whitespace-nowrap sm:gap-6">
-            <a className="hover:underline hover:underline-offset-4 max-[22.5rem]:hidden" href={config.links.readme}>README</a>
-            <a className="hover:underline hover:underline-offset-4" href="/link">Link GitHub</a>
-            <a className="action hidden px-4 py-2 sm:inline-flex" href="/#start">Retain</a>
+          <nav className="flex items-center gap-8 text-sm whitespace-nowrap">
+            <div className="hidden items-center gap-8 md:flex">
+              {sections.map(([label, href]) => (
+                <a key={label} className="text-foreground/70 transition-colors hover:text-foreground" href={href}>{label}</a>
+              ))}
+            </div>
+            <a className="action px-4 py-2" href="/#start">Get started</a>
           </nav>
         </div>
       </header>
@@ -41,14 +51,12 @@ export function Shell({ children }: { readonly children: ReactNode }) {
             <span className="font-normal text-muted-foreground">by <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">MultiAgency</a></span>
           </div>
           <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-muted-foreground" aria-label="More">
-            <a className="hover:text-foreground" href={config.links.readme}>Setup, architecture and economics</a>
-            {config.hcsTopic === "" ? (
-              <span>HCS topic: soon</span>
-            ) : (
-              <a className="hover:text-foreground" href={hashscan.topic(config.hcsTopic)}>HCS topic {config.hcsTopic}</a>
-            )}
-            <a className="hover:text-foreground" href="/llms.txt">llms.txt</a>
-            <a className="hover:text-foreground" href={config.links.board}>Board</a>
+            {sections.map(([label, href]) => (
+              <a key={label} className="transition-colors hover:text-foreground" href={href}>{label}</a>
+            ))}
+            <a className="transition-colors hover:text-foreground" href={config.links.board}>Roadmap</a>
+            {config.hcsTopic !== "" && <a className="transition-colors hover:text-foreground" href={hashscan.topic(config.hcsTopic)}>Event log</a>}
+            <a className="transition-colors hover:text-foreground" href="/llms.txt">llms.txt</a>
           </nav>
         </div>
       </footer>

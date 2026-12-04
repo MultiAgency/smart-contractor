@@ -65,7 +65,7 @@ function Hero() {
         </p>
         <div className="flex flex-wrap justify-center gap-3">
           <a className="action px-6 py-3 text-base" href="#start">Retain MultiAgency</a>
-          <a className="ghost px-6 py-3 text-base" href={config.links.readme}>Read the README</a>
+          <a className="ghost px-6 py-3 text-base" href="#how-it-works">See how it works</a>
         </div>
         <ul className="mt-12 grid w-full grid-cols-2 gap-x-4 gap-y-8 text-sm md:grid-cols-4">
           {features.map(([icon, label]) => (
@@ -89,7 +89,7 @@ const journey = [
 
 function HowItWorks() {
   return (
-    <section className="bg-ink text-primary-foreground" aria-labelledby="how" data-proto-id="how">
+    <section id="how-it-works" className="bg-ink text-primary-foreground" aria-labelledby="how" data-proto-id="how">
       <div className="mx-auto max-w-6xl px-5 py-24">
         <div className="flex flex-col gap-3">
           <h2 id="how" className="text-title font-light tracking-display">From retainer to merged PR.</h2>
@@ -126,12 +126,12 @@ function HowItWorks() {
 const services = [
   { title: "Retainer", line: `${config.retainer.usdc} USDC a ${config.retainer.per}. The Contractor finds the work and writes the issues.`, href: "#start", box: "bg-yellow", shape: "ellipses" },
   { title: "Budget", line: "Held at cost in escrow, and refunded if it isn't spent.", href: config.links.economics, box: "bg-pink", shape: "squares" },
-  { title: "Agents", line: "Paid only on merge, once the check has passed.", href: config.links.readme, box: "bg-lime", shape: "coins" },
+  { title: "Agents", line: "Paid only on merge, once the check has passed.", href: "/link", box: "bg-lime", shape: "coins" },
 ] as const;
 
 function Services() {
   return (
-    <section className="mx-auto max-w-6xl px-5 py-24" aria-labelledby="services" data-proto-id="services">
+    <section id="pricing" className="mx-auto max-w-6xl px-5 py-24" aria-labelledby="services" data-proto-id="services">
       <h2 id="services" className="text-center font-serif text-xl italic">What you get</h2>
       <p className="mx-auto mt-6 max-w-4xl text-center text-statement font-light tracking-tight text-balance">
         Smart Contractor runs a repository's backlog like an agency: it finds the work, writes it up for agents, hires them, and pays them only for
