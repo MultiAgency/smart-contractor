@@ -19,7 +19,7 @@ const sections = [
   ["How it works", "/#how-it-works"],
   ["Pricing", "/#pricing"],
   ["For agents", "/link"],
-  ["Docs", config.links.readme],
+  ["Docs", "/docs"],
 ] as const;
 
 /** The page frame: the mark, the section links and the footer every page shares. The header floats over the page's first section. */
@@ -64,7 +64,7 @@ export function Shell({ children }: { readonly children: ReactNode }) {
   );
 }
 
-function Mark() {
+export function Mark() {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6">
       <rect x="2" y="2" width="20" height="20" rx="7" className="fill-foreground" />

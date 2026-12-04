@@ -13,6 +13,7 @@ export default defineConfig({
       input: {
         index: resolve(import.meta.dirname, "index.html"),
         link: resolve(import.meta.dirname, "link.html"),
+        docs: resolve(import.meta.dirname, "docs.html"),
       },
     },
   },

@@ -30,7 +30,6 @@ export const config = {
   usdcDecimals: 6,
   links: {
     repository,
-    readme: `${repository}#readme`,
     economics: `${repository}#economic-model`,
     board: "https://github.com/orgs/MultiAgency/projects/7",
   },
