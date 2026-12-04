@@ -1,19 +1,22 @@
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it, layer } from "@effect/vitest"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { type PersonId, type Role } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
 import { signedIn } from "../src/sign-in.auth.vibe"
-import { type WriteOptions, findWorkReport, markdown, writeIssuesReport } from "../packages/cli/commands.vibe"
+import { type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
 import { isPosted, postedJobs } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited } from "../src/github/github.vibe"
-import { Model, ModelFromEnv, NoModel } from "../src/github/write.vibe"
-import { answerAad, answerKey, encryptRequest, open, openAnswer, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
+import { Model, ModelFromEnv, NoModel, receiptLink } from "../src/github/write.vibe"
+import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
 import { ed25519, x25519 } from "@noble/curves/ed25519.js"
 import { ContractorApi, ContractorApiFromEnv } from "../src/github/post.vibe"
+import { Attestor } from "../src/github/prove.vibe"
 import { type Reply, recorded } from "./recorded.ts"
 import widgets from "./recorded/acme-widgets.json" with { type: "json" }
 import vectors from "./fixtures/e2ee-v4.json" with { type: "json" }
+import proved from "./fixtures/proved-issue.json" with { type: "json" }
 
 /** Sends `input` to budget `id`, from `who` signed in as `by`. */
 effect function send(id: string, input: unknown, by: Role, who: PersonId) { return try (try Budgets).dispatch(id, input, signedIn(by, who)) }
@@ -143,6 +146,21 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
   })
 })
 
+/** What the recorded model keeps to prove each answer: none of it real, each value its own. */
+const recordedEvidence = {
+  request: "request-bytes",
+  answer: "answer-bytes",
+  key: "answer-key",
+  replyKey: "reply-key",
+  nonce: "request-nonce",
+  attestation: {
+    report: { nonce: "report-nonce", signer: { signingAlgo: "ed25519" as const, signingAddress: "test" }, intelQuote: "quote", eventLog: "", appCompose: "" },
+    clientBinding: { nonce: "report-nonce" },
+    collateral: { model: { pck_crl_issuer_chain: "chain", root_ca_crl: "root-crl", pck_crl: "pck-crl", tcb_info_issuer_chain: "chain", tcb_info: "tcb-info", tcb_info_signature: "tcb-signature", qe_identity_issuer_chain: "chain", qe_identity: "qe-identity", qe_identity_signature: "qe-signature" } },
+    verifiedAt: 1796400000,
+  },
+}
+
 /**
  * The model as recorded: each request is answered with the next reply recorded for it, signed by the model from attested
  * hardware unless the reply's `x-signature-kind` names another signer.
@@ -155,7 +173,7 @@ function recordedModel() {
       effect complete(request) {
         const response = try Effect.orDie(http.execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("https://api.model.test/v1/chat/completions"), { ...request, model: "test-model" })))
         const reply = try Effect.orDie(response.json)
-        return { reply, receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: response.headers["x-signature-kind"] ?? "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" }, wire: { request: "request", answer: "answer", key: "key" } }
+        return { reply, receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: response.headers["x-signature-kind"] ?? "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" }, evidence: recordedEvidence }
       },
     }
   })
@@ -170,7 +188,7 @@ function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}
   const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token })
   const model = Layer.provide(recordedModel(), client.layer)
   const contractor = Layer.succeed(ContractorApi, { url: "https://contractor.test" })
-  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor), asked: client.asked }
+  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor, NodeServices.layer), asked: client.asked }
 }
 
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
@@ -224,7 +242,13 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
 it.effect("Write an issue: acme/widgets' candidates written up for budget B7, the uncheckable ones reported, nothing posted", () => effect {
   const { layer, asked } = widgetsRecorded("test-token")
   provide layer {
-    const report = try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false })
+    const fs = try FileSystem.FileSystem
+    const bundles = `${try fs.makeTempDirectoryScoped()}/bundles`
+    const report = try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false, bundles })
+    const saved = try fs.readDirectory(bundles)
+    const savedText = try fs.readFileString(`${bundles}/chatcmpl-test.json`)
+    const bundle: unknown = try Effect.try(() => JSON.parse(savedText))
+    const modes = [(try fs.stat(`${bundles}/chatcmpl-test.json`)).mode & 0o777, (try fs.stat(bundles)).mode & 0o777]
     const env = effect (vars: Record<string, string>) => {
       const named = effect {
         provide Layer.provide(ModelFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try Model).name }
@@ -242,11 +266,12 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
     const toModel = asked.filter((request) => request.url === "https://api.model.test/v1/chat/completions").map((request) => request.body).join("\n")
     const gatewaySigned = widgetsRecorded("test-token", { [askModel]: [{ ...widgets[askModel][0], headers: { "x-signature-kind": "gateway" } }, ...widgets[askModel].slice(1)] })
     const unattested = try effect {
-      provide gatewaySigned.layer { return try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false }) }
+      provide gatewaySigned.layer { return try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false, bundles }) }
     }
     try Effect.try(() => assert.deepStrictEqual(
       [
         report.posted,
+        [report.bundles, saved, modes, bundle, report.issues.some((issue) => "bundle" in issue)],
         report.issues.map((issue) => [issue.candidate.link, issue.title, issue.labels]),
         report.issues[0]?.body.split("\n\n").map((part) => part.split(":**")[0]),
         report.issues[0]?.body.split("\n").slice(-1),
@@ -261,6 +286,17 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       ],
       [
         [],
+        [
+          [`${bundles}/chatcmpl-test.json`],
+          ["chatcmpl-test.json"],
+          [0o600, 0o700],
+          {
+            receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" },
+            ...recordedEvidence,
+            made: { link: "https://github.com/acme/widgets/actions/workflows/ci.yml", jobs: { budget: "B7", first: 1 }, runner: "pnpm" },
+          },
+          false,
+        ],
         [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["proposed"]]],
         ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Written by test-model with NEAR AI receipt chatcmpl-test (provider_tee): [verify it](https://cloud.near.ai/verify?model=test-model#receipt=eyJjb21wbGV0aW9uSWQiOiJjaGF0Y21wbC10ZXN0IiwibW9kZWwiOiJ0ZXN0LW1vZGVsIiwic2lnbmF0dXJlS2luZCI6InByb3ZpZGVyX3RlZSIsInNpZ25pbmdBbGdvIjoiZWQyNTUxOSIsInNpZ25pbmdBZGRyZXNzIjoidGVzdCIsInNpZ25lZFRleHQiOiJ0ZXN0LW1vZGVsOnJlcXVlc3Q6YW5zd2VyIiwic2lnbmF0dXJlIjoidGVzdC1zaWduYXR1cmUifQ)", "Contractor budget B7 job 1"],
         ["Contractor budget B7 job 1"],
@@ -298,7 +334,9 @@ it.effect("Write an issue: the writer encrypts as NEAR AI's E2EE v4 vectors do, 
   const key = try answerKey(secret, answer.subarray(0, 16), replyKey, nonce)
   const streamedKey = try answerKey(bytes(suite.stream_request.shared_secret_hex), bytes(suite.sse.events[0].ciphertext_hex).subarray(0, 16), replyKey, nonce)
   const opening = { secret, nonce, replyKey }
-  const opened = try open(JSON.stringify({ id: "chatcmpl-v4-vec", encrypted_response: suite.json_response.ciphertext_hex }), opening)
+  const envelope = JSON.stringify({ id: "chatcmpl-v4-vec", encrypted_response: suite.json_response.ciphertext_hex })
+  const opened = try open(envelope, opening)
+  const reopened = try openWithKey(envelope, opened.key, suite.canonical_reply_public_key_hex, opened.nonce)
   const tampered = answer.slice()
   tampered[answer.length - 1] ^= 1
   const refused = [
@@ -319,6 +357,7 @@ it.effect("Write an issue: the writer encrypts as NEAR AI's E2EE v4 vectors do, 
       hexOf(encrypted) === hexOf(request.subarray(56)),
       [hexOf(key), hexOf(streamedKey)],
       opened,
+      reopened === opened.answer,
       refused,
       [sent.model, sent.stream, hexOf(modelSecret) === hexOf(sealed.opening.secret), hexOf(resealed) === hexOf(toModel.subarray(56))],
     ],
@@ -328,24 +367,114 @@ it.effect("Write an issue: the writer encrypts as NEAR AI's E2EE v4 vectors do, 
       suite.json_response.aad_hex,
       true,
       [suite.json_response.response_key_hex, suite.sse.response_key_hex],
-      { answer: JSON.stringify(suite.json_response.plaintext), key: suite.json_response.response_key_hex },
+      { answer: JSON.stringify(suite.json_response.plaintext), key: suite.json_response.response_key_hex, nonce: suite.request_nonce_hex },
+      true,
       ["open the answer", "open the answer"],
       [suite.model, false, true, true],
     ],
   ))
 })
 
+/** NVIDIA's verdict on the recorded bundle's GPU evidence, which it accepted on the day: the quotes are verified for real, offline. */
+const recordedAttestor = Layer.succeed(Attestor, { gpuEvidence: () => undefined })
+
+/** GitHub answering as recorded, read without a token, beside the recorded attestation services. */
+function gitHubServing(replies: Record<string, Reply[]>) {
+  const client = recorded(replies)
+  return { layer: Layer.mergeAll(client.layer, Layer.succeed(GitHubAccess, { api: "https://api.github.com", token: undefined }), recordedAttestor), asked: client.asked }
+}
+
+// spec/work/index.md, "Story: Prove an issue"; spec/work/index.md, "An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed"
+it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle, and names the first check that fails for an edited issue, a changed answer, a changed signature, another answer's key, its time moved two years later, no collateral for a quote, and a receipt line naming another model or completion; an open issue's write-up posted as a comment proves alike", () => effect {
+  const link = "https://github.com/MultiAgency/smart-contractor/issues/9054"
+  const read = "GET https://api.github.com/repos/MultiAgency/smart-contractor/issues/9054"
+  const { issue, bundle } = proved
+  const at = bundle.answer.length - 200
+  const changed = `${bundle.answer.slice(0, at)}${bundle.answer[at] === "0" ? "1" : "0"}${bundle.answer.slice(at + 1)}`
+  const forged = (change: Partial<typeof bundle.receipt>) => {
+    const receipt = { ...bundle.receipt, ...change }
+    const line = (shown: typeof receipt) => `Written by ${shown.model} with NEAR AI receipt ${shown.completionId} (${shown.signatureKind}): [verify it](${receiptLink(shown)})`
+    return [{ ...issue, body: issue.body.replace(line(bundle.receipt), line(receipt)) }, { ...bundle, receipt }] as const
+  }
+  const signature = `${bundle.receipt.signature.slice(0, -2)}${bundle.receipt.signature.endsWith("00") ? "01" : "00"}`
+  provide NodeServices.layer {
+    const fs = try FileSystem.FileSystem
+    const file = `${try fs.makeTempDirectoryScoped()}/bundle.json`
+    const verify = effect (shown: { title: string; body: string }, kept: unknown) => {
+      try fs.writeFileString(file, try Effect.try(() => JSON.stringify(kept)))
+      const github = gitHubServing({ [read]: [{ body: { number: 9054, ...shown, html_url: link, state: "open", labels: [{ name: "proposed" }], user: { login: "contractor" } } }] })
+      provide github.layer {
+        const report = try verifyIssueReport(link, file)
+        return [report.failed ?? "proved", github.asked.map((request) => `${request.method} ${request.url}`)]
+      }
+    }
+    const verdicts = [
+      try verify(issue, bundle),
+      try verify({ ...issue, body: issue.body.replace("**Goal:** ", "**Goal:**  ") }, bundle),
+      try verify({ ...issue, title: `${issue.title}.` }, bundle),
+      try verify(issue, { ...bundle, answer: changed }),
+      try verify(issue, { ...bundle, receipt: { ...bundle.receipt, signature } }),
+      try verify(issue, { ...bundle, receipt: { ...bundle.receipt, signatureKind: "gateway" } }),
+      try verify(issue, { ...bundle, key: proved.otherKey }),
+      try verify(issue, { ...bundle, attestation: { ...bundle.attestation, verifiedAt: bundle.attestation.verifiedAt + 2 * 365 * 86400 } }),
+      try verify(issue, { ...bundle, attestation: { ...bundle.attestation, collateral: { model: bundle.attestation.collateral.model } } }),
+      try verify(...forged({ model: "z-ai/glm-5.3" })),
+      try verify(...forged({ completionId: "chatcmpl-other" })),
+      try verify(issue, { ...bundle, made: { ...bundle.made, runner: "npm run" } }),
+    ]
+    const commentLink = `${link}#issuecomment-77`
+    const readComment = "GET https://api.github.com/repos/MultiAgency/smart-contractor/issues/comments/77"
+    const inPlace = effect (body: string, onIssue: number) => {
+      try fs.writeFileString(file, try Effect.try(() => JSON.stringify(bundle)))
+      const github = gitHubServing({ [readComment]: [{ body: { body, issue_url: `https://api.github.com/repos/MultiAgency/smart-contractor/issues/${onIssue}`, user: { login: "contractor" } } }] })
+      provide github.layer {
+        const report = verifyIssueReport(commentLink, file) catch (error) => ({ failed: error._tag })
+        return [report.failed ?? "proved", github.asked.map((request) => `${request.method} ${request.url}`)]
+      }
+    }
+    const posted = `### ${issue.title}\n\n${issue.body}`
+    const comments = [
+      try inPlace(posted, 9054),
+      try inPlace(`${posted}\n`, 9054),
+      try inPlace(posted, 1),
+    ]
+    const notALink = effect {
+      provide gitHubServing({}).layer {
+        return try verifyIssueReport("https://example.com/MultiAgency/smart-contractor/issues/9054", file)
+      }
+    } catch (error) => error._tag
+    try Effect.try(() => assert.deepStrictEqual(verdicts, [
+      ["proved", [read]],
+      ["Matches", [read]],
+      ["Matches", [read]],
+      ["Hashes", [read]],
+      ["Attestation", [read]],
+      ["Attestation", [read]],
+      ["Decrypts", [read]],
+      ["Attestation", [read]],
+      ["Attestation", [read]],
+      ["Hashes", [read]],
+      ["Matches", [read]],
+      ["Matches", [read]],
+    ]))
+    try Effect.try(() => assert.deepStrictEqual([notALink, comments], ["NotAnIssue", [["proved", [readComment]], ["Matches", [readComment]], ["NotAnIssue", [readComment]]]]))
+  }
+}, 60000)
+
 const listIssues = "GET https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100"
 const askModel = "POST https://api.model.test/v1/chat/completions"
 const listComments = "GET https://api.github.com/repos/acme/widgets/issues/comments?sort=created&direction=desc&per_page=100"
 const postIssue = "POST https://api.github.com/repos/acme/widgets/issues"
-const toPost: WriteOptions = { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: true }
+const toPost: Omit<WriteOptions, "bundles"> = { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: true }
 
 /** `write-issues --post` on acme/widgets as recorded: its report, or what it failed with, every request it asked, and what it sent. */
 effect function posting(token: string | undefined, overrides: Record<string, Reply[]>, options: Partial<WriteOptions>) {
   const { layer, asked } = widgetsRecorded(token, overrides)
   const run = effect {
-    provide layer { return try writeIssuesReport("acme/widgets", { ...toPost, ...options }) }
+    provide layer {
+      const bundles = try (try FileSystem.FileSystem).makeTempDirectoryScoped()
+      return try writeIssuesReport("acme/widgets", { ...toPost, bundles, ...options })
+    }
   }
   const report = run catch (error) => error._tag
   const sent = asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.model.test/"))
@@ -402,7 +531,7 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
       first.report?.reported.map((reported) => reported.candidate.link),
       first.sent,
       label,
-      [opened.labels, opened.body.split("\n").slice(-1)],
+      [opened.labels, opened.body.split("\n").slice(-1), first.bodies.some((body) => Object.values(recordedEvidence).some((kept) => typeof kept === "string" && body.includes(kept)))],
       [commented.body === `### ${inPlace?.title}\n\n${inPlace?.body}`, commented.body.split("\n").slice(-1), labelled],
       first.report === undefined ? [] : markdown(first.report).split("\n\n").slice(0, 2),
       [rerun.report?.posted, rerun.report?.issues, rerun.report?.reported.map((reported) => reported.candidate.link), rerun.sent],
@@ -421,7 +550,7 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
       ["https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
       ["POST https://api.github.com/repos/acme/widgets/labels", postIssue, "POST https://api.github.com/repos/acme/widgets/issues/1/comments", "POST https://api.github.com/repos/acme/widgets/issues/1/labels"],
       { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" },
-      [["proposed"], ["Contractor budget B7 job 1"]],
+      [["proposed"], ["Contractor budget B7 job 1"], false],
       [true, ["Contractor budget B7 job 2"], { labels: ["proposed"] }],
       ["# Posted", "- #8 https://github.com/acme/widgets/issues/8 Fix the failing CI workflow on main\n- #1 https://github.com/acme/widgets/issues/1#issuecomment-101 Fix the failing CI workflow on main"],
       [[], [], ["https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"], []],

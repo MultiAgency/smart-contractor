@@ -39,6 +39,9 @@ importers:
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
+      '@phala/dcap-qvl':
+        specifier: 0.7.3
+        version: 0.7.3
       '@reown/appkit':
         specifier: 1.8.10
         version: 1.8.10(@types/react@19.3.3)(react@19.3.1)(typescript@6.0.3)(zod@4.6.7)

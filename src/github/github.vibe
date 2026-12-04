@@ -316,6 +316,30 @@ export effect function ensureLabel(slug: Slug, label: { name: string; color: str
   try post(slug, labels, label, 201)
 }
 
+/** A link to an issue on GitHub is not one: `https://github.com/<owner>/<repo>/issues/<number>`, or a comment on it, `…#issuecomment-<id>`. */
+export error NotAnIssue { input: string }
+
+/**
+ * The title and body of what a GitHub link names, exactly as GitHub stores them: an issue's own, or, for a comment an
+ * open issue's write-up was posted as, the title under its `### ` heading and the body after it.
+ */
+export effect function readIssue(link: string) {
+  const parts = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)(?:#issuecomment-(\d+))?$/.exec(link)
+  if (parts === null) throw new NotAnIssue({ input: link })
+  const slug = try Effect.mapError(slugOf(parts[1] ?? ""), () => new NotAnIssue({ input: link }))
+  const access = try GitHubAccess
+  const issueUrl = `${access.api}/repos/${slug}/issues/${parts[2]}`
+  if (parts[3] === undefined) {
+    const issue = try getJson(issueUrl, IssueReply)
+    return { title: issue.title, body: issue.body ?? "" }
+  }
+  const comment = try getJson(`${access.api}/repos/${slug}/issues/comments/${parts[3]}`, CommentReply)
+  if (comment.issue_url !== issueUrl) throw new NotAnIssue({ input: link })
+  const text = comment.body ?? ""
+  const heading = /^### ([^\n]*)\n\n/.exec(text)
+  return heading === null ? { title: "", body: text } : { title: heading[1] ?? "", body: text.slice(heading[0].length) }
+}
+
 /** Opens an issue in the repository, and answers its number and link. */
 export effect function openIssue(slug: Slug, issue: { title: string; body: string; labels: readonly string[] }) {
   const access = try GitHubAccess

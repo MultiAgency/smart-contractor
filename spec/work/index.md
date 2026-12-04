@@ -200,3 +200,46 @@ pure val iValues: Set[Posted] = Set(
   { labels: Set(Proposed), open: false },
 )
 ```
+
+## Story: Prove an issue
+
+> As anyone holding an issue's bundle, I want to check that the issue is
+> exactly what a model in attested hardware answered, so that I can trust
+> that nobody wrote it, or changed it, in the model's name.
+
+### An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed
+
+A bundle holds what the receipt signs, the key that opens the answer, the
+model's attestation, and what the Contractor added to the answer: the link
+to the work, the job and the command the repository runs scripts with. The
+checks run in order. The request and answer hash to the receipt's signed
+text, which names the receipt's model. The attestation verifies, and its
+signer signed the receipt: its Intel quotes against the collateral the
+bundle kept from when it was written, as of that time, so a proof holds as
+of the bundle's time and survives NEAR rotating the model's key, though not
+revocations since. The answer decrypts with the bundle's key. The
+decrypted answer is the receipt's completion, and the issue it renders to,
+receipt line included, is the issue's title and body, byte for byte, or,
+for an open issue's write-up, those of the Contractor's comment on it, so an
+issue or comment edited after posting is not proved.
+
+```quint
+type Check = Hashes | Attestation | Decrypts | Matches
+
+pure val checks: List[Check] = List(Hashes, Attestation, Decrypts, Matches)
+
+pure def rank(check: Check): int =
+  if (check == Hashes) 0 else if (check == Attestation) 1 else if (check == Decrypts) 2 else 3
+
+pure def failedFirst(passed: Set[Check]): List[Check] =
+  val failed = checks.select(check => not(passed.contains(check)))
+  if (failed.length() == 0) List() else List(failed.nthOr(0, Hashes))
+
+pure def proved(passed: Set[Check]): bool = failedFirst(passed).length() == 0
+
+pure def lawProvedOnlyWhenEveryCheckPasses(passed: Set[Check]): bool =
+  proved(passed) iff checks.every(check => passed.contains(check))
+
+pure def lawAFailedProofNamesTheFirstCheckThatFailed(passed: Set[Check]): bool =
+  failedFirst(passed).every(f => not(passed.contains(f)) and checks.every(earlier => rank(earlier) < rank(f) implies passed.contains(earlier)))
+```

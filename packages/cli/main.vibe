@@ -1,12 +1,14 @@
-// spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "Story: Fund a budget"; spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
+// spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "Story: Fund a budget"; spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Story: Prove an issue"
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Argument, CliError, Command, Flag } from "effect/cli"
-import { CannotPost, GitHubFromEnv, NoToken, NpmRegistry, RateLimited } from "../../src/github/github.vibe"
-import { ContractorApiFromEnv, NoBearer, NotRetained, sendStep } from "../../src/github/post.vibe"
+import { HttpClient } from "effect/http"
+import { CannotPost, GitHubAccess, GitHubFromEnv, NoToken, NotASlug, NotAnIssue, NpmRegistry, RateLimited, Registry, Unreadable } from "../../src/github/github.vibe"
+import { ContractorApi, ContractorApiFromEnv, NoBearer, NotRetained, sendStep } from "../../src/github/post.vibe"
+import { Nvidia } from "../../src/github/prove.vibe"
 import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
-import { findWorkReport, markdown, writeIssuesReport } from "./commands.vibe"
+import { NoBundle, Unsaved, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "./commands.vibe"
 import { BadContractor, NoDeployerKey, NotDeployed, deployEscrow } from "./escrow.vibe"
 
 const repository = Argument.String("repository")
@@ -42,9 +44,10 @@ const writeIssuesCommand = Command.make("write-issues", {
   job: Flag.withDefault(Flag.Int("job"), 1),
   limit: Flag.withDefault(Flag.Int("limit"), 5),
   post: Flag.withDefault(Flag.Boolean("post"), false),
+  bundles: Flag.withDefault(Flag.String("bundles"), "bundles"),
 }, effect (config) => {
-  const options = { labels: config.label === "" ? [] : [config.label], goal: config.goal, budget: config.budget, firstJob: config.job, limit: config.limit, post: config.post }
-  const write = effect {
+  const options = { labels: config.label === "" ? [] : [config.label], goal: config.goal, budget: config.budget, firstJob: config.job, limit: config.limit, post: config.post, bundles: config.bundles }
+  const write: void!(CannotPost | Config.ConfigError | NoModel | NoToken | NotASlug | NotRetained | RateLimited | Unreadable | Unsaved)!(ContractorApi | FileSystem.FileSystem | GitHubAccess | HttpClient.HttpClient | Path.Path | Registry) = effect {
     provide ModelFromEnv {
       const report = try writeIssuesReport(config.repository, options)
       try Console.log(config.json ? JSON.stringify(report, null, 2) : markdown(report))
@@ -56,6 +59,28 @@ const writeIssuesCommand = Command.make("write-issues", {
     when NoToken: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: --post needs GITHUB_TOKEN in .env, a token that can write ${error.slug}'s issues. Posting through the GitHub App's installation is not built yet, so whether the App is installed on ${error.slug} is not checked` });
     when NotRetained: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: budget ${error.budget} has no retainer paid` });
     when CannotPost: throw new CliError.UserError({ cause: error, userMessage: `GitHub answered status ${error.status} to ${error.url}: the token cannot write ${error.slug}'s issues, or the repository takes none. Issues posted before it are not posted again on the next run` });
+    when Unsaved: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: the bundles could not be saved in ${error.dir}: ${error.reason}` });
+    default: throw error;
+  }
+})
+
+const verifyIssueCommand = Command.make("verify-issue", {
+  issue: Argument.String("issue"),
+  bundle: Argument.String("bundle"),
+  json,
+}, effect (config) => {
+  const verify = effect {
+    provide Nvidia {
+      const report = try verifyIssueReport(config.issue, config.bundle)
+      try Console.log(config.json ? JSON.stringify(report, null, 2) : report.proved ? `proved: ${config.issue} is what the attested model answered` : `not proved: the ${report.failed} check failed`)
+      if (!report.proved) throw new CliError.UserError({ cause: report, userMessage: `${config.issue} is not proved by ${config.bundle}: the ${report.failed} check failed` })
+    }
+  }
+  verify catch effect (error) => match (error) {
+    when NotAnIssue: throw new CliError.UserError({ cause: error, userMessage: `${error.input} is not a link to a GitHub issue: https://github.com/<owner>/<repo>/issues/<number>` });
+    when NoBundle: throw new CliError.UserError({ cause: error, userMessage: `${error.file} is not a bundle write-issues saved: ${error.reason}` });
+    when Unreadable: throw new CliError.UserError({ cause: error, userMessage: `could not read ${error.url}: ${error.reason}` });
+    when RateLimited: throw limited(error);
     default: throw error;
   }
 })
@@ -94,7 +119,7 @@ const deployEscrowCommand = Command.make("deploy-escrow", { contractor: Flag.Str
   }
 })
 
-const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand, sendCommand, deployEscrowCommand])
+const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand, verifyIssueCommand, sendCommand, deployEscrowCommand])
 
 const layers = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerFetch, GitHubFromEnv, NpmRegistry, ContractorApiFromEnv)
 

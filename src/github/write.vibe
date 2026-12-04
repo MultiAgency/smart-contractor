@@ -1,11 +1,12 @@
 // spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
-import { AttestationClient, DEFAULT_NEAR_AI_CLOUD_BASE_URL, InferenceClient, createPinnedTlsFetch, verifyGatewayResponse, verifyModelResponse } from "@nearai/inference-sdk/node"
+import { AttestationClient, DEFAULT_NEAR_AI_CLOUD_BASE_URL, InferenceClient, type ModelAttestation, createPinnedTlsFetch, verifyGatewayResponse, verifyModelResponse } from "@nearai/inference-sdk/node"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { maxJobs } from "../../gen/index.effect.vibe"
 import { type Draft, type Problem, type Repository, type Section, problems } from "../../gen/work.effect.vibe"
 import { type Found, ciScripts, postedJobs, scripts } from "./find.vibe"
 import { type Snapshot, Unreadable, existingPaths } from "./github.vibe"
 import { chatPath, open, seal } from "./e2ee.vibe"
+import { Kept, asOf, byQuote, keptFor } from "./intel.vibe"
 
 /**
  * A reply receipt as NEAR AI's Verification Center reads it: the completion and its model, whether the model signed it
@@ -22,11 +23,22 @@ export interface Receipt {
   readonly signature: string
 }
 
-/** What the receipt's hashes cover, as sent and received, and the key that opens this answer and no other. */
-export interface Wire { readonly request: string; readonly answer: string; readonly key: string }
+/**
+ * What proves an answer later: the request and answer the receipt's hashes cover, as sent and received; the key that
+ * opens this answer and no other, with the reply key and request nonce the answer is bound to; and the model's
+ * attestation report, with the nonce the writer asked it for, the Intel collateral that verified its quotes, and when.
+ */
+export interface Evidence {
+  readonly request: string
+  readonly answer: string
+  readonly key: string
+  readonly replyKey: string
+  readonly nonce: string
+  readonly attestation: { readonly report: ModelAttestation; readonly clientBinding: { readonly nonce: string }; readonly collateral: Kept; readonly verifiedAt: number }
+}
 
-/** A completion as the model answered it, its verified receipt, and the bytes and key that prove the answer later. */
-export interface Completed { readonly reply: unknown; readonly receipt: Receipt; readonly wire: Wire }
+/** A completion as the model answered it, its verified receipt, and what proves the answer later. */
+export interface Completed { readonly reply: unknown; readonly receipt: Receipt; readonly evidence: Evidence }
 
 /** What the writer asks the model: everything of a chat completion but the model, which the service names. */
 export type Asked = Omit<Parameters<InferenceClient["chat"]["completions"]["create"]>[0], "model" | "stream">
@@ -62,7 +74,11 @@ export const ModelFromEnv = Layer.effect(Model, effect {
       if (binding.kind !== "attested") throw new Unwritten({ reason: "NEAR AI Cloud's gateway is not bound to its TLS key" })
       const pinned = try Effect.try({ try: () => createPinnedTlsFetch(binding.spkiFingerprint), catch: failed("could not pin its gateway") })
       const now = try Clock.currentTimeMillis
-      const sealed = try Effect.mapError(seal({ ...request, model: name }, report.signingPublicKey, Math.floor(now / 1000)), (error) => new Unwritten({ reason: `could not ${error.step}` }))
+      const verifiedAt = Math.floor(now / 1000)
+      const collateral = try Effect.mapError(keptFor(report.report), (error) => new Unwritten({ reason: `Intel's PCS gave no collateral for the model's quote: ${error.reason}` }))
+      const quotes = byQuote(report.report, collateral)
+      try tryPromise({ try: () => Promise.all([...quotes.keys()].map(asOf(quotes, verifiedAt))), catch: (error) => new Unwritten({ reason: `Intel's collateral does not verify the model's quote: ${causes(error).join(": ").slice(0, 300)}` }) })
+      const sealed = try Effect.mapError(seal({ ...request, model: name }, report.signingPublicKey, verifiedAt), (error) => new Unwritten({ reason: `could not ${error.step}` }))
       const sent = HttpClientRequest.setHeaders(HttpClientRequest.bodyText(HttpClientRequest.post(new URL(chatPath, DEFAULT_NEAR_AI_CLOUD_BASE_URL).href), sealed.body, "application/json"), {
         authorization: `Bearer ${key}`,
         "x-signing-algo": "ed25519",
@@ -93,7 +109,14 @@ export const ModelFromEnv = Layer.effect(Model, effect {
       return {
         reply,
         receipt: { completionId: id, model: name, signatureKind: signature.kind, signingAlgo: signer.signingAlgo, signingAddress: signer.signingAddress, signedText, signature: signature.signature },
-        wire: { request: sealed.body, answer, key: opened.key },
+        evidence: {
+          request: sealed.body,
+          answer,
+          key: opened.key,
+          replyKey: sealed.replyKey,
+          nonce: opened.nonce,
+          attestation: { report: report.report, clientBinding: { nonce: report.report.nonce }, collateral, verifiedAt },
+        },
       }
     },
   }
@@ -132,8 +155,26 @@ schema CompletionReply { choices: Choice[] }
 /** The budget an issue's job is paid from, and the number of the job. */
 export interface Jobs { readonly budget: string; readonly first: number }
 
-/** A candidate written up as a checkable issue: its title, labels and body, ready to post. */
-export interface Issue { readonly candidate: Found; readonly title: string; readonly labels: readonly string[]; readonly body: string }
+/** What the Contractor adds to a written answer to render its issue: the link to the work, the job and the command the repository runs scripts with. */
+schema Made { link: string; jobs: { budget: string; first: number }; runner: string }
+
+/**
+ * Everything that proves an issue is what the model answered, for `verify-issue`: the receipt, the evidence the writer
+ * kept, and what the Contractor added to the answer. The answer can quote the customer's code: a bundle is their data.
+ */
+export schema Bundle {
+  receipt: { completionId: string; model: string; signatureKind: string; signingAlgo: string; signingAddress: string; signedText: string; signature: string }
+  request: string
+  answer: string
+  key: string
+  replyKey: string
+  nonce: string
+  attestation: { report: Schema.Unknown; clientBinding: { nonce: string }; collateral: Kept; verifiedAt: number }
+  made: Made
+}
+
+/** A candidate written up as a checkable issue: its title, labels and body, ready to post, and the bundle that proves it. */
+export interface Issue { readonly candidate: Found; readonly title: string; readonly labels: readonly string[]; readonly body: string; readonly bundle: Bundle }
 
 /** A candidate the writer could not make a checkable issue of, and why. */
 export interface Reported { readonly candidate: Found; readonly problems: readonly Problem[]; readonly reason: string }
@@ -155,11 +196,11 @@ export function personalData(text: string): string[] {
 /** The label every issue is posted with: the customer approves it by adding `agent-ready`, and declines it by closing it. */
 export const proposed = { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" }
 
-/** The command a repository runs a script of its manifest with. */
-export function runner(snapshot: Snapshot, script: string): string {
-  if (snapshot.paths.includes("pnpm-lock.yaml")) return `pnpm ${script}`
-  if (snapshot.paths.includes("yarn.lock")) return `yarn ${script}`
-  return `npm run ${script}`
+/** The command a repository runs the scripts of its manifest with. */
+export function runner(snapshot: Snapshot): string {
+  if (snapshot.paths.includes("pnpm-lock.yaml")) return "pnpm"
+  if (snapshot.paths.includes("yarn.lock")) return "yarn"
+  return "npm run"
 }
 
 /** What the writer knows of the repository: every path, directories included, the scripts its CI runs, and the jobs its posted issues are for. */
@@ -207,6 +248,18 @@ function prompt(candidate: Found, snapshot: Snapshot, goal: string): string {
   })
 }
 
+/** What the model answered through the `write_issue` tool: an issue, or why it declines. */
+export effect function answered(reply: unknown) {
+  const completion = try Effect.mapError(Schema.decodeUnknownEffect(CompletionReply)(reply), (error) => new Unwritten({ reason: error.message }))
+  const choice = completion.choices[0]
+  const call = choice?.message.tool_calls?.find((part) => part.function.name === tool.name)
+  if (call === undefined) throw new Unwritten({ reason: `the model did not call write_issue (it stopped for: ${choice?.finish_reason ?? "no reason given"})` })
+  const declined = try Effect.option(Schema.decodeUnknownEffect(Schema.fromJsonString(Declined))(call.function.arguments))
+  if (Option.isSome(declined) && declined.value.cannot.trim() !== "") return { kind: "declined" as const, reason: declined.value.cannot }
+  const written = try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Written))(call.function.arguments), (error) => new Unwritten({ reason: error.message }))
+  return { kind: "written" as const, written }
+}
+
 /** Asks the model to write one candidate up; it answers through the `write_issue` tool, with an issue or why it declines. */
 export effect function ask(candidate: Found, snapshot: Snapshot, goal: string) {
   const model = try Model
@@ -216,14 +269,8 @@ export effect function ask(candidate: Found, snapshot: Snapshot, goal: string) {
     tools: [{ type: "function", function: tool }],
     tool_choice: { type: "function", function: { name: tool.name } },
   })
-  const reply = try Effect.mapError(Schema.decodeUnknownEffect(CompletionReply)(completed.reply), (error) => new Unwritten({ reason: error.message }))
-  const choice = reply.choices[0]
-  const call = choice?.message.tool_calls?.find((part) => part.function.name === tool.name)
-  if (call === undefined) throw new Unwritten({ reason: `the model did not call write_issue (it stopped for: ${choice?.finish_reason ?? "no reason given"})` })
-  const declined = try Effect.option(Schema.decodeUnknownEffect(Schema.fromJsonString(Declined))(call.function.arguments))
-  if (Option.isSome(declined) && declined.value.cannot.trim() !== "") return { kind: "declined" as const, reason: declined.value.cannot }
-  const written = try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Written))(call.function.arguments), (error) => new Unwritten({ reason: error.message }))
-  return { kind: "written" as const, written, receipt: completed.receipt }
+  const answer = try answered(completed.reply)
+  return answer.kind === "declined" ? answer : { ...answer, receipt: completed.receipt, evidence: completed.evidence }
 }
 
 function code(path: string): string { return `\`${path}\`` }
@@ -243,20 +290,20 @@ function receiptLine(receipt: Receipt): string {
 }
 
 /** The issue's body: its seven sections, the receipt of the model that wrote them, then the line of the job that builds it; the Contractor writes it itself. */
-export function render(written: Written, receipt: Receipt, candidate: Found, snapshot: Snapshot, jobs: Jobs): string {
+export function render(written: Written, receipt: Receipt, made: Made): string {
   const fresh = new Set(written.newFiles)
   const known = written.files.filter((path) => !fresh.has(path))
   const files = [known.map(code).join(", "), fresh.size > 0 ? `new: ${[...fresh].map(code).join(", ")}` : ""].filter((part) => part !== "").join("; ")
   return [
     `**Goal:** ${written.goal}`,
     `**Depends on:** ${written.dependsOn}`,
-    `**Context:** ${written.context}\n\nSource: ${candidate.link}`,
+    `**Context:** ${written.context}\n\nSource: ${made.link}`,
     `**Files:** ${files}`,
     `**Acceptance criteria**\n${written.acceptanceCriteria.map((line) => `- ${line}`).join("\n")}`,
-    `**Verify:** \`${runner(snapshot, written.verifyScript)}\` passes; ${written.verifyHow}`,
+    `**Verify:** \`${made.runner} ${written.verifyScript}\` passes; ${written.verifyHow}`,
     `**Out of scope:** ${written.outOfScope}`,
     receiptLine(receipt),
-    jobLine(jobs),
+    jobLine(made.jobs),
   ].join("\n\n")
 }
 
@@ -301,8 +348,9 @@ effect function repositoryFor(snapshot: Snapshot, draft: Draft) {
 export effect function writeOne(candidate: Found, snapshot: Snapshot, goal: string, jobs: Jobs) {
   const answer = try ask(candidate, snapshot, goal)
   if (answer.kind === "declined") return { kind: "reported" as const, report: { candidate, problems: [], reason: answer.reason } satisfies Reported }
-  const { written, receipt } = answer
-  const body = render(written, receipt, candidate, snapshot, jobs)
+  const { written, receipt, evidence } = answer
+  const made = { link: candidate.link, jobs, runner: runner(snapshot) }
+  const body = render(written, receipt, made)
   const personal = personalData(`${written.title}\n${body}`)
   const draft = draftOf(written, personal.length > 0, receipt, jobs)
   const found = problems(draft, try repositoryFor(snapshot, draft))
@@ -310,7 +358,8 @@ export effect function writeOne(candidate: Found, snapshot: Snapshot, goal: stri
     const looksPersonal = personal.length > 0 ? `; it looks like personal data: ${personal.map((match) => JSON.stringify(match)).join(", ")}` : ""
     return { kind: "reported" as const, report: { candidate, problems: found, reason: `the draft is not checkable${looksPersonal}` } satisfies Reported }
   }
-  return { kind: "issue" as const, issue: { candidate, title: written.title, labels: [proposed.name], body } satisfies Issue }
+  const bundle = { receipt, ...evidence, made } satisfies Bundle
+  return { kind: "issue" as const, issue: { candidate, title: written.title, labels: [proposed.name], body, bundle } satisfies Issue }
 }
 
 /**
