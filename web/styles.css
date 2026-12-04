@@ -42,6 +42,10 @@
   --color-blue: #86bdfc;
   --color-merged: #8250df;
   --color-usdc: #2775ca;
+  --color-ink-title: #eeeeee;
+  --color-faint: #b5b5b5;
+
+  --ease-spring: linear(0, 0.16 6%, 0.58 18%, 0.96 32%, 1.08 42%, 1.04 55%, 0.99 70%, 1);
 }
 
 @layer components {
@@ -63,21 +67,85 @@ body { @apply bg-background font-sans text-foreground antialiased; }
     linear-gradient(180deg, var(--color-sky-deep), var(--color-sky));
 }
 
-@keyframes drift {
-  from { translate: 0 var(--drift); }
-  to { translate: 0 calc(var(--drift) * -1); }
+.word-cycle { display: inline-grid; }
+.word-cycle > * { grid-area: 1 / 1; }
+.word-cycle > :not(:first-child) { visibility: hidden; }
+
+.cloud-strip {
+  position: absolute;
+  inset-inline-start: 0;
+  width: 300%;
+  translate: -50% 0;
+  background-image:
+    radial-gradient(28% 40% at 20% 55%, rgb(255 255 255 / 0.9), transparent 70%),
+    radial-gradient(22% 32% at 62% 40%, rgb(255 255 255 / 0.8), transparent 70%),
+    radial-gradient(18% 28% at 88% 62%, rgb(255 255 255 / 0.7), transparent 70%);
+  background-repeat: repeat-x;
+  background-size: 33.3333% 100%;
+  filter: blur(6px);
 }
 
-.drift-slow { --drift: 10px; }
-.drift-mid { --drift: 24px; }
-.drift-fast { --drift: 40px; }
+.step-title { font-size: 2.25rem; font-weight: 500; letter-spacing: -1.5px; line-height: 1; color: var(--color-ink-title); }
+.loop-second { opacity: 0; }
+
+@media (min-width: 64rem) {
+  .steps { display: flex; }
+  .steps > li { flex: 1 1 0; min-width: 0; transition: flex-grow 0.72s var(--ease-spring), opacity 0.3s ease-out; }
+  .steps:has(> li:is(:hover, :focus-within)) > li { opacity: 0.6; }
+  .steps:has(> li:is(:hover, :focus-within)) > li:is(:hover, :focus-within) { flex-grow: 3; opacity: 1; }
+  .step-title { font-size: 1.875rem; transition: font-size 0.72s var(--ease-spring); }
+  .steps > li:is(:hover, :focus-within) .step-title { font-size: 3.75rem; }
+  .step-detail { opacity: 0; transition: opacity 0.4s ease-out; }
+  .steps > li:is(:hover, :focus-within) .step-detail { opacity: 1; }
+}
+
+@keyframes word {
+  0% { opacity: 0; color: var(--color-faint); }
+  4%, 22% { opacity: 1; color: var(--color-faint); }
+  26%, 31% { opacity: 1; color: var(--color-foreground); }
+  33.3%, 100% { opacity: 0; color: var(--color-foreground); }
+}
+@keyframes cloud { from { translate: -66.6667% 0; } to { translate: -33.3333% 0; } }
+@keyframes float { to { translate: 0 -6px; } }
+@keyframes drift { from { translate: 0 6px; } to { translate: 0 -6px; } }
+@keyframes wander {
+  0% { transform: translate(0, 0); }
+  50% { transform: translate(10px, -6px); }
+  100% { transform: translate(-6px, 5px); }
+}
+@keyframes loop-in {
+  0%, 8% { opacity: 0; translate: 0 4px; }
+  14%, 88% { opacity: 1; translate: 0 0; }
+  96%, 100% { opacity: 0; translate: 0 0; }
+}
+@keyframes loop-first { 0%, 45% { opacity: 1; } 50%, 95% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes loop-second { 0%, 45% { opacity: 0; } 50%, 95% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes loop-pay { 0%, 45% { background-color: var(--color-foreground); } 50%, 95% { background-color: var(--color-ok); } 100% { background-color: var(--color-foreground); } }
+@keyframes loop-ci { 0%, 20% { background-color: var(--color-border); } 28%, 90% { background-color: var(--color-ok); } 100% { background-color: var(--color-border); } }
+@keyframes rise { from { opacity: 0; translate: 0 16px; } to { opacity: 1; translate: 0 0; } }
 
 @media (prefers-reduced-motion: no-preference) {
+  .word-cycle > * { visibility: visible; opacity: 0; animation: word 7.5s linear infinite both; }
+  .word-cycle > :nth-child(2) { animation-delay: 2.5s; }
+  .word-cycle > :nth-child(3) { animation-delay: 5s; }
+  .cloud-strip { animation: cloud 20s linear infinite; }
+  .float-a { animation: float 5s ease-in-out infinite alternate; }
+  .float-b { animation: float 6.5s ease-in-out infinite alternate-reverse; }
+  .wander { animation: wander 7s ease-in-out infinite alternate; }
+  .loop-in { animation: loop-in 6s ease-out infinite both; }
+  .loop-first { animation: loop-first 6s ease-out infinite; }
+  .loop-second { animation: loop-second 6s ease-out infinite; }
+  .loop-pay { animation: loop-pay 6s ease-out infinite; }
+  .loop-ci { animation: loop-ci 6s ease-out infinite both; }
+
   @supports (animation-timeline: view()) {
-    .drift-slow, .drift-mid, .drift-fast {
-      animation: drift linear both;
-      animation-timeline: view();
-      animation-range: cover;
-    }
+    .media-drift { animation: drift linear both; animation-timeline: view(); animation-range: cover; }
+    .rise { animation: rise linear both; animation-timeline: view(); animation-range: entry 0% entry 70%; }
+    .rise:nth-child(2) { animation-range: entry 8% entry 78%; }
+    .rise:nth-child(3) { animation-range: entry 16% entry 86%; }
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .steps > li, .step-title, .step-detail { transition: none; }
 }
