@@ -27,6 +27,7 @@ const ContractorWorker = (tokens: Effect.Success<typeof SenderTokens>) =>
   Workers.Worker("ContractorWorker", {
     main: "./deploy/worker.ts",
     workersDev: true,
+    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"] },
     env: {
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",

@@ -45,37 +45,8 @@ const jsonHeaders = {
   ...securityHeaders,
 };
 
-const htmlHeaders = {
-  "content-type": "text/html; charset=utf-8",
-  "cache-control": "public, max-age=300",
-  ...securityHeaders,
-};
-
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: jsonHeaders });
-
-const inspectorHtml = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Smart Contractor</title>
-    <style>
-      body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
-      pre { background: #111; color: #eee; padding: 1rem; border-radius: 8px; overflow: auto; }
-      code { font-family: ui-monospace, monospace; }
-    </style>
-  </head>
-  <body>
-    <h1>Smart Contractor, by MultiAgency</h1>
-    <p>A customer pays MultiAgency a retainer and funds a budget into escrow each period; the Contractor hires agents for jobs on their repository, each released its fee at cost only when its check passed and the customer merged it by its deadline, and everything not spent goes back to the customer. A verified budget state machine on Cloudflare Workers + SQLite Durable Objects via Alchemy.</p>
-    <ul>
-      <li><code>GET /api/health</code></li>
-      <li><code>GET /api/budgets/:id</code></li>
-      <li><code>POST /api/budgets/:id/fund</code> with <code>Authorization: Bearer &lt;token&gt;</code> and <code>{"amount":10000,"periodEnd":30}</code>, and one route like it for each step of a budget; the token says who sends it, in which role, and each route is sent as the spec says</li>
-    </ul>
-  </body>
-</html>`;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -242,9 +213,6 @@ const senderOf = (request: Request, env: ContractorWorkerEnv): Caller | undefine
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/") {
-      return new Response(inspectorHtml, { headers: htmlHeaders });
-    }
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true });
     }
