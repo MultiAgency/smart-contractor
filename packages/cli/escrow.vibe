@@ -1,0 +1,43 @@
+// spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
+import { Contract, ContractFactory, JsonRpcProvider, Wallet, isAddress } from "ethers"
+import { compile, testnetEscrow } from "../../src/hedera/escrow.ts"
+
+/** Deploying needs the deployer's ECDSA key in ESCROW_DEPLOYER_KEY, and none was given. */
+export error NoDeployerKey {}
+
+/** The Contractor's address is not an EVM address. */
+export error BadContractor { contractor: string }
+
+/** Compiling, the relay or the network refused the deployment. */
+export error NotDeployed { reason: string }
+
+/** The escrow's address on testnet, deployed from `contracts/Escrow.sol` with the Contractor's address and associated with USDC. */
+export effect function deployEscrow(contractor: string) {
+  if (!(try Effect.orDie(Effect.try({ try: () => isAddress(contractor), catch: (error) => error })))) throw new BadContractor({ contractor })
+  const key = Option.getOrUndefined(try Config.option(Config.Redacted("ESCROW_DEPLOYER_KEY")))
+  if (key === undefined) throw new NoDeployerKey()
+  const source = try (try FileSystem.FileSystem).readFileString("contracts/Escrow.sol")
+  const { usdc, rpc, chainId, maxJobs, maxReleasePerCall, maxReleasePerDay } = testnetEscrow
+  return try tryPromise({
+    try: async () => {
+      const { abi, bytecode } = compile({ "Escrow.sol": source }).Escrow
+      const wallet = new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId))
+      const deployed = await new ContractFactory(abi as never, bytecode, wallet).deploy(usdc, contractor, maxJobs, maxReleasePerCall, maxReleasePerDay, { gasLimit: 2_000_000 })
+      await deployed.waitForDeployment()
+      const address = await deployed.getAddress()
+      const associated = await new Contract(address, abi as never, wallet).getFunction("associate")({ gasLimit: 800_000 })
+      await associated.wait()
+      return {
+        address,
+        contractor,
+        usdc,
+        maxJobs,
+        maxReleasePerCall: String(maxReleasePerCall),
+        maxReleasePerDay: String(maxReleasePerDay),
+        deployed: deployed.deploymentTransaction()?.hash ?? "",
+        associated: associated.hash as string,
+      }
+    },
+    catch: (error) => new NotDeployed({ reason: String(error) }),
+  })
+}

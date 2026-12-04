@@ -1,4 +1,4 @@
-// spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
+// spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "Story: Fund a budget"; spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
@@ -7,6 +7,7 @@ import { CannotPost, GitHubFromEnv, NoToken, NpmRegistry, RateLimited } from "..
 import { ContractorApiFromEnv, NoBearer, NotRetained, sendStep } from "../../src/github/post.vibe"
 import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
 import { findWorkReport, markdown, writeIssuesReport } from "./commands.vibe"
+import { BadContractor, NoDeployerKey, NotDeployed, deployEscrow } from "./escrow.vibe"
 
 const repository = Argument.String("repository")
 const json = Flag.withDefault(Flag.Boolean("json"), false)
@@ -81,7 +82,19 @@ const sendCommand = Command.make("send", {
   }
 })
 
-const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand, sendCommand])
+const deployEscrowCommand = Command.make("deploy-escrow", { contractor: Flag.String("contractor") }, effect (config) => {
+  const deploy = effect {
+    try Console.log(JSON.stringify(try deployEscrow(config.contractor), null, 2))
+  }
+  deploy catch effect (error) => match (error) {
+    when NoDeployerKey: throw new CliError.UserError({ cause: error, userMessage: "deploy-escrow needs ESCROW_DEPLOYER_KEY in .env: the ECDSA key of a funded testnet account, which pays for the deployment" });
+    when BadContractor: throw new CliError.UserError({ cause: error, userMessage: `--contractor is not an EVM address: ${error.contractor}` });
+    when NotDeployed: throw new CliError.UserError({ cause: error, userMessage: `the escrow was not deployed and associated: ${error.reason}` });
+    default: throw error;
+  }
+})
+
+const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand, sendCommand, deployEscrowCommand])
 
 const layers = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerFetch, GitHubFromEnv, NpmRegistry, ContractorApiFromEnv)
 
