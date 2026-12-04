@@ -249,8 +249,8 @@
         "7c2007433905"
       ],
       "Domain / What the writer sees of a repository and of a draft": [
-        "57a482cc41a3",
-        "0befa29f287e",
+        "b5daf048aeeb",
+        "35c423f461be",
         "8323ebd2d70b"
       ],
       "## Story: Find work": [
@@ -264,10 +264,10 @@
       "## Story: Write an issue": [
         "453be1496fa6"
       ],
-      "Story: Write an issue / A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job, each of a named budget and none that a posted issue is for": [
-        "d77d14d9457c",
-        "6b42f6d6cd23",
-        "c0ceb886127b"
+      "Story: Write an issue / A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for": [
+        "58e6afa55090",
+        "646bdba15930",
+        "479b68d983f9"
       ],
       "## Story: Post issues": [
         "ff9ce88a0f42"
@@ -275,7 +275,7 @@
       "Story: Post issues / Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them": [
         "f087419f98c4",
         "6fe68a4f62d6",
-        "8e753b82f7f8"
+        "31f0210d8e73"
       ],
       "## Story: Approve an issue": [
         "7406b8f7c45c"

@@ -1,4 +1,5 @@
 import { assert, it, layer } from "@effect/vitest"
+import { HttpClient, HttpClientRequest } from "effect/http"
 import { type PersonId, type Role } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
@@ -140,13 +141,31 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
 })
 
 /**
+ * The model as recorded: each request is answered with the next reply recorded for it, signed by the model from attested
+ * hardware unless the reply's `x-signature-kind` names another signer.
+ */
+function recordedModel() {
+  return Layer.effect(Model, effect {
+    const http = try HttpClient.HttpClient
+    return {
+      name: "test-model",
+      effect complete(request) {
+        const response = try Effect.orDie(http.execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("https://api.model.test/v1/chat/completions"), { ...request, model: "test-model" })))
+        const reply = try Effect.orDie(response.json)
+        return { reply, receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: response.headers["x-signature-kind"] ?? "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" } }
+      },
+    }
+  })
+}
+
+/**
  * acme/widgets as GitHub, npm, the model and the Contractor's Worker answered for it: a failing run, open issues and
  * outdated dependencies, budget B7 retained and B8 not; `overrides` replace what some requests are answered.
  */
 function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}) {
   const client = recorded({ ...widgets, ...overrides })
   const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token })
-  const model = Layer.succeed(Model, { name: "test-model", key: Redacted.make("test-key"), api: "https://api.model.test/v1" })
+  const model = Layer.provide(recordedModel(), client.layer)
   const contractor = Layer.succeed(ContractorApi, { url: "https://contractor.test" })
   return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor), asked: client.asked }
 }
@@ -193,7 +212,7 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
   }
 })
 
-// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job, each of a named budget and none that a posted issue is for"
+// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
 it.effect("Write an issue: acme/widgets' candidates written up for budget B7, the uncheckable ones reported, nothing posted", () => effect {
   const { layer, asked } = widgetsRecorded()
   provide layer {
@@ -213,6 +232,10 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       try env({ CONTRACTOR_MODEL: "test-model", NEARAI_API_KEY: "test-key" }),
     ]
     const toModel = asked.filter((request) => request.url === "https://api.model.test/v1/chat/completions").map((request) => request.body).join("\n")
+    const gatewaySigned = widgetsRecorded(undefined, { [askModel]: [{ ...widgets[askModel][0], headers: { "x-signature-kind": "gateway" } }, ...widgets[askModel].slice(1)] })
+    const unattested = try effect {
+      provide gatewaySigned.layer { return try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false }) }
+    }
     try Effect.try(() => assert.deepStrictEqual(
       [
         report.posted,
@@ -221,7 +244,8 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
         report.issues[0]?.body.split("\n").slice(-1),
         report.issues[0]?.body.includes("**Files:** `src/config.ts`; new: `test/config.test.ts`"),
         report.issues[0]?.body.includes("**Verify:** `pnpm test` passes;"),
-        report.reported.map((reported) => [reported.candidate.link, reported.problems]),
+        report.reported.map((reported) => [reported.candidate.link, reported.problems, reported.reason]),
+        [unattested.issues.length, unattested.reported[0]?.candidate.link, unattested.reported[0]?.problems, unattested.reported[0]?.reason],
         [toModel.includes("ana@example.com"), toModel.includes("@ana-smith"), toModel.includes("Keep the config loader solid.")],
         markdown(report).startsWith("# Fix the failing CI workflow on main"),
         fromEnv,
@@ -230,15 +254,16 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       [
         [],
         [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["proposed"]]],
-        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Contractor budget B7 job 1"],
+        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Written by test-model with NEAR AI receipt chatcmpl-test (provider_tee): [verify it](https://cloud.near.ai/verify?model=test-model#receipt=eyJjb21wbGV0aW9uSWQiOiJjaGF0Y21wbC10ZXN0IiwibW9kZWwiOiJ0ZXN0LW1vZGVsIiwic2lnbmF0dXJlS2luZCI6InByb3ZpZGVyX3RlZSIsInNpZ25pbmdBbGdvIjoiZWQyNTUxOSIsInNpZ25pbmdBZGRyZXNzIjoidGVzdCIsInNpZ25lZFRleHQiOiJ0ZXN0LW1vZGVsOnJlcXVlc3Q6YW5zd2VyIiwic2lnbmF0dXJlIjoidGVzdC1zaWduYXR1cmUifQ)", "Contractor budget B7 job 1"],
         ["Contractor budget B7 job 1"],
         true,
         true,
         [
-          ["https://github.com/acme/widgets/issues/1", ["UnknownFile", "VerifyNotInCi"]],
-          ["https://github.com/acme/widgets/issues/5", ["PersonalData"]],
-          ["https://www.npmjs.com/package/zod", []],
+          ["https://github.com/acme/widgets/issues/1", ["UnknownFile", "VerifyNotInCi"], "the draft is not checkable"],
+          ["https://github.com/acme/widgets/issues/5", ["PersonalData"], "the draft is not checkable; it looks like personal data: \"@ana-smith\""],
+          ["https://www.npmjs.com/package/zod", [], "Upgrading zod to 4 changes its API across the code; no CI script checks the parse results."],
         ],
+        [0, "https://github.com/acme/widgets/actions/workflows/ci.yml", ["Unattested"], "the draft is not checkable"],
         [false, false, true],
         true,
         [["CONTRACTOR_MODEL", "NEARAI_API_KEY"], ["NEARAI_API_KEY"], "test-model"],

@@ -1,23 +1,43 @@
-// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job, each of a named budget and none that a posted issue is for"
-import { HttpClient, HttpClientRequest } from "effect/http"
+// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
+import { InferenceClient } from "@nearai/inference-sdk/node"
 import { maxJobs } from "../../gen/index.effect.vibe"
 import { type Draft, type Problem, type Repository, type Section, problems } from "../../gen/work.effect.vibe"
 import { type Found, ciScripts, postedJobs, scripts } from "./find.vibe"
 import { type Snapshot, Unreadable, existingPaths } from "./github.vibe"
 
-/** The model that writes issues, the key it is called with and where its API answers, all from the environment. */
+/**
+ * A reply receipt as NEAR AI's Verification Center reads it: the completion and its model, whether the model signed it
+ * from attested hardware (`provider_tee`) or only the gateway did, the signing key, and the signature over the text naming
+ * the model and the hashes of the request and the answer.
+ */
+export interface Receipt {
+  readonly completionId: string
+  readonly model: string
+  readonly signatureKind: string
+  readonly signingAlgo: string
+  readonly signingAddress: string
+  readonly signedText: string
+  readonly signature: string
+}
+
+/** A completion as the model answered it, and its verified receipt. */
+export interface Completed { readonly reply: unknown; readonly receipt: Receipt }
+
+/** What the writer asks the model: everything of a chat completion but the model, which the service names. */
+export type Asked = Omit<Parameters<InferenceClient["chat"]["completions"]["create"]>[0], "model" | "stream">
+
+/** The model that writes issues: its name, and one completion from it, encrypted to the model and verified after. */
 export service Model {
   readonly name: string
-  readonly key: Redacted.Redacted<string>
-  readonly api: string
+  complete(request: Asked): Completed!Unwritten
 }
 
 /** The environment does not name the model, or gives no key to call it with. */
 export error NoModel { missing: string[] }
 
 /**
- * `CONTRACTOR_MODEL`, any model NEAR AI Cloud serves with tool calling, and `NEARAI_API_KEY`. An empty value counts
- * as missing, as `.env.example` leaves them.
+ * `CONTRACTOR_MODEL`, any model NEAR AI Cloud runs in a TEE with tool calling, and `NEARAI_API_KEY`. An empty value
+ * counts as missing, as `.env.example` leaves the key. A model without attestation is refused before its prompt is sent.
  */
 export const ModelFromEnv = Layer.effect(Model, effect {
   const read = effect (name: string) => Option.getOrElse(try Config.option(Config.String(name)), () => "").trim()
@@ -25,15 +45,32 @@ export const ModelFromEnv = Layer.effect(Model, effect {
   const key = try read("NEARAI_API_KEY")
   const missing = [name === "" ? "CONTRACTOR_MODEL" : "", key === "" ? "NEARAI_API_KEY" : ""].filter((variable) => variable !== "")
   if (missing.length > 0) throw new NoModel({ missing })
-  return { name, key: Redacted.make(key), api: "https://cloud-api.near.ai/v1" }
+  const client = try Effect.orDie(Effect.try(() => new InferenceClient({ apiKey: key, e2ee: true })))
+  const failed = (step: string) => (error: unknown) => new Unwritten({ reason: `NEAR AI Cloud ${step}: ${causes(error).map((said) => said.replace(/\.$/, "")).join(": ").slice(0, 300)}` })
+  return {
+    name,
+    effect complete(request) {
+      const reply = try tryPromise({ try: () => client.chat.completions.create({ ...request, model: name, stream: false }), catch: failed("did not answer") })
+      const verified = try tryPromise({ try: () => client.verifyResponse(reply.id), catch: failed("did not verify the answer") })
+      const { signer, signedText, signature } = verified.signature
+      return { reply, receipt: { completionId: verified.id, model: name, signatureKind: verified.signatureKind, signingAlgo: signer.signingAlgo, signingAddress: signer.signingAddress, signedText, signature } }
+    },
+  }
 })
 
-/** The model could not be asked, or did not answer with an issue. */
+/** What an error says, then what each error that caused it says, as the SDK wraps a refused attestation in a connection error. */
+function causes(error: unknown): string[] {
+  if (!(error instanceof Error)) return [String(error)]
+  return [error.message, ...(error.cause === undefined ? [] : causes(error.cause))]
+}
+
+/** The model could not be asked, did not answer with an issue, or its answer could not be verified. */
 export error Unwritten { reason: string }
 
-/** What the model writes for one candidate: the sections of an issue, or why it cannot make a checkable one. */
+/** What the model writes when it cannot make a checkable issue of a candidate: why. */
+schema Declined { cannot: string }
+/** What the model writes for one candidate: the sections of an issue. */
 schema Written {
-  cannot?: string
   title: string
   goal: string
   dependsOn: string
@@ -46,7 +83,7 @@ schema Written {
   outOfScope: string
 }
 schema ToolCall { function: { name: string; arguments: string } }
-schema Choice { message: { tool_calls?: ToolCall[] } }
+schema Choice { finish_reason?: string | null; message: { tool_calls?: ToolCall[] } }
 schema CompletionReply { choices: Choice[] }
 
 /** The budget an issue's job is paid from, and the number of the job. */
@@ -67,9 +104,9 @@ export function scrub(text: string): string {
   return text.replace(emailPattern, "[email]").replace(mentionPattern, "$1[someone]").replace(phonePattern, "[number]")
 }
 
-/** Whether text holds what looks like a person's email address, @mention or phone number. */
-export function hasPersonalData(text: string): boolean {
-  return [emailPattern, mentionPattern, phonePattern].some((pattern) => new RegExp(pattern.source).test(text))
+/** What in text looks like a person's email address, @mention or phone number. */
+export function personalData(text: string): string[] {
+  return [emailPattern, mentionPattern, phonePattern].flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[0].trim()))
 }
 
 /** The label every issue is posted with: the customer approves it by adding `agent-ready`, and declines it by closing it. */
@@ -127,27 +164,23 @@ function prompt(candidate: Found, snapshot: Snapshot, goal: string): string {
   })
 }
 
-/** Asks the model to write one candidate up; it answers through the `write_issue` tool. */
+/** Asks the model to write one candidate up; it answers through the `write_issue` tool, with an issue or why it declines. */
 export effect function ask(candidate: Found, snapshot: Snapshot, goal: string) {
   const model = try Model
-  const url = `${model.api}/chat/completions`
-  const request = HttpClientRequest.setHeaders(
-    HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), {
-      model: model.name,
-      max_tokens: 4096,
-      messages: [{ role: "system", content: instructions }, { role: "user", content: prompt(candidate, snapshot, goal) }],
-      tools: [{ type: "function", function: tool }],
-      tool_choice: { type: "function", function: { name: tool.name } },
-    }),
-    { authorization: `Bearer ${Redacted.value(model.key)}` },
-  )
-  const response = try Effect.mapError(HttpClient.execute(request), (error) => new Unwritten({ reason: error.message }))
-  if (response.status !== 200) throw new Unwritten({ reason: `the model answered status ${response.status}` })
-  const body = try Effect.mapError(response.json, (error) => new Unwritten({ reason: error.message }))
-  const reply = try Effect.mapError(Schema.decodeUnknownEffect(CompletionReply)(body), (error) => new Unwritten({ reason: error.message }))
-  const call = reply.choices[0]?.message.tool_calls?.find((part) => part.function.name === tool.name)
-  if (call === undefined) throw new Unwritten({ reason: "the model did not call write_issue" })
-  return try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Written))(call.function.arguments), (error) => new Unwritten({ reason: error.message }))
+  const completed = try model.complete({
+    max_tokens: 16384,
+    messages: [{ role: "system", content: instructions }, { role: "user", content: prompt(candidate, snapshot, goal) }],
+    tools: [{ type: "function", function: tool }],
+    tool_choice: { type: "function", function: { name: tool.name } },
+  })
+  const reply = try Effect.mapError(Schema.decodeUnknownEffect(CompletionReply)(completed.reply), (error) => new Unwritten({ reason: error.message }))
+  const choice = reply.choices[0]
+  const call = choice?.message.tool_calls?.find((part) => part.function.name === tool.name)
+  if (call === undefined) throw new Unwritten({ reason: `the model did not call write_issue (it stopped for: ${choice?.finish_reason ?? "no reason given"})` })
+  const declined = try Effect.option(Schema.decodeUnknownEffect(Schema.fromJsonString(Declined))(call.function.arguments))
+  if (Option.isSome(declined) && declined.value.cannot.trim() !== "") return { kind: "declined" as const, reason: declined.value.cannot }
+  const written = try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Written))(call.function.arguments), (error) => new Unwritten({ reason: error.message }))
+  return { kind: "written" as const, written, receipt: completed.receipt }
 }
 
 function code(path: string): string { return `\`${path}\`` }
@@ -156,8 +189,18 @@ function jobLine(jobs: Jobs): string {
   return `Contractor budget ${jobs.budget} job ${jobs.first}`
 }
 
-/** The issue's body: its seven sections, then the line of the job that builds it; the Contractor writes it itself. */
-export function render(written: Written, candidate: Found, snapshot: Snapshot, jobs: Jobs): string {
+/** Where anyone can check the receipt in a browser, with no API key: NEAR AI's Verification Center, the receipt in the URL fragment. */
+export function receiptLink(receipt: Receipt): string {
+  const encoded = btoa(JSON.stringify(receipt)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  return `https://cloud.near.ai/verify?model=${encodeURIComponent(receipt.model)}#receipt=${encoded}`
+}
+
+function receiptLine(receipt: Receipt): string {
+  return `Written by ${receipt.model} with NEAR AI receipt ${receipt.completionId} (${receipt.signatureKind}): [verify it](${receiptLink(receipt)})`
+}
+
+/** The issue's body: its seven sections, the receipt of the model that wrote them, then the line of the job that builds it; the Contractor writes it itself. */
+export function render(written: Written, receipt: Receipt, candidate: Found, snapshot: Snapshot, jobs: Jobs): string {
   const fresh = new Set(written.newFiles)
   const known = written.files.filter((path) => !fresh.has(path))
   const files = [known.map(code).join(", "), fresh.size > 0 ? `new: ${[...fresh].map(code).join(", ")}` : ""].filter((part) => part !== "").join("; ")
@@ -169,6 +212,7 @@ export function render(written: Written, candidate: Found, snapshot: Snapshot, j
     `**Acceptance criteria**\n${written.acceptanceCriteria.map((line) => `- ${line}`).join("\n")}`,
     `**Verify:** \`${runner(snapshot, written.verifyScript)}\` passes; ${written.verifyHow}`,
     `**Out of scope:** ${written.outOfScope}`,
+    receiptLine(receipt),
     jobLine(jobs),
   ].join("\n\n")
 }
@@ -188,15 +232,16 @@ function filled(written: Written): Section[] {
 
 function normalized(path: string): string { return path.replace(/^\.?\//, "").replace(/\/+$/, "") }
 
-/** The draft the spec judges: what the written issue fills, lists and marks new, and the jobs it is for. */
-export function draftOf(written: Written, title: string, body: string, jobs: Jobs): Draft {
+/** The draft the spec judges: what the written issue fills, lists and marks new, whether the model signed it from attested hardware, and the jobs it is for. */
+export function draftOf(written: Written, personal: boolean, receipt: Receipt, jobs: Jobs): Draft {
   const newFiles = [...new Set(written.newFiles.map(normalized))]
   return {
     sections: filled(written),
     files: [...new Set([...written.files, ...written.newFiles].map(normalized))],
     newFiles,
     verifyScript: written.verifyScript,
-    personal: hasPersonalData(`${title}\n${body}`),
+    personal,
+    attested: receipt.signatureKind === "provider_tee",
     jobs: [{ budget: jobs.budget, number: jobs.first }],
   }
 }
@@ -211,15 +256,16 @@ effect function repositoryFor(snapshot: Snapshot, draft: Draft) {
 
 /** One candidate written up: an issue if the spec finds the draft checkable, otherwise a report of its problems. */
 export effect function writeOne(candidate: Found, snapshot: Snapshot, goal: string, jobs: Jobs) {
-  const written = try ask(candidate, snapshot, goal)
-  if (written.cannot !== undefined && written.cannot.trim() !== "") {
-    return { kind: "reported" as const, report: { candidate, problems: [], reason: written.cannot } satisfies Reported }
-  }
-  const body = render(written, candidate, snapshot, jobs)
-  const draft = draftOf(written, written.title, body, jobs)
+  const answer = try ask(candidate, snapshot, goal)
+  if (answer.kind === "declined") return { kind: "reported" as const, report: { candidate, problems: [], reason: answer.reason } satisfies Reported }
+  const { written, receipt } = answer
+  const body = render(written, receipt, candidate, snapshot, jobs)
+  const personal = personalData(`${written.title}\n${body}`)
+  const draft = draftOf(written, personal.length > 0, receipt, jobs)
   const found = problems(draft, try repositoryFor(snapshot, draft))
   if (found.length > 0) {
-    return { kind: "reported" as const, report: { candidate, problems: found, reason: "the draft is not checkable" } satisfies Reported }
+    const looksPersonal = personal.length > 0 ? `; it looks like personal data: ${personal.map((match) => JSON.stringify(match)).join(", ")}` : ""
+    return { kind: "reported" as const, report: { candidate, problems: found, reason: `the draft is not checkable${looksPersonal}` } satisfies Reported }
   }
   return { kind: "issue" as const, issue: { candidate, title: written.title, labels: [proposed.name], body } satisfies Issue }
 }
