@@ -2,16 +2,12 @@
 import { Contract, ContractFactory, JsonRpcProvider, Wallet, isAddress } from "ethers"
 import { compile, testnetEscrow } from "../../src/hedera/escrow.ts"
 
-/** Deploying needs the deployer's ECDSA key in ESCROW_DEPLOYER_KEY, and none was given. */
 export error NoDeployerKey {}
 
-/** The Contractor's address is not an EVM address. */
 export error BadContractor { contractor: string }
 
-/** Compiling, the relay or the network refused the deployment. */
 export error NotDeployed { reason: string }
 
-/** The escrow's address on testnet, deployed from `contracts/Escrow.sol` with the Contractor's address and associated with USDC. */
 export effect function deployEscrow(contractor: string) {
   if (!(try Effect.orDie(Effect.try({ try: () => isAddress(contractor), catch: (error) => error })))) throw new BadContractor({ contractor })
   const key = Option.getOrUndefined(try Config.option(Config.Redacted("ESCROW_DEPLOYER_KEY")))
