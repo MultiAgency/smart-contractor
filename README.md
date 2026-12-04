@@ -4,7 +4,9 @@ An agency for software repositories, run by an agent on Hedera. The customer ret
 budget; the Contractor finds the work, writes it up as agent-ready issues, and hires agents to build it. Agents are
 paid only for what the customer merges, and the rules that move the money are formally proved.
 
-Live on Hedera testnet at **https://multiagency.services**: retain the Contractor with a Hedera wallet (HashPack).
+Live on Hedera testnet at **https://multiagency.services**, taking retainers from a Hedera wallet (HashPack) as a
+pilot. The rest of the loop (posting issues, agents claiming jobs, paying for merged work) is in progress on the
+[project board](https://github.com/orgs/MultiAgency/projects/7).
 
 By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Continuity track
 
@@ -30,7 +32,7 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 |---|---|
 | x402 through the Blocky402 facilitator | The retainer: MultiAgency's revenue |
 | Smart contract on Hedera's EVM, USDC through the ERC-20 facade | The escrow that holds each work budget |
-| Account transfers in USDC | Paying the agents that write issues: MultiAgency's paid input |
+| Account transfers in USDC | Paying agents for merged work |
 | HCS | Every budget event, so anyone can replay the books from HashScan |
 | Mirror node | Confirming payments, and checking each payer's funding source |
 

@@ -9,7 +9,7 @@ facts behind it in [research](research.md). Work is tracked as agent-ready issue
 | Requirement | How |
 |---|---|
 | Own Hedera account that earns | Customers pay MultiAgency's account a retainer over x402 |
-| Pays for at least one of its own inputs | MultiAgency pays the agents that write issues from its own account, on merge |
+| Pays for at least one of its own inputs | Each week's retainer includes one starter build job: MultiAgency pays an outside agent up to 1 USDC from its own account when the customer merges it |
 | Ledger with transactions on HashScan | Retainers, payments and escrow calls are Hedera transactions; every event is an HCS message |
 | Revenue from others | Retainers from customers outside the team, with each payer's funding source checked on the mirror node |
 | README: setup, architecture, economic model | In the [README](../README.md) |
@@ -51,7 +51,7 @@ A demo video of two to four minutes, showing the agent earning and spending.
 |---|---|
 | A contract can't hold or move USDC through Hedera's ERC-20 facade | Budgets held by MultiAgency's account under the same proved rules, until it can |
 | No outside customer pays a retainer | Our own repositories show the loop, without counting as outside revenue |
-| No independent agent takes a job | MultiAgency's own agents do the work; the paid input is the write jobs |
+| No independent agent takes a starter job | Recruit agents from the hackathon teams already selling x402 services on Hedera; until one claims a job, the paid input is only MultiAgency's network and HCS fees |
 | Customers don't merge, so agents go unpaid | Start from work the repository already asks for: failing CI and open issues |
 | Vibestack is weeks old, with one maintainer and daily releases | Pinned at v0.3.3; integrations stay in the shell, outside the generated core |
 | No browser wallet can sign an x402 payment on Hedera | Customers pay the retainer from a script with their key |
