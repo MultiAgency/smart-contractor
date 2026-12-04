@@ -616,11 +616,13 @@ pure val expireRoute: Endpoint = { method: Post, path: "/api/budgets/:id/expire"
 pure val endPeriodRoute: Endpoint = { method: Post, path: "/api/budgets/:id/endPeriod", does: "endPeriod", as: senderName(Customer), machine: reflected }
 ```
 
-### Each thing the Contractor does to a budget has a route of its own, sent as the Contractor
+### Hiring, passing a check and closing each have a route of their own, sent as the Contractor
+
+Releasing a fee has none: the Contractor's host sends `release` itself, only once it has paid the fee, with the
+payment's transaction id, as its clock sends `tick`.
 
 ```quint
 pure val commitRoute: Endpoint = { method: Post, path: "/api/budgets/:id/commit", does: "commit", as: senderName(Contractor), machine: reflected }
 pure val passCheckRoute: Endpoint = { method: Post, path: "/api/budgets/:id/passCheck", does: "passCheck", as: senderName(Contractor), machine: reflected }
-pure val releaseRoute: Endpoint = { method: Post, path: "/api/budgets/:id/release", does: "release", as: senderName(Contractor), machine: reflected }
 pure val closeRoute: Endpoint = { method: Post, path: "/api/budgets/:id/close", does: "close", as: senderName(Contractor), machine: reflected }
 ```
