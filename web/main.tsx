@@ -71,11 +71,11 @@ function HowItWorks() {
         </div>
         <ol className="-mx-5 mt-12 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-4 lg:mx-0 lg:grid lg:grid-cols-[1fr_1.45fr_1fr_1fr] lg:overflow-visible lg:px-0 lg:pb-0">
           {journey.map((step) => (
-            <li key={step.n} className="relative flex min-h-[30rem] w-[82%] shrink-0 snap-center flex-col overflow-hidden rounded-2xl border border-ink-line bg-ink-raised sm:w-[60%] lg:w-auto">
+            <li key={step.n} className="relative flex min-h-[24rem] w-[82%] shrink-0 snap-center flex-col overflow-hidden rounded-2xl border border-ink-line bg-ink-raised sm:w-[60%] lg:min-h-[30rem] lg:w-auto">
               <h3 className="p-6 text-4xl font-light tracking-display lg:text-3xl xl:text-4xl">
                 <span className="text-ink-muted">{step.n}</span> {step.word}
               </h3>
-              <div className="relative flex flex-1 items-center px-5 py-14">
+              <div className="relative flex flex-1 items-center px-5 py-10 lg:py-14">
                 {step.mock}
                 {step.cursor}
               </div>
