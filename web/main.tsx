@@ -4,7 +4,7 @@ import { config, hashscan } from "./config.ts";
 import { budgetId, fundBudget, parseRepository, payRetainer } from "./contractor.ts";
 import type { Wallet } from "./hedera.ts";
 import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow, Shape } from "./art.tsx";
-import { Button, Shell, Step, type StepState, Steps, type Transaction, errorText } from "./ui.tsx";
+import { Button, Money, Shell, Step, type StepState, Steps, type Transaction, errorText } from "./ui.tsx";
 import "./styles.css";
 
 const features = [
@@ -197,50 +197,59 @@ function Start() {
   const fundState = retaining.kind === "done" ? funding : waiting;
 
   return (
-    <section id="start" className="mx-auto grid max-w-5xl scroll-mt-4 gap-10 px-5 py-16 md:grid-cols-[1fr_1.4fr]" data-proto-id="start">
-      <div className="flex flex-col gap-4">
-        <h2 className="text-2xl font-semibold tracking-tight">Retain MultiAgency</h2>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          Repository
-          <input
-            className="field font-mono"
-            placeholder="owner/repo"
-            autoComplete="off"
-            spellCheck={false}
-            value={repository}
-            onChange={(e) => setRepository(e.target.value)}
-            aria-invalid={repository !== "" && repo === undefined}
-          />
-        </label>
-        {id !== undefined && <p className="text-sm text-muted-foreground">Budget <span className="font-mono text-foreground">{id}</span></p>}
-        {repository !== "" && repo === undefined && <p className="text-sm text-destructive">Enter it as owner/repo</p>}
-      </div>
-      <Steps>
-        <Step
-          n={1}
-          title="Connect a Hedera wallet"
-          state={connecting}
-          outcome={wallet && (
-            <a className="font-mono text-sm text-primary underline underline-offset-2" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">
-              {wallet.account}
-            </a>
-          )}
-        >
-          <Button onClick={connect} disabled={connecting.kind === "busy"}>Connect wallet</Button>
-        </Step>
-        <Step n={2} title={`Pay the retainer, ${config.retainer.usdc} USDC`} state={retainState}>
-          <Button onClick={retain} disabled={id === undefined || retaining.kind === "busy"}>
-            {id === undefined ? "Enter the repository first" : `Pay ${config.retainer.usdc} USDC`}
-          </Button>
-        </Step>
-        <Step n={3} title="Approve and fund the budget" state={fundState}>
-          <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
-            Budget, USDC
-            <input className="field" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} aria-invalid={!amountValid} />
+    <section id="start" className="scroll-mt-4 px-5 pb-24" aria-labelledby="checkout" data-proto-id="start">
+      <div className="mx-auto grid max-w-5xl gap-12 rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10 md:grid-cols-[1fr_1.25fr]">
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-2">
+            <h2 id="checkout" className="text-3xl font-light tracking-display sm:text-4xl">Retain MultiAgency</h2>
+            <p className="text-muted-foreground">One retainer a week per repository. The work budget is separate, held at cost in escrow.</p>
+          </div>
+          <p className="flex items-baseline gap-2">
+            <Money usdc={config.retainer.usdc} className="text-6xl font-light tracking-display" />
+            <span className="text-muted-foreground">USDC / {config.retainer.per}</span>
+          </p>
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Repository
+            <input
+              className="field font-mono"
+              placeholder="acme/widgets"
+              autoComplete="off"
+              spellCheck={false}
+              value={repository}
+              onChange={(e) => setRepository(e.target.value)}
+              aria-invalid={repository !== "" && repo === undefined}
+            />
           </label>
-          <Button onClick={fund} disabled={!amountValid || funding.kind === "busy"}>Approve and fund</Button>
-        </Step>
-      </Steps>
+          {id !== undefined && <p className="text-sm text-muted-foreground">Budget <span className="font-mono text-foreground">{id}</span></p>}
+          {repository !== "" && repo === undefined && <p className="text-sm text-destructive">Enter it as owner/repo</p>}
+        </div>
+        <Steps>
+          <Step
+            n={1}
+            title="Connect a Hedera wallet"
+            state={connecting}
+            outcome={wallet && (
+              <a className="font-mono text-sm underline underline-offset-4" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">
+                {wallet.account}
+              </a>
+            )}
+          >
+            <Button onClick={connect} disabled={connecting.kind === "busy"}>Connect wallet</Button>
+          </Step>
+          <Step n={2} title={`Pay the retainer, ${config.retainer.usdc} USDC`} state={retainState}>
+            <Button onClick={retain} disabled={id === undefined || retaining.kind === "busy"}>
+              {id === undefined ? "Enter the repository first" : `Pay ${config.retainer.usdc} USDC`}
+            </Button>
+          </Step>
+          <Step n={3} title="Approve and fund the budget" state={fundState}>
+            <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
+              Budget, USDC
+              <input className="field" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} aria-invalid={!amountValid} />
+            </label>
+            <Button onClick={fund} disabled={!amountValid || funding.kind === "busy"}>Approve and fund</Button>
+          </Step>
+        </Steps>
+      </div>
     </section>
   );
 }
