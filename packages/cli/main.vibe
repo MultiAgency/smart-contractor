@@ -1,10 +1,10 @@
-// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
+// spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Argument, CliError, Command, Flag } from "effect/cli"
 import { CannotPost, GitHubFromEnv, NoToken, NpmRegistry, RateLimited } from "../../src/github/github.vibe"
-import { ContractorApiFromEnv, NotRetained } from "../../src/github/post.vibe"
+import { ContractorApiFromEnv, NoBearer, NotRetained, sendStep } from "../../src/github/post.vibe"
 import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
 import { findWorkReport, markdown, writeIssuesReport } from "./commands.vibe"
 
@@ -59,7 +59,29 @@ const writeIssuesCommand = Command.make("write-issues", {
   }
 })
 
-const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand])
+const sendCommand = Command.make("send", {
+  budget: Argument.String("budget"),
+  step: Argument.String("step"),
+  as: Flag.Literals("as", ["Contractor", "Customer"]),
+  body: Flag.withDefault(Flag.String("body"), "{}"),
+  json,
+}, effect (config) => {
+  const body = try Effect.try({
+    try: () => JSON.parse(config.body) as unknown,
+    catch: (cause) => new CliError.UserError({ cause, userMessage: `--body is not JSON: ${config.body}` }),
+  })
+  const send = effect {
+    const { status, reply } = try sendStep(config.budget, config.step, body, config.as)
+    try Console.log(JSON.stringify(config.json ? { status, reply } : reply, null, 2))
+    if (status !== 200) throw new CliError.UserError({ cause: reply, userMessage: `the Worker answered ${status} to ${config.step} on ${config.budget}` })
+  }
+  send catch effect (error) => match (error) {
+    when NoBearer: throw new CliError.UserError({ cause: error, userMessage: `send needs ${error.variable} in .env: the bearer token the Worker issued for that role` });
+    default: throw error;
+  }
+})
+
+const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand, sendCommand])
 
 const layers = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerFetch, GitHubFromEnv, NpmRegistry, ContractorApiFromEnv)
 
