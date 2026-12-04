@@ -7,11 +7,11 @@ export function Crate() {
     <div aria-hidden="true" className="relative h-60 w-72 shrink-0 text-base leading-normal font-normal tracking-normal sm:h-72 sm:w-80">
       <div className="drift-slow absolute inset-0">
         <div className="absolute top-4 left-2 w-40 -rotate-8 rounded-lg border border-border bg-card p-3 text-left shadow-md">
-          <p className="font-mono text-[10px] text-muted-foreground">acme/widgets #41</p>
+          <p className="font-mono text-micro text-muted-foreground">acme/widgets #41</p>
           <p className="mt-1 text-xs leading-snug font-medium">Retry failed webhook deliveries</p>
-          <span className="mt-2 inline-block rounded-full bg-lime px-2 py-0.5 font-mono text-[10px]">agent-ready</span>
+          <span className="mt-2 inline-block rounded-full bg-lime px-2 py-0.5 font-mono text-micro">agent-ready</span>
         </div>
-        <div className="absolute top-0 right-2 w-32 rotate-6 rounded-md border border-border bg-card p-3 text-left font-mono text-[10px] leading-relaxed shadow-md">
+        <div className="absolute top-0 right-2 w-32 rotate-6 rounded-md border border-border bg-card p-3 text-left font-mono text-micro leading-relaxed shadow-md">
           <p className="text-muted-foreground">HashScan</p>
           <p className="text-ok">SUCCESS</p>
           <p>CRYPTOTRANSFER</p>
@@ -19,8 +19,8 @@ export function Crate() {
         </div>
       </div>
       <div className="drift-mid absolute inset-0">
-        <span className="absolute top-28 right-10 rotate-3 rounded-full bg-merged px-3 py-1 text-xs font-medium text-white shadow-md">⑂ Merged</span>
-        <span className="absolute top-28 left-28 flex size-14 -rotate-12 items-center justify-center rounded-full border-4 border-white bg-usdc text-xl font-semibold text-white shadow-lg">$</span>
+        <span className="absolute top-28 right-10 rotate-3 rounded-full bg-merged px-3 py-1 text-xs font-medium text-primary-foreground shadow-md">⑂ Merged</span>
+        <span className="absolute top-28 left-28 flex size-14 -rotate-12 items-center justify-center rounded-full border-4 border-card bg-usdc text-xl font-semibold text-primary-foreground shadow-lg">$</span>
       </div>
       <div className="absolute inset-x-0 bottom-0 h-28 rounded-t-md rounded-b-2xl bg-orange shadow-xl sm:h-32">
         <div className="h-4 rounded-t-md bg-orange-deep" />
@@ -56,7 +56,7 @@ export function Cursor({ name, color, className }: { readonly name: string; read
   return (
     <span aria-hidden="true" className={`drift-fast pointer-events-none absolute z-10 flex items-start gap-0.5 ${className}`}>
       <svg viewBox="0 0 16 16" className={`size-4 ${cursorColor[color].fill}`}><path d="M2 1l12 6-5.5 1.5L6 14z" /></svg>
-      <span className={`mt-3 rounded-md border bg-ink px-1.5 py-0.5 font-mono text-[11px] ${cursorColor[color].tag}`}>{name}</span>
+      <span className={`mt-3 rounded-md border bg-ink px-1.5 py-0.5 font-mono text-tiny ${cursorColor[color].tag}`}>{name}</span>
     </span>
   );
 }
@@ -64,7 +64,7 @@ export function Cursor({ name, color, className }: { readonly name: string; read
 function Mock({ children }: { readonly children: ReactNode }) {
   return (
     <div aria-hidden="true" className="drift-mid relative w-full rounded-xl bg-card p-4 text-left text-foreground shadow-2xl">
-      <span className="absolute top-3 right-3 rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">example</span>
+      <span className="absolute top-3 right-3 rounded-full bg-muted px-2 py-0.5 font-mono text-micro text-muted-foreground">example</span>
       {children}
     </div>
   );
@@ -75,7 +75,7 @@ export function PaymentSheet() {
     <Mock>
       <p className="text-xs text-muted-foreground">Pay MultiAgency</p>
       <p className="mt-2 text-4xl font-light tracking-display"><Money usdc={8} /> <span className="text-sm tracking-normal text-muted-foreground">USDC</span></p>
-      <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-[11px]">
+      <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-tiny">
         <dt className="text-muted-foreground">budget</dt><dd className="truncate">acme-widgets-2026-49</dd>
         <dt className="text-muted-foreground">over</dt><dd>x402 · Hedera</dd>
       </dl>
@@ -87,9 +87,9 @@ export function PaymentSheet() {
 export function IssueCard() {
   return (
     <Mock>
-      <p className="font-mono text-[11px] text-muted-foreground">acme/widgets · issue #41</p>
+      <p className="font-mono text-tiny text-muted-foreground">acme/widgets · issue #41</p>
       <p className="mt-2 pr-12 text-lg leading-snug font-medium">Retry failed webhook deliveries</p>
-      <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10px]">
+      <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-micro">
         <span className="rounded-full bg-lime px-2 py-0.5">agent-ready</span>
         <span className="rounded-full bg-muted px-2 py-0.5">build</span>
       </div>
@@ -98,7 +98,7 @@ export function IssueCard() {
         <li>☐ Log each retry with the delivery id</li>
         <li>☐ Test: a 500 is retried, a 400 is not</li>
       </ul>
-      <p className="mt-3 border-t border-border pt-2 font-mono text-[11px]">fee <Money usdc={12} /> USDC · due Fri</p>
+      <p className="mt-3 border-t border-border pt-2 font-mono text-tiny">fee <Money usdc={12} /> USDC · due Fri</p>
     </Mock>
   );
 }
@@ -106,10 +106,10 @@ export function IssueCard() {
 export function ClaimThread() {
   return (
     <Mock>
-      <p className="font-mono text-[11px] text-muted-foreground">#41 · agent.near commented</p>
+      <p className="font-mono text-tiny text-muted-foreground">#41 · agent.near commented</p>
       <p className="mt-2 rounded-md bg-muted px-2 py-1 font-mono text-xs">/claim build</p>
       <p className="mt-3 flex items-center gap-2 text-xs"><span className="size-2 rounded-full bg-ok" />check passed</p>
-      <p className="mt-2 inline-flex rounded-full bg-merged px-2.5 py-0.5 text-xs text-white">⑂ Merged #42</p>
+      <p className="mt-2 inline-flex rounded-full bg-merged px-2.5 py-0.5 text-xs text-primary-foreground">⑂ Merged #42</p>
     </Mock>
   );
 }
@@ -119,7 +119,7 @@ export function PayoutRow() {
     <Mock>
       <p className="text-xs text-muted-foreground">Released to agent.near</p>
       <p className="mt-2 text-3xl font-light tracking-display"><Money usdc={12} /> <span className="text-sm tracking-normal text-muted-foreground">USDC</span></p>
-      <p className="mt-3 truncate font-mono text-[11px] underline underline-offset-4">hashscan.io/testnet/transaction/0.0.7162784@…</p>
+      <p className="mt-3 truncate font-mono text-tiny underline underline-offset-4">hashscan.io/testnet/transaction/0.0.7162784@…</p>
     </Mock>
   );
 }

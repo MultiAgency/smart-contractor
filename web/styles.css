@@ -11,6 +11,10 @@
   --text-title--line-height: 1.02;
   --text-statement: clamp(1.5rem, 2.8vw, 2.5rem);
   --text-statement--line-height: 1.2;
+  --text-micro: 0.625rem;
+  --text-micro--line-height: 1.4;
+  --text-tiny: 0.6875rem;
+  --text-tiny--line-height: 1.45;
   --tracking-display: -0.045em;
 
   --color-background: #fafafa;

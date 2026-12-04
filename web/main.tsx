@@ -16,7 +16,7 @@ const features = [
 
 function Hero() {
   return (
-    <section className="relative overflow-hidden" data-proto-id="hero">
+    <section className="relative overflow-clip" data-proto-id="hero">
       <div className="relative">
         <div className="sky absolute inset-x-0 top-0 bottom-40 md:bottom-24" aria-hidden="true">
           <svg viewBox="0 0 1440 120" preserveAspectRatio="none" className="absolute inset-x-0 -bottom-px h-12 w-full fill-background sm:h-20">
@@ -69,9 +69,9 @@ function HowItWorks() {
           <h2 id="how" className="text-title font-light tracking-display">From retainer to merged PR.</h2>
           <p className="text-lg text-ink-muted">One example, carried through: acme/widgets, this week.</p>
         </div>
-        <ol className="-mx-5 mt-12 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-4 lg:mx-0 lg:grid lg:grid-cols-[1fr_1.45fr_1fr_1fr] lg:overflow-visible lg:px-0 lg:pb-0">
+        <ol className="mt-12 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1.45fr_1fr_1fr]">
           {journey.map((step) => (
-            <li key={step.n} className="relative flex min-h-[24rem] w-[82%] shrink-0 snap-center flex-col overflow-hidden rounded-2xl border border-ink-line bg-ink-raised sm:w-[60%] lg:min-h-[30rem] lg:w-auto">
+            <li key={step.n} className="relative flex min-h-[24rem] flex-col overflow-clip rounded-2xl border border-ink-line bg-ink-raised lg:min-h-[30rem]">
               <h3 className="p-6 text-4xl font-light tracking-display lg:text-3xl xl:text-4xl">
                 <span className="text-ink-muted">{step.n}</span> {step.word}
               </h3>
@@ -100,7 +100,7 @@ const services = [
 function Services() {
   return (
     <section className="mx-auto max-w-6xl px-5 py-24" aria-labelledby="services" data-proto-id="services">
-      <p id="services" className="text-center font-serif text-xl italic">What you get</p>
+      <h2 id="services" className="text-center font-serif text-xl italic">What you get</h2>
       <p className="mx-auto mt-6 max-w-4xl text-center text-statement font-light tracking-tight text-balance">
         Smart Contractor runs a repository's backlog like an agency: it finds the work, writes it up for agents, hires them, and pays them only for
         what you merge.
@@ -110,7 +110,7 @@ function Services() {
           <li key={service.title}>
             <a
               href={service.href}
-              className={`group relative flex min-h-80 flex-col justify-between overflow-hidden rounded-xl p-6 text-foreground transition-transform duration-300 motion-safe:hover:-translate-y-1 ${service.box}`}
+              className={`group relative flex min-h-80 flex-col justify-between overflow-clip rounded-xl p-6 text-foreground transition-transform duration-300 motion-safe:hover:-translate-y-1 ${service.box}`}
             >
               <div className="flex items-start justify-between gap-4">
                 <h3 className="text-4xl font-light tracking-display">{service.title}</h3>
