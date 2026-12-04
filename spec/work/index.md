@@ -214,7 +214,10 @@ model's attestation, and what the Contractor added to the answer: the link
 to the work, the job and the command the repository runs scripts with. The
 checks run in order. The request and answer hash to the receipt's signed
 text, which names the receipt's model. The attestation verifies, and its
-signer signed the receipt. The answer decrypts with the bundle's key. The
+signer signed the receipt: its Intel quotes against the collateral the
+bundle kept from when it was written, as of that time, so a proof holds as
+of the bundle's time and survives NEAR rotating the model's key, though not
+revocations since. The answer decrypts with the bundle's key. The
 decrypted answer is the receipt's completion, and the issue it renders to,
 receipt line included, is the issue's title and body, byte for byte, or,
 for an open issue's write-up, those of the Contractor's comment on it, so an

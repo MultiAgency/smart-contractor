@@ -1,16 +1,20 @@
 // spec/work/index.md, "Story: Prove an issue"; spec/work/index.md, "An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed"
-import { type ModelAttestationVerifiers, verifyModelAttestation, verifyModelResponse } from "@nearai/inference-sdk/node"
+import { type GpuEvidenceVerifier, verifyModelAttestation, verifyModelResponse } from "@nearai/inference-sdk/node"
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bytesToHex } from "@noble/hashes/utils.js"
 import { type Check, failedFirst } from "../../gen/work.effect.vibe"
 import { openWithKey } from "./e2ee.vibe"
+import { asOf, byQuote } from "./intel.vibe"
 import { type Bundle, answered, render } from "./write.vibe"
 
-/** How a model's attestation report is verified: the SDK's own checks, with Intel's and NVIDIA's services unless replaced. */
-export service Attestor { readonly verifiers: ModelAttestationVerifiers }
+/**
+ * How a model's GPU evidence is verified: online, by NVIDIA's service as the SDK calls it, unless replaced. Its TDX quotes
+ * are verified offline, from the Intel collateral the bundle kept.
+ */
+export service Attestor { readonly gpuEvidence?: GpuEvidenceVerifier }
 
-/** Intel's and NVIDIA's attestation services, as the SDK calls them. */
-export const IntelAndNvidia = Layer.succeed(Attestor, { verifiers: {} })
+/** NVIDIA's attestation service, as the SDK calls it. */
+export const Nvidia = Layer.succeed(Attestor, {})
 
 schema Requested { model: string }
 schema Completion { id: string }
@@ -47,7 +51,8 @@ effect function passes<R>(check: boolean!unknown!R) {
 
 /**
  * Runs the checks in order, stopping at the first that fails: the request and answer hash to the receipt's signed text,
- * which names the receipt's model; the attestation verifies and its signer signed the receipt; the answer decrypts with
+ * which names the receipt's model; the attestation verifies, its quotes as of when the bundle was written, and its signer
+ * signed the receipt; the answer decrypts with
  * the bundle's key; and the decrypted answer is the receipt's completion, whose `write_issue` call, rendered with what
  * the Contractor added, is the issue byte for byte.
  */
@@ -61,12 +66,14 @@ export effect function prove(issue: { readonly title: string; readonly body: str
   })
   if (!hashes) return verdict()
   passed.push("Hashes")
-  const { verifiers } = try Attestor
+  const { gpuEvidence } = try Attestor
   const attested = try passes(effect {
     const report = bundle.attestation.report
     const signingAlgo = receipt.signingAlgo
     if (receipt.signatureKind !== "provider_tee" || (signingAlgo !== "ecdsa" && signingAlgo !== "ed25519") || !Schema.is(Report)(report)) return false
-    const verified = try tryPromise(() => verifyModelAttestation({ attestation: report, clientBinding: bundle.attestation.clientBinding, verifiers }))
+    const { clientBinding, collateral, verifiedAt } = bundle.attestation
+    const verifiers = { tdxQuote: asOf(byQuote(report, collateral), verifiedAt), ...(gpuEvidence === undefined ? {} : { gpuEvidence }) }
+    const verified = try tryPromise(() => verifyModelAttestation({ attestation: report, clientBinding, verifiers }))
     try Effect.try(() => verifyModelResponse({
       requestBody: new TextEncoder().encode(bundle.request),
       responseBody: new TextEncoder().encode(bundle.answer),

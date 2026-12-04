@@ -6,7 +6,7 @@ import { Argument, CliError, Command, Flag } from "effect/cli"
 import { HttpClient } from "effect/http"
 import { CannotPost, GitHubAccess, GitHubFromEnv, NoToken, NotASlug, NotAnIssue, NpmRegistry, RateLimited, Registry, Unreadable } from "../../src/github/github.vibe"
 import { ContractorApi, ContractorApiFromEnv, NoBearer, NotRetained, sendStep } from "../../src/github/post.vibe"
-import { IntelAndNvidia } from "../../src/github/prove.vibe"
+import { Nvidia } from "../../src/github/prove.vibe"
 import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
 import { NoBundle, Unsaved, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "./commands.vibe"
 
@@ -69,7 +69,7 @@ const verifyIssueCommand = Command.make("verify-issue", {
   json,
 }, effect (config) => {
   const verify = effect {
-    provide IntelAndNvidia {
+    provide Nvidia {
       const report = try verifyIssueReport(config.issue, config.bundle)
       try Console.log(config.json ? JSON.stringify(report, null, 2) : report.proved ? `proved: ${config.issue} is what the attested model answered` : `not proved: the ${report.failed} check failed`)
       if (!report.proved) throw new CliError.UserError({ cause: report, userMessage: `${config.issue} is not proved by ${config.bundle}: the ${report.failed} check failed` })

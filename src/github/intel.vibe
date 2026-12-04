@@ -1,0 +1,70 @@
+// spec/work/index.md, "Story: Prove an issue"; spec/work/index.md, "An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed"
+import type { TdxQuoteVerificationResult } from "@nearai/inference-sdk/node"
+import { getCollateralFromPcs, verify } from "@phala/dcap-qvl"
+import { hexToBytes } from "@noble/hashes/utils.js"
+
+/** What Intel's PCS gave to verify a TDX quote: its certificate chains, revocation lists, TCB info and QE identity, as fetched. */
+export schema Collateral {
+  pck_crl_issuer_chain: string
+  root_ca_crl: number[] | string
+  pck_crl: number[] | string
+  tcb_info_issuer_chain: string
+  tcb_info: string
+  tcb_info_signature: number[] | string
+  qe_identity_issuer_chain: string
+  qe_identity: string
+  qe_identity_signature: number[] | string
+}
+
+/** Intel's PCS gave no collateral for a quote. */
+export error NoCollateral { reason: string }
+
+/** The collateral Intel's PCS gives now for a TDX quote, as the SDK fetches it to verify the quote now. */
+export effect function collateralOf(quote: string) {
+  const bytes = try Effect.try({ try: () => hexToBytes(quote), catch: () => new NoCollateral({ reason: "the quote is not hex" }) })
+  return try tryPromise({ try: () => getCollateralFromPcs(bytes), catch: (error) => new NoCollateral({ reason: error instanceof Error ? error.message : String(error) }) })
+}
+
+function owned(bytes: readonly number[] | string): number[] | string { return typeof bytes === "string" ? bytes : [...bytes] }
+
+/** A quote did not verify against the collateral kept for it, as of the time it was kept. */
+export error Unverified { reason: string }
+
+/** What the SDK's own TDX verifier answers for a quote, from the collateral kept for it, as of `at` (unix seconds). */
+effect function verifiedAsOf(quote: string, kept: Collateral | undefined, at: number) {
+  if (kept === undefined) throw new Unverified({ reason: "no collateral was kept for this quote" })
+  const collateral = { ...kept, root_ca_crl: owned(kept.root_ca_crl), pck_crl: owned(kept.pck_crl), tcb_info_signature: owned(kept.tcb_info_signature), qe_identity_signature: owned(kept.qe_identity_signature) }
+  const verified = try Effect.try({ try: () => verify(hexToBytes(quote), collateral, at), catch: (error) => new Unverified({ reason: error instanceof Error ? error.message : String(error) }) })
+  const td10 = verified.report.asTd10()
+  if (td10 === null) throw new Unverified({ reason: "the quote is not a TDX 1.0 report" })
+  return {
+    tcbStatus: verified.status,
+    advisoryIds: verified.advisory_ids,
+    debugEnabled: ((td10.tdAttributes[0] ?? 0) & 1) !== 0,
+    reportData: td10.reportData,
+    mrConfigId: td10.mrConfigId,
+    rtMr3: td10.rtMr3,
+  } satisfies TdxQuoteVerificationResult
+}
+
+/** A TDX quote verifier for the SDK that checks each quote against the collateral kept for it, as of `at`, with no network. */
+export function asOf(collateral: ReadonlyMap<string, Collateral>, at: number) {
+  return (quote: string) => runPromise(verifiedAsOf(quote, collateral.get(quote), at))
+}
+
+/** The collateral kept for a model's report: for its own quote, and for its compose manager's when it has one. */
+export schema Kept { model: Collateral; composeManager?: Collateral }
+
+/** Each quote of a model's report, with the collateral kept for it. */
+export function byQuote(report: { readonly intelQuote: string; readonly composeManagerAttestation?: { readonly intelQuote: string } }, kept: Kept): ReadonlyMap<string, Collateral> {
+  const manager = report.composeManagerAttestation
+  return new Map([[report.intelQuote, kept.model], ...(manager === undefined || kept.composeManager === undefined ? [] : [[manager.intelQuote, kept.composeManager] as const])])
+}
+
+/** The collateral Intel's PCS gives now for each quote of a model's report. */
+export effect function keptFor(report: { readonly intelQuote: string; readonly composeManagerAttestation?: { readonly intelQuote: string } }) {
+  const model = try collateralOf(report.intelQuote)
+  const manager = report.composeManagerAttestation
+  if (manager === undefined) return { model } satisfies Kept
+  return { model, composeManager: try collateralOf(manager.intelQuote) } satisfies Kept
+}
