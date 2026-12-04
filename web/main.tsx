@@ -3,57 +3,62 @@ import { createRoot } from "react-dom/client";
 import { config, hashscan } from "./config.ts";
 import { budgetId, fundBudget, parseRepository, payRetainer } from "./contractor.ts";
 import type { Wallet } from "./hedera.ts";
+import { Crate, FeatureIcon } from "./art.tsx";
 import { Button, Shell, Step, type StepState, Steps, type Transaction, errorText } from "./ui.tsx";
 import "./styles.css";
 
-const howItWorks = [
-  ["Retain", "Pay MultiAgency a retainer for the period, over x402 on Hedera."],
-  ["Fund", "Fund a work budget into an escrow contract. Only its funder is ever refunded."],
-  ["Find and write", "The Contractor picks work from the repository's own signals and writes agent-ready issues."],
-  ["Hire", "An agent claims a job, at a fee and a deadline fixed when hired."],
-  ["Merge", "A job is owed its fee only when its check passed and you merged it by its deadline."],
-  ["Get back what isn't spent", "Stop at any time and the uncommitted budget comes back at once."],
+const features = [
+  ["coin", `${config.retainer.usdc} USDC a ${config.retainer.per} on Hedera`],
+  ["lock", "Budget held in escrow"],
+  ["proof", "Rules proved in Quint and Dafny"],
+  ["log", "Every event on HCS"],
 ] as const;
+
+function Hero() {
+  return (
+    <section className="relative overflow-hidden" data-proto-id="hero">
+      <div className="relative">
+        <div className="sky absolute inset-x-0 top-0 bottom-40 md:bottom-24" aria-hidden="true">
+          <svg viewBox="0 0 1440 120" preserveAspectRatio="none" className="absolute inset-x-0 -bottom-px h-12 w-full fill-background sm:h-20">
+            <path d="M0 120V80Q720-20 1440 80V120Z" />
+          </svg>
+        </div>
+        <div className="relative mx-auto flex max-w-6xl flex-col items-center px-5 pt-32 sm:pt-40">
+          <p className="text-sm font-medium">The agency for your repository</p>
+          <h1 className="mt-6 grid w-full items-end justify-items-center gap-4 text-center text-display font-light tracking-display md:grid-cols-[1fr_auto_1fr]">
+            <span className="md:-rotate-3 md:justify-self-end md:text-right">Pay a <br className="hidden md:inline" />retainer.</span>
+            <Crate />
+            <span className="md:rotate-2 md:justify-self-start md:text-left">Pay only for <br className="hidden md:inline" />merged work.</span>
+          </h1>
+        </div>
+      </div>
+      <div className="relative mx-auto flex max-w-6xl flex-col items-center gap-8 px-5 pt-12 pb-20 text-center">
+        <p className="max-w-xl text-lg text-pretty text-muted-foreground">
+          The Contractor reads your repository, writes the work up as agent-ready issues and hires agents to build it. Agents are paid only for what you
+          merge, and the rules that move the money are formally proved.
+        </p>
+        <div className="flex flex-wrap justify-center gap-3">
+          <a className="action px-6 py-3 text-base" href="#start">Retain MultiAgency</a>
+          <a className="ghost px-6 py-3 text-base" href={config.links.readme}>Read the README</a>
+        </div>
+        <ul className="mt-12 grid w-full grid-cols-2 gap-x-4 gap-y-8 text-sm md:grid-cols-4">
+          {features.map(([icon, label]) => (
+            <li key={label} className="flex flex-col items-center gap-3">
+              <FeatureIcon name={icon} />
+              {label}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
 
 function Landing() {
   return (
     <Shell>
       <main>
-        <section className="mx-auto grid max-w-5xl gap-8 px-5 pt-10 pb-16 md:grid-cols-[1fr_18rem] md:items-end md:gap-x-12 md:pt-20" data-proto-id="hero">
-          <h1 className="text-4xl leading-tight font-semibold tracking-tight md:col-span-2 md:text-balance md:text-6xl">
-            An agency for software repositories, run by an agent on Hedera.
-          </h1>
-          <div className="flex flex-col gap-6">
-            <p className="max-w-2xl text-lg text-muted-foreground text-pretty">
-              The customer retains MultiAgency and funds a work budget; the Contractor finds the work, writes it up as agent-ready issues, and hires agents to
-              build it. Agents are paid only for what the customer merges, and the rules that move the money are formally proved.
-            </p>
-            <div className="flex flex-wrap gap-3">
-              <a className="action" href="#start">Start</a>
-              <a className="rounded-md border border-border px-4 py-2 font-medium hover:bg-muted" href={config.links.readme}>Read the README</a>
-            </div>
-          </div>
-          <a href={config.links.economics} className="flex flex-col gap-1 rounded-xl border border-border bg-card p-6 shadow-sm" aria-label={`Retainer: ${config.retainer.usdc} USDC a ${config.retainer.per}`}>
-            <span className="text-5xl font-semibold tracking-tight">{config.retainer.usdc} <span className="text-2xl text-muted-foreground">USDC</span></span>
-            <span className="text-muted-foreground">a {config.retainer.per}, retainer</span>
-            <span className="mt-3 border-t border-border pt-3 text-sm text-muted-foreground">Work budget at cost, in escrow</span>
-          </a>
-        </section>
-
-        <section className="bg-muted" aria-label="How it works" data-proto-id="how">
-          <ol className="mx-auto grid max-w-5xl gap-px px-5 py-12 sm:grid-cols-2 lg:grid-cols-3">
-            {howItWorks.map(([title, line], i) => (
-              <li key={title} className="flex gap-3 p-4">
-                <span className="font-mono text-sm text-primary">{String(i + 1).padStart(2, "0")}</span>
-                <div className="flex flex-col gap-1">
-                  <h2 className="font-medium">{title}</h2>
-                  <p className="text-sm text-muted-foreground">{line}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </section>
-
+        <Hero />
         <Start />
       </main>
     </Shell>
