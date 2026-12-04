@@ -1,0 +1,91 @@
+// spec/work/index.md, "Story: Prove an issue"; spec/work/index.md, "An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed"
+import { type ModelAttestationVerifiers, verifyModelAttestation, verifyModelResponse } from "@nearai/inference-sdk/node"
+import { sha256 } from "@noble/hashes/sha2.js"
+import { bytesToHex } from "@noble/hashes/utils.js"
+import { type Check, failedFirst } from "../../gen/work.effect.vibe"
+import { openWithKey } from "./e2ee.vibe"
+import { type Bundle, answered, render } from "./write.vibe"
+
+/** How a model's attestation report is verified: the SDK's own checks, with Intel's and NVIDIA's services unless replaced. */
+export service Attestor { readonly verifiers: ModelAttestationVerifiers }
+
+/** Intel's and NVIDIA's attestation services, as the SDK calls them. */
+export const IntelAndNvidia = Layer.succeed(Attestor, { verifiers: {} })
+
+schema Requested { model: string }
+schema Completion { id: string }
+
+const EventLog = Schema.Union([Schema.String, Schema.Array(Schema.Unknown)])
+const Action = Schema.StructWithRest(Schema.Struct({ action: Schema.String, timestamp: Schema.String }), [Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.mutable(Schema.Array(Schema.String))]))])
+
+/** A model's attestation report as NEAR AI Cloud returns it. It is checked, never decoded: its actions are hashed as they were sent. */
+const Report = Schema.Struct({
+  nonce: Schema.String,
+  signer: Schema.Struct({ signingAlgo: Schema.Literals(["ecdsa", "ed25519"]), signingAddress: Schema.String }),
+  intelQuote: Schema.String,
+  eventLog: EventLog,
+  appCompose: Schema.String,
+  signingPublicKey: Schema.optionalKey(Schema.String),
+  nvidiaPayload: Schema.optionalKey(Schema.String),
+  reportedQuoteData: Schema.optionalKey(Schema.String),
+  composeManagerAttestation: Schema.optionalKey(Schema.Struct({
+    actions: Schema.Array(Action),
+    actionsHash: Schema.String,
+    nonce: Schema.String,
+    intelQuote: Schema.String,
+    eventLog: EventLog,
+    reportedQuoteData: Schema.optionalKey(Schema.String),
+  })),
+})
+
+function hash(text: string): string { return bytesToHex(sha256(new TextEncoder().encode(text))) }
+
+/** Whether a check passed: it failed when it threw, or when its effect failed in any way. */
+effect function passes<R>(check: boolean!unknown!R) {
+  return try Effect.orElseSucceed(check, () => false)
+}
+
+/**
+ * Runs the checks in order, stopping at the first that fails: the request and answer hash to the receipt's signed text,
+ * which names the receipt's model; the attestation verifies and its signer signed the receipt; the answer decrypts with
+ * the bundle's key; and the decrypted answer is the receipt's completion, whose `write_issue` call, rendered with what
+ * the Contractor added, is the issue byte for byte.
+ */
+export effect function prove(issue: { readonly title: string; readonly body: string }, bundle: Bundle) {
+  const { receipt } = bundle
+  const passed: Check[] = []
+  const verdict = () => ({ passed: [...passed], failed: failedFirst(passed)[0] })
+  const hashes = try passes(effect {
+    const { model } = try Schema.decodeUnknownEffect(Schema.fromJsonString(Requested))(bundle.request)
+    return receipt.model === model && receipt.signedText === `${model}:${hash(bundle.request)}:${hash(bundle.answer)}`
+  })
+  if (!hashes) return verdict()
+  passed.push("Hashes")
+  const { verifiers } = try Attestor
+  const attested = try passes(effect {
+    const report = bundle.attestation.report
+    const signingAlgo = receipt.signingAlgo
+    if (receipt.signatureKind !== "provider_tee" || (signingAlgo !== "ecdsa" && signingAlgo !== "ed25519") || !Schema.is(Report)(report)) return false
+    const verified = try tryPromise(() => verifyModelAttestation({ attestation: report, clientBinding: bundle.attestation.clientBinding, verifiers }))
+    try Effect.try(() => verifyModelResponse({
+      requestBody: new TextEncoder().encode(bundle.request),
+      responseBody: new TextEncoder().encode(bundle.answer),
+      signature: { kind: "provider_tee", signer: { signingAlgo, signingAddress: receipt.signingAddress }, signedText: receipt.signedText, signature: receipt.signature },
+      attestation: verified,
+    }))
+    return true
+  })
+  if (!attested) return verdict()
+  passed.push("Attestation")
+  const opened = try Effect.option(openWithKey(bundle.answer, bundle.key, bundle.replyKey, bundle.nonce))
+  if (Option.isNone(opened)) return verdict()
+  passed.push("Decrypts")
+  const matches = try passes(effect {
+    const reply = try Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(opened.value)
+    const { id } = try Schema.decodeUnknownEffect(Completion)(reply)
+    const answer = try answered(reply)
+    return id === receipt.completionId && answer.kind === "written" && answer.written.title === issue.title && render(answer.written, receipt, bundle.made) === issue.body
+  })
+  if (matches) passed.push("Matches")
+  return verdict()
+}

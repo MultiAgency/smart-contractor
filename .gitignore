@@ -31,3 +31,5 @@ test/__traces__/
 *.vars
 .env
 .env*.local
+
+bundles/
