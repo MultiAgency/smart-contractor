@@ -1,0 +1,255 @@
+{
+  "schema_version": "kernel-catalogue/v1",
+  "comment": "Acceptance-criteria checks for agent-ready issues the Smart Contractor writes. Each tool is a check the Contractor's runtime runs against a pull request and reports back with resume.",
+  "tools": [
+    {
+      "name": "declare",
+      "description": "Check that a manifest declares a package at a version.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "manifest": {
+            "type": "string",
+            "description": "the manifest file, such as package.json"
+          },
+          "package": {
+            "type": "string",
+            "description": "the package name"
+          },
+          "version": {
+            "type": "string",
+            "description": "the version or range"
+          }
+        },
+        "required": [
+          "manifest",
+          "package",
+          "version"
+        ]
+      },
+      "x-args": {
+        "manifest": {
+          "role": "location"
+        },
+        "package": {
+          "role": "theme"
+        },
+        "version": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{manifest} declares {package} at {version}"
+      ]
+    },
+    {
+      "name": "resolve",
+      "description": "Check that a lockfile resolves a package to a version.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "lockfile": {
+            "type": "string",
+            "description": "the lockfile, such as pnpm-lock.yaml"
+          },
+          "package": {
+            "type": "string",
+            "description": "the package name"
+          },
+          "version": {
+            "type": "string",
+            "description": "the resolved version"
+          }
+        },
+        "required": [
+          "lockfile",
+          "package",
+          "version"
+        ]
+      },
+      "x-args": {
+        "lockfile": {
+          "role": "location"
+        },
+        "package": {
+          "role": "theme"
+        },
+        "version": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{lockfile} resolves {package} to {version}"
+      ]
+    },
+    {
+      "name": "install",
+      "description": "Check that a frozen install from a lockfile succeeds.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "lockfile": {
+            "type": "string",
+            "description": "the lockfile"
+          }
+        },
+        "required": [
+          "lockfile"
+        ]
+      },
+      "x-args": {
+        "lockfile": {
+          "role": "theme"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{lockfile} installs frozen"
+      ]
+    },
+    {
+      "name": "pass",
+      "description": "Check that a script the repository's CI runs exits 0 on the pull request.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "script": {
+            "type": "string",
+            "description": "the script name, such as check"
+          }
+        },
+        "required": [
+          "script"
+        ]
+      },
+      "x-args": {
+        "script": {
+          "role": "theme"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{script} passes"
+      ]
+    },
+    {
+      "name": "compile",
+      "description": "Check that code under a path compiles against a package's new types.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a file or directory"
+          },
+          "package": {
+            "type": "string",
+            "description": "the package name"
+          }
+        },
+        "required": [
+          "path",
+          "package"
+        ]
+      },
+      "x-args": {
+        "path": {
+          "role": "location"
+        },
+        "package": {
+          "role": "theme"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{path} compiles against {package}"
+      ]
+    },
+    {
+      "name": "keep",
+      "description": "Check that a file's runtime behaviour does not change: type-level edits only.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "the file"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "x-args": {
+        "path": {
+          "role": "theme"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{path} keeps its runtime behavior"
+      ]
+    },
+    {
+      "name": "strict",
+      "description": "Check that a compiler configuration is not loosened.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "the configuration file"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "x-args": {
+        "path": {
+          "role": "theme"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{path} keeps its strictness"
+      ]
+    },
+    {
+      "name": "unchanged",
+      "description": "Check that the pull request leaves something unchanged.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "what must not change"
+          }
+        },
+        "required": [
+          "subject"
+        ]
+      },
+      "x-args": {
+        "subject": {
+          "role": "theme"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{subject} stays unchanged",
+        "{subject} stay unchanged"
+      ]
+    }
+  ]
+}
