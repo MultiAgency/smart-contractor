@@ -4,7 +4,7 @@ import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
 import { signedIn } from "../src/sign-in.auth.vibe"
 import { findWorkReport, markdown, writeIssuesReport } from "../packages/cli/commands.vibe"
-import { GitHubAccess, NpmRegistry } from "../src/github/github.vibe"
+import { GitHubAccess, NpmRegistry, RateLimited } from "../src/github/github.vibe"
 import { Model, ModelFromEnv, NoModel } from "../src/github/write.vibe"
 import { recorded } from "./recorded.ts"
 import widgets from "./recorded/acme-widgets.json" with { type: "json" }
@@ -139,21 +139,35 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
     const all = try findWorkReport("acme/widgets", [])
     const docs = try findWorkReport("acme/widgets", ["docs"])
     const refused = findWorkReport("acme/../widgets", []) catch (error) => error._tag
+    const limited = findWorkReport("acme/busy", []) catch (error) => match (error) {
+      when RateLimited: [error.url, error.resetsAt, error.token];
+      default: error._tag;
+    }
     try Effect.try(() => assert.deepStrictEqual(
-      [all, docs.candidates.map((candidate) => candidate.link), refused, asked.filter((request) => request.method !== "GET")],
+      [
+        all,
+        docs.candidates.map((candidate) => candidate.link),
+        refused,
+        limited,
+        asked.filter((request) => request.url === "https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100").length,
+        asked.filter((request) => request.method !== "GET"),
+      ],
       [
         {
           repository: "acme/widgets",
           branch: "main",
           candidates: [
-            { source: "FailingRun", link: "https://github.com/acme/widgets/actions/runs/11", title: "Fix the failing CI workflow on main" },
+            { source: "FailingRun", link: "https://github.com/acme/widgets/actions/workflows/ci.yml", title: "Fix the failing CI workflow on main" },
             { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/1", title: "Crash on an empty config" },
             { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/5", title: "Document the config file" },
-            { source: "OutdatedDependency", link: "https://www.npmjs.com/package/zod/v/4.1.12", title: "Upgrade zod to 4.1.12" },
+            { source: "OutdatedDependency", link: "https://www.npmjs.com/package/zod", title: "Upgrade zod to 4.1.12" },
           ],
+          warnings: ["GitHub truncated the file tree: a listed file missing from it is looked up on its own."],
         },
-        ["https://github.com/acme/widgets/actions/runs/11", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod/v/4.1.12"],
+        ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
         "NotASlug",
+        ["https://api.github.com/repos/acme/busy", "2025-12-06T05:46:40.000Z", false],
+        3,
         [],
       ],
     ))
@@ -196,15 +210,15 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       ],
       [
         false,
-        [["https://github.com/acme/widgets/actions/runs/11", "Fix the failing CI workflow on main", ["agent-ready"]]],
-        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/runs/11", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Contractor budget B7 job 3\nContractor budget B7 job 4"],
+        [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["agent-ready"]]],
+        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Contractor budget B7 job 3\nContractor budget B7 job 4"],
         ["Contractor budget B7 job 3", "Contractor budget B7 job 4"],
         true,
         true,
         [
           ["https://github.com/acme/widgets/issues/1", ["UnknownFile", "VerifyNotInCi"]],
           ["https://github.com/acme/widgets/issues/5", ["PersonalData"]],
-          ["https://www.npmjs.com/package/zod/v/4.1.12", []],
+          ["https://www.npmjs.com/package/zod", []],
         ],
         [false, false, true],
         true,

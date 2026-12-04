@@ -67,7 +67,11 @@ pure val dValues: Set[Draft] = Set(
 ### Work already posted is never found again
 
 A posted issue links the source it was written from; a candidate whose
-source a posted issue links is not new.
+source an open posted issue links is not new. A candidate's link names the
+work, not one occurrence of it: the workflow that fails, not its run, and the
+package to upgrade, not its version. So a new failing run of a workflow, or a
+new release of a package, is not new while its posted issue is open, and the
+same signal is new work again once that issue is closed.
 
 ```quint
 pure def isNew(c: Candidate, postedLinks: Set[str]): bool = not(postedLinks.contains(c.link))

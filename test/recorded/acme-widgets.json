@@ -9,8 +9,11 @@
  ],
  "GET https://api.github.com/repos/acme/widgets/actions/runs?branch=main&per_page=100": [
   {
+   "headers": {
+    "link": "<https://api.github.com/repositories/7/actions/runs?branch=main&per_page=100&page=2>; rel=\"next\", <https://api.github.com/repositories/7/actions/runs?branch=main&per_page=100&page=2>; rel=\"last\""
+   },
    "body": {
-    "total_count": 5,
+    "total_count": 7,
     "workflow_runs": [
      {
       "workflow_id": 9,
@@ -19,7 +22,8 @@
       "status": "completed",
       "conclusion": "failure",
       "html_url": "https://github.com/acme/widgets/actions/runs/91",
-      "head_sha": "abc1234"
+      "head_sha": "abc1234",
+      "path": "dynamic/dependabot/dependabot-updates"
      },
      {
       "workflow_id": 1,
@@ -28,25 +32,8 @@
       "conclusion": "failure",
       "html_url": "https://github.com/acme/widgets/actions/runs/11",
       "head_sha": "abc1234",
-      "event": "push"
-     },
-     {
-      "workflow_id": 2,
-      "name": "Release",
-      "status": "completed",
-      "conclusion": "failure",
-      "html_url": "https://github.com/acme/widgets/actions/runs/21",
-      "head_sha": "abc1234",
-      "event": "push"
-     },
-     {
-      "workflow_id": 3,
-      "name": "Lint",
-      "status": "completed",
-      "conclusion": "success",
-      "html_url": "https://github.com/acme/widgets/actions/runs/31",
-      "head_sha": "abc1234",
-      "event": "push"
+      "event": "push",
+      "path": ".github/workflows/ci.yml"
      },
      {
       "workflow_id": 1,
@@ -55,16 +42,8 @@
       "conclusion": "success",
       "html_url": "https://github.com/acme/widgets/actions/runs/10",
       "head_sha": "0001111",
-      "event": "push"
-     },
-     {
-      "workflow_id": 3,
-      "name": "Lint",
-      "status": "in_progress",
-      "conclusion": null,
-      "html_url": "https://github.com/acme/widgets/actions/runs/32",
-      "head_sha": "abc1235",
-      "event": "push"
+      "event": "push",
+      "path": ".github/workflows/ci.yml"
      }
     ]
    }
@@ -72,6 +51,19 @@
  ],
  "GET https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100": [
   {
+   "status": 403,
+   "headers": {
+    "retry-after": "0",
+    "x-ratelimit-remaining": "12"
+   },
+   "body": {
+    "message": "You have exceeded a secondary rate limit."
+   }
+  },
+  {
+   "headers": {
+    "link": "<https://api.github.com/repositories/7/issues?state=all&per_page=100&page=2>; rel=\"next\""
+   },
    "body": [
     {
      "number": 1,
@@ -96,33 +88,10 @@
     {
      "number": 3,
      "title": "Fix the failing Release workflow",
-     "body": "Source: https://github.com/acme/widgets/actions/runs/21 and https://www.npmjs.com/package/vitest/v/3.2.0\n\nContractor budget B0 job 1\nContractor budget B0 job 2",
+     "body": "Source: https://github.com/acme/widgets/actions/workflows/release.yml and https://www.npmjs.com/package/vitest\n\nContractor budget B0 job 1\nContractor budget B0 job 2",
      "html_url": "https://github.com/acme/widgets/issues/3",
-     "state": "closed",
+     "state": "open",
      "labels": []
-    },
-    {
-     "number": 4,
-     "title": "Bump eslint",
-     "body": "",
-     "html_url": "https://github.com/acme/widgets/issues/4",
-     "state": "open",
-     "labels": [],
-     "pull_request": {
-      "url": "x"
-     }
-    },
-    {
-     "number": 5,
-     "title": "Document the config file",
-     "body": "The README does not say which keys the config takes.",
-     "html_url": "https://github.com/acme/widgets/issues/5",
-     "state": "open",
-     "labels": [
-      {
-       "name": "docs"
-      }
-     ]
     }
    ]
   }
@@ -148,10 +117,6 @@
       "type": "tree"
      },
      {
-      "path": "src/config.ts",
-      "type": "blob"
-     },
-     {
       "path": ".github",
       "type": "tree"
      },
@@ -171,7 +136,8 @@
       "path": "test/widgets.test.ts",
       "type": "blob"
      }
-    ]
+    ],
+    "truncated": true
    }
   }
  ],
@@ -346,6 +312,109 @@
       }
      }
     ]
+   }
+  }
+ ],
+ "GET https://api.github.com/repositories/7/actions/runs?branch=main&per_page=100&page=2": [
+  {
+   "body": {
+    "total_count": 7,
+    "workflow_runs": [
+     {
+      "workflow_id": 2,
+      "name": "Release",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://github.com/acme/widgets/actions/runs/22",
+      "head_sha": "abc1236",
+      "event": "push",
+      "path": ".github/workflows/release.yml"
+     },
+     {
+      "workflow_id": 2,
+      "name": "Release",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://github.com/acme/widgets/actions/runs/21",
+      "head_sha": "abc1234",
+      "event": "push",
+      "path": ".github/workflows/release.yml"
+     },
+     {
+      "workflow_id": 3,
+      "name": "Lint",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/acme/widgets/actions/runs/31",
+      "head_sha": "abc1234",
+      "event": "push",
+      "path": ".github/workflows/lint.yml"
+     },
+     {
+      "workflow_id": 3,
+      "name": "Lint",
+      "status": "in_progress",
+      "conclusion": null,
+      "html_url": "https://github.com/acme/widgets/actions/runs/32",
+      "head_sha": "abc1235",
+      "event": "push",
+      "path": ".github/workflows/lint.yml"
+     }
+    ]
+   }
+  }
+ ],
+ "GET https://api.github.com/repositories/7/issues?state=all&per_page=100&page=2": [
+  {
+   "body": [
+    {
+     "number": 4,
+     "title": "Bump eslint",
+     "body": "",
+     "html_url": "https://github.com/acme/widgets/issues/4",
+     "state": "open",
+     "labels": [],
+     "pull_request": {
+      "url": "x"
+     }
+    },
+    {
+     "number": 5,
+     "title": "Document the config file",
+     "body": "The README does not say which keys the config takes.",
+     "html_url": "https://github.com/acme/widgets/issues/5",
+     "state": "open",
+     "labels": [
+      {
+       "name": "docs"
+      }
+     ]
+    },
+    {
+     "number": 6,
+     "title": "Fix the failing CI workflow",
+     "body": "Source: https://github.com/acme/widgets/actions/workflows/ci.yml\n\nContractor budget B0 job 3\nContractor budget B0 job 4",
+     "html_url": "https://github.com/acme/widgets/issues/6",
+     "state": "closed",
+     "labels": []
+    }
+   ]
+  }
+ ],
+ "GET https://api.github.com/repos/acme/widgets/contents/src/config.ts?ref=main": [
+  {
+   "body": "export function load() {}\n"
+  }
+ ],
+ "GET https://api.github.com/repos/acme/busy": [
+  {
+   "status": 403,
+   "headers": {
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-reset": "1765000000"
+   },
+   "body": {
+    "message": "API rate limit exceeded."
    }
   }
  ]
