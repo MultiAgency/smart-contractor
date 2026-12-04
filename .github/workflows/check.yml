@@ -1,0 +1,56 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      FORCE_COLOR: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Restore Dafny, Z3, Quint evaluator and Chromium
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/vibestack/dafny
+            ~/.quint
+            ~/.cache/ms-playwright
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: tools-${{ runner.os }}-${{ runner.arch }}-
+
+      - run: pnpm install --ignore-workspace --frozen-lockfile
+
+      - run: pnpm exec vibestack doctor --install
+
+      - name: Restore check results
+        uses: actions/cache@v4
+        with:
+          path: |
+            .spec-cache
+            .cache
+          key: check-${{ runner.os }}-${{ github.sha }}
+          restore-keys: check-${{ runner.os }}-
+
+      - run: pnpm check
+
+      - run: pnpm test:deploy
