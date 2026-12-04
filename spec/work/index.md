@@ -73,10 +73,10 @@ source a posted issue links is not new.
 pure def isNew(c: Candidate, postedLinks: Set[str]): bool = not(postedLinks.contains(c.link))
 
 pure def lawPostedWorkIsNotNew(c: Candidate, postedLinks: Set[str]): bool =
-  not(isNew(c, postedLinks.union(Set(c.link))))
+  postedLinks.contains(c.link) implies not(isNew(c, postedLinks))
 
 pure val cValues = Set({ source: FailingRun, link: "a" }, { source: OpenIssue, link: "b" }, { source: OutdatedDependency, link: "c" })
-pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"))
+pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"), Set("a", "b", "c"))
 ```
 
 ## Story: Write an issue
@@ -93,15 +93,17 @@ A draft that is not checkable is reported with its problems, never posted.
 ```quint
 pure def namedJob(j: Job): bool = j.budget != "" and j.number >= 1
 
-pure def problems(d: Draft, r: Repository): Set[Problem] =
-  (if (everySection.subseteq(d.sections)) Set() else Set(MissingSection))
-    .union(if (d.files.subseteq(r.paths.union(d.newFiles))) Set() else Set(UnknownFile))
-    .union(if (d.newFiles.intersect(r.paths).size() == 0) Set() else Set(NewFileExists))
-    .union(if (r.ciScripts.contains(d.verifyScript)) Set() else Set(VerifyNotInCi))
-    .union(if (d.personal) Set(PersonalData) else Set())
-    .union(if (d.jobs.length() > 0 and d.jobs.foldl(true, (ok, j) => ok and namedJob(j))) Set() else Set(NoJob))
+pure def problemIf(found: bool, p: Problem): List[Problem] = if (found) List(p) else List()
 
-pure def checkable(d: Draft, r: Repository): bool = problems(d, r).size() == 0
+pure def problems(d: Draft, r: Repository): List[Problem] =
+  problemIf(not(everySection.subseteq(d.sections)), MissingSection)
+    .concat(problemIf(d.files.exists(f => not(r.paths.contains(f) or d.newFiles.contains(f))), UnknownFile))
+    .concat(problemIf(d.newFiles.exists(f => r.paths.contains(f)), NewFileExists))
+    .concat(problemIf(not(r.ciScripts.contains(d.verifyScript)), VerifyNotInCi))
+    .concat(problemIf(d.personal, PersonalData))
+    .concat(problemIf(d.jobs.length() == 0 or d.jobs.some(j => not(namedJob(j))), NoJob))
+
+pure def checkable(d: Draft, r: Repository): bool = problems(d, r).length() == 0
 
 pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
   checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and everySection.subseteq(d.sections))
