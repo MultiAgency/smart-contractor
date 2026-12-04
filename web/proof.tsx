@@ -1,7 +1,8 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { type PaymentRequirements, type Wallet, connectWallet, hashscanTransaction, network, signPayment } from "./hedera.ts";
-import { facilitator, settle, settledTransactionId } from "./x402.ts";
+import { config, hashscan } from "./config.ts";
+import { type Wallet, connectWallet, signPayment } from "./hedera.ts";
+import { type PaymentRequirements, facilitator, settle, settledTransactionId } from "./x402.ts";
 import "./styles.css";
 
 type Step =
@@ -15,7 +16,7 @@ const query = new URLSearchParams(location.search);
 function Proof() {
   const [projectId, setProjectId] = useState(query.get("wc") ?? import.meta.env.VITE_WALLETCONNECT_PROJECT_ID ?? "");
   const [payTo, setPayTo] = useState(query.get("payTo") ?? "0.0.11716572");
-  const [asset, setAsset] = useState(network.usdc as string);
+  const [asset, setAsset] = useState(config.network.usdc as string);
   const [amount, setAmount] = useState("10000");
   const [wallet, setWallet] = useState<Wallet>();
   const [step, setStep] = useState<Step>({ kind: "idle" });
@@ -35,12 +36,12 @@ function Proof() {
     if (wallet === undefined) return;
     const requirements: PaymentRequirements = {
       scheme: "exact",
-      network: network.caip2,
+      network: config.network.caip2,
       amount,
       asset,
       payTo,
       maxTimeoutSeconds: 120,
-      extra: { feePayer: facilitator.feePayer },
+      extra: { feePayer: facilitator.testnet.feePayer },
     };
     const payload = await signPayment(wallet, requirements);
     setStep({ kind: "busy", what: "Settling through the facilitator" });
@@ -67,7 +68,7 @@ function Proof() {
       <label className="flex flex-col gap-1">
         Asset
         <select className="field" value={asset} onChange={(e) => setAsset(e.target.value)}>
-          <option value={network.usdc}>USDC ({network.usdc})</option>
+          <option value={config.network.usdc}>USDC ({config.network.usdc})</option>
           <option value="0.0.0">HBAR</option>
         </select>
       </label>
@@ -79,7 +80,7 @@ function Proof() {
       {step.kind === "busy" && <p>{step.what}…</p>}
       {step.kind === "paid" && (
         <p>
-          Paid: <a className="underline" href={hashscanTransaction(step.transactionId)} target="_blank" rel="noreferrer">{step.transactionId}</a>
+          Paid: <a className="underline" href={hashscan.transaction(step.transactionId)} target="_blank" rel="noreferrer">{step.transactionId}</a>
         </p>
       )}
       {step.kind === "failed" && <p className="text-destructive">{step.error}</p>}
