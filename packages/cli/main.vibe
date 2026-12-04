@@ -1,9 +1,10 @@
-// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Argument, CliError, Command, Flag } from "effect/cli"
-import { GitHubFromEnv, NpmRegistry, RateLimited } from "../../src/github/github.vibe"
+import { CannotPost, GitHubFromEnv, NoToken, NpmRegistry, RateLimited } from "../../src/github/github.vibe"
+import { ContractorApiFromEnv, NotRetained } from "../../src/github/post.vibe"
 import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
 import { findWorkReport, markdown, writeIssuesReport } from "./commands.vibe"
 
@@ -39,8 +40,9 @@ const writeIssuesCommand = Command.make("write-issues", {
   budget: Flag.String("budget"),
   job: Flag.withDefault(Flag.Int("job"), 1),
   limit: Flag.withDefault(Flag.Int("limit"), 5),
+  post: Flag.withDefault(Flag.Boolean("post"), false),
 }, effect (config) => {
-  const options = { labels: config.label === "" ? [] : [config.label], goal: config.goal, budget: config.budget, firstJob: config.job, limit: config.limit }
+  const options = { labels: config.label === "" ? [] : [config.label], goal: config.goal, budget: config.budget, firstJob: config.job, limit: config.limit, post: config.post }
   const write = effect {
     provide ModelFromEnv {
       const report = try writeIssuesReport(config.repository, options)
@@ -50,12 +52,15 @@ const writeIssuesCommand = Command.make("write-issues", {
   write catch effect (error) => match (error) {
     when NoModel: throw new CliError.UserError({ cause: error, userMessage: `write-issues needs ${error.missing.join(" and ")}: set them in .env (see .env.example)` });
     when RateLimited: throw limited(error);
+    when NoToken: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: --post needs GITHUB_TOKEN in .env, a token that can write ${error.slug}'s issues. Posting through the GitHub App's installation is not built yet, so whether the App is installed on ${error.slug} is not checked` });
+    when NotRetained: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: budget ${error.budget} has no retainer paid` });
+    when CannotPost: throw new CliError.UserError({ cause: error, userMessage: `GitHub answered status ${error.status} to ${error.url}: the token cannot write ${error.slug}'s issues, or the repository takes none. Issues posted before it are not posted again on the next run` });
     default: throw error;
   }
 })
 
 const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand])
 
-const layers = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerFetch, GitHubFromEnv, NpmRegistry)
+const layers = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerFetch, GitHubFromEnv, NpmRegistry, ContractorApiFromEnv)
 
 NodeRuntime.runMain(Effect.provide(Command.run(cli, { version: "0.0.0" }), layers))
