@@ -23,8 +23,8 @@ interface Opening { readonly secret: Uint8Array; readonly nonce: Uint8Array; rea
 /** One request encrypted to the model: the exact body to send, the reply key to name in its headers, and how to open its answer. */
 export interface Sealed { readonly body: string; readonly replyKey: string; readonly opening: Opening }
 
-/** An answer opened: the model's JSON as it wrote it, and the 32-byte key that opens this answer and no other. */
-export interface Opened { readonly answer: string; readonly key: string }
+/** An answer opened: the model's JSON as it wrote it, the 32-byte key that opens this answer and no other, and the request's nonce, which the answer is bound to. */
+export interface Opened { readonly answer: string; readonly key: string; readonly nonce: string }
 
 schema Envelope { encrypted_response: string }
 
@@ -124,14 +124,26 @@ export effect function seal(inner: { readonly model: string }, modelKey: string,
   return { body, replyKey: try hex(keys.replyKey), opening: { secret: keys.secret, nonce: keys.nonce, replyKey: keys.replyKey } } satisfies Sealed
 }
 
-/** Opens the model's answer to a sealed request: the JSON it wrote, and the key of this answer alone. */
-export effect function open(response: string, opening: Opening) {
+effect function blobOf(response: string) {
   const envelope = try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Envelope))(response), () => new Unsealed({ step: "read the encrypted answer" }))
   const blob = try Effect.try({ try: () => hexToBytes(envelope.encrypted_response), catch: () => new Unsealed({ step: "read the encrypted answer" }) })
   if (blob.length < 40) throw new Unsealed({ step: "read the encrypted answer" })
+  return blob
+}
+
+/** Opens the model's answer to a sealed request: the JSON it wrote, the key of this answer alone, and the request's nonce. */
+export effect function open(response: string, opening: Opening) {
+  const blob = try blobOf(response)
   const key = try answerKey(opening.secret, blob.subarray(0, 16), opening.replyKey, opening.nonce)
   const answer = try openAnswer(blob, key, opening.replyKey, opening.nonce)
-  return { answer, key: try hex(key) } satisfies Opened
+  return { answer, key: try hex(key), nonce: try hex(opening.nonce) } satisfies Opened
+}
+
+/** Opens an answer with its own key, given the reply key and request nonce it is bound to, without the request's shared secret. */
+export effect function openWithKey(response: string, key: string, replyKey: string, nonce: string) {
+  const blob = try blobOf(response)
+  const bytes = try Effect.try({ try: () => ({ key: hexToBytes(key), replyKey: hexToBytes(replyKey), nonce: hexToBytes(nonce) }), catch: () => new Unsealed({ step: "read the answer's key" }) })
+  return try openAnswer(blob, bytes.key, bytes.replyKey, bytes.nonce)
 }
 
 effect function hex(bytes: Uint8Array) {

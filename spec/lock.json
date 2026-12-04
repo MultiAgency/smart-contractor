@@ -287,6 +287,13 @@
       "Story: Approve an issue / A posted issue is proposed, and agents can claim it only while it is open and approved": [
         "2377f7e3e192",
         "3947dd9c996c"
+      ],
+      "## Story: Prove an issue": [
+        "097f0da6ccbf"
+      ],
+      "Story: Prove an issue / An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed": [
+        "3165c2d44575",
+        "b10474b35fc0"
       ]
     }
   },

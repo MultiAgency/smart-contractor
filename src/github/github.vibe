@@ -287,6 +287,19 @@ export effect function ensureLabel(slug: Slug, label: { name: string; color: str
   try post(slug, labels, label)
 }
 
+/** A link to an issue on GitHub is not one: `https://github.com/<owner>/<repo>/issues/<number>`. */
+export error NotAnIssue { input: string }
+
+/** The title and body of the issue a GitHub link names, exactly as GitHub stores them. */
+export effect function readIssue(link: string) {
+  const parts = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(link)
+  if (parts === null) throw new NotAnIssue({ input: link })
+  const slug = try Effect.mapError(slugOf(parts[1] ?? ""), () => new NotAnIssue({ input: link }))
+  const access = try GitHubAccess
+  const issue = try getJson(`${access.api}/repos/${slug}/issues/${parts[2]}`, IssueReply)
+  return { title: issue.title, body: issue.body ?? "" }
+}
+
 /** Opens an issue in the repository, and answers its number and link. */
 export effect function openIssue(slug: Slug, issue: { title: string; body: string; labels: readonly string[] }) {
   const access = try GitHubAccess
