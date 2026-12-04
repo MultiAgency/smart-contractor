@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Data, Effect, Layer, ManagedRuntime } from "effect";
-import { type Budget, committed, enabled, grace, instances, jobAt, maxJobs, paidOut } from "../gen/index.ts";
+import { type Budget, buildCommitted, buildPaid, enabled, grace, instances, jobAt, maxJobs, ownCommitted, ownPaid } from "../gen/index.ts";
 import type { Sent } from "../src/ledger.ts";
 import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
@@ -15,8 +15,8 @@ interface BudgetSnapshot {
   readonly money: {
     readonly buildCommitted: number;
     readonly buildPaid: number;
-    readonly writeCommitted: number;
-    readonly writePaid: number;
+    readonly ownCommitted: number;
+    readonly ownPaid: number;
   };
   readonly log: readonly Sent[];
 }
@@ -210,12 +210,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   private async snapshot(id: string): Promise<BudgetSnapshot> {
     const { budget, log } = await this.run(Budgets.use((budgets) => Effect.all({ budget: budgets.get(OWN), log: budgets.log(OWN) })));
-    const money = {
-      buildCommitted: committed(budget, "Build"),
-      buildPaid: paidOut(budget, "Build"),
-      writeCommitted: committed(budget, "Write"),
-      writePaid: paidOut(budget, "Write"),
-    };
+    const money = { buildCommitted: buildCommitted(budget), buildPaid: buildPaid(budget), ownCommitted: ownCommitted(budget), ownPaid: ownPaid(budget) };
     return { id, budget, money, log };
   }
 

@@ -57,9 +57,9 @@ afterAll(destroy(Stack));
 afterAll(Effect.sync(() => void facilitator.close()));
 
 test(
-  'takes the retainer over x402, once, and only from the budget\'s customer (spec/index.md, "Story: Pay the retainer")',
+  'takes the retainer over x402, once, and only from the budget\'s customer, and hires its one starter job before any funding (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job")',
   Effect.gen(function* () {
-    const { url } = yield* stack;
+    const { url, senderTokens } = yield* stack;
     const retain = `${url.replace(/\/$/, "")}/api/budgets/acme-app-${Date.now()}/retain`;
     const post = (headers: Record<string, string> = {}) => HttpClient.post(retain, { body: HttpBody.jsonUnsafe({}), headers });
 
@@ -101,6 +101,22 @@ test(
     expect(elsewhere.status).toBe(409);
     yield* elsewhere.text;
     expect(settlements).toHaveLength(1);
+
+    const today = (yield* (yield* HttpClient.get(retain.replace(/\/retain$/, ""))).json) as { budget: { now: number } };
+    const hire = (job: number) =>
+      HttpClient.post(retain.replace(/retain$/, "commit"), {
+        body: HttpBody.jsonUnsafe({ job, kind: "Starter", fee: 100, agent: "agent", deadline: today.budget.now + 7 }),
+        headers: { authorization: `Bearer ${Redacted.value(senderTokens.Contractor)}` },
+      });
+    const starter = yield* hire(1);
+    expect(starter.status).toBe(200);
+    expect(yield* starter.json).toMatchObject({
+      budget: { status: "Unfunded", retainer: 800, first: { kind: "Starter", status: "Committed", fee: 100 } },
+      money: { buildCommitted: 0, buildPaid: 0, ownCommitted: 100, ownPaid: 0 },
+    });
+    const second = yield* hire(2);
+    expect(second.status).toBe(409);
+    yield* second.text;
   }),
 );
 
@@ -200,7 +216,7 @@ test(
     expect(yield* persisted.json).toMatchObject({
       id,
       budget: { status: "Stopped", customer: "customer", funded: 10000, uncommitted: 0, refunded: 3000, first: { status: "Paid", agent: "agent", fee: 7000 } },
-      money: { buildCommitted: 0, buildPaid: 7000, writeCommitted: 0, writePaid: 0 },
+      money: { buildCommitted: 0, buildPaid: 7000, ownCommitted: 0, ownPaid: 0 },
     });
   }),
 );

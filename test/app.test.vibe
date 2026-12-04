@@ -27,16 +27,27 @@ effect function books(people: string[]) {
 // service (test/drivers/index.ts). An assertion may throw, so it runs in `Effect.try`.
 layer(BudgetsMemory, { buildPerTest: true })((it) => {
   // spec/index.md, "Story: Pay the retainer"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Hire agents for jobs"; spec/index.md, "Story: Check and merge"; spec/index.md, "Story: Pay what is owed"
-  it.effect("a budget is funded, a build job and a write job are hired, checked, merged and released, each once", () => effect {
+  it.effect("a starter job is paid from the retainer before funding, then a budget is funded, a build job and a write job are hired, checked, merged and released, each once", () => effect {
     try send("B1", { type: "retain", amount: 500 }, "Customer", "ana")
+    // spec/index.md, "A budget has at most one starter job"; spec/index.md, "A starter job's fee is at most 1 USDC"; spec/index.md, "A starter job can be paid from MultiAgency's own account before any budget is funded"
+    const starting = [
+      try refusal("B1", { type: "commit", job: 3, kind: "Write", fee: 100, agent: "dee", deadline: 7 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 3, kind: "Starter", fee: 101, agent: "dee", deadline: 7 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 3, kind: "Starter", fee: 100, agent: "dee", deadline: 8 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 3, kind: "Starter", fee: 100, agent: "dee", deadline: 7 }, "Contractor", "op"),
+    ]
+    try send("B1", { type: "passCheck", job: 3 }, "Contractor", "op")
+    try send("B1", { type: "merge", job: 3 }, "Customer", "ana")
+    const starter = try send("B1", { type: "release", job: 3, tx: "t0" }, "Contractor", "op")
     try send("B1", { type: "fund", amount: 10000, periodEnd: 30 }, "Customer", "ana")
-    // spec/index.md, "Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers"
+    // spec/index.md, "Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers; a starter job also before the budget is funded, with a deadline within a week"; spec/index.md, "MultiAgency can always pay the write and starter fees it committed: they never exceed the retainer less the write and starter fees it paid"
     const hiring = [
       try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 31 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 2, kind: "Build", fee: 5000, agent: "dee", deadline: 10 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 2, kind: "Starter", fee: 100, agent: "dee", deadline: 7 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 2, kind: "Write", fee: 401, agent: "ben", deadline: 10 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 2, kind: "Write", fee: 400, agent: "ben", deadline: 10 }, "Contractor", "op"),
-      try refusal("B1", { type: "commit", job: 3, kind: "Write", fee: 200, agent: "dee", deadline: 10 }, "Contractor", "op"),
     ]
     // spec/index.md, "Only the budget's customer merges a hired job's pull request, by the job's deadline"; spec/index.md, "Budget"
     const otherMerges = try refusal("B1", { type: "merge", job: 1 }, "Customer", "cy")
@@ -52,18 +63,20 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
       try refusal("B1", { type: "release", job: 2, tx: "t1" }, "Contractor", "op"),
       try refusal("B1", { type: "release", job: 2, tx: "t2" }, "Contractor", "op"),
     ]
-    const settled = try books(["ana", "ben", "cy"])
+    const settled = try books(["ana", "ben", "cy", "dee"])
     try Effect.try(() => assert.deepStrictEqual(
-      [hiring, otherMerges, merged, unchecked, released, releases, settled],
+      [starting, [starter.status, starter.third.status], hiring, otherMerges, merged, unchecked, released, releases, settled],
       [
-        ["Rejected", "accepted", "Rejected", "accepted", "Rejected"], "Rejected", true, "Rejected", "Paid", ["Rejected", "Rejected", "accepted"],
+        ["Rejected", "Rejected", "Rejected", "accepted"], ["Unfunded", "Paid"],
+        ["Rejected", "accepted", "Rejected", "Rejected", "Rejected", "accepted"], "Rejected", true, "Rejected", "Paid", ["Rejected", "Rejected", "accepted"],
         {
           balances: [
             { retainer: 500, funded: 10000, refunded: 0, owed: 0, paid: 0 },
             { retainer: 0, funded: 0, refunded: 0, owed: 400, paid: 400 },
             { retainer: 0, funded: 0, refunded: 0, owed: 6000, paid: 6000 },
+            { retainer: 0, funded: 0, refunded: 0, owed: 100, paid: 100 },
           ],
-          totals: { retainer: 500, funded: 10000, buildPaid: 6000, refunded: 0, buildCommitted: 0, uncommitted: 4000, writePaid: 400, writeCommitted: 0 },
+          totals: { retainer: 500, funded: 10000, buildPaid: 6000, refunded: 0, buildCommitted: 0, uncommitted: 4000, ownPaid: 500, ownCommitted: 0 },
         },
       ],
     ))
@@ -98,7 +111,7 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
             { retainer: 0, funded: 0, refunded: 0, owed: 0, paid: 0 },
             { retainer: 0, funded: 0, refunded: 0, owed: 1000, paid: 1000 },
           ],
-          totals: { retainer: 0, funded: 5700, buildPaid: 1000, refunded: 4700, buildCommitted: 0, uncommitted: 0, writePaid: 0, writeCommitted: 0 },
+          totals: { retainer: 0, funded: 5700, buildPaid: 1000, refunded: 4700, buildCommitted: 0, uncommitted: 0, ownPaid: 0, ownCommitted: 0 },
         },
       ],
     ))
