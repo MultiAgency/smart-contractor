@@ -30,8 +30,25 @@ export function isoWeek(date: Date): string {
   return `${day.getUTCFullYear()}-${String(week).padStart(2, "0")}`;
 }
 
-/** One customer's retainer and budget for a week share this id: `<owner>-<repo>-<yyyy-ww>` (#8). */
-export const budgetId = (repository: Repository, date: Date) => `${repository.owner}-${repository.name}-${isoWeek(date)}`.toLowerCase().slice(0, 64);
+const maxBudgetId = 64;
+
+const fnv1a = (text: string) => {
+  let hash = 0x811c9dc5;
+  for (const char of text) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+  return hash.toString(16).padStart(8, "0");
+};
+
+/**
+ * One customer's retainer and budget for a week share this id: `<owner>-<repo>-<yyyy-ww>` (#8).
+ * The week is never cut: a repository too long to fit keeps its prefix and a hash of its full name instead.
+ */
+export function budgetId(repository: Repository, date: Date): string {
+  const week = `-${isoWeek(date)}`;
+  const name = `${repository.owner}-${repository.name}`.toLowerCase();
+  const room = maxBudgetId - week.length;
+  const fitted = name.length <= room ? name : `${name.slice(0, room - 9)}-${fnv1a(name)}`;
+  return `${fitted}${week}`;
+}
 
 const budgetPath = (id: string, step: string) => `/api/budgets/${encodeURIComponent(id)}/${step}`;
 
