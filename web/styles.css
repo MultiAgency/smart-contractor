@@ -44,6 +44,7 @@
   --color-usdc: #2775ca;
   --color-ink-title: #eeeeee;
   --color-faint: #b5b5b5;
+  --color-accent: #2775ca;
 
   --ease-spring: linear(0, 0.16 6%, 0.58 18%, 0.96 32%, 1.08 42%, 1.04 55%, 0.99 70%, 1);
 }
@@ -57,7 +58,9 @@
 
 body { @apply bg-background font-sans text-foreground antialiased; }
 
-:focus-visible { outline: 2px solid var(--color-foreground); outline-offset: 3px; }
+@layer base {
+  :focus-visible { outline: 2px solid var(--color-foreground); outline-offset: 3px; }
+}
 
 .sky {
   background:
