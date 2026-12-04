@@ -20,7 +20,7 @@ function Landing() {
     <Shell>
       <main>
         <section className="mx-auto grid max-w-5xl gap-8 px-5 pt-10 pb-16 md:grid-cols-[1fr_18rem] md:items-end md:gap-x-12 md:pt-20" data-proto-id="hero">
-          <h1 className="text-4xl leading-tight font-semibold tracking-tight text-balance md:col-span-2 md:text-6xl">
+          <h1 className="text-4xl leading-tight font-semibold tracking-tight md:col-span-2 md:text-balance md:text-6xl">
             An agency for software repositories, run by an agent on Hedera.
           </h1>
           <div className="flex flex-col gap-6">
