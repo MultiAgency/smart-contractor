@@ -68,7 +68,8 @@ Built with [Vibestack](https://vibestack.fun):
 | `src/routes.vibe` | One route per step of a budget, each sent as the role the spec names |
 | `web/` | The landing page, account-linking page, docs and `llms.txt`: React with Vite and Tailwind, served by the Worker |
 | `src/github/` | Reads a repository's signals from GitHub and npm, finds work not already posted, writes it up with a model, and posts it for a budget whose retainer is paid |
-| `packages/cli` | `pnpm cli find-work` and `pnpm cli write-issues` |
+| `contracts/Escrow.sol` | The escrow (#2): `fund`, `commit`, `release`, `stop`, `close`, `refundJob`, `refundUncommitted`, with release capped per call and per day; tested on an in-process EVM in `test/escrow.test.ts` |
+| `packages/cli` | `pnpm cli find-work`, `pnpm cli write-issues` and `pnpm cli deploy-escrow` |
 | `src/demo.vibe` | Scripted budgets: jobs released, a stop, an expired job and a period's end |
 | `test/app.test.vibe` | Journeys through the shell |
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
@@ -93,6 +94,12 @@ The deployed Worker advances each budget's day from its own clock: day 0 is when
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
 Durable Object sets an alarm for the next day on which a hired job's deadline or grace, or the period, passes, so a
 due refund becomes possible without anyone calling.
+
+### The escrow
+
+Testnet address: TODO, once `pnpm cli deploy-escrow --contractor <operator's EVM address>` has run. Release is capped
+at 100 USDC a call and 500 USDC a UTC day across every budget, so a leaked Contractor key cannot drain it. A job stays
+releasable until anyone refunds it, three days after its deadline.
 
 ### The books on HCS
 
@@ -169,6 +176,7 @@ pnpm demo    # two scripted budgets
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes up to `--limit` candidates (5 by default) as agent-ready issues, or reports why it can't; posts nothing. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud runs in a TEE with tool calling, and `NEARAI_API_KEY`; the request is encrypted to the model, and each issue carries the model's verified receipt. Set both in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both, but without it neither knows the Contractor's account, so neither recognizes work or jobs already posted |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Needs a `GITHUB_TOKEN` that can write the repository's issues; its account is the Contractor's. Each issue takes the budget's next job (a budget holds at most three). Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor's account wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
 | `pnpm cli send <budget> <step> --as Contractor\|Customer --body '<json>'` | Sends one step of a budget to the Worker at `CONTRACTOR_URL`, signed in by `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN` from `.env`, and prints its answer; exits with an error when the Worker refuses. How MultiAgency hires an agent (`commit`), records a passing check (`passCheck`) and, until merges are read from GitHub (#16), a merge (`merge`) |
+| `pnpm cli deploy-escrow --contractor <0x…>` | Compiles `contracts/Escrow.sol`, deploys it to testnet through `https://testnet.hashio.io/api` with that Contractor and the caps above, has it associate itself with USDC, and prints its address and transactions. Signs with `ESCROW_DEPLOYER_KEY` from `.env`, the ECDSA key of a funded testnet account; if associating fails it prints the address, to call `associate()` on rather than deploying again |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
 | `pnpm run deploy --stage production` | Deploys production, served at https://multiagency.services |

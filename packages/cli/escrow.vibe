@@ -18,26 +18,32 @@ export effect function deployEscrow(contractor: string) {
   if (key === undefined) throw new NoDeployerKey()
   const source = try (try FileSystem.FileSystem).readFileString("contracts/Escrow.sol")
   const { usdc, rpc, chainId, maxJobs, maxReleasePerCall, maxReleasePerDay } = testnetEscrow
-  return try tryPromise({
+  const { abi, bytecode } = try Effect.try({ try: () => compile({ "Escrow.sol": source }).Escrow, catch: (error) => new NotDeployed({ reason: String(error) }) })
+  const wallet = try Effect.try({ try: () => new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId)), catch: () => new NotDeployed({ reason: "ESCROW_DEPLOYER_KEY is not a hex ECDSA private key" }) })
+  const deployed = try tryPromise({
     try: async () => {
-      const { abi, bytecode } = compile({ "Escrow.sol": source }).Escrow
-      const wallet = new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId))
-      const deployed = await new ContractFactory(abi as never, bytecode, wallet).deploy(usdc, contractor, maxJobs, maxReleasePerCall, maxReleasePerDay, { gasLimit: 2_000_000 })
-      await deployed.waitForDeployment()
-      const address = await deployed.getAddress()
-      const associated = await new Contract(address, abi as never, wallet).getFunction("associate")({ gasLimit: 800_000 })
-      await associated.wait()
-      return {
-        address,
-        contractor,
-        usdc,
-        maxJobs,
-        maxReleasePerCall: String(maxReleasePerCall),
-        maxReleasePerDay: String(maxReleasePerDay),
-        deployed: deployed.deploymentTransaction()?.hash ?? "",
-        associated: associated.hash as string,
-      }
+      const deploying = await new ContractFactory(abi as never, bytecode, wallet).deploy(usdc, contractor, maxJobs, maxReleasePerCall, maxReleasePerDay, { gasLimit: 2_000_000 })
+      await deploying.waitForDeployment()
+      return { address: await deploying.getAddress(), transaction: deploying.deploymentTransaction()?.hash ?? "" }
     },
     catch: (error) => new NotDeployed({ reason: String(error) }),
   })
+  const associated = try tryPromise({
+    try: async () => {
+      const sent = await new Contract(deployed.address, abi as never, wallet).getFunction("associate")({ gasLimit: 800_000 })
+      await sent.wait()
+      return sent.hash as string
+    },
+    catch: (error) => new NotDeployed({ reason: `deployed at ${deployed.address}, but associating it with USDC failed; call associate() on it rather than deploying again: ${String(error)}` }),
+  })
+  return {
+    address: deployed.address,
+    contractor,
+    usdc,
+    maxJobs,
+    maxReleasePerCall: String(maxReleasePerCall),
+    maxReleasePerDay: String(maxReleasePerDay),
+    deployed: deployed.transaction,
+    associated,
+  }
 }
