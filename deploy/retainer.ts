@@ -10,6 +10,7 @@ import {
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { inspectHederaTransaction, isCryptoTransferPayload, mirrorNodeUrlForNetwork } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
+import { mirrorNode } from "../src/hedera/mirror.ts";
 
 export type Network = "hedera:testnet" | "hedera:mainnet";
 
@@ -165,34 +166,15 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
 export const collect = async (env: RetainerEnv, held: Held): Promise<ProcessSettleResultResponse> =>
   (await paywall(env)).processSettlement(held.payload, held.requirements);
 
-const mirrorTransactionId = (transaction: string): string => {
-  const match = /^(\d+\.\d+\.\d+)@(\d+)\.(\d{1,9})$/.exec(transaction);
-  if (!match) throw new Error(`not a Hedera transaction id: ${transaction}`);
-  return `${match[1]}-${match[2]}-${match[3].padStart(9, "0")}`;
-};
-
-interface MirrorTransaction {
-  readonly nonce: number;
-  readonly scheduled: boolean;
-  readonly result: string;
-  readonly token_transfers?: readonly { readonly token_id: string; readonly account: string; readonly amount: number }[];
-}
-
 export const credited = async (env: RetainerEnv, held: Held, attempts: number): Promise<boolean | undefined> => {
   const { payTo, asset, amount } = held.requirements;
-  const url = `${mirrorNodeUrlForNetwork(env.NETWORK as Network)}/api/v1/transactions/${mirrorTransactionId(held.identity.transaction)}`;
+  const mirror = mirrorNode(mirrorNodeUrlForNetwork(env.NETWORK as Network));
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, MIRROR_DELAY_MS));
-    const response = await fetch(url);
-    if (response.status === 404) continue;
-    if (!response.ok) throw new Error(`mirror node: HTTP ${response.status}`);
-    const { transactions } = (await response.json()) as { transactions: MirrorTransaction[] };
-    const parent = transactions.find((t) => t.nonce === 0 && !t.scheduled);
-    if (!parent) continue;
-    if (parent.result !== "SUCCESS") return false;
-    return (parent.token_transfers ?? []).some(
-      (t) => t.token_id === asset && t.account === payTo && BigInt(t.amount) >= BigInt(amount),
-    );
+    const credits = await mirror.credits(held.identity.transaction);
+    if (credits === undefined) continue;
+    if (credits === "failed") return false;
+    return credits.some((credit) => credit.token === asset && credit.account === payTo && credit.amount >= BigInt(amount));
   }
   return undefined;
 };

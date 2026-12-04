@@ -39,7 +39,7 @@ const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } 
 
 const SmartContractor = (
   tokens: Effect.Success<typeof SenderTokens>,
-  hcsKey: Option.Option<Redacted.Redacted<string>>,
+  operatorKey: Option.Option<Redacted.Redacted<string>>,
   dayMs: number,
   production: boolean,
 ) =>
@@ -52,9 +52,10 @@ const SmartContractor = (
       NETWORK: network,
       CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",
       ...(process.env.HCS_TOPIC ? { HCS_TOPIC: process.env.HCS_TOPIC } : {}),
-      ...(process.env.HCS_ACCOUNT ? { HCS_ACCOUNT: process.env.HCS_ACCOUNT } : {}),
-      ...(Option.isSome(hcsKey) ? { HCS_KEY: hcsKey.value } : {}),
+      ...(process.env.OPERATOR_ACCOUNT ? { OPERATOR_ACCOUNT: process.env.OPERATOR_ACCOUNT } : {}),
+      ...(Option.isSome(operatorKey) ? { OPERATOR_KEY: operatorKey.value } : {}),
       ...(process.env.HEDERA_NODE ? { HEDERA_NODE: process.env.HEDERA_NODE } : {}),
+      ...(process.env.MIRROR_NODE ? { MIRROR_NODE: process.env.MIRROR_NODE } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
@@ -68,7 +69,7 @@ const SmartContractor = (
         ([customer, contractor, agent]) =>
           Redacted.make(
             JSON.stringify({
-              [Redacted.value(customer)]: { role: "Customer", who: "customer" },
+              [Redacted.value(customer)]: { role: "Customer", who: process.env.SENDER_CUSTOMER ?? "customer" },
               [Redacted.value(contractor)]: { role: "Contractor", who: "contractor" },
               [Redacted.value(agent)]: { role: "Agent", who: "agent" },
             }),
@@ -138,22 +139,14 @@ const VerifyDeploy = Alchemy.Action(
       yield* expectStatus("fund", 200)(yield* send({ type: "fund", amount: 10000, periodEnd: 30 }, "Customer"));
       yield* expectStatus("commit", 200)(yield* send({ type: "commit", job: 1, kind: "Build", fee: 7000, agent: "agent", deadline: 10 }, "Contractor"));
       yield* expectStatus("passCheck", 200)(yield* send({ type: "passCheck", job: 1 }, "Contractor"));
-      yield* expectStatus("merge", 200)(yield* send({ type: "merge", job: 1 }, "Customer"));
-      const released = yield* send({ type: "release", job: 1, tx: `smoke-${budgetId}` }, "Contractor");
-      const body = released.data as {
-        readonly budget?: { readonly first?: { readonly status?: string } };
-        readonly money?: { readonly buildPaid?: number };
-      };
-      if (released.status !== 200 || body.budget?.first?.status !== "Paid" || body.money?.buildPaid !== 7000) {
-        return yield* Effect.fail(new Error(`expected the build job released at 7000, got ${JSON.stringify(body)}`));
+      const merged = yield* send({ type: "merge", job: 1 }, "Customer");
+      const body = merged.data as { readonly budget?: { readonly first?: { readonly status?: string; readonly passed?: boolean; readonly merged?: boolean } } };
+      const first = body.budget?.first;
+      if (merged.status !== 200 || first?.status !== "Committed" || !first.passed || !first.merged) {
+        return yield* Effect.fail(new Error(`expected the build job checked and merged, got ${JSON.stringify(body)}`));
       }
-      return {
-        verified: true,
-        healthStatus: health.status,
-        budgetId,
-        finalStatus: body.budget.first.status,
-        buildPaid: body.money.buildPaid,
-      };
+      yield* expectStatus("release has no route", 404)(yield* send({ type: "release", job: 1, tx: `smoke-${budgetId}` }, "Contractor"));
+      return { verified: true, healthStatus: health.status, budgetId, finalStatus: first.status, buildPaid: 0 };
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -177,8 +170,8 @@ export default Alchemy.Stack(
     assertStageGuard(stageTarget, {});
     const senderTokens = yield* SenderTokens;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
-    const hcsKey = yield* Config.option(Config.Redacted("HCS_KEY"));
-    const worker = yield* SmartContractor(senderTokens, hcsKey, dayMs, stageTarget.kind === "production").pipe(
+    const operatorKey = yield* Config.option(Config.Redacted("OPERATOR_KEY"));
+    const worker = yield* SmartContractor(senderTokens, operatorKey, dayMs, stageTarget.kind === "production").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {

@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { proto } from "@hiero-ledger/proto";
-import { PrivateKey, TopicMessageSubmitTransaction, Transaction } from "@hiero-ledger/sdk-x402";
+import { PrivateKey, TopicMessageSubmitTransaction, Transaction, TransferTransaction } from "@hiero-ledger/sdk-x402";
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { createClientHederaSigner } from "@x402/hedera";
@@ -53,11 +53,36 @@ const grpcWeb = (bytes: Uint8Array) => {
   frame.set(bytes, 5);
   return frame;
 };
+interface Paid {
+  readonly transaction: string;
+  readonly payer: string;
+  readonly memo: string;
+  readonly transfers: readonly { readonly token: string; readonly account: string; readonly amount: string; readonly approved: boolean }[];
+}
+const MIRROR_LAG_MS = 1_500;
+const reachedConsensus = new Map<string, number>();
+const ledger = new Map<string, Paid>();
+const precheck = (code: proto.ResponseCodeEnum) => grpcWeb(proto.TransactionResponse.encode({ nodeTransactionPrecheckCode: code }).finish());
 const consensusNode = createServer((request, response) => {
   const chunks: Buffer[] = [];
   request.on("data", (chunk: Buffer) => chunks.push(chunk));
   request.on("end", () => {
     response.writeHead(200, { "content-type": "application/grpc-web+proto", "grpc-status": "0" });
+    if (request.url === "/proto.CryptoService/cryptoTransfer") {
+      const submitted = Transaction.fromBytes(Buffer.concat(chunks).subarray(5));
+      if (!(submitted instanceof TransferTransaction)) throw new Error(`not a transfer: ${submitted.constructor.name}`);
+      const transaction = String(submitted.transactionId);
+      if (ledger.has(transaction)) return response.end(precheck(proto.ResponseCodeEnum.DUPLICATE_TRANSACTION));
+      const body = (submitted as unknown as { _makeTransactionBody(node: null): proto.ITransactionBody })._makeTransactionBody(null);
+      const entity = (id: { shardNum?: unknown; realmNum?: unknown; accountNum?: unknown; tokenNum?: unknown } | null | undefined) =>
+        `${String(id?.shardNum ?? 0)}.${String(id?.realmNum ?? 0)}.${String(id?.accountNum ?? id?.tokenNum ?? 0)}`;
+      const transfers = (body.cryptoTransfer?.tokenTransfers ?? []).flatMap((list) =>
+        (list.transfers ?? []).map((t) => ({ token: entity(list.token), account: entity(t.accountID), amount: String(t.amount), approved: t.isApproval ?? false })),
+      );
+      ledger.set(transaction, { transaction, payer: String(submitted.transactionId?.accountId), memo: submitted.transactionMemo, transfers });
+      reachedConsensus.set(transaction, Date.now());
+      return response.end(precheck(proto.ResponseCodeEnum.BUSY));
+    }
     if (request.url === "/proto.ConsensusService/submitMessage") {
       const submitted = Transaction.fromBytes(Buffer.concat(chunks).subarray(5));
       if (!(submitted instanceof TopicMessageSubmitTransaction)) throw new Error(`not a topic message: ${submitted.constructor.name}`);
@@ -82,8 +107,31 @@ const consensusNode = createServer((request, response) => {
 await new Promise<void>((resolve) => consensusNode.listen(0, "127.0.0.1", resolve));
 process.env.HEDERA_NODE = `http://127.0.0.1:${(consensusNode.address() as AddressInfo).port}`;
 process.env.HCS_TOPIC = "0.0.5005";
-process.env.HCS_ACCOUNT = "0.0.5006";
-process.env.HCS_KEY = PrivateKey.generateECDSA().toStringRaw();
+process.env.OPERATOR_ACCOUNT = "0.0.5006";
+process.env.OPERATOR_KEY = PrivateKey.generateECDSA().toStringRaw();
+
+const AGENT = "0.0.7777";
+const UNASSOCIATED = "0.0.8888";
+const mirrorId = (transaction: string) => transaction.replace("@", "-").replace(/\.(\d+)$/, (_, nanos: string) => `-${nanos.padStart(9, "0")}`);
+const mirrorNode = createServer((request, response) => {
+  const reply = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+  const url = new URL(request.url ?? "/", "http://mirror");
+  const account = /^\/api\/v1\/accounts\/([\d.]+)(\/tokens)?$/.exec(url.pathname);
+  if (account?.[2]) return reply(200, { tokens: account[1] === AGENT ? [{ token_id: "0.0.429274" }] : [] });
+  if (account) return reply(200, { max_automatic_token_associations: 0 });
+  if (url.pathname === "/api/v1/blocks") return reply(200, { blocks: [{ timestamp: { to: String(Date.now() / 1000) } }] });
+  const paid = [...ledger.values()].find(
+    ({ transaction }) => url.pathname === `/api/v1/transactions/${mirrorId(transaction)}` && Date.now() - reachedConsensus.get(transaction)! > MIRROR_LAG_MS,
+  );
+  if (paid === undefined) return reply(404, {});
+  const token_transfers = paid.transfers.map(({ token, account, amount }) => ({ token_id: token, account, amount: Number(amount) }));
+  return reply(200, { transactions: [{ nonce: 0, scheduled: false, result: "SUCCESS", token_transfers }] });
+});
+await new Promise<void>((resolve) => mirrorNode.listen(0, "127.0.0.1", resolve));
+process.env.MIRROR_NODE = `http://127.0.0.1:${(mirrorNode.address() as AddressInfo).port}`;
+
+const CUSTOMER = "0.0.11716642";
+process.env.SENDER_CUSTOMER = CUSTOMER;
 
 const pay = async (requirements: PaymentRequirements, payer: string, amount = requirements.amount): Promise<string> => {
   const signer = createClientHederaSigner(payer, PrivateKey.generateECDSA());
@@ -105,12 +153,14 @@ const stack = beforeAll(deploy(Stack));
 afterAll(destroy(Stack));
 afterAll(Effect.sync(() => void facilitator.close()));
 afterAll(Effect.sync(() => void consensusNode.close()));
+afterAll(Effect.sync(() => void mirrorNode.close()));
 
 test(
-  'takes the retainer over x402, once, and only from the budget\'s customer, and hires its one starter job before any funding (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job")',
+  'takes the retainer over x402, once, and only from the budget\'s customer, hires its one starter job before any funding, and pays it once it is merged, once, from MultiAgency\'s account through the allowance, to an agent that can hold USDC (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")',
   Effect.gen(function* () {
     const { url, senderTokens } = yield* stack;
-    const retain = `${url.replace(/\/$/, "")}/api/budgets/acme-app-${Date.now()}/retain`;
+    const id = `acme-app-${Date.now()}`;
+    const retain = `${url.replace(/\/$/, "")}/api/budgets/${id}/retain`;
     const post = (headers: Record<string, string> = {}) => HttpClient.post(retain, { body: HttpBody.jsonUnsafe({}), headers });
 
     const unpaid = yield* post();
@@ -119,7 +169,7 @@ test(
     yield* unpaid.text;
     expect(requirements).toMatchObject({ network: "hedera:testnet", asset: "0.0.429274", amount: "8000000", payTo: "0.0.11716572" });
 
-    const customer = "0.0.11716642";
+    const customer = CUSTOMER;
     const payment = yield* Effect.promise(() => pay(requirements, customer));
     const paid = yield* post({ "payment-signature": payment });
     expect(paid.status).toBe(200);
@@ -155,7 +205,7 @@ test(
     const today = (yield* (yield* HttpClient.get(retain.replace(/\/retain$/, ""))).json) as { budget: { now: number } };
     const hire = (job: number) =>
       HttpClient.post(retain.replace(/retain$/, "commit"), {
-        body: HttpBody.jsonUnsafe({ job, kind: "Starter", fee: 100, agent: "agent", deadline: today.budget.now + 7 }),
+        body: HttpBody.jsonUnsafe({ job, kind: "Starter", fee: 100, agent: AGENT, deadline: today.budget.now + 7 }),
         headers: { authorization: `Bearer ${Redacted.value(senderTokens.Contractor)}` },
       });
     const starter = yield* hire(1);
@@ -167,6 +217,57 @@ test(
     const second = yield* hire(2);
     expect(second.status).toBe(409);
     yield* second.text;
+
+    const step = (budget: string, type: string, body: unknown, by: "Contractor" | "Customer") =>
+      HttpClient.post(`${url.replace(/\/$/, "")}/api/budgets/${budget}/${type}`, {
+        body: HttpBody.jsonUnsafe(body),
+        headers: { authorization: `Bearer ${Redacted.value(senderTokens[by])}` },
+      }).pipe(Effect.flatMap((answer) => Effect.map(answer.json, (json) => ({ status: answer.status, json }))));
+    const checkAndMerge = (budget: string) =>
+      Effect.gen(function* () {
+        expect((yield* step(budget, "passCheck", { job: 1 }, "Contractor")).status).toBe(200);
+        expect((yield* step(budget, "merge", { job: 1 }, "Customer")).status).toBe(200);
+      });
+    const read = (budget: string) =>
+      HttpClient.get(`${url.replace(/\/$/, "")}/api/budgets/${budget}`).pipe(
+        Effect.flatMap((answer) => answer.json),
+        Effect.map((json) => json as unknown as { budget: Budget; money: { ownPaid: number } }),
+      );
+    const paidTo = (account: string) => [...ledger.values()].filter(({ transfers }) => transfers.some((t) => t.account === account));
+
+    yield* checkAndMerge(id);
+    expect((yield* step(id, "release", { job: 1, tx: "0.0.1@1.1" }, "Contractor")).status).toBe(404);
+    const released = yield* read(id).pipe(
+      Effect.filterOrFail((snapshot) => snapshot.budget.first.status === "Paid", () => new Error("the starter job is not paid yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect(released.money.ownPaid).toBe(100);
+    expect(paidTo(AGENT)).toEqual([
+      {
+        transaction: released.budget.first.tx,
+        payer: "0.0.5006",
+        memo: "Smart Contractor Starter job 1",
+        transfers: [
+          { token: "0.0.429274", account: AGENT, amount: "1000000", approved: false },
+          { token: "0.0.429274", account: "0.0.11716572", amount: "-1000000", approved: true },
+        ],
+      },
+    ]);
+
+    const other = `acme-tool-${Date.now()}`;
+    const otherPayment = yield* Effect.promise(() => pay(requirements, customer));
+    const otherRetained = yield* HttpClient.post(`${url.replace(/\/$/, "")}/api/budgets/${other}/retain`, {
+      body: HttpBody.jsonUnsafe({}),
+      headers: { "payment-signature": otherPayment },
+    });
+    expect(otherRetained.status).toBe(200);
+    yield* otherRetained.text;
+    const otherDay = (yield* read(other)).budget.now;
+    expect((yield* step(other, "commit", { job: 1, kind: "Starter", fee: 100, agent: UNASSOCIATED, deadline: otherDay + 7 }, "Contractor")).status).toBe(200);
+    yield* checkAndMerge(other);
+    yield* Effect.sleep("1500 millis");
+    expect((yield* read(other)).budget.first).toMatchObject({ status: "Committed", passed: true, merged: true, tx: "" });
+    expect(paidTo(UNASSOCIATED)).toEqual([]);
   }),
 );
 
@@ -201,7 +302,7 @@ test(
 );
 
 test(
-  `persists a budget from funding to a released build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Trust the money")`,
+  `persists a budget from funding to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
     const { url, senderTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -238,7 +339,7 @@ test(
 
     const funded = yield* send({ type: "fund", amount: 10000, periodEnd: 30 }, "Customer");
     expect(funded.status).toBe(200);
-    expect(yield* funded.json).toMatchObject({ ok: true, budget: { status: "Active", customer: "customer", funded: 10000, uncommitted: 10000 } });
+    expect(yield* funded.json).toMatchObject({ ok: true, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
 
     const agentCommits = yield* send({ type: "commit", job: 1, kind: "Build", fee: 7000, agent: "agent", deadline: 10 }, "Agent");
     expect(agentCommits.status).toBe(403);
@@ -250,14 +351,14 @@ test(
     const overBudget = yield* send({ type: "commit", job: 2, kind: "Build", fee: 3001, agent: "agent", deadline: 10 }, "Contractor");
     expect(overBudget.status).toBe(409);
     yield* overBudget.text;
-    for (const [step, by] of [[{ type: "passCheck", job: 1 }, "Contractor"], [{ type: "merge", job: 1 }, "Customer"], [{ type: "release", job: 1, tx: "0.0.1-1" }, "Contractor"]] as const) {
+    for (const [step, by] of [[{ type: "passCheck", job: 1 }, "Contractor"], [{ type: "merge", job: 1 }, "Customer"]] as const) {
       const done = yield* send(step, by);
       expect(done.status).toBe(200);
       yield* done.text;
     }
-    const again = yield* send({ type: "release", job: 1, tx: "0.0.1-2" }, "Contractor");
-    expect(again.status).toBe(409);
-    yield* again.text;
+    const released = yield* send({ type: "release", job: 1, tx: "0.0.1-1" }, "Contractor");
+    expect(released.status).toBe(404);
+    yield* released.text;
     const stopped = yield* send({ type: "stop" }, "Customer");
     expect(stopped.status).toBe(200);
     yield* stopped.text;
@@ -267,8 +368,8 @@ test(
     const body: unknown = yield* persisted.json;
     expect(body).toMatchObject({
       id,
-      budget: { status: "Stopped", customer: "customer", funded: 10000, uncommitted: 0, refunded: 3000, first: { status: "Paid", agent: "agent", fee: 7000 } },
-      money: { buildCommitted: 0, buildPaid: 7000, ownCommitted: 0, ownPaid: 0 },
+      budget: { status: "Stopped", customer: CUSTOMER, funded: 10000, uncommitted: 0, refunded: 3000, first: { status: "Committed", agent: "agent", fee: 7000, passed: true, merged: true } },
+      money: { buildCommitted: 7000, buildPaid: 0, ownCommitted: 0, ownPaid: 0 },
     });
     const snapshot = body as { budget: Budget; log: Sent[] };
 

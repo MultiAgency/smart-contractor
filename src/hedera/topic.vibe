@@ -1,5 +1,6 @@
 // spec/index.md, "Story: Trust the money"
-import { Client, PrivateKey, TopicMessageSubmitTransaction } from "@hiero-ledger/sdk-x402"
+import { TopicMessageSubmitTransaction } from "@hiero-ledger/sdk-x402"
+import type { Operator } from "./operator.vibe"
 import type { Kept } from "../app.vibe"
 
 /**
@@ -35,38 +36,20 @@ export interface Topic {
   submit(message: string): string!NotWritten
 }
 
-/**
- * What writing to MultiAgency's topic takes: the network, the topic, and the publisher account that pays for each
- * message, whose key is the topic's submit key. The publisher holds only enough HBAR for messages, never the retainers.
- */
-export interface TopicConfig {
-  readonly NETWORK: string
-  readonly HCS_TOPIC?: string
-  readonly HCS_ACCOUNT?: string
-  readonly HCS_KEY?: string
-  /** A gRPC-web proxy of one consensus node, node 0.0.3, in place of the network's own: a local node's. */
-  readonly HEDERA_NODE?: string
-}
-
-/** MultiAgency's topic on Hedera, or undefined where the topic or the publisher is not configured: events then wait in the outbox. */
-export function hederaTopic(config: TopicConfig): Topic | undefined {
-  const { NETWORK, HCS_TOPIC, HCS_ACCOUNT, HCS_KEY, HEDERA_NODE } = config
-  if (!HCS_TOPIC || !HCS_ACCOUNT || !HCS_KEY) return undefined
-  const client = () => {
-    const network = HEDERA_NODE ? Client.forNetwork({ [HEDERA_NODE]: "0.0.3" }) : NETWORK === "hedera:mainnet" ? Client.forMainnet() : Client.forTestnet()
-    return network.setOperator(HCS_ACCOUNT, PrivateKey.fromStringECDSA(HCS_KEY))
-  }
+/** MultiAgency's topic on Hedera, written as the operator, or undefined where the topic or the operator is not configured: events then wait in the outbox. */
+export function hederaTopic(topic: string | undefined, operator: Operator | undefined): Topic | undefined {
+  if (!topic || operator === undefined) return undefined
   return {
     effect submit(message) {
       return try tryPromise({
         try: async () => {
-          const operator = client()
+          const client = operator.client()
           try {
-            const submitted = await new TopicMessageSubmitTransaction().setTopicId(HCS_TOPIC).setMessage(message).execute(operator)
-            await submitted.getReceipt(operator)
+            const submitted = await new TopicMessageSubmitTransaction().setTopicId(topic).setMessage(message).execute(client)
+            await submitted.getReceipt(client)
             return submitted.transactionId.toString()
           } finally {
-            operator.close()
+            client.close()
           }
         },
         catch: (error) => new NotWritten({ reason: String(error) }),

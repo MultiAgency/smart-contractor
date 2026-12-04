@@ -33,3 +33,6 @@ export function payer(account: PersonId): Caller<"Customer"> { return signedIn("
 
 /** The host's clock, which sends each day's tick as the Contractor and names nobody. */
 export const clock: Caller<"Contractor"> = signedIn("Contractor", "")
+
+/** The host paying a fee it owes, which releases the fee as the Contractor, in the name of the operator account that signed the payment. */
+export function paymaster(account: PersonId): Caller<"Contractor"> { return signedIn("Contractor", account) }
