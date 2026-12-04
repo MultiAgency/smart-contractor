@@ -192,7 +192,7 @@ function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}
 }
 
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
-it.effect("Find work: one candidate per signal of acme/widgets, none already posted, and nothing written", () => effect {
+it.effect("Find work: one candidate per signal of acme/widgets, none already posted, no upgrade another dependency blocks, and nothing written", () => effect {
   const { layer, asked } = widgetsRecorded("test-token")
   const limited = try effect {
     provide widgetsRecorded().layer {
@@ -226,7 +226,11 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
             { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/5", title: "Document the config file" },
             { source: "OutdatedDependency", link: "https://www.npmjs.com/package/zod", title: "Upgrade zod to 4.1.12" },
           ],
-          warnings: ["GitHub truncated the file tree: a listed file missing from it is looked up on its own."],
+          warnings: [
+            "GitHub truncated the file tree: a listed file missing from it is looked up on its own.",
+            "Not proposing react 19.2.0: react-dom 18.3.1 asks for react ^18.3.1 as a peer; react-select 5.10.0 asks for react ^16.8.0 || ^17.0.0 || ^18.0.0 as a peer.",
+            "Not proposing react-dom 19.2.0: it asks for react ^19.2.0 as a peer, and react 18.3.1 is installed; react-select 5.10.0 asks for react-dom ^16.8.0 || ^17.0.0 || ^18.0.0 as a peer.",
+          ],
         },
         ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
         "NotASlug",

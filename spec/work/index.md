@@ -68,6 +68,13 @@ pure val dValues: Set[Draft] = Set(
 > hire agents only for work the repository shows and never for work I already
 > posted.
 
+An outdated dependency is work only when the repository can take its latest
+version: every other dependency that asks for it, as a dependency or a peer,
+accepts that version in the release its own range installs, and every peer
+that latest version asks for is met by the release installed of it, as the
+npm registry publishes them. An upgrade another dependency blocks is reported
+as a warning naming what blocks it, never as a candidate.
+
 ### Work already posted is never found again
 
 A posted issue links the source it was written from; a candidate whose
