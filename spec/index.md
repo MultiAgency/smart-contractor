@@ -185,7 +185,7 @@ pure def fund(b: Budget, amount: int, periodEnd: int, who: PersonId, by: Role): 
 
 ```quint
 pure def alwaysFundedByItsCustomer(b: Budget): bool =
-  0 <= b.retainer and (b.retainer > 0 implies named(b.customer))
+  0 < b.retainer and (b.retainer > 0 implies named(b.customer))
     and (if (b.status == Unfunded)
       b.funded == 0 and b.uncommitted == 0 and b.refunded == 0 and b.first == noJob and b.second == noJob and b.third == noJob
     else named(b.customer) and b.funded > 0)
