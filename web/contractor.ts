@@ -1,0 +1,89 @@
+import { config, toUnits } from "./config.ts";
+import type { Wallet } from "./hedera.ts";
+import { paymentHeaders, paymentRequired, settledTransactionId, settlement } from "./x402.ts";
+
+export type { PaymentRequirements } from "./x402.ts";
+
+/** One contract call the Contractor hands back for the customer to sign: the USDC approval, then `fund` (#19). */
+export interface ContractCall {
+  readonly label: string;
+  readonly contractId: string;
+  readonly data: string;
+  readonly gas: number;
+}
+
+export type Repository = { readonly owner: string; readonly name: string } & { readonly __brand: "Repository" };
+
+const part = /^[A-Za-z0-9._-]{1,39}$/;
+
+export function parseRepository(input: string): Repository | undefined {
+  const [owner, name, ...rest] = input.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, "").split("/");
+  return owner && name && rest.length === 0 && part.test(owner) && part.test(name) ? ({ owner, name } as Repository) : undefined;
+}
+
+/** The ISO week a date falls in, as `yyyy-ww`. */
+export function isoWeek(date: Date): string {
+  const day = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  day.setUTCDate(day.getUTCDate() + 4 - (day.getUTCDay() || 7));
+  const yearStart = Date.UTC(day.getUTCFullYear(), 0, 1);
+  const week = Math.ceil(((day.getTime() - yearStart) / 86_400_000 + 1) / 7);
+  return `${day.getUTCFullYear()}-${String(week).padStart(2, "0")}`;
+}
+
+/** One customer's retainer and budget for a week share this id: `<owner>-<repo>-<yyyy-ww>` (#8). */
+export const budgetId = (repository: Repository, date: Date) => `${repository.owner}-${repository.name}-${isoWeek(date)}`.toLowerCase().slice(0, 64);
+
+const budgetPath = (id: string, step: string) => `/api/budgets/${encodeURIComponent(id)}/${step}`;
+
+async function refusal(response: Response, what: string): Promise<Error> {
+  const body = (await response.json().catch(() => undefined)) as { readonly error?: string } | undefined;
+  return new Error(`${what}: ${body?.error ?? `HTTP ${response.status}`}`);
+}
+
+const postJson = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  fetch(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), credentials: "same-origin" });
+
+/** Pays the period's retainer over x402: the route answers 402, the wallet signs, the retry carries the payment (#8). */
+export async function payRetainer(wallet: Wallet, id: string): Promise<string> {
+  const { signPayment } = await import("./hedera.ts");
+  const body = { amount: Number(toUnits(config.retainer.usdc)) };
+  const asked = await postJson(budgetPath(id, "retain"), body);
+  if (asked.status !== 402) throw await refusal(asked, "The retainer route is not taking payments yet");
+  const required = await paymentRequired(asked);
+  const accepted = required?.accepts.find((option) => option.scheme === "exact" && option.network === config.network.caip2);
+  if (required === undefined || accepted === undefined) throw new Error(`The Contractor asked for no payment on ${config.network.caip2}`);
+  const signed = await signPayment(wallet, accepted);
+  const paid = await postJson(budgetPath(id, "retain"), body, paymentHeaders(required, accepted, signed));
+  if (!paid.ok) throw await refusal(paid, "The retainer was not recorded");
+  return settledTransactionId(settlement(paid), signed.transactionId);
+}
+
+/** The calls that fund the budget, as the Contractor returns them, each signed and submitted in order (#19). */
+export async function fundBudget(wallet: Wallet, id: string, usdc: number, onSigned: (call: ContractCall, transactionId: string) => void): Promise<void> {
+  const { executeCall } = await import("./hedera.ts");
+  const answer = await postJson(budgetPath(id, "funding"), { account: wallet.account, amount: toUnits(usdc).toString() });
+  if (!answer.ok) throw await refusal(answer, "The Contractor has no funding calls for this budget yet");
+  const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
+  for (const call of calls) onSigned(call, await executeCall(wallet, call));
+}
+
+export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/link")}`;
+
+/** The GitHub login of this browser's session, from the App's sign-in (#24), or undefined when signed out. */
+export async function githubSession(): Promise<string | undefined> {
+  const answer = await fetch("/api/github/session", { credentials: "same-origin" }).catch(() => undefined);
+  if (answer === undefined || !answer.ok) return undefined;
+  const body = (await answer.json().catch(() => undefined)) as { readonly login?: unknown } | undefined;
+  return typeof body?.login === "string" ? body.login : undefined;
+}
+
+/** Links the signed-in GitHub login to the wallet's account with a signed challenge (#22). */
+export async function linkAccount(wallet: Wallet): Promise<void> {
+  const { signMessage } = await import("./hedera.ts");
+  const asked = await postJson("/api/link/challenge", { account: wallet.account });
+  if (!asked.ok) throw await refusal(asked, "No challenge to sign");
+  const { challenge } = (await asked.json()) as { readonly challenge: string };
+  const signed = await signMessage(wallet, challenge);
+  const linked = await postJson("/api/link", { account: wallet.account, challenge, ...signed });
+  if (!linked.ok) throw await refusal(linked, "The link was refused");
+}
