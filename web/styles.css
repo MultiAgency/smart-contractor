@@ -69,7 +69,6 @@ body { @apply bg-background font-sans text-foreground antialiased; }
 
 .word-cycle { display: inline-grid; }
 .word-cycle > * { grid-area: 1 / 1; }
-.word-cycle > :not(:first-child) { visibility: hidden; }
 
 .cloud-strip {
   position: absolute;
@@ -125,7 +124,7 @@ body { @apply bg-background font-sans text-foreground antialiased; }
 @keyframes rise { from { opacity: 0; translate: 0 16px; } to { opacity: 1; translate: 0 0; } }
 
 @media (prefers-reduced-motion: no-preference) {
-  .word-cycle > * { visibility: visible; opacity: 0; animation: word 7.5s linear infinite both; }
+  .word-cycle > * { opacity: 0; animation: word 7.5s linear infinite both; }
   .word-cycle > :nth-child(2) { animation-delay: 2.5s; }
   .word-cycle > :nth-child(3) { animation-delay: 5s; }
   .cloud-strip { animation: cloud 20s linear infinite; }
@@ -147,5 +146,6 @@ body { @apply bg-background font-sans text-foreground antialiased; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .word-cycle > :not(:first-child) { visibility: hidden; }
   .steps > li, .step-title, .step-detail { transition: none; }
 }
