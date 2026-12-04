@@ -46,7 +46,7 @@ schema CommentReply { body?: string; issue_url: string; user: UserReply | null }
 schema TreeEntry { path: string; type: string }
 schema TreeReply { tree: TreeEntry[]; truncated?: boolean }
 schema ReleaseReply { version: string; dependencies?: Schema.Unknown; peerDependencies?: Schema.Unknown }
-schema PackumentReply { versions: Record<string, Schema.Unknown> }
+schema PackumentReply { versions?: Record<string, Schema.Unknown> }
 schema PostedReply { number: number; html_url: string }
 schema CommentedReply { html_url: string }
 
@@ -323,6 +323,7 @@ effect function registryJson<S extends Schema.Constraint>(url: string, shape: S,
 type Install = { readonly kind: "None" } | { readonly kind: "Latest" } | { readonly kind: "Pinned"; readonly version: string } | { readonly kind: "Highest" }
 
 function installOf(range: string, latest: string): Install {
+  if (range === "latest") return { kind: "Latest" }
   if (semver.validRange(range) === null) return { kind: "None" }
   if (semver.satisfies(latest, range)) return { kind: "Latest" }
   const pinned = semver.valid(range)
@@ -349,7 +350,7 @@ effect function installedRelease(base: string, range: string, latest: Release) {
     }
     case "Highest": {
       const packument = try registryJson(base, PackumentReply, "application/vnd.npm.install-v1+json")
-      const reply = packument === undefined ? undefined : highestIn(packument.versions, range)
+      const reply = packument === undefined ? undefined : highestIn(packument.versions ?? {}, range)
       return reply === undefined ? undefined : releaseOf(reply)
     }
   }
