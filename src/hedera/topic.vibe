@@ -1,0 +1,89 @@
+// spec/index.md, "Story: Trust the money"
+import { Client, PrivateKey, TopicMessageSubmitTransaction } from "@hiero-ledger/sdk-x402"
+import type { Kept } from "../app.vibe"
+
+/**
+ * One event of a budget's log as MultiAgency's HCS topic carries it: the budget by the SHA-256 of its id, never the id,
+ * the event's position in the log, and the event and role exactly as the log keeps them.
+ */
+export interface Message {
+  readonly v: 1
+  readonly budget: string
+  readonly seq: number
+  readonly event: unknown
+  readonly by: unknown
+}
+
+/** An event of a budget's log, at its position in the log. */
+export interface Logged extends Kept {
+  readonly seq: number
+}
+
+/** Where a budget keeps each event it accepted until the event is on the topic. */
+export interface Outbox {
+  /** The events not yet on the topic, in the order of the log. */
+  unwritten(): Logged[]!!
+  /** The event at `seq` is on the topic, in the transaction `transaction`. */
+  written(seq: number, transaction: string): void!!
+}
+
+/** The topic did not take a message, or did not confirm it: it is sent again later. */
+export error NotWritten { reason: string }
+
+/** Sends one message to the topic and answers with its transaction id, once the network confirmed it. */
+export interface Topic {
+  submit(message: string): string!NotWritten
+}
+
+/** What writing to MultiAgency's topic takes: the network, the topic, the account that pays for each message and its key. */
+export interface TopicConfig {
+  readonly NETWORK: string
+  readonly CONTRACTOR_ACCOUNT: string
+  readonly HCS_TOPIC?: string
+  readonly CONTRACTOR_KEY?: string
+  /** A gRPC-web proxy of one consensus node, node 0.0.3, in place of the network's own: a local node's. */
+  readonly HEDERA_NODE?: string
+}
+
+/** MultiAgency's topic on Hedera, or undefined where the topic or the key is not configured: events then wait in the outbox. */
+export function hederaTopic(config: TopicConfig): Topic | undefined {
+  const { NETWORK, CONTRACTOR_ACCOUNT, HCS_TOPIC, CONTRACTOR_KEY, HEDERA_NODE } = config
+  if (!HCS_TOPIC || !CONTRACTOR_KEY) return undefined
+  const client = () => {
+    const network = HEDERA_NODE ? Client.forNetwork({ [HEDERA_NODE]: "0.0.3" }) : NETWORK === "hedera:mainnet" ? Client.forMainnet() : Client.forTestnet()
+    return network.setOperator(CONTRACTOR_ACCOUNT, PrivateKey.fromStringECDSA(CONTRACTOR_KEY))
+  }
+  return {
+    effect submit(message) {
+      return try tryPromise({
+        try: async () => {
+          const operator = client()
+          try {
+            const submitted = await new TopicMessageSubmitTransaction().setTopicId(HCS_TOPIC).setMessage(message).execute(operator)
+            await submitted.getReceipt(operator)
+            return submitted.transactionId.toString()
+          } finally {
+            operator.close()
+          }
+        },
+        catch: (error) => new NotWritten({ reason: String(error) }),
+      })
+    },
+  }
+}
+
+/**
+ * Writes each unwritten event of the budget hashed as `budget` to the topic, one at a time in the order of the log, and
+ * marks each written as soon as the network confirms it. It stops at the first that is not written, which stays in the
+ * outbox for the next try.
+ */
+export effect function publish(budget: string, outbox: Outbox, topic: Topic): void!NotWritten {
+  for (;;) {
+    const unwritten = try outbox.unwritten()
+    if (unwritten.length === 0) return
+    for (const { seq, event, by } of unwritten) {
+      const message: Message = { v: 1, budget, seq, event, by }
+      try outbox.written(seq, try topic.submit(JSON.stringify(message)))
+    }
+  }
+}
