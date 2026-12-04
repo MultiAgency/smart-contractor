@@ -14,7 +14,7 @@
     "build": "vibelang",
     "typecheck": "vibelang --noEmit -p tsconfig.json && vibelang --noEmit -p deploy/tsconfig.json && vibelang --noEmit -p web/tsconfig.json",
     "build:web": "vite build -c web/vite.config.ts",
-    "build:worker": "vite build -c deploy/vite.config.ts",
+    "build:worker": "pnpm -s gen && vite build -c deploy/vite.config.ts",
     "dev:web": "vite -c web/vite.config.ts",
     "test": "vitest run",
     "demo": "pnpm -s gen && node --import vibelang/register src/demo.vibe",
