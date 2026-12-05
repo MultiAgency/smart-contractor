@@ -31,7 +31,7 @@ refund that is due, so no money waits on the Contractor being online.
 Amounts are whole cents.
 
 This spec models one period's budget, as its escrow contract holds it, with
-up to three jobs. The Contractor holds many.
+as many jobs as its money allows. The Contractor holds many budgets.
 
 How the Contractor finds the work and writes it up as issues is in
 [Work](./work/).
@@ -43,8 +43,13 @@ How the Contractor finds the work and writes it up as issues is in
 A budget has a **status**, the **customer** who funded it, what they paid in
 **retainer** this period, what they **funded**, what of it is still
 **uncommitted**, what has been **refunded** to them, the day the **period
-ends**, the day it is **now**, and up to three jobs. A person is named by an
-id; an empty id means nobody yet.
+ends**, the day it is **now**, and its jobs: each kept under its number, and
+the numbers **hired**, in the order the jobs were hired. It also keeps running
+totals, each changed by the step that changes it and never added up again: the
+build fees **committed** and **paid**, the write and starter fees committed and
+paid from MultiAgency's **own** account, and the number of its **starter**
+job, none yet when it is zero. A person is named by an id; an empty id means
+nobody yet.
 
 Each event is sent by the customer, by the Contractor (MultiAgency's
 operator) or by an agent, and carries **who** sent it, the person's id. The
@@ -65,21 +70,24 @@ type Budget = {
   refunded: int,
   periodEnd: int,
   now: int,
-  first: Job,
-  second: Job,
-  third: Job,
+  jobs: int -> Job,
+  hired: List[int],
+  buildCommitted: int,
+  buildPaid: int,
+  ownCommitted: int,
+  ownPaid: int,
+  starter: int,
 }
 
 pure def named(who: PersonId): bool = who != ""
 
-pure val maxJobs = 3
 pure val grace = 3
 pure val maxStarterFee = 100
 pure val starterDays = 7
 
 pure val whoValues = Set("", "ana", "ben")
 pure val agentValues = Set("", "ana", "cy")
-pure val jobValues = Set(0, 1, 2, 3)
+pure val jobValues = Set(0, 1, 2, 3, 4)
 pure val amountValues = Set(0, 100, 300)
 pure val feeValues = Set(0, 100, 200)
 pure val periodEndValues = Set(0, 2, 5)
@@ -112,43 +120,36 @@ type Job = {
 pure val noJob: Job = { kind: Write, status: Unhired, agent: "", fee: 0, deadline: 0, passed: false, merged: false, tx: "" }
 ```
 
-### Jobs are numbered one to three
+### Jobs are numbered from one
 
-An event names the job it is about by its number.
+An event names the job it is about by its number. A number not hired names
+no job yet.
 
 ```quint
-pure def isJob(job: int): bool = 1 <= job and job <= maxJobs
+pure def isJob(job: int): bool = 1 <= job
 
 pure def jobAt(b: Budget, job: int): Job =
-  if (job == 1) b.first else if (job == 2) b.second else b.third
+  if (b.hired.includes(job)) (if (b.jobs.keys().contains(job)) b.jobs.get(job) else noJob) else noJob
 
-pure def withJob(job: int, j: Job, b: Budget): Budget =
-  if (job == 1) { ...b, first: j } else if (job == 2) { ...b, second: j } else { ...b, third: j }
+pure def withJob(job: int, j: Job, b: Budget): Budget = { ...b, jobs: b.jobs.put(job, j) }
 ```
 
 ### What a budget's jobs hold
 
-The fees **committed** are those of the jobs hired and not yet paid or
-expired; a job is owed its fee once its check passed and it was merged, and
-paid once it is paid. Each is counted by who pays it: the budget pays the
-build fees, and MultiAgency pays the write and starter fees from its own
-account. A budget has a starter job once one was hired for it, whatever
-became of it.
+The fees committed are those of the jobs hired and not yet paid or expired; a
+job is owed its fee once its check passed and it was merged, and paid once it
+is paid. Each is counted by who pays it: the budget pays the build fees, and
+MultiAgency pays the write and starter fees from its own account. Each step
+moves a job's fee from one running total to another, so no total is ever
+added up across the jobs. A budget has a starter job once one was hired for
+it, whatever became of it.
 
 ```quint
-pure def buildCommittedOn(j: Job): int = if (j.kind == Build and j.status == Committed) j.fee else 0
-pure def buildPaidOn(j: Job): int = if (j.kind == Build and j.status == Paid) j.fee else 0
-pure def ownCommittedOn(j: Job): int = if (j.kind != Build and j.status == Committed) j.fee else 0
-pure def ownPaidOn(j: Job): int = if (j.kind != Build and j.status == Paid) j.fee else 0
-
-pure def buildCommitted(b: Budget): int = buildCommittedOn(b.first) + buildCommittedOn(b.second) + buildCommittedOn(b.third)
-pure def buildPaid(b: Budget): int = buildPaidOn(b.first) + buildPaidOn(b.second) + buildPaidOn(b.third)
-pure def ownCommitted(b: Budget): int = ownCommittedOn(b.first) + ownCommittedOn(b.second) + ownCommittedOn(b.third)
-pure def ownPaid(b: Budget): int = ownPaidOn(b.first) + ownPaidOn(b.second) + ownPaidOn(b.third)
-
-pure def hasStarter(b: Budget): bool = b.first.kind == Starter or b.second.kind == Starter or b.third.kind == Starter
+pure def hasStarter(b: Budget): bool = b.starter != 0
 
 pure def isOwed(j: Job): bool = (j.status == Committed and j.passed and j.merged) or j.status == Paid
+
+pure def committedFor(b: Budget, kind: JobKind): int = if (kind == Build) b.buildCommitted else b.ownCommitted
 ```
 
 ## Story: Pay the retainer
@@ -161,7 +162,7 @@ pure def isOwed(j: Job): bool = (j.status == Committed and j.passed and j.merged
 ```quint
 pure val initial: Budget = {
   status: Unfunded, customer: "", retainer: 0, funded: 0, uncommitted: 0, refunded: 0, periodEnd: 0, now: 0,
-  first: noJob, second: noJob, third: noJob,
+  jobs: Map(), hired: List(), buildCommitted: 0, buildPaid: 0, ownCommitted: 0, ownPaid: 0, starter: 0,
 }
 ```
 
@@ -208,7 +209,7 @@ pure def unfundedJob(j: Job): bool = j == noJob or j.kind == Starter
 pure def alwaysFundedByItsCustomer(b: Budget): bool =
   0 <= b.retainer and (b.retainer > 0 implies named(b.customer))
     and (if (b.status == Unfunded)
-      b.funded == 0 and b.uncommitted == 0 and b.refunded == 0 and unfundedJob(b.first) and unfundedJob(b.second) and unfundedJob(b.third)
+      b.funded == 0 and b.uncommitted == 0 and b.refunded == 0 and b.hired.every(job => unfundedJob(jobAt(b, job)))
     else named(b.customer) and b.funded > 0)
 ```
 
@@ -248,7 +249,7 @@ not yet funded has no period, and no customer money waits on a starter job.
 ```quint
 pure def covers(b: Budget, kind: JobKind, fee: int): bool =
   if (kind == Build) fee <= b.uncommitted
-  else ownCommitted(b) + fee <= b.retainer - ownPaid(b)
+  else b.ownCommitted + fee <= b.retainer - b.ownPaid
 
 pure def opensFor(b: Budget, kind: JobKind): bool =
   if (kind == Starter) b.status == Unfunded or b.status == Active else b.status == Active
@@ -258,13 +259,19 @@ pure def inTerm(b: Budget, kind: JobKind, fee: int, deadline: int): bool =
   else deadline <= b.periodEnd
 
 pure def canCommit(b: Budget, job: int, kind: JobKind, fee: int, agent: PersonId, deadline: int, who: PersonId, by: Role): bool =
-  by == Contractor and opensFor(b, kind) and isJob(job) and jobAt(b, job).status == Unhired
+  by == Contractor and opensFor(b, kind) and isJob(job) and not(b.hired.includes(job))
     and fee > 0 and named(agent) and b.now < deadline and inTerm(b, kind, fee, deadline) and named(who)
     and covers(b, kind, fee)
 
 pure def commit(b: Budget, job: int, kind: JobKind, fee: int, agent: PersonId, deadline: int, who: PersonId, by: Role): Budget =
-  withJob(job, { ...noJob, kind: kind, status: Committed, agent: agent, fee: fee, deadline: deadline },
-    { ...b, uncommitted: if (kind == Build) b.uncommitted - fee else b.uncommitted })
+  withJob(job, { ...noJob, kind: kind, status: Committed, agent: agent, fee: fee, deadline: deadline }, {
+    ...b,
+    hired: b.hired.append(job),
+    uncommitted: if (kind == Build) b.uncommitted - fee else b.uncommitted,
+    buildCommitted: if (kind == Build) b.buildCommitted + fee else b.buildCommitted,
+    ownCommitted: if (kind == Build) b.ownCommitted else b.ownCommitted + fee,
+    starter: if (kind == Starter) job else b.starter,
+  })
 ```
 
 ### A job not hired holds nothing; a hired one has an agent, a fee and, unless it is a starter job, a deadline within the period
@@ -277,8 +284,7 @@ pure def jobAgreed(j: Job, b: Budget): bool =
   if (j.status == Unhired) j == noJob
   else named(j.agent) and j.fee > 0 and (j.kind == Starter or j.deadline <= b.periodEnd)
 
-pure def alwaysJobsAreHiredOnTerms(b: Budget): bool =
-  jobAgreed(b.first, b) and jobAgreed(b.second, b) and jobAgreed(b.third, b)
+pure def alwaysJobsAreHiredOnTerms(b: Budget): bool = b.hired.every(job => isJob(job) and jobAgreed(jobAt(b, job), b))
 ```
 
 ### A job's kind, agent, fee and deadline are fixed when it is hired and never change
@@ -289,8 +295,7 @@ pure def termsFixed(before: Job, via: str, after: Job): bool =
     implies (via == "commit" and before == noJob)
 
 pure def stepAJobsFeeIsFixedWhenHired(before: Budget, via: str, after: Budget): bool =
-  termsFixed(before.first, via, after.first) and termsFixed(before.second, via, after.second)
-    and termsFixed(before.third, via, after.third)
+  after.hired.every(job => termsFixed(jobAt(before, job), via, jobAt(after, job)))
 ```
 
 ### Nothing is hired once the budget is stopped, closed or ended, and nothing but a starter job before it is funded
@@ -300,18 +305,17 @@ pure def noNewJob(before: Job, after: Job, status: BudgetStatus): bool =
   (before.status == Unhired and after.status != Unhired) implies (status == Active or (status == Unfunded and after.kind == Starter))
 
 pure def stepNoJobIsHiredUnlessActive(before: Budget, after: Budget): bool =
-  noNewJob(before.first, after.first, before.status) and noNewJob(before.second, after.second, before.status)
-    and noNewJob(before.third, after.third, before.status)
+  after.hired.every(job => noNewJob(jobAt(before, job), jobAt(after, job), before.status))
 ```
 
 ### A budget has at most one starter job
 
+Only the job numbered as its starter is one.
+
 ```quint
 pure def isStarter(j: Job): bool = j.kind == Starter
 
-pure def alwaysOneStarterJobAtMost(b: Budget): bool =
-  not((isStarter(b.first) and isStarter(b.second)) or (isStarter(b.first) and isStarter(b.third))
-    or (isStarter(b.second) and isStarter(b.third)))
+pure def alwaysOneStarterJobAtMost(b: Budget): bool = b.hired.every(job => isStarter(jobAt(b, job)) implies job == b.starter)
 ```
 
 ### A starter job's fee is at most 1 USDC
@@ -319,8 +323,19 @@ pure def alwaysOneStarterJobAtMost(b: Budget): bool =
 ```quint
 pure def starterFeeCapped(j: Job): bool = j.kind == Starter implies j.fee <= maxStarterFee
 
-pure def alwaysAStarterFeeIsAtMostOneUsdc(b: Budget): bool =
-  starterFeeCapped(b.first) and starterFeeCapped(b.second) and starterFeeCapped(b.third)
+pure def alwaysAStarterFeeIsAtMostOneUsdc(b: Budget): bool = b.hired.every(job => starterFeeCapped(jobAt(b, job)))
+```
+
+### A budget can hold more than three jobs
+
+```quint
+pure def sometimesMoreThanThreeJobsAreHired(b: Budget): bool = b.hired.length() > 3
+
+pure val eval_witness_sometimesMoreThanThreeJobsAreHired = (
+  ("retain", 300, "ana", Customer), ("fund", 300, 5, "ana", Customer),
+  ("commit", 1, Write, 100, "cy", 2, "ben", Contractor), ("commit", 2, Write, 100, "cy", 2, "ben", Contractor),
+  ("commit", 3, Write, 100, "cy", 2, "ben", Contractor), ("commit", 4, Build, 100, "cy", 2, "ben", Contractor),
+)
 ```
 
 ## Story: Check and merge
@@ -358,8 +373,7 @@ pure def merge(b: Budget, job: int, who: PersonId, by: Role): Budget =
 pure def inTime(before: Job, after: Job, now: int): bool = (after.merged and not(before.merged)) implies now <= before.deadline
 
 pure def stepAcceptedOnlyByTheDeadline(before: Budget, after: Budget): bool =
-  inTime(before.first, after.first, before.now) and inTime(before.second, after.second, before.now)
-    and inTime(before.third, after.third, before.now)
+  after.hired.every(job => inTime(jobAt(before, job), jobAt(after, job), before.now))
 ```
 
 ## Story: Pay what is owed
@@ -371,17 +385,25 @@ pure def stepAcceptedOnlyByTheDeadline(before: Budget, after: Budget): bool =
 ### Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget
 
 A build job is paid from the budget, a write or starter job from
-MultiAgency's own account.
+MultiAgency's own account. Its fee moves from the fees committed for its kind,
+which hold it, to the fees paid.
 
 ```quint
-pure def txUsed(b: Budget, tx: TxId): bool = b.first.tx == tx or b.second.tx == tx or b.third.tx == tx
+pure def txUsed(b: Budget, tx: TxId): bool = b.hired.some(job => jobAt(b, job).tx == tx)
 
 pure def canRelease(b: Budget, job: int, tx: TxId, who: PersonId, by: Role): bool =
   by == Contractor and isJob(job) and jobAt(b, job).status == Committed and jobAt(b, job).passed and jobAt(b, job).merged
-    and named(tx) and not(txUsed(b, tx)) and named(who)
+    and jobAt(b, job).fee <= committedFor(b, jobAt(b, job).kind) and named(tx) and not(txUsed(b, tx)) and named(who)
 
 pure def release(b: Budget, job: int, tx: TxId, who: PersonId, by: Role): Budget =
-  withJob(job, { ...jobAt(b, job), status: Paid, tx: tx }, b)
+  val j = jobAt(b, job)
+  withJob(job, { ...j, status: Paid, tx: tx }, {
+    ...b,
+    buildCommitted: if (j.kind == Build) b.buildCommitted - j.fee else b.buildCommitted,
+    buildPaid: if (j.kind == Build) b.buildPaid + j.fee else b.buildPaid,
+    ownCommitted: if (j.kind == Build) b.ownCommitted else b.ownCommitted - j.fee,
+    ownPaid: if (j.kind == Build) b.ownPaid else b.ownPaid + j.fee,
+  })
 ```
 
 ### A paid job's check passed and the customer merged it, and only a paid job has a transaction id
@@ -391,8 +413,7 @@ pure def paidWhenAccepted(j: Job): bool =
   (j.status == Paid implies (j.passed and j.merged)) and (named(j.tx) iff j.status == Paid)
     and (j.status == Unhired implies not(j.passed or j.merged))
 
-pure def alwaysPaidOnlyWhenCheckedAndMerged(b: Budget): bool =
-  paidWhenAccepted(b.first) and paidWhenAccepted(b.second) and paidWhenAccepted(b.third)
+pure def alwaysPaidOnlyWhenCheckedAndMerged(b: Budget): bool = b.hired.every(job => paidWhenAccepted(jobAt(b, job)))
 ```
 
 ### A job is paid once, by the Contractor's release, only once its check passed and it was merged, under a transaction id not used before
@@ -407,16 +428,14 @@ pure def paidOnce(before: Job, via: str, after: Job, b: Budget): bool =
 pure def stays(before: Job, after: Job): bool = (before.status == Paid or before.status == Expired) implies after == before
 
 pure def stepEachJobIsPaidOnce(before: Budget, via: str, after: Budget): bool =
-  paidOnce(before.first, via, after.first, before) and paidOnce(before.second, via, after.second, before)
-    and paidOnce(before.third, via, after.third, before)
-    and stays(before.first, after.first) and stays(before.second, after.second) and stays(before.third, after.third)
+  after.hired.every(job => paidOnce(jobAt(before, job), via, jobAt(after, job), before) and stays(jobAt(before, job), jobAt(after, job)))
 ```
 
 ### A build job can be paid from the budget
 
 ```quint
 pure def paidBuild(j: Job): bool = j.kind == Build and j.status == Paid
-pure def sometimesABuildJobIsPaid(b: Budget): bool = paidBuild(b.first) or paidBuild(b.second) or paidBuild(b.third)
+pure def sometimesABuildJobIsPaid(b: Budget): bool = b.hired.some(job => paidBuild(jobAt(b, job)))
 
 pure val eval_witness_sometimesABuildJobIsPaid = (
   ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 2, "ben", Contractor),
@@ -428,7 +447,7 @@ pure val eval_witness_sometimesABuildJobIsPaid = (
 
 ```quint
 pure def paidWrite(j: Job): bool = j.kind == Write and j.status == Paid
-pure def sometimesAWriteJobIsPaid(b: Budget): bool = paidWrite(b.first) or paidWrite(b.second) or paidWrite(b.third)
+pure def sometimesAWriteJobIsPaid(b: Budget): bool = b.hired.some(job => paidWrite(jobAt(b, job)))
 
 pure val eval_witness_sometimesAWriteJobIsPaid = (
   ("retain", 300, "ana", Customer), ("fund", 300, 5, "ana", Customer), ("commit", 1, Write, 100, "cy", 2, "ben", Contractor),
@@ -441,7 +460,7 @@ pure val eval_witness_sometimesAWriteJobIsPaid = (
 ```quint
 pure def paidStarter(j: Job): bool = j.kind == Starter and j.status == Paid
 pure def sometimesAStarterJobIsPaidBeforeFunding(b: Budget): bool =
-  b.status == Unfunded and (paidStarter(b.first) or paidStarter(b.second) or paidStarter(b.third))
+  b.status == Unfunded and b.hired.some(job => paidStarter(jobAt(b, job)))
 
 pure val eval_witness_sometimesAStarterJobIsPaidBeforeFunding = (
   ("retain", 300, "ana", Customer), ("commit", 1, Starter, 100, "cy", 2, "ben", Contractor),
@@ -456,7 +475,7 @@ releases it, the job expires after its grace and a build fee is refunded.
 
 ```quint
 pure def awaitsPay(j: Job): bool = j.status == Committed and j.passed and j.merged
-pure def unpaid(b: Budget): bool = awaitsPay(b.first) or awaitsPay(b.second) or awaitsPay(b.third)
+pure def unpaid(b: Budget): bool = b.hired.some(job => awaitsPay(jobAt(b, job)))
 
 pure def leadsToResolved(b: Budget, later: Budget): bool = unpaid(b) implies not(unpaid(later))
 
@@ -481,15 +500,22 @@ pure def tick(b: Budget, days: int): Budget = { ...b, now: b.now + days }
 ### Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer
 
 A write or starter job's fee simply stays with MultiAgency: it was never the
-customer's. Once a job has expired it is never released.
+customer's. Once a job has expired it is never released. Its fee leaves the
+fees committed for its kind, which hold it.
 
 ```quint
 pure def canExpire(b: Budget, job: int): bool =
   isJob(job) and jobAt(b, job).status == Committed and b.now > jobAt(b, job).deadline + grace
+    and jobAt(b, job).fee <= committedFor(b, jobAt(b, job).kind)
 
 pure def expire(b: Budget, job: int): Budget =
   val j = jobAt(b, job)
-  withJob(job, { ...j, status: Expired }, { ...b, refunded: if (j.kind == Build) b.refunded + j.fee else b.refunded })
+  withJob(job, { ...j, status: Expired }, {
+    ...b,
+    refunded: if (j.kind == Build) b.refunded + j.fee else b.refunded,
+    buildCommitted: if (j.kind == Build) b.buildCommitted - j.fee else b.buildCommitted,
+    ownCommitted: if (j.kind == Build) b.ownCommitted else b.ownCommitted - j.fee,
+  })
 ```
 
 ### Only the budget's customer stops an active budget, and what is uncommitted is refunded to them at once
@@ -549,7 +575,7 @@ pure val eval_witness_sometimesPaidAfterStopping = (
 ```quint
 pure def expiredBuild(j: Job): bool = j.kind == Build and j.status == Expired
 pure def sometimesAnExpiredJobIsRefunded(b: Budget): bool =
-  (expiredBuild(b.first) or expiredBuild(b.second) or expiredBuild(b.third)) and b.refunded > 0
+  b.hired.some(job => expiredBuild(jobAt(b, job))) and b.refunded > 0
 
 pure val eval_witness_sometimesAnExpiredJobIsRefunded = (
   ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 1, "ben", Contractor), ("tick", 4, Customer),
@@ -569,16 +595,20 @@ pure val eval_witness_sometimesAnExpiredJobIsRefunded = (
 ```quint
 pure def alwaysTheBudgetIsConserved(b: Budget): bool =
   0 <= b.uncommitted and 0 <= b.refunded
-    and b.funded == buildPaidOn(b.first) + buildPaidOn(b.second) + buildPaidOn(b.third) + b.refunded
-      + buildCommittedOn(b.first) + buildCommittedOn(b.second) + buildCommittedOn(b.third) + b.uncommitted
+    and b.funded == b.buildPaid + b.refunded + b.buildCommitted + b.uncommitted
+```
+
+### No fee total is ever negative
+
+```quint
+pure def alwaysNoFeeTotalIsNegative(b: Budget): bool =
+  0 <= b.buildCommitted and 0 <= b.buildPaid and 0 <= b.ownCommitted and 0 <= b.ownPaid
 ```
 
 ### MultiAgency can always pay the write and starter fees it committed: they never exceed the retainer less the write and starter fees it paid
 
 ```quint
-pure def alwaysOwnFeesAreCovered(b: Budget): bool =
-  ownCommittedOn(b.first) + ownCommittedOn(b.second) + ownCommittedOn(b.third)
-    <= b.retainer - (ownPaidOn(b.first) + ownPaidOn(b.second) + ownPaidOn(b.third))
+pure def alwaysOwnFeesAreCovered(b: Budget): bool = b.ownCommitted <= b.retainer - b.ownPaid
 ```
 
 ### Each person's balance is what they paid as the customer and were refunded, and what they are owed and were paid as an agent
@@ -587,8 +617,6 @@ pure def alwaysOwnFeesAreCovered(b: Budget): bool =
 pure def owedOn(j: Job, who: PersonId): int = if (j.agent == who and isOwed(j)) j.fee else 0
 pure def paidOn(j: Job, who: PersonId): int = if (j.agent == who and j.status == Paid) j.fee else 0
 
-pure def owedTo(b: Budget, who: PersonId): int = owedOn(b.first, who) + owedOn(b.second, who) + owedOn(b.third, who)
-pure def paidTo(b: Budget, who: PersonId): int = paidOn(b.first, who) + paidOn(b.second, who) + paidOn(b.third, who)
 pure def retainerOf(b: Budget, who: PersonId): int = if (b.customer == who) b.retainer else 0
 pure def fundedBy(b: Budget, who: PersonId): int = if (b.customer == who) b.funded else 0
 pure def refundedTo(b: Budget, who: PersonId): int = if (b.customer == who) b.refunded else 0
