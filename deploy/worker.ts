@@ -447,7 +447,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   private async snapshot(id: string): Promise<BudgetSnapshot> {
     const { budget, log } = await this.run(Budgets.use((budgets) => Effect.all({ budget: budgets.get(OWN), log: budgets.log(OWN) })));
-    return { id, budget, log };
+    const answered: BudgetSnapshot = JSON.parse(JSON.stringify({ id, budget, log }));
+    return answered;
   }
 
   /** The alarm, at the earliest of the next due day, the next payout and the next write to the topic. */
