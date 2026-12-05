@@ -17,7 +17,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BudgetDO, PaymentsDO } from "./deploy/worker.ts";
+import type { BudgetDO, InstallationsDO, PaymentsDO } from "./deploy/worker.ts";
 
 const FACILITATORS = {
   "hedera:testnet": "https://api.testnet.blocky402.com",
@@ -37,9 +37,17 @@ const TEST_DAY_MS = 1_000;
 
 const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } as const;
 
+const GITHUB_APP = { id: "6062487", slug: "general-contractor" } as const;
+
+interface GitHubSecrets {
+  readonly webhookSecret: Option.Option<Redacted.Redacted<string>>;
+  readonly appKey: Option.Option<Redacted.Redacted<string>>;
+}
+
 const SmartContractor = (
   tokens: Effect.Success<typeof BearerTokens>,
   operatorKey: Option.Option<Redacted.Redacted<string>>,
+  github: GitHubSecrets,
   dayMs: number,
   production: boolean,
 ) =>
@@ -58,11 +66,19 @@ const SmartContractor = (
       ...(process.env.MIRROR_NODE ? { MIRROR_NODE: process.env.MIRROR_NODE } : {}),
       ...(process.env.ESCROW_CONTRACT ? { ESCROW_CONTRACT: process.env.ESCROW_CONTRACT } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
+      GITHUB_APP_ID: GITHUB_APP.id,
+      GITHUB_APP_SLUG: GITHUB_APP.slug,
+      GITHUB_API: process.env.GITHUB_API ?? "https://api.github.com",
+      ...(Option.isSome(github.webhookSecret) ? { GITHUB_WEBHOOK_SECRET: github.webhookSecret.value } : {}),
+      ...(Option.isSome(github.appKey) ? { GITHUB_APP_PRIVATE_KEY: github.appKey.value } : {}),
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
       }),
       PAYMENTS: Workers.DurableObject<PaymentsDO>("PaymentsDO", {
         className: "PaymentsDO",
+      }),
+      INSTALLATIONS: Workers.DurableObject<InstallationsDO>("InstallationsDO", {
+        className: "InstallationsDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
       BEARER_TOKENS: Output.map(
@@ -163,7 +179,11 @@ export default Alchemy.Stack(
     const bearerTokens = yield* BearerTokens;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
     const operatorKey = yield* Config.option(Config.Redacted("OPERATOR_KEY"));
-    const worker = yield* SmartContractor(bearerTokens, operatorKey, dayMs, stageTarget.kind === "production").pipe(
+    const github = {
+      webhookSecret: yield* Config.option(Config.Redacted("GITHUB_WEBHOOK_SECRET")),
+      appKey: yield* Config.option(Config.Redacted("GITHUB_APP_PRIVATE_KEY")),
+    };
+    const worker = yield* SmartContractor(bearerTokens, operatorKey, github, dayMs, stageTarget.kind === "production").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {

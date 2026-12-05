@@ -12,7 +12,10 @@ import { idOn } from "../src/kinds/endpoint.vibe";
 import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, clock, funder, payer, paymaster } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
+import { type GitHubEnv, MAX_WEBHOOK_BYTES, deliveryOf, installUrl, signedBy, slugOf } from "./github.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
+
+export { InstallationsDO } from "./installations.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
@@ -57,7 +60,11 @@ type BodyRead =
   | { readonly ok: true; readonly data: unknown }
   | { readonly ok: false; readonly status: 400 | 413; readonly error: string };
 
-const readJsonBounded = async (request: Request, maxBytes: number): Promise<BodyRead> => {
+type BytesRead =
+  | { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> }
+  | { readonly ok: false; readonly status: 400 | 413; readonly error: string };
+
+const readBounded = async (request: Request, maxBytes: number): Promise<BytesRead> => {
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     const parsedLength = Number(contentLength);
@@ -66,7 +73,7 @@ const readJsonBounded = async (request: Request, maxBytes: number): Promise<Body
     }
   }
   if (!request.body) {
-    return { ok: false, status: 400, error: "invalid JSON body" };
+    return { ok: false, status: 400, error: "no request body" };
   }
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -83,7 +90,7 @@ const readJsonBounded = async (request: Request, maxBytes: number): Promise<Body
       chunks.push(value);
     }
   } catch {
-    return { ok: false, status: 400, error: "invalid JSON body" };
+    return { ok: false, status: 400, error: "unreadable request body" };
   }
   const merged = new Uint8Array(total);
   let offset = 0;
@@ -91,11 +98,21 @@ const readJsonBounded = async (request: Request, maxBytes: number): Promise<Body
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return { ok: true, bytes: merged };
+};
+
+const parseJson = (bytes: Uint8Array<ArrayBuffer>): { readonly ok: true; readonly data: unknown } | undefined => {
   try {
-    return { ok: true, data: JSON.parse(new TextDecoder().decode(merged)) as unknown };
+    return { ok: true, data: JSON.parse(new TextDecoder().decode(bytes)) as unknown };
   } catch {
-    return { ok: false, status: 400, error: "invalid JSON body" };
+    return undefined;
   }
+};
+
+const readJsonBounded = async (request: Request, maxBytes: number): Promise<BodyRead> => {
+  const read = await readBounded(request, maxBytes);
+  if (!read.ok) return read.status === 413 ? read : { ok: false, status: 400, error: "invalid JSON body" };
+  return parseJson(read.bytes) ?? { ok: false, status: 400, error: "invalid JSON body" };
 };
 
 class Unreadable extends Data.TaggedError("Unreadable")<{ readonly status: 400 | 413; readonly error: string }> {}
@@ -602,6 +619,33 @@ export class PaymentsDO extends DurableObject {
   }
 }
 
+/** A delivery from the App: refused unless GitHub signed exactly these bytes with the webhook secret; installation events update which repositories the Contractor may work on. */
+const webhook = async (request: Request, env: SmartContractorEnv): Promise<{ readonly status: number; readonly body: unknown }> => {
+  if (env.GITHUB_WEBHOOK_SECRET === undefined) return { status: 503, body: { error: "github_not_configured" } };
+  const read = await readBounded(request, MAX_WEBHOOK_BYTES);
+  if (!read.ok) return { status: read.status, body: { ok: false, error: read.error } };
+  if (!(await signedBy(env.GITHUB_WEBHOOK_SECRET, read.bytes, request.headers.get("x-hub-signature-256")))) {
+    return { status: 401, body: { ok: false, error: "not signed with the App's webhook secret" } };
+  }
+  const event = request.headers.get("x-github-event") ?? "";
+  const payload = parseJson(read.bytes);
+  const delivery = payload === undefined ? undefined : deliveryOf(event, payload.data);
+  if (delivery === undefined) return { status: 400, body: { ok: false, error: `not what GitHub sends for ${event || "an event"}` } };
+  if (delivery.kind === "ignored") return { status: 202, body: { ok: true, ignored: delivery.event } };
+  const applied = await env.INSTALLATIONS.getByName("installations").apply(read.bytes, delivery.change);
+  return { status: 200, body: { ok: true, applied } };
+};
+
+const REPOSITORY_PATH = /^\/api\/github\/repos\/([^/]+)\/([^/]+)$/;
+
+/** Whether the App is installed on a repository, and where to install it. */
+const installation = async (match: RegExpExecArray, env: SmartContractorEnv & GitHubEnv): Promise<Response> => {
+  const slug = slugOf(match[1] ?? "", match[2] ?? "");
+  if (slug === undefined) return jsonResponse({ ok: false, error: "not a repository: /api/github/repos/<owner>/<name>" }, 400);
+  const installed = (await env.INSTALLATIONS.getByName("installations").installation(slug)) !== undefined;
+  return jsonResponse({ repository: slug, installed, install: installUrl(env) });
+};
+
 type Endpoint = (typeof instances.Endpoint)[number];
 
 type BudgetRoute =
@@ -634,6 +678,16 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true });
+    }
+    if (url.pathname === "/api/github/webhook") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      const { status, body } = await webhook(request, env);
+      return jsonResponse(body, status);
+    }
+    const repository = REPOSITORY_PATH.exec(url.pathname);
+    if (repository !== null) {
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      return installation(repository, env);
     }
     const route = parseBudgetPath(request.method, url.pathname);
     if (route.kind === "invalid") {

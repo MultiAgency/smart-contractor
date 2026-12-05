@@ -1,0 +1,148 @@
+export interface GitHubEnv {
+  readonly GITHUB_APP_ID: string;
+  readonly GITHUB_APP_SLUG: string;
+  readonly GITHUB_API: string;
+  readonly GITHUB_WEBHOOK_SECRET?: string;
+  readonly GITHUB_APP_PRIVATE_KEY?: string;
+}
+
+export const MAX_WEBHOOK_BYTES = 4_194_304;
+const SIGNATURE = /^sha256=([0-9a-f]{64})$/;
+const SLUG = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+export interface Repository {
+  readonly id: number;
+  readonly fullName: string;
+}
+
+/** What a verified delivery asks of the installations: only what the App's installation events say, nothing else. */
+export type Change =
+  | { readonly kind: "installed"; readonly installation: number; readonly account: string; readonly repositories: readonly Repository[] }
+  | { readonly kind: "uninstalled"; readonly installation: number }
+  | { readonly kind: "suspended"; readonly installation: number; readonly suspended: boolean }
+  | { readonly kind: "granted"; readonly installation: number; readonly account: string; readonly repositories: readonly Repository[] }
+  | { readonly kind: "revoked"; readonly installation: number; readonly repositories: readonly Repository[] };
+
+export type Delivery =
+  | { readonly kind: "change"; readonly change: Change }
+  | { readonly kind: "ignored"; readonly event: string };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const hexBytes = (hex: string): Uint8Array<ArrayBuffer> => Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+
+/** Whether `signature`, GitHub's `X-Hub-Signature-256`, is the HMAC-SHA256 of exactly `body` under `secret`, compared in constant time. */
+export const signedBy = async (secret: string, body: Uint8Array<ArrayBuffer>, signature: string | null): Promise<boolean> => {
+  const hex = SIGNATURE.exec(signature ?? "")?.[1];
+  if (hex === undefined) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  return crypto.subtle.verify("HMAC", key, hexBytes(hex), body);
+};
+
+const repositoriesIn = (value: unknown): Repository[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const repositories = value.flatMap((entry) =>
+    isRecord(entry) && Number.isSafeInteger(entry.id) && typeof entry.full_name === "string" && SLUG.test(entry.full_name)
+      ? [{ id: entry.id as number, fullName: entry.full_name.toLowerCase() }]
+      : [],
+  );
+  return repositories.length === value.length ? repositories : undefined;
+};
+
+const installationIn = (payload: Record<string, unknown>): { id: number; account: string } | undefined => {
+  const { installation } = payload;
+  if (!isRecord(installation) || !Number.isSafeInteger(installation.id) || (installation.id as number) <= 0) return undefined;
+  const account = isRecord(installation.account) && typeof installation.account.login === "string" ? installation.account.login : "";
+  return { id: installation.id as number, account };
+};
+
+/** What a delivery GitHub signed asks of the installations, or undefined when its payload is not what GitHub sends for its event. */
+export const deliveryOf = (event: string, payload: unknown): Delivery | undefined => {
+  if (event !== "installation" && event !== "installation_repositories") return { kind: "ignored", event };
+  if (!isRecord(payload) || typeof payload.action !== "string") return undefined;
+  const installation = installationIn(payload);
+  if (installation === undefined) return undefined;
+  const { id, account } = installation;
+  if (event === "installation") {
+    switch (payload.action) {
+      case "created": {
+        const repositories = repositoriesIn(payload.repositories ?? []);
+        return repositories && { kind: "change", change: { kind: "installed", installation: id, account, repositories } };
+      }
+      case "deleted":
+        return { kind: "change", change: { kind: "uninstalled", installation: id } };
+      case "suspend":
+      case "unsuspend":
+        return { kind: "change", change: { kind: "suspended", installation: id, suspended: payload.action === "suspend" } };
+      default:
+        return { kind: "ignored", event: `${event}.${payload.action}` };
+    }
+  }
+  const added = repositoriesIn(payload.repositories_added ?? []);
+  const removed = repositoriesIn(payload.repositories_removed ?? []);
+  if (added === undefined || removed === undefined) return undefined;
+  if (payload.action === "added") return { kind: "change", change: { kind: "granted", installation: id, account, repositories: added } };
+  if (payload.action === "removed") return { kind: "change", change: { kind: "revoked", installation: id, repositories: removed } };
+  return { kind: "ignored", event: `${event}.${payload.action}` };
+};
+
+/** `owner/name`, lower-cased, when the two path segments name a GitHub repository. */
+export const slugOf = (owner: string, name: string): string | undefined => {
+  const slug = `${owner}/${name}`;
+  return SLUG.test(slug) ? slug.toLowerCase() : undefined;
+};
+
+const base64url = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+const derLength = (length: number): number[] =>
+  length < 0x80 ? [length] : length < 0x100 ? [0x81, length] : [0x82, length >> 8, length & 0xff];
+
+/** A PKCS#1 RSA key, as GitHub hands out an App's private key, wrapped as the PKCS#8 WebCrypto imports. */
+const pkcs8Of = (pkcs1: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> => {
+  const algorithm = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+  const octets = [0x04, ...derLength(pkcs1.length)];
+  const inner = [0x02, 0x01, 0x00, ...algorithm, ...octets];
+  return Uint8Array.from([0x30, ...derLength(inner.length + pkcs1.length), ...inner, ...pkcs1]);
+};
+
+const signingKey = (pem: string): Promise<CryptoKey> => {
+  const pkcs1 = pem.includes("BEGIN RSA PRIVATE KEY");
+  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "")), (c) => c.charCodeAt(0));
+  return crypto.subtle.importKey("pkcs8", pkcs1 ? pkcs8Of(der) : der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+};
+
+/** The App's own JWT: issued a minute back for clock drift, good for nine minutes, signed with its private key. */
+export const appJwt = async (appId: string, pem: string, now = Date.now()): Promise<string> => {
+  const seconds = Math.floor(now / 1000);
+  const encode = (value: unknown) => base64url(new TextEncoder().encode(JSON.stringify(value)));
+  const unsigned = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: seconds - 60, exp: seconds + 540, iss: appId })}`;
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", await signingKey(pem), new TextEncoder().encode(unsigned));
+  return `${unsigned}.${base64url(new Uint8Array(signature))}`;
+};
+
+export type Minted =
+  | { readonly kind: "token"; readonly token: string; readonly expiresAt: string }
+  | { readonly kind: "unconfigured" }
+  | { readonly kind: "refused"; readonly status: number };
+
+/** A token for one installation, exchanged for the App's JWT: what the Contractor reads and writes that installation's repositories with. */
+export const installationToken = async (env: GitHubEnv, installation: number): Promise<Minted> => {
+  if (env.GITHUB_APP_PRIVATE_KEY === undefined) return { kind: "unconfigured" };
+  const response = await fetch(`${env.GITHUB_API}/app/installations/${installation}/access_tokens`, {
+    method: "POST",
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${await appJwt(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY)}`,
+      "user-agent": "smart-contractor",
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  const body: unknown = await response.json().catch(() => undefined);
+  if (response.status !== 201 || !isRecord(body) || typeof body.token !== "string" || typeof body.expires_at !== "string") {
+    return { kind: "refused", status: response.status };
+  }
+  return { kind: "token", token: body.token, expiresAt: body.expires_at };
+};
+
+export const installUrl = (env: GitHubEnv): string => `https://github.com/apps/${env.GITHUB_APP_SLUG}/installations/new`;

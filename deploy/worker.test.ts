@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -20,6 +20,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
+import { installationToken } from "./github.ts";
 import type { Budget } from "../gen/index.ts";
 import type { Message } from "../src/hedera/topic.vibe";
 import { type Sent, replay } from "../src/ledger.ts";
@@ -177,6 +178,9 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   sidecar: false,
   stage,
 });
+
+const WEBHOOK_SECRET = "the App's webhook secret";
+process.env.GITHUB_WEBHOOK_SECRET = WEBHOOK_SECRET;
 
 const stack = beforeAll(deploy(Stack));
 afterAll(destroy(Stack));
@@ -506,5 +510,113 @@ test(
     const ticks = tickDays(later);
     expect(ticks.every((tick) => tick.by === "Contractor" && (tick.days ?? 0) > 0)).toBe(true);
     expect(ticks.reduce((days, tick) => days + (tick.days ?? 0), 0)).toBe(later.budget.now);
+  }),
+);
+
+const hmac = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+
+test(
+  "refuses a webhook GitHub did not sign, and records which repositories each installation of the App grants, as its signed deliveries say",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const owner = `acme-${Date.now()}`;
+    const installation = Date.now();
+    const deliver = (event: string, payload: unknown, signature = hmac(WEBHOOK_SECRET, JSON.stringify(payload))) =>
+      HttpClient.post(`${base}/api/github/webhook`, {
+        body: HttpBody.text(JSON.stringify(payload), "application/json"),
+        headers: { "x-github-event": event, ...(signature === "" ? {} : { "x-hub-signature-256": signature }) },
+      }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    const installed = (name: string) =>
+      HttpClient.get(`${base}/api/github/repos/${owner}/${name}`).pipe(
+        Effect.flatMap((response) => response.json),
+        Effect.map((body) => (body as { installed: boolean }).installed),
+      );
+    const repo = (id: number, name: string) => ({ id, full_name: `${owner}/${name}` });
+    const at = { installation: { id: installation, account: { login: owner } } };
+    const created = { action: "created", ...at, repositories: [repo(1, "Widgets"), repo(2, "gadgets")] };
+
+    expect(yield* HttpClient.get(`${base}/api/github/repos/${owner}/widgets`).pipe(Effect.flatMap((response) => response.json))).toEqual({
+      repository: `${owner}/widgets`,
+      installed: false,
+      install: "https://github.com/apps/general-contractor/installations/new",
+    });
+    expect(yield* deliver("installation", created, "")).toMatchObject({ status: 401, body: { ok: false } });
+    expect((yield* deliver("installation", created, hmac("a guessed secret", JSON.stringify(created)))).status).toBe(401);
+    expect((yield* deliver("installation", created, hmac(WEBHOOK_SECRET, JSON.stringify({ ...created, repositories: [] })))).status).toBe(401);
+    expect((yield* deliver("installation", created, "sha256=zz")).status).toBe(401);
+    expect(yield* installed("widgets")).toBe(false);
+
+    expect(yield* deliver("installation", created)).toEqual({ status: 200, body: { ok: true, applied: true } });
+    expect([yield* installed("widgets"), yield* installed("Gadgets")]).toEqual([true, true]);
+    expect(yield* deliver("installation", created)).toEqual({ status: 200, body: { ok: true, applied: false } });
+
+    const removed = { action: "removed", ...at, repositories_added: [], repositories_removed: [repo(2, "gadgets")] };
+    expect((yield* deliver("installation_repositories", removed)).status).toBe(200);
+    const added = { action: "added", ...at, repositories_added: [repo(3, "gizmos")], repositories_removed: [] };
+    expect((yield* deliver("installation_repositories", added)).status).toBe(200);
+    expect([yield* installed("widgets"), yield* installed("gadgets"), yield* installed("gizmos")]).toEqual([true, false, true]);
+
+    expect((yield* deliver("installation", { action: "suspend", ...at })).status).toBe(200);
+    expect(yield* installed("widgets")).toBe(false);
+    expect((yield* deliver("installation", { action: "unsuspend", ...at })).status).toBe(200);
+    expect(yield* installed("widgets")).toBe(true);
+
+    expect((yield* deliver("installation", { action: "deleted", ...at })).status).toBe(200);
+    expect([yield* installed("widgets"), yield* installed("gizmos")]).toEqual([false, false]);
+    expect(yield* deliver("installation", created)).toEqual({ status: 200, body: { ok: true, applied: false } });
+    expect(yield* installed("widgets")).toBe(false);
+
+    expect(yield* deliver("ping", { zen: "Keep it logically awesome." })).toEqual({ status: 202, body: { ok: true, ignored: "ping" } });
+    expect((yield* deliver("installation", { action: "created", repositories: [] })).status).toBe(400);
+    expect((yield* deliver("installation", { action: "created", ...at, repositories: [{ id: 4, full_name: "../escape" }] })).status).toBe(400);
+    const badPath = yield* HttpClient.get(`${base}/api/github/repos/bad_owner/widgets`);
+    expect(badPath.status).toBe(400);
+    yield* badPath.text;
+    const getHook = yield* HttpClient.get(`${base}/api/github/webhook`);
+    expect(getHook.status).toBe(405);
+    yield* getHook.text;
+  }),
+);
+
+test(
+  "mints an installation token with the App's JWT, signed by its private key in GitHub's PKCS#1 form or PKCS#8",
+  Effect.promise(async () => {
+    const app = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const other = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const exchanged: { installation: string; iss: unknown; lifetime: number }[] = [];
+    const github = createServer((request, response) => {
+      const [header, payload, signature] = (request.headers.authorization ?? "").replace(/^Bearer /, "").split(".");
+      const installationPath = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(request.url ?? "");
+      const signed =
+        header !== undefined &&
+        payload !== undefined &&
+        signature !== undefined &&
+        verify("sha256", Buffer.from(`${header}.${payload}`), app.publicKey, Buffer.from(signature, "base64url"));
+      if (request.method !== "POST" || installationPath === null || !signed) return response.writeHead(401).end("{}");
+      const claims = JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: unknown; iat: number; exp: number };
+      exchanged.push({ installation: installationPath[1] ?? "", iss: claims.iss, lifetime: claims.exp - claims.iat });
+      response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ token: "ghs_installation", expires_at: "2026-12-05T13:00:00Z" }));
+    });
+    await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
+    const env = (key: string | undefined) => ({
+      GITHUB_APP_ID: "6062487",
+      GITHUB_APP_SLUG: "general-contractor",
+      GITHUB_API: `http://127.0.0.1:${(github.address() as AddressInfo).port}`,
+      ...(key === undefined ? {} : { GITHUB_APP_PRIVATE_KEY: key }),
+    });
+    try {
+      const token = { kind: "token", token: "ghs_installation", expiresAt: "2026-12-05T13:00:00Z" };
+      expect(await installationToken(env(app.privateKey.export({ type: "pkcs1", format: "pem" }).toString()), 42)).toEqual(token);
+      expect(await installationToken(env(app.privateKey.export({ type: "pkcs8", format: "pem" }).toString()), 43)).toEqual(token);
+      expect(await installationToken(env(other.privateKey.export({ type: "pkcs1", format: "pem" }).toString()), 44)).toEqual({ kind: "refused", status: 401 });
+      expect(await installationToken(env(undefined), 45)).toEqual({ kind: "unconfigured" });
+      expect(exchanged).toEqual([
+        { installation: "42", iss: "6062487", lifetime: 600 },
+        { installation: "43", iss: "6062487", lifetime: 600 },
+      ]);
+    } finally {
+      github.close();
+    }
   }),
 );
