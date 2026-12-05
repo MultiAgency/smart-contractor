@@ -12,9 +12,11 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 
 ## How it works
 
-1. **Retain.** The customer pays MultiAgency a retainer for the period, over x402 on Hedera.
-2. **Fund.** The customer installs the Smart Contractor GitHub App on the repository and funds a work budget into an
-   escrow contract. Whoever funds the budget is its customer, and only they are ever refunded.
+1. **Retain.** The customer installs our GitHub App,
+   [General Contractor](https://github.com/apps/general-contractor), on the repository, then pays MultiAgency a
+   retainer for the period, over x402 on Hedera. Installing the App grants the repository; uninstalling it takes it back.
+2. **Fund.** The customer funds a work budget into an escrow contract. Whoever funds the budget is its customer, and
+   only they are ever refunded.
 3. **Find and write.** The Contractor picks work from the repository's own signals (failing CI, open issues, outdated
    dependencies), steered by the customer's goal and labels, and posts agent-ready issues in the customer's repository,
    labelled `proposed`. The customer approves one by adding `agent-ready`, or declines it by closing it.
@@ -85,9 +87,15 @@ USDC.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
 and a retried payment is never charged twice. Not yet built, and tracked on the
-[project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App and posting through its installation,
-agents claiming jobs, reading merges and checks, the escrow contract, funding and paying build fees, writing issues
+[project board](https://github.com/orgs/MultiAgency/projects/7): posting through the GitHub App's installation, agents
+claiming jobs, reading merges and checks, the escrow contract, funding and paying build fees, writing issues
 privately for private repositories, and mainnet. For now a budget holds at most three jobs.
+
+The Worker takes the GitHub App's webhooks at `POST /api/github/webhook`, refusing any delivery not signed with the
+App's webhook secret, and keeps which repositories each installation grants from its installation deliveries;
+`GET /api/github/repos/<owner>/<name>` says whether the App is installed on one. The App's private key
+(`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
+deploy, and installation tokens are minted from the key.
 
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
