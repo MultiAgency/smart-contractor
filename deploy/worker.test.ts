@@ -20,7 +20,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
-import type { Budget } from "../gen/index.ts";
+import { type Budget, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/hedera/topic.vibe";
 import { type Sent, replay } from "../src/ledger.ts";
 
@@ -245,8 +245,7 @@ test(
     const starter = yield* hire(1);
     expect(starter.status).toBe(200);
     expect(yield* starter.json).toMatchObject({
-      budget: { status: "Unfunded", retainer: 800, first: { kind: "Starter", status: "Committed", fee: 100 } },
-      money: { buildCommitted: 0, buildPaid: 0, ownCommitted: 100, ownPaid: 0 },
+      budget: { status: "Unfunded", retainer: 800, hired: [1], jobs: { 1: { kind: "Starter", status: "Committed", fee: 100 } }, buildCommitted: 0, buildPaid: 0, ownCommitted: 100, ownPaid: 0 },
     });
     const second = yield* hire(2);
     expect(second.status).toBe(409);
@@ -265,20 +264,20 @@ test(
     const read = (budget: string) =>
       HttpClient.get(`${url.replace(/\/$/, "")}/api/budgets/${budget}`).pipe(
         Effect.flatMap((answer) => answer.json),
-        Effect.map((json) => json as unknown as { budget: Budget; money: { ownPaid: number } }),
+        Effect.map((json) => json as unknown as { budget: Budget }),
       );
     const paidTo = (account: string) => [...ledger.values()].filter(({ transfers }) => transfers.some((t) => t.account === account));
 
     yield* checkAndMerge(id);
     expect((yield* step(id, "release", { job: 1, tx: "0.0.1@1.1" }, "Contractor")).status).toBe(404);
     const released = yield* read(id).pipe(
-      Effect.filterOrFail((snapshot) => snapshot.budget.first.status === "Paid", () => new Error("the starter job is not paid yet")),
+      Effect.filterOrFail((snapshot) => jobAt(snapshot.budget, 1).status === "Paid", () => new Error("the starter job is not paid yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
     );
-    expect(released.money.ownPaid).toBe(100);
+    expect(released.budget.ownPaid).toBe(100);
     expect(paidTo(AGENT)).toEqual([
       {
-        transaction: released.budget.first.tx,
+        transaction: jobAt(released.budget, 1).tx,
         payer: "0.0.5006",
         memo: "Smart Contractor Starter job 1",
         transfers: [
@@ -300,7 +299,7 @@ test(
     expect((yield* step(other, "commit", { job: 1, kind: "Starter", fee: 100, agent: UNASSOCIATED, deadline: otherDay + 7 }, "Contractor")).status).toBe(200);
     yield* checkAndMerge(other);
     yield* Effect.sleep("1500 millis");
-    expect((yield* read(other)).budget.first).toMatchObject({ status: "Committed", passed: true, merged: true, tx: "" });
+    expect(jobAt((yield* read(other)).budget, 1)).toMatchObject({ status: "Committed", passed: true, merged: true, tx: "" });
     expect(paidTo(UNASSOCIATED)).toEqual([]);
   }),
 );
@@ -421,8 +420,9 @@ test(
     const body: unknown = yield* persisted.json;
     expect(body).toMatchObject({
       id,
-      budget: { status: "Stopped", customer: CUSTOMER, funded: 10000, uncommitted: 0, refunded: 3000, first: { status: "Committed", agent: "agent", fee: 7000, passed: true, merged: true } },
-      money: { buildCommitted: 7000, buildPaid: 0, ownCommitted: 0, ownPaid: 0 },
+      budget: { status: "Stopped", customer: CUSTOMER, funded: 10000, uncommitted: 0, refunded: 3000,
+        jobs: { 1: { status: "Committed", agent: "agent", fee: 7000, passed: true, merged: true } }, buildCommitted: 7000, buildPaid: 0, ownCommitted: 0, ownPaid: 0,
+      },
     });
     const snapshot = body as { budget: Budget; log: Sent[] };
 
@@ -488,7 +488,7 @@ test(
     expect(tickDays(pastGrace).slice(0, 2)).toEqual([{ days: 3, by: "Contractor" }, { days: Math.min(endDay + 1, 6) - 3, by: "Contractor" }]);
 
     const expired = yield* send({ type: "expire", job: 1 }, "Customer");
-    expect(expired).toMatchObject({ status: 200, body: { ok: true, budget: { first: { status: "Expired" }, refunded: 4000 } } });
+    expect(expired).toMatchObject({ status: 200, body: { ok: true, budget: { jobs: { 1: { status: "Expired" } }, refunded: 4000 } } });
     const ended = yield* send({ type: "endPeriod" }, "Customer");
     expect(ended).toMatchObject({ status: 200, body: { ok: true, budget: { status: "Ended", uncommitted: 0, refunded: 10000 } } });
     const settled = yield* decodeClocked(ended.body);

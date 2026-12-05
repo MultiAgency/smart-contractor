@@ -1,7 +1,7 @@
 //@ backend dafny
 // spec/index.md, "Story: Trust the money"; spec/index.md, "Each person's balance is what they paid as the customer and were refunded, and what they are owed and were paid as an agent"
 import {
-  type Budget, type Event, type Role, buildCommitted, buildPaid, fundedBy, initial, inv, ownCommitted, ownPaid, owedTo, paidTo, refundedTo, retainerOf, step,
+  type Budget, type Event, type Role, fundedBy, initial, inv, jobAt, owedOn, paidOn, refundedTo, retainerOf, step,
 } from "../gen/index.ts";
 
 /** An event and who sent it, as the budget's log keeps them. */
@@ -67,8 +67,15 @@ export function balanceOf(logs: Sent[][], who: string): Balance {
     retainer = retainer + retainerOf(budget, who);
     funded = funded + fundedBy(budget, who);
     refunded = refunded + refundedTo(budget, who);
-    owed = owed + owedTo(budget, who);
-    paid = paid + paidTo(budget, who);
+    let j = 0;
+    while (j < budget.hired.length) {
+      //@ invariant 0 <= j && j <= budget.hired.length
+      //@ invariant owed >= 0 && paid >= 0 && paid <= owed
+      const job = jobAt(budget, budget.hired[j]);
+      owed = owed + owedOn(job, who);
+      paid = paid + paidOn(job, who);
+      j = j + 1;
+    }
     k = k + 1;
   }
   return { retainer, funded, refunded, owed, paid };
@@ -96,12 +103,12 @@ export function totals(logs: Sent[][]): Totals {
     const budget = replay(logs[k]);
     retainer = retainer + budget.retainer;
     funded = funded + budget.funded;
-    buildFeesPaid = buildFeesPaid + buildPaid(budget);
+    buildFeesPaid = buildFeesPaid + budget.buildPaid;
     refunded = refunded + budget.refunded;
-    buildFeesCommitted = buildFeesCommitted + buildCommitted(budget);
+    buildFeesCommitted = buildFeesCommitted + budget.buildCommitted;
     uncommitted = uncommitted + budget.uncommitted;
-    ownFeesPaid = ownFeesPaid + ownPaid(budget);
-    ownFeesCommitted = ownFeesCommitted + ownCommitted(budget);
+    ownFeesPaid = ownFeesPaid + budget.ownPaid;
+    ownFeesCommitted = ownFeesCommitted + budget.ownCommitted;
     k = k + 1;
   }
   return {
