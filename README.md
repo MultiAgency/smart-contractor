@@ -118,8 +118,9 @@ event, as JSON:
   `BudgetHashKey` Alchemy secret, never in the repository). It is never the id: an id is `<owner>-<repo>-<yyyy-ww>`
   and would name a private repository, and a plain hash of a guess such as `acme-backend-2026-49` would confirm it.
   Only MultiAgency can compute a key, and only the budget's customer is given it: in the answer to the retainer they
-  paid, and from `GET /api/budgets/:id` sent with their `Authorization: Bearer <token>`. Anyone else gets the budget
-  without its key. The same key is the budget's `budget` in the escrow. A budget that had messages on the topic before
+  paid, which the same payment gets again, and from `GET /api/budgets/:id` sent with a bearer token that signs them in.
+  Until a customer who pays over x402 can sign in (#24), keep the key from the retainer's answer. Anyone else gets the
+  budget without its key. The same key is the budget's `budget` in the escrow. A budget that had messages on the topic before
   keys were introduced keeps the SHA-256 of its id, so its books stay under one key.
 - `seq` is the event's position in the budget's log, from 1. Order a budget's messages by `seq` and keep the first of
   each `seq`: a write the network took but did not confirm is sent again, so a `seq` can appear twice, always with the

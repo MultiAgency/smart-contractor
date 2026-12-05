@@ -185,18 +185,15 @@ class BudgetStore implements Logs, Outbox {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS topic_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)");
   }
 
-  /** The key the budget's messages carry on the topic, once fixed: a budget's books never move to another key. */
   topicKey(): string | undefined {
     return this.storage.sql.exec<{ key: string }>("SELECT key FROM topic_key WHERE id = 0").toArray()[0]?.key;
   }
 
-  /** Fixes the budget's key on the topic, unless one already is, and answers with the key fixed. */
   fixTopicKey(key: string): string {
     this.storage.sql.exec("INSERT OR IGNORE INTO topic_key (id, key) VALUES (0, ?)", key);
     return this.topicKey()!;
   }
 
-  /** Whether any of the budget's messages is on the topic. */
   hasWritten(): boolean {
     return this.storage.sql.exec("SELECT 1 FROM hcs_written LIMIT 1").toArray().length > 0;
   }
@@ -346,11 +343,6 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return name;
   }
 
-  /**
-   * The budget's key on the topic and in the escrow: HMAC-SHA256 of its id under MultiAgency's secret, so nobody can
-   * confirm a guessed id, or the SHA-256 of its id for a budget with messages on the topic from before, so its books stay
-   * under one key.
-   */
   private async topicKey(): Promise<string> {
     const fixed = this.store.topicKey();
     if (fixed !== undefined) return fixed;
@@ -358,7 +350,6 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return this.store.fixTopicKey(this.store.hasWritten() ? await sha256(id) : await hmacSha256(this.env.BUDGET_HASH_KEY, id));
   }
 
-  /** The snapshot with the budget's key when `caller` is its customer, who alone is given it. */
   private async forCaller(snapshot: BudgetSnapshot, caller: Caller | undefined): Promise<BudgetSnapshot> {
     const customer = caller?.by === "Customer" && caller.who === snapshot.budget.customer;
     return customer ? { ...snapshot, key: await this.topicKey() } : snapshot;
