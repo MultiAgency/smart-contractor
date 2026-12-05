@@ -32,6 +32,8 @@ const BearerTokens = Effect.all({
   Agent: Alchemy.makeRandom("AgentToken"),
 });
 
+const BudgetHashKey = Alchemy.makeRandom("BudgetHashKey");
+
 const DAY_MS = 86_400_000;
 const TEST_DAY_MS = 1_000;
 
@@ -39,6 +41,7 @@ const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } 
 
 const SmartContractor = (
   tokens: Effect.Success<typeof BearerTokens>,
+  budgetHashKey: Effect.Success<typeof BudgetHashKey>,
   operatorKey: Option.Option<Redacted.Redacted<string>>,
   dayMs: number,
   production: boolean,
@@ -64,6 +67,7 @@ const SmartContractor = (
         className: "PaymentsDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
+      BUDGET_HASH_KEY: budgetHashKey,
       BEARER_TOKENS: Output.map(
         Output.all(tokens.Customer, tokens.Contractor, tokens.Agent),
         ([customer, contractor, agent]) =>
@@ -169,9 +173,10 @@ export default Alchemy.Stack(
     const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
     assertStageGuard(stageTarget, {});
     const bearerTokens = yield* BearerTokens;
+    const budgetHashKey = yield* BudgetHashKey;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
     const operatorKey = yield* Config.option(Config.Redacted("OPERATOR_KEY"));
-    const worker = yield* SmartContractor(bearerTokens, operatorKey, dayMs, stageTarget.kind === "production").pipe(
+    const worker = yield* SmartContractor(bearerTokens, budgetHashKey, operatorKey, dayMs, stageTarget.kind === "production").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {
@@ -180,6 +185,7 @@ export default Alchemy.Stack(
         workerName: worker.workerName,
         verified: false,
         bearerTokens,
+        budgetHashKey,
       };
     }
     const verification = yield* VerifyDeploy({
@@ -195,6 +201,7 @@ export default Alchemy.Stack(
       workerName: worker.workerName,
       verified: verification.verified,
       bearerTokens,
+      budgetHashKey,
     };
   }),
 );

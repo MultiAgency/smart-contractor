@@ -9,7 +9,7 @@ Payments are in USDC on Hedera (mainnet token 0.0.456858, testnet 0.0.429274, 6 
 Every route below exists now. A POST is sent with `Authorization: Bearer <token>` for the role the route names; the token says who sends it, never the body. Without one the Worker answers 401, and with another role's 403.
 
 - `GET /api/health`: liveness. Open to anyone.
-- `GET /api/budgets/:id`: a budget's state, jobs and money. Open to anyone who has its id.
+- `GET /api/budgets/:id`: a budget's state, jobs and money. Open to anyone who has its id. Sent as the budget's customer, it also carries `key`: the HMAC-SHA256 of the id under MultiAgency's secret, which is the `budget` its events carry on MultiAgency's HCS topic and in the escrow. Only the customer is given it, so nobody can confirm a guessed repository name from the topic.
 - `POST /api/budgets/:id/retain`, `/fund`, `/merge`, `/stop`, `/expire` and `/endPeriod`: sent as the budget's customer. `stop` returns the uncommitted budget at once.
 - `POST /api/budgets/:id/commit`, `/passCheck` and `/close`: sent as the Contractor. A fee is released by the Contractor itself, once it has paid it.
 

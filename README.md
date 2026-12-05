@@ -111,12 +111,16 @@ can write to it: its key is the topic's submit key. An event the rules refuse is
 event, as JSON:
 
 ```json
-{ "v": 1, "budget": "<sha256 of the budget id, hex>", "seq": 3, "event": { "type": "commit", "job": 1, "kind": "Build", "fee": 7000, "agent": "0.0.1234", "deadline": 10, "who": "0.0.5678" }, "by": "Contractor" }
+{ "v": 1, "budget": "<keyed hash of the budget id, hex>", "seq": 3, "event": { "type": "commit", "job": 1, "kind": "Build", "fee": 7000, "agent": "0.0.1234", "deadline": 10, "who": "0.0.5678" }, "by": "Contractor" }
 ```
 
-- `budget` is the SHA-256 of the budget's id in lowercase hex, never the id: an id is `<owner>-<repo>-<yyyy-ww>`, and
-  would name a private repository. Whoever knows a budget's id can find its messages; nobody else learns whose they
-  are.
+- `budget` is the budget's key: HMAC-SHA256 of its id, in lowercase hex, under a secret only the Worker holds (the
+  `BudgetHashKey` Alchemy secret, never in the repository). It is never the id: an id is `<owner>-<repo>-<yyyy-ww>`
+  and would name a private repository, and a plain hash of a guess such as `acme-backend-2026-49` would confirm it.
+  Only MultiAgency can compute a key, and only the budget's customer is given it: in the answer to the retainer they
+  paid, and from `GET /api/budgets/:id` sent with their `Authorization: Bearer <token>`. Anyone else gets the budget
+  without its key. The same key is the budget's `budget` in the escrow. A budget that had messages on the topic before
+  keys were introduced keeps the SHA-256 of its id, so its books stay under one key.
 - `seq` is the event's position in the budget's log, from 1. Order a budget's messages by `seq` and keep the first of
   each `seq`: a write the network took but did not confirm is sent again, so a `seq` can appear twice, always with the
   same event.
@@ -125,7 +129,7 @@ event, as JSON:
 
 To check a budget, read the topic from a mirror node
 (`https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11733451/messages`), base64-decode each message, keep those
-whose `budget` is the hash of its id, and replay `{ event, by }` in `seq` order with `replay` in `src/ledger.ts`: the
+whose `budget` is the budget's key, and replay `{ event, by }` in `seq` order with `replay` in `src/ledger.ts`: the
 result is the budget `GET /api/budgets/:id` answers.
 
 Each event is kept in the budget's Durable Object, in the same SQLite write that accepts it, until the network confirms

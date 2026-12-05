@@ -22,6 +22,7 @@ interface BudgetSnapshot {
     readonly ownPaid: number;
   };
   readonly log: readonly Sent[];
+  readonly key?: string;
 }
 
 const MAX_BODY_BYTES = 16_384;
@@ -122,7 +123,7 @@ const nextDueDay = (budget: Budget): number | undefined => {
 
 type BudgetEnv = RetainerEnv &
   OperatorConfig &
-  PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
+  PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string; readonly BUDGET_HASH_KEY: string };
 
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 300_000;
@@ -158,9 +159,13 @@ const owed = (budget: Budget, who: string): number[] =>
     (job) => jobAt(budget, job).kind !== "Build" && enabled(budget, { type: "release", job, tx: "unsent", who }, "Contractor"),
   );
 
-const sha256 = async (text: string): Promise<string> => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const hex = (bytes: ArrayBuffer): string => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+const sha256 = async (text: string): Promise<string> => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+
+const hmacSha256 = async (secret: string, text: string): Promise<string> => {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
 };
 
 /**
@@ -177,6 +182,23 @@ class BudgetStore implements Logs, Outbox {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS hcs_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS topic_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)");
+  }
+
+  /** The key the budget's messages carry on the topic, once fixed: a budget's books never move to another key. */
+  topicKey(): string | undefined {
+    return this.storage.sql.exec<{ key: string }>("SELECT key FROM topic_key WHERE id = 0").toArray()[0]?.key;
+  }
+
+  /** Fixes the budget's key on the topic, unless one already is, and answers with the key fixed. */
+  fixTopicKey(key: string): string {
+    this.storage.sql.exec("INSERT OR IGNORE INTO topic_key (id, key) VALUES (0, ?)", key);
+    return this.topicKey()!;
+  }
+
+  /** Whether any of the budget's messages is on the topic. */
+  hasWritten(): boolean {
+    return this.storage.sql.exec("SELECT 1 FROM hcs_written LIMIT 1").toArray().length > 0;
   }
 
   /** The payout signed for a job, kept from before it was first sent until the network says it never ran. */
@@ -324,6 +346,24 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return name;
   }
 
+  /**
+   * The budget's key on the topic and in the escrow: HMAC-SHA256 of its id under MultiAgency's secret, so nobody can
+   * confirm a guessed id, or the SHA-256 of its id for a budget with messages on the topic from before, so its books stay
+   * under one key.
+   */
+  private async topicKey(): Promise<string> {
+    const fixed = this.store.topicKey();
+    if (fixed !== undefined) return fixed;
+    const id = this.name();
+    return this.store.fixTopicKey(this.store.hasWritten() ? await sha256(id) : await hmacSha256(this.env.BUDGET_HASH_KEY, id));
+  }
+
+  /** The snapshot with the budget's key when `caller` is its customer, who alone is given it. */
+  private async forCaller(snapshot: BudgetSnapshot, caller: Caller | undefined): Promise<BudgetSnapshot> {
+    const customer = caller?.by === "Customer" && caller.who === snapshot.budget.customer;
+    return customer ? { ...snapshot, key: await this.topicKey() } : snapshot;
+  }
+
   /** Pays the fees owed, one run at a time. */
   private pay(): Promise<void> {
     this.paying ??= this.payOwed().finally(() => {
@@ -393,7 +433,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   // spec/index.md, "Story: Trust the money"
   private async drain(): Promise<void> {
     if (this.topic === undefined || !this.store.hasUnwritten() || this.writes.waiting()) return;
-    const exit = await Effect.runPromiseExit(publish(await sha256(this.name()), this.store, this.topic));
+    const exit = await Effect.runPromiseExit(publish(await this.topicKey(), this.store, this.topic));
     if (Exit.isSuccess(exit)) {
       this.writes.succeeded();
     } else {
@@ -461,10 +501,11 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     );
   }
 
-  async read(id: string): Promise<BudgetSnapshot> {
+  async read(id: string, authorization: string | null): Promise<BudgetSnapshot> {
+    const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
     return this.gated(async () => {
       await this.settle();
-      return this.snapshot(id);
+      return this.forCaller(await this.snapshot(id), caller);
     });
   }
 
@@ -528,7 +569,10 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       await this.settle();
       const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
       const snapshot = await this.snapshot(id);
-      if (outcome.status === 200) return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...snapshot }, headers });
+      if (outcome.status === 200) {
+        const body = { ok: true, transaction, ...(await this.forCaller(snapshot, payer(held.payer))) };
+        return this.store.settled(held.identity, { status: 200, body, headers });
+      }
       if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
       console.error("retain paid but refused", id, transaction);
       return this.store.settled(held.identity, { status: 409, body: { ok: false, error: outcome.error, snapshot, transaction }, headers });
@@ -600,7 +644,7 @@ export default {
     const { id, endpoint } = route;
     const stub = env.BUDGETS.getByName(id);
     if (endpoint.method === "Get") {
-      return jsonResponse(await stub.read(id));
+      return jsonResponse(await stub.read(id, request.headers.get("authorization")));
     }
     if (endpoint.does === "retain") {
       const held = await hold(request, env);
