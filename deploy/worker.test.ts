@@ -580,7 +580,7 @@ test(
 );
 
 test(
-  "mints an installation token with the App's JWT, signed by its private key in GitHub's PKCS#1 form or PKCS#8",
+  "mints an installation token with the App's JWT, signed by its private key in GitHub's PKCS#1 form or PKCS#8, with real or escaped newlines",
   Effect.promise(async () => {
     const app = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const other = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -608,12 +608,12 @@ test(
     try {
       const token = { kind: "token", token: "ghs_installation", expiresAt: "2026-12-05T13:00:00Z" };
       expect(await installationToken(env(app.privateKey.export({ type: "pkcs1", format: "pem" }).toString()), 42)).toEqual(token);
-      expect(await installationToken(env(app.privateKey.export({ type: "pkcs8", format: "pem" }).toString()), 43)).toEqual(token);
+      expect(await installationToken(env(app.privateKey.export({ type: "pkcs8", format: "pem" }).toString().replace(/\n/g, "\\n")), 43)).toEqual(token);
       expect(await installationToken(env(other.privateKey.export({ type: "pkcs1", format: "pem" }).toString()), 44)).toEqual({ kind: "refused", status: 401 });
       expect(await installationToken(env(undefined), 45)).toEqual({ kind: "unconfigured" });
       expect(exchanged).toEqual([
-        { installation: "42", iss: "6062487", lifetime: 600 },
-        { installation: "43", iss: "6062487", lifetime: 600 },
+        { installation: "42", iss: 6062487, lifetime: 600 },
+        { installation: "43", iss: 6062487, lifetime: 600 },
       ]);
     } finally {
       github.close();

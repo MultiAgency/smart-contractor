@@ -106,7 +106,8 @@ const pkcs8Of = (pkcs1: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> => {
   return Uint8Array.from([0x30, ...derLength(inner.length + pkcs1.length), ...inner, ...pkcs1]);
 };
 
-const signingKey = (pem: string): Promise<CryptoKey> => {
+const signingKey = (stored: string): Promise<CryptoKey> => {
+  const pem = stored.replace(/\\n/g, "\n");
   const pkcs1 = pem.includes("BEGIN RSA PRIVATE KEY");
   const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "")), (c) => c.charCodeAt(0));
   return crypto.subtle.importKey("pkcs8", pkcs1 ? pkcs8Of(der) : der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
@@ -116,7 +117,7 @@ const signingKey = (pem: string): Promise<CryptoKey> => {
 export const appJwt = async (appId: string, pem: string, now = Date.now()): Promise<string> => {
   const seconds = Math.floor(now / 1000);
   const encode = (value: unknown) => base64url(new TextEncoder().encode(JSON.stringify(value)));
-  const unsigned = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: seconds - 60, exp: seconds + 540, iss: appId })}`;
+  const unsigned = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: seconds - 60, exp: seconds + 540, iss: /^\d+$/.test(appId) ? Number(appId) : appId })}`;
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", await signingKey(pem), new TextEncoder().encode(unsigned));
   return `${unsigned}.${base64url(new Uint8Array(signature))}`;
 };
