@@ -169,7 +169,11 @@ describe('The escrow holds a budget (spec/index.md, "Story: Fund a budget")', ()
     expect(await w.budget(id, people.ana)).toMatchObject({ status: Status.Active, uncommitted: usdc(260), released: usdc(40) });
     expect(await w.call("contractor", "close", people.ana, budgetOf(id))).toMatchObject({ ok: true, events: [{ name: "Closed", args: { customer: getAddress(people.ana) } }, { name: "Refunded", args: { customer: getAddress(people.ana), amount: usdc(260) } }] });
     expect([await w.balance("ana"), await w.balance("eve"), await w.balance("ben")]).toEqual([usdc(260), 1n, usdc(40)]);
-    await conserved(w, [id]);
+    expect([await w.budget(id, people.ana), await w.budget(id, people.eve)]).toMatchObject([
+      { status: Status.Closed, funded: usdc(300), released: usdc(40), refunded: usdc(260), committed: 0n, uncommitted: 0n },
+      { status: Status.Stopped, funded: 1n, refunded: 1n, committed: 0n, uncommitted: 0n },
+    ]);
+    expect(await w.balance("escrow")).toBe(0n);
   });
 
   it("associates itself with USDC, and fails loudly when the token refuses", async () => {
