@@ -516,7 +516,7 @@ test(
 const hmac = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
 test(
-  "refuses a webhook GitHub did not sign, and records which repositories each installation of the App grants, as its signed deliveries say",
+  "refuses a webhook GitHub did not sign, records which repositories each installation of the App grants, as its signed deliveries say, follows a repository renamed, transferred, made private or public, or deleted, and never confirms a private repository to anyone who asks",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -527,14 +527,13 @@ test(
         body: HttpBody.text(JSON.stringify(payload), "application/json"),
         headers: { "x-github-event": event, ...(signature === "" ? {} : { "x-hub-signature-256": signature }) },
       }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
-    const installed = (name: string) =>
-      HttpClient.get(`${base}/api/github/repos/${owner}/${name}`).pipe(
-        Effect.flatMap((response) => response.json),
-        Effect.map((body) => (body as { installed: boolean }).installed),
-      );
-    const repo = (id: number, name: string) => ({ id, full_name: `${owner}/${name}` });
+    const answer = (slug: string) => HttpClient.get(`${base}/api/github/repos/${slug}`).pipe(Effect.flatMap((response) => response.json));
+    const installed = (name: string) => answer(`${owner}/${name}`).pipe(Effect.map((body) => (body as { installed: boolean }).installed));
+    const repo = (id: number, name: string, secret = false) => ({ id, full_name: `${owner}/${name}`, private: secret });
     const at = { installation: { id: installation, account: { login: owner } } };
-    const created = { action: "created", ...at, repositories: [repo(1, "Widgets"), repo(2, "gadgets")] };
+    const unmarked = { id: 6, full_name: `${owner}/unmarked` };
+    const created = { action: "created", ...at, repositories: [repo(1, "Widgets"), repo(2, "gadgets"), repo(5, "secret", true), unmarked] };
+    const move = (action: string, repository: unknown) => deliver("repository", { action, repository, ...at });
 
     expect(yield* HttpClient.get(`${base}/api/github/repos/${owner}/widgets`).pipe(Effect.flatMap((response) => response.json))).toEqual({
       repository: `${owner}/widgets`,
@@ -550,6 +549,12 @@ test(
     expect(yield* deliver("installation", created)).toEqual({ status: 200, body: { ok: true, applied: true } });
     expect([yield* installed("widgets"), yield* installed("Gadgets")]).toEqual([true, true]);
     expect(yield* deliver("installation", created)).toEqual({ status: 200, body: { ok: true, applied: false } });
+    const unknown = (slug: string) => ({ repository: slug, installed: false, install: "https://github.com/apps/general-contractor/installations/new" });
+    expect([yield* answer(`${owner}/secret`), yield* answer(`${owner}/unmarked`), yield* answer(`${owner}/nothing`)]).toEqual([
+      unknown(`${owner}/secret`),
+      unknown(`${owner}/unmarked`),
+      unknown(`${owner}/nothing`),
+    ]);
 
     const removed = { action: "removed", ...at, repositories_added: [], repositories_removed: [repo(2, "gadgets")] };
     expect((yield* deliver("installation_repositories", removed)).status).toBe(200);
@@ -562,8 +567,29 @@ test(
     expect((yield* deliver("installation", { action: "unsuspend", ...at })).status).toBe(200);
     expect(yield* installed("widgets")).toBe(true);
 
+    expect((yield* move("privatized", repo(1, "widgets", true))).status).toBe(200);
+    expect(yield* installed("widgets")).toBe(false);
+    expect((yield* move("publicized", repo(1, "widgets"))).status).toBe(200);
+    expect((yield* move("publicized", repo(5, "secret"))).status).toBe(200);
+    expect([yield* installed("widgets"), yield* installed("secret")]).toEqual([true, true]);
+    expect((yield* move("renamed", repo(3, "doohickeys"))).status).toBe(200);
+    expect([yield* installed("gizmos"), yield* installed("doohickeys")]).toEqual([false, true]);
+    const elsewhere = `${owner}-moved/widgets`;
+    expect((yield* move("transferred", { id: 1, full_name: elsewhere, private: false })).status).toBe(200);
+    expect([yield* installed("widgets"), (yield* answer(elsewhere)) as unknown]).toEqual([false, { ...unknown(elsewhere), installed: true }]);
+    expect((yield* move("renamed", repo(99, "stranger"))).status).toBe(200);
+    expect(yield* installed("stranger")).toBe(false);
+    const regranted = { action: "added", ...at, repositories_added: [repo(7, "gizmos")], repositories_removed: [] };
+    expect((yield* deliver("installation_repositories", regranted)).status).toBe(200);
+    expect((yield* move("renamed", repo(3, "gizmos"))).status).toBe(200);
+    expect([yield* installed("gizmos"), yield* installed("doohickeys")]).toEqual([true, false]);
+    expect((yield* move("deleted", repo(3, "gizmos"))).status).toBe(200);
+    expect(yield* installed("gizmos")).toBe(false);
+    expect(yield* move("edited", repo(5, "secret"))).toEqual({ status: 202, body: { ok: true, ignored: "repository.edited" } });
+    expect((yield* move("renamed", { id: 5, full_name: "../escape", private: false })).status).toBe(400);
+
     expect((yield* deliver("installation", { action: "deleted", ...at })).status).toBe(200);
-    expect([yield* installed("widgets"), yield* installed("gizmos")]).toEqual([false, false]);
+    expect([yield* answer(elsewhere), yield* installed("secret")]).toEqual([unknown(elsewhere), false]);
     expect(yield* deliver("installation", created)).toEqual({ status: 200, body: { ok: true, applied: false } });
     expect(yield* installed("widgets")).toBe(false);
 

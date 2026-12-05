@@ -10,18 +10,22 @@ export const MAX_WEBHOOK_BYTES = 4_194_304;
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/;
 const SLUG = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
+/** A repository as GitHub names it: `private` unless GitHub says plainly that it is public. */
 export interface Repository {
   readonly id: number;
   readonly fullName: string;
+  readonly private: boolean;
 }
 
-/** What a verified delivery asks of the installations: only what the App's installation events say, nothing else. */
+/** What a verified delivery asks of the installations: only what the App's installation and repository events say, nothing else. */
 export type Change =
   | { readonly kind: "installed"; readonly installation: number; readonly account: string; readonly repositories: readonly Repository[] }
   | { readonly kind: "uninstalled"; readonly installation: number }
   | { readonly kind: "suspended"; readonly installation: number; readonly suspended: boolean }
   | { readonly kind: "granted"; readonly installation: number; readonly account: string; readonly repositories: readonly Repository[] }
-  | { readonly kind: "revoked"; readonly installation: number; readonly repositories: readonly Repository[] };
+  | { readonly kind: "revoked"; readonly installation: number; readonly repositories: readonly Repository[] }
+  | { readonly kind: "moved"; readonly repository: Repository }
+  | { readonly kind: "deleted"; readonly repository: number };
 
 export type Delivery =
   | { readonly kind: "change"; readonly change: Change }
@@ -44,7 +48,7 @@ const repositoriesIn = (value: unknown): Repository[] | undefined => {
   if (!Array.isArray(value)) return undefined;
   const repositories = value.flatMap((entry) =>
     isRecord(entry) && Number.isSafeInteger(entry.id) && typeof entry.full_name === "string" && SLUG.test(entry.full_name)
-      ? [{ id: entry.id as number, fullName: entry.full_name.toLowerCase() }]
+      ? [{ id: entry.id as number, fullName: entry.full_name.toLowerCase(), private: entry.private !== false }]
       : [],
   );
   return repositories.length === value.length ? repositories : undefined;
@@ -57,10 +61,23 @@ const installationIn = (payload: Record<string, unknown>): { id: number; account
   return { id: installation.id as number, account };
 };
 
+const MOVES = new Set(["renamed", "transferred", "privatized", "publicized"]);
+
+/** A repository renamed, transferred, made private or public, or deleted: the new name and visibility of one already granted. */
+const repositoryDelivery = (action: string, payload: Record<string, unknown>): Delivery | undefined => {
+  if (action !== "deleted" && !MOVES.has(action)) return { kind: "ignored", event: `repository.${action}` };
+  const [repository] = repositoriesIn([payload.repository]) ?? [];
+  if (repository === undefined) return undefined;
+  return action === "deleted"
+    ? { kind: "change", change: { kind: "deleted", repository: repository.id } }
+    : { kind: "change", change: { kind: "moved", repository } };
+};
+
 /** What a delivery GitHub signed asks of the installations, or undefined when its payload is not what GitHub sends for its event. */
 export const deliveryOf = (event: string, payload: unknown): Delivery | undefined => {
-  if (event !== "installation" && event !== "installation_repositories") return { kind: "ignored", event };
+  if (event !== "installation" && event !== "installation_repositories" && event !== "repository") return { kind: "ignored", event };
   if (!isRecord(payload) || typeof payload.action !== "string") return undefined;
+  if (event === "repository") return repositoryDelivery(payload.action, payload);
   const installation = installationIn(payload);
   if (installation === undefined) return undefined;
   const { id, account } = installation;

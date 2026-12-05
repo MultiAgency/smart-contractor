@@ -614,7 +614,7 @@ export class PaymentsDO extends DurableObject {
   }
 }
 
-/** A delivery from the App: refused unless GitHub signed exactly these bytes with the webhook secret; installation events update which repositories the Contractor may work on. */
+/** A delivery from the App: refused unless GitHub signed exactly these bytes with the webhook secret; installation and repository events update which repositories the Contractor may work on. */
 const webhook = async (request: Request, env: SmartContractorEnv): Promise<{ readonly status: number; readonly body: unknown }> => {
   if (env.GITHUB_WEBHOOK_SECRET === undefined) return { status: 503, body: { error: "github_not_configured" } };
   const read = await readBounded(request, MAX_WEBHOOK_BYTES);
@@ -633,11 +633,14 @@ const webhook = async (request: Request, env: SmartContractorEnv): Promise<{ rea
 
 const REPOSITORY_PATH = /^\/api\/github\/repos\/([^/]+)\/([^/]+)$/;
 
-/** Whether the App is installed on a repository, and where to install it. */
+/**
+ * Whether the App is installed on a public repository, and where to install it. Anyone may ask, so a private
+ * repository answers as one the App is not installed on: the route never confirms that a guessed private name exists.
+ */
 const installation = async (match: RegExpExecArray, env: SmartContractorEnv & GitHubEnv): Promise<Response> => {
   const slug = slugOf(match[1] ?? "", match[2] ?? "");
   if (slug === undefined) return jsonResponse({ ok: false, error: "not a repository: /api/github/repos/<owner>/<name>" }, 400);
-  const installed = (await env.INSTALLATIONS.getByName("installations").installation(slug)) !== undefined;
+  const installed = (await env.INSTALLATIONS.getByName("installations").installation(slug))?.private === false;
   return jsonResponse({ repository: slug, installed, install: installUrl(env) });
 };
 

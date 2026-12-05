@@ -92,8 +92,10 @@ claiming jobs, reading merges and checks, the escrow contract, funding and payin
 privately for private repositories, and mainnet.
 
 The Worker takes the GitHub App's webhooks at `POST /api/github/webhook`, refusing any delivery not signed with the
-App's webhook secret, and keeps which repositories each installation grants from its installation deliveries;
-`GET /api/github/repos/<owner>/<name>` says whether the App is installed on one. The App's private key
+App's webhook secret, and keeps which repositories each installation grants from its installation deliveries,
+following a repository renamed, transferred, made private or public, or deleted from its `repository` deliveries;
+`GET /api/github/repos/<owner>/<name>` says whether the App is installed on a public one, and answers a private one as
+it answers a repository the App is not installed on, so nobody can confirm a guessed private name. The App's private key
 (`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
 deploy, and installation tokens are minted from the key.
 
