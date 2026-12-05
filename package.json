@@ -56,7 +56,7 @@
   "devDependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.85",
     "@alchemy.run/test": "2.0.0-beta.85",
-    "@cloudflare/workers-types": "^4.20260429.1",
+    "@cloudflare/workers-types": "^5.20261203.1",
     "@effect/vitest": "4.1.1",
     "@hiero-ledger/sdk-x402": "npm:@hiero-ledger/sdk@2.90.1",
     "@tailwindcss/vite": "^4.3.5",
