@@ -12,6 +12,9 @@ dist/
 .wrangler/
 .worktrees/
 test/__traces__/
+.env
+.env.*
+!.env.example
 /.claude/
 /CLAUDE.md
 /.codex/skills
