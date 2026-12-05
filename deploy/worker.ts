@@ -12,6 +12,7 @@ import { idOn } from "../src/kinds/endpoint.vibe";
 import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, clock, funder, payer, paymaster } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
+import { SAFE_ID, answer } from "./mcp.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
 
 interface BudgetSnapshot {
@@ -21,7 +22,6 @@ interface BudgetSnapshot {
 }
 
 const MAX_BODY_BYTES = 16_384;
-const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 
 const securityHeaders = {
   "x-content-type-options": "nosniff",
@@ -624,11 +624,18 @@ const parseBudgetPath = (method: string, pathname: string): BudgetRoute => {
   return found;
 };
 
-export default {
-  async fetch(request, env) {
+const worker = {
+  async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true });
+    }
+    if (url.pathname === "/api/mcp") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405, { allow: "POST" });
+      const read = await readJsonBounded(request, MAX_BODY_BYTES);
+      if (!read.ok) return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: read.error } }, read.status);
+      const answered = await answer(read.data, url.origin, request.headers.get("authorization"), (routed) => worker.fetch(routed, env));
+      return answered === undefined ? new Response(null, { status: 202, headers: securityHeaders }) : jsonResponse(answered);
     }
     const route = parseBudgetPath(request.method, url.pathname);
     if (route.kind === "invalid") {
@@ -686,3 +693,5 @@ export default {
     return jsonResponse(body, status);
   },
 } satisfies ExportedHandler<SmartContractorEnv>;
+
+export default worker;

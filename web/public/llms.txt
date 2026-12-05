@@ -15,6 +15,10 @@ A POST is sent with `Authorization: Bearer <token>` for the role the route names
 - `POST /api/budgets/:id/merge`, `/stop`, `/expire` and `/endPeriod`: sent as the budget's customer. `stop` returns the uncommitted budget at once.
 - `POST /api/budgets/:id/commit`, `/passCheck` and `/close`: sent as the Contractor.
 
+## MCP
+
+- `POST /api/mcp`: the same routes as MCP tools, over the Streamable HTTP transport (JSON-RPC, stateless, JSON answers). `tools/list` gives one tool for each route but `retain`: `read`, `fund`, `merge`, `stop`, `expire`, `endPeriod`, `commit`, `passCheck` and `close`, each taking the budget's `id` and the fields its body carries. A tool call is sent to its route, so it is answered by the same rules, refusals and sign-in: send the role's `Authorization: Bearer <token>` header on the MCP request. The result's `structuredContent` is `{ status, body }`, the route's HTTP status and JSON answer, and `isError` is set for any status that is not 2xx. `retain` stays HTTP only: its x402 payment travels in a header a tool call does not carry.
+
 ## The books and the pay
 
 - Every event a budget accepts is written to HCS topic `0.0.11733451` on testnet, as JSON `{ v, budget, seq, event, by }`. `budget` is the SHA-256 of the budget id in hex, never the id, so a private repository is never named. Replaying a budget's messages in `seq` order gives the budget `GET /api/budgets/:id` answers.
