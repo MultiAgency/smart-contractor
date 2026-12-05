@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
-import { type Budget, buildCommitted, buildPaid, enabled, grace, instances, jobAt, maxJobs, ownCommitted, ownPaid } from "../gen/index.ts";
+import { type Budget, enabled, grace, instances, jobAt } from "../gen/index.ts";
 import type { Sent } from "../src/ledger.ts";
 import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
 import { type EscrowConfig, type Funding, hederaEscrow } from "../src/hedera/escrow.vibe";
@@ -20,12 +20,6 @@ export { InstallationsDO } from "./installations.ts";
 interface BudgetSnapshot {
   readonly id: string;
   readonly budget: Budget;
-  readonly money: {
-    readonly buildCommitted: number;
-    readonly buildPaid: number;
-    readonly ownCommitted: number;
-    readonly ownPaid: number;
-  };
   readonly log: readonly Sent[];
 }
 
@@ -138,7 +132,8 @@ const escrowTransaction = (read: BodyRead): string | undefined => {
 const DAY_LENGTH_MS = /^[1-9][0-9]{0,10}$/;
 
 const dueDays = (budget: Budget): number[] => [
-  ...Array.from({ length: maxJobs }, (_, index) => jobAt(budget, index + 1))
+  ...budget.hired
+    .map((job) => jobAt(budget, job))
     .filter((job) => job.status === "Committed")
     .flatMap((job) => [job.deadline + 1, job.deadline + grace + 1]),
   ...(budget.status === "Active" ? [budget.periodEnd + 1] : []),
@@ -184,7 +179,7 @@ class Backoff {
 
 /** The jobs whose fee MultiAgency pays from its own account and owes now: hired, checked, merged and not yet released. */
 const owed = (budget: Budget, who: string): number[] =>
-  Array.from({ length: maxJobs }, (_, index) => index + 1).filter(
+  budget.hired.filter(
     (job) => jobAt(budget, job).kind !== "Build" && enabled(budget, { type: "release", job, tx: "unsent", who }, "Contractor"),
   );
 
@@ -469,8 +464,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   private async snapshot(id: string): Promise<BudgetSnapshot> {
     const { budget, log } = await this.run(Budgets.use((budgets) => Effect.all({ budget: budgets.get(OWN), log: budgets.log(OWN) })));
-    const money = { buildCommitted: buildCommitted(budget), buildPaid: buildPaid(budget), ownCommitted: ownCommitted(budget), ownPaid: ownPaid(budget) };
-    return { id, budget, money, log };
+    const answered: BudgetSnapshot = JSON.parse(JSON.stringify({ id, budget, log }));
+    return answered;
   }
 
   /** The alarm, at the earliest of the next due day, the next payout and the next write to the topic. */
