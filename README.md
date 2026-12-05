@@ -99,7 +99,9 @@ due refund becomes possible without anyone calling.
 
 Testnet address: TODO, once `pnpm cli deploy-escrow --contractor <operator's EVM address>` has run. Release is capped
 at 100 USDC a call and 500 USDC a UTC day across every budget, so a leaked Contractor key cannot drain it. A job stays
-releasable until anyone refunds it, three days after its deadline.
+releasable until anyone refunds it, three days after its deadline. A budget is kept under its funder and its hash, so
+whoever funds the same hash first opens a budget of their own and never blocks the customer's; every call after `fund`
+names the customer, except `stop`, which only the customer sends.
 
 ### The books on HCS
 
