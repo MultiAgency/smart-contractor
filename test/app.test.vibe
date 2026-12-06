@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it, layer } from "@effect/vitest"
 import { HttpClient, HttpClientRequest } from "effect/http"
-import { type PersonId, type Role } from "../gen/index.effect.vibe"
+import { type PersonId, type Role, jobAt } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
 import { signedIn } from "../src/sign-in.auth.vibe"
@@ -60,10 +60,10 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     ]
     // spec/index.md, "Only the budget's customer merges a hired job's pull request, by the job's deadline"; spec/index.md, "Budget"
     const otherMerges = try refusal("B1", { type: "merge", job: 1 }, "Customer", "cy")
-    const merged = (try send("B1", { type: "merge", job: 1, who: "cy" }, "Customer", "ana")).first.merged
+    const merged = jobAt(try send("B1", { type: "merge", job: 1, who: "cy" }, "Customer", "ana"), 1).merged
     const unchecked = try refusal("B1", { type: "release", job: 1, tx: "t1" }, "Contractor", "op")
     try send("B1", { type: "passCheck", job: 1 }, "Contractor", "op")
-    const released = (try send("B1", { type: "release", job: 1, tx: "t1" }, "Contractor", "op")).first.status
+    const released = jobAt(try send("B1", { type: "release", job: 1, tx: "t1" }, "Contractor", "op"), 1).status
     try send("B1", { type: "passCheck", job: 2 }, "Contractor", "op")
     try send("B1", { type: "merge", job: 2 }, "Customer", "ana")
     // spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
@@ -74,7 +74,7 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     ]
     const settled = try books(["ana", "ben", "cy", "dee"])
     try Effect.try(() => assert.deepStrictEqual(
-      [starting, [starter.status, starter.third.status], hiring, otherMerges, merged, unchecked, released, releases, settled],
+      [starting, [starter.status, jobAt(starter, 3).status], hiring, otherMerges, merged, unchecked, released, releases, settled],
       [
         ["Rejected", "Rejected", "Rejected", "accepted"], ["Unfunded", "Paid"],
         ["Rejected", "accepted", "Rejected", "Rejected", "Rejected", "accepted"], "Rejected", true, "Rejected", "Paid", ["Rejected", "Rejected", "accepted"],
@@ -111,7 +111,7 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     const ended = try send("B3", { type: "endPeriod" }, "Contractor", "op")
     const settled = try books(["ana", "cy", "dee"])
     try Effect.try(() => assert.deepStrictEqual(
-      [[stopped.status, stopped.refunded], afterStop, late, [expired.first.status, expired.refunded], [ended.status, ended.refunded], settled],
+      [[stopped.status, stopped.refunded], afterStop, late, [jobAt(expired, 1).status, expired.refunded], [ended.status, ended.refunded], settled],
       [
         ["Stopped", 2000], "Rejected", ["Rejected", "Rejected"], ["Expired", 4000], ["Ended", 700],
         {
@@ -140,7 +140,7 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     ]
     const hired = try posted(at("commit"), succeed({ job: 1, kind: "Build", fee: 100, agent: "cy", deadline: 2 }), signedIn("Contractor", "op"))
     try Effect.try(() => assert.deepStrictEqual(
-      [funded.customer, tried, hired.first.status],
+      [funded.customer, tried, jobAt(hired, 1).status],
       ["ana", ["NotThisSender", "NotAnEvent", "NoRoute"], "Committed"],
     ))
   })
@@ -192,7 +192,7 @@ function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}
 }
 
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
-it.effect("Find work: one candidate per signal of acme/widgets, none already posted, and nothing written", () => effect {
+it.effect("Find work: one candidate per signal of acme/widgets, none already posted, no upgrade another dependency blocks, and nothing written", () => effect {
   const { layer, asked } = widgetsRecorded("test-token")
   const limited = try effect {
     provide widgetsRecorded().layer {
@@ -226,7 +226,11 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
             { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/5", title: "Document the config file" },
             { source: "OutdatedDependency", link: "https://www.npmjs.com/package/zod", title: "Upgrade zod to 4.1.12" },
           ],
-          warnings: ["GitHub truncated the file tree: a listed file missing from it is looked up on its own."],
+          warnings: [
+            "GitHub truncated the file tree: a listed file missing from it is looked up on its own.",
+            "Not proposing react 19.2.0: react-dom 18.3.1 asks for react ^18.3.1 as a peer; react-select 5.10.0 asks for react ^16.8.0 || ^17.0.0 || ^18.0.0 as a peer.",
+            "Not proposing react-dom 19.2.0: it asks for react ^19.2.0 as a peer, and react 18.3.1 is installed; react-select 5.10.0 asks for react-dom ^16.8.0 || ^17.0.0 || ^18.0.0 as a peer.",
+          ],
         },
         ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
         "NotASlug",
@@ -517,7 +521,7 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
   }
   const rerun = try posting("test-token", { ...afterFirst, [askModel]: [personal, declined] }, {})
   const resumed = try posting("test-token", { ...afterFirst, [askModel]: [checkable] }, { limit: 1 })
-  const full = try posting("test-token", afterFirst, { limit: 1, firstJob: 4 })
+  const fourth = try posting("test-token", { ...afterFirst, [askModel]: [checkable] }, { limit: 1, firstJob: 4 })
   const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, labels: [], assignees: [], notes: [] }
   const contractorAt = effect (vars: Record<string, string>) => {
     provide Layer.provide(ContractorApiFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try ContractorApi).url }
@@ -536,7 +540,7 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
       first.report === undefined ? [] : markdown(first.report).split("\n\n").slice(0, 2),
       [rerun.report?.posted, rerun.report?.issues, rerun.report?.reported.map((reported) => reported.candidate.link), rerun.sent],
       [resumed.report?.posted, resumed.report?.issues[0]?.body.split("\n").slice(-1), resumed.report?.notWritten.map((candidate) => candidate.link), resumed.sent],
-      [full.report?.posted, full.report?.reported.map((reported) => [reported.candidate.link, reported.reason]), full.asked.some((request) => request.startsWith("POST https://api.model.test/")), full.sent],
+      [fourth.report?.posted.length, fourth.report?.issues[0]?.body.split("\n").slice(-1), fourth.report?.reported],
       [isPosted(forged), postedJobs([forged])],
       urls,
     ],
@@ -560,7 +564,7 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
         ["https://www.npmjs.com/package/zod"],
         ["POST https://api.github.com/repos/acme/widgets/issues/5/comments", "POST https://api.github.com/repos/acme/widgets/issues/5/labels"],
       ],
-      [[], [["https://github.com/acme/widgets/issues/5", "budget B7 holds at most 3 jobs"]], false, []],
+      [1, ["Contractor budget B7 job 4"], []],
       [false, []],
       ["https://multiagency.services", "https://staging.test"],
     ],

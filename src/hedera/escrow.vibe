@@ -1,0 +1,78 @@
+// spec/index.md, "Story: Fund a budget"
+import { mirrorNodeUrlForNetwork } from "@x402/hedera"
+import { type ContractLog, mirrorNode } from "./mirror.ts"
+
+/** The topic of the escrow's `Funded(bytes32 indexed budget, address indexed customer, uint64 amount, uint64 periodEnd)`: the keccak-256 of that signature. */
+export const FUNDED = "0x42f714e74dfd5b4c6381a5b2fcd57cee62b8cf60405b37c44c64d73674f55c3b"
+
+/** A budget funded in the escrow, as its confirmed `Funded` event says: by which account, how many cents, until which moment, in seconds since the epoch. */
+export interface Funding {
+  readonly transaction: string
+  readonly funder: string
+  readonly cents: number
+  readonly periodEnd: number
+}
+
+/** The mirror node does not have the transaction yet: it may still reach consensus. */
+export error Unconfirmed { transaction: string }
+
+/** The transaction is not one that funded the budget in the escrow, in whole cents, from an account Hedera knows. */
+export error NotFunding { reason: string }
+
+/** The mirror node could not be asked: nothing is known. */
+export error Unreachable { reason: string }
+
+/** Reads, from the mirror node, how a transaction funded the budget hashed as `budget` in the escrow. */
+export interface Escrow {
+  funding(budget: string, transaction: string): Funding!(Unconfirmed | NotFunding | Unreachable)
+}
+
+/** What reading the escrow takes: the network, the escrow's contract id, and a mirror node in place of the network's own. */
+export interface EscrowConfig {
+  readonly NETWORK: string
+  readonly ESCROW_CONTRACT?: string
+  readonly MIRROR_NODE?: string
+}
+
+const UNITS_PER_CENT = 10_000n
+const ATTEMPTS = 5
+const DATA = /^0x([0-9a-f]{64})([0-9a-f]{64})$/i
+const ADDRESS_TOPIC = /^0x0{24}([0-9a-f]{40})$/i
+
+/** The escrow's `Funded` event for the budget hashed as `budget`, among the events of a transaction, if the escrow emitted one. */
+function fundedEvent(logs: readonly ContractLog[], escrow: string, budget: string): ContractLog | undefined {
+  return logs.find((log) => log.contract_id === escrow && log.topics[0]?.toLowerCase() === FUNDED && log.topics[1]?.toLowerCase() === `0x${budget}`)
+}
+
+/** A 32-byte word of an event's data, as a number: `hex` is 64 hex digits, so it always is one. */
+function word(hex: string) {
+  return orDie(Effect.try(() => BigInt(`0x${hex}`)))
+}
+
+/** MultiAgency's escrow on Hedera, read through the mirror node, or undefined where `ESCROW_CONTRACT` is not configured. */
+export function hederaEscrow(config: EscrowConfig): Escrow | undefined {
+  const { NETWORK, ESCROW_CONTRACT, MIRROR_NODE } = config
+  if (!ESCROW_CONTRACT) return undefined
+  const mirror = mirrorNode(MIRROR_NODE ?? mirrorNodeUrlForNetwork(NETWORK))
+  const ask = <A>(read: () => Promise<A>) => tryPromise({ try: read, catch: (error) => new Unreachable({ reason: String(error) }) })
+  const read = effect function (budget: string, transaction: string) {
+    const called = try ask(() => mirror.contractResult(transaction))
+    if (called === undefined) throw new Unconfirmed({ transaction })
+    if (called.result !== "SUCCESS") throw new NotFunding({ reason: `the transaction did not succeed: ${called.result}` })
+    const event = fundedEvent(called.logs, ESCROW_CONTRACT, budget)
+    if (event === undefined) throw new NotFunding({ reason: "the escrow emitted no Funded event for this budget in the transaction" })
+    const words = DATA.exec(event.data)
+    const customer = ADDRESS_TOPIC.exec(event.topics[2] ?? "")
+    if (words === null || customer === null) throw new NotFunding({ reason: "the Funded event is not the escrow's" })
+    const units = try word(words[1])
+    if (units % UNITS_PER_CENT !== 0n) throw new NotFunding({ reason: `the amount is not a whole number of cents: ${units} units of USDC` })
+    const funder = try ask(() => mirror.accountAt(`0x${customer[1].toLowerCase()}`))
+    if (funder === undefined) throw new NotFunding({ reason: "the funder has no Hedera account" })
+    return { transaction, funder, cents: Number(units / UNITS_PER_CENT), periodEnd: Number(try word(words[2])) }
+  }
+  return {
+    effect funding(budget, transaction) {
+      return try retry(read(budget, transaction), { schedule: Schedule.spaced("1 second"), times: ATTEMPTS - 1, while: (error) => error._tag === "Unconfirmed" })
+    },
+  }
+}

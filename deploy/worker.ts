@@ -1,26 +1,22 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
-import { type Budget, buildCommitted, buildPaid, enabled, grace, instances, jobAt, maxJobs, ownCommitted, ownPaid } from "../gen/index.ts";
+import { type Budget, enabled, grace, instances, jobAt } from "../gen/index.ts";
 import type { Sent } from "../src/ledger.ts";
 import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
+import { type EscrowConfig, type Funding, hederaEscrow } from "../src/hedera/escrow.vibe";
+import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
 import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe";
 import { type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
 import { type Logged, type Outbox, type Topic, hederaTopic, publish } from "../src/hedera/topic.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
 import { posted } from "../src/routes.vibe";
-import { type Caller, bearer, clock, payer, paymaster } from "../src/sign-in.auth.vibe";
+import { type Caller, bearer, clock, funder, payer, paymaster } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
   readonly budget: Budget;
-  readonly money: {
-    readonly buildCommitted: number;
-    readonly buildPaid: number;
-    readonly ownCommitted: number;
-    readonly ownPaid: number;
-  };
   readonly log: readonly Sent[];
 }
 
@@ -106,10 +102,21 @@ const carried = (read: BodyRead): Effect.Effect<Record<string, unknown>, Unreada
   return Effect.succeed(read.data);
 };
 
+const FUND_BODY = 'the body names only the escrow transaction that funded the budget: { "transaction": "0.0.1234@1700000000.000000000" }';
+const FUNDING_UNCONFIRMED = "The mirror node does not have the transaction yet. Retry with the same transaction: it is never counted twice.";
+
+/** The escrow transaction a request to fund names, when its body names that and nothing else. */
+const escrowTransaction = (read: BodyRead): string | undefined => {
+  if (!read.ok || !isRecord(read.data) || Object.keys(read.data).length !== 1) return undefined;
+  const { transaction } = read.data;
+  return typeof transaction === "string" && TRANSACTION_ID.test(transaction) ? transaction : undefined;
+};
+
 const DAY_LENGTH_MS = /^[1-9][0-9]{0,10}$/;
 
 const dueDays = (budget: Budget): number[] => [
-  ...Array.from({ length: maxJobs }, (_, index) => jobAt(budget, index + 1))
+  ...budget.hired
+    .map((job) => jobAt(budget, job))
     .filter((job) => job.status === "Committed")
     .flatMap((job) => [job.deadline + 1, job.deadline + grace + 1]),
   ...(budget.status === "Active" ? [budget.periodEnd + 1] : []),
@@ -121,6 +128,7 @@ const nextDueDay = (budget: Budget): number | undefined => {
 };
 
 type BudgetEnv = RetainerEnv &
+  EscrowConfig &
   OperatorConfig &
   PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
 
@@ -154,7 +162,7 @@ class Backoff {
 
 /** The jobs whose fee MultiAgency pays from its own account and owes now: hired, checked, merged and not yet released. */
 const owed = (budget: Budget, who: string): number[] =>
-  Array.from({ length: maxJobs }, (_, index) => index + 1).filter(
+  budget.hired.filter(
     (job) => jobAt(budget, job).kind !== "Build" && enabled(budget, { type: "release", job, tx: "unsent", who }, "Contractor"),
   );
 
@@ -177,6 +185,23 @@ class BudgetStore implements Logs, Outbox {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS hcs_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS fundings (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
+  }
+
+  /** The answer given when the escrow transaction `transaction` funded the budget, if it did. */
+  funding(transaction: string): Answer | undefined {
+    const [row] = this.storage.sql.exec<{ answer: string }>("SELECT answer FROM fundings WHERE transaction_id = ?", transaction).toArray();
+    return row === undefined ? undefined : (JSON.parse(row.answer) as Answer);
+  }
+
+  funded(transaction: string, answer: Answer): Answer {
+    this.storage.sql.exec("INSERT INTO fundings (transaction_id, answer) VALUES (?, ?)", transaction, JSON.stringify(answer));
+    return answer;
+  }
+
+  /** Day 0 began at `origin`: the moment the budget's first event was accepted. */
+  began(origin: number): void {
+    this.storage.sql.exec("UPDATE budget_clock SET origin_ms = ? WHERE id = 0", origin);
   }
 
   /** The payout signed for a job, kept from before it was first sent until the network says it never ran. */
@@ -422,8 +447,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   private async snapshot(id: string): Promise<BudgetSnapshot> {
     const { budget, log } = await this.run(Budgets.use((budgets) => Effect.all({ budget: budgets.get(OWN), log: budgets.log(OWN) })));
-    const money = { buildCommitted: buildCommitted(budget), buildPaid: buildPaid(budget), ownCommitted: ownCommitted(budget), ownPaid: ownPaid(budget) };
-    return { id, budget, money, log };
+    const answered: BudgetSnapshot = JSON.parse(JSON.stringify({ id, budget, log }));
+    return answered;
   }
 
   /** The alarm, at the earliest of the next due day, the next payout and the next write to the topic. */
@@ -534,6 +559,24 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       return this.store.settled(held.identity, { status: 409, body: { ok: false, error: outcome.error, snapshot, transaction }, headers });
     });
   }
+
+  // spec/index.md, "Story: Fund a budget"
+  async fund(id: string, pathname: string, funding: Funding): Promise<Answer> {
+    return this.gated(async () => {
+      const seen = this.store.funding(funding.transaction);
+      if (seen !== undefined) return seen;
+      const budget = await this.settle();
+      const accepted = Date.now();
+      const origin = this.store.origin(budget.now);
+      const periodEnd = Math.floor((funding.periodEnd * 1000 - (origin ?? accepted)) / this.dayMs);
+      const outcome = await this.step(pathname, Effect.succeed({ amount: funding.cents, periodEnd }), funder(funding.funder));
+      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
+      if (outcome.status !== 200) throw new Error(`fund answered ${outcome.status}: ${outcome.error}`);
+      if (origin === undefined) this.store.began(accepted);
+      const body = { ok: true, transaction: funding.transaction, ...(await this.snapshot(id)) };
+      return this.store.funded(funding.transaction, { status: 200, body, headers: {} });
+    });
+  }
 }
 
 export class PaymentsDO extends DurableObject {
@@ -616,6 +659,29 @@ export default {
       return jsonResponse(body, status, headers);
     }
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
+    if (endpoint.does === "fund") {
+      const escrow = hederaEscrow(env);
+      if (escrow === undefined) return jsonResponse({ error: "escrow_not_configured" }, 503);
+      const transaction = escrowTransaction(read);
+      if (transaction === undefined) return jsonResponse({ ok: false, error: FUND_BODY }, 400);
+      const found = await Effect.runPromise(
+        escrow.funding(await sha256(id), transaction).pipe(
+          Effect.map((funding) => ({ kind: "funded" as const, funding })),
+          Effect.catchTags({
+            Unconfirmed: () => Effect.succeed({ kind: "answer" as const, status: 503, body: { error: "funding_unconfirmed", message: FUNDING_UNCONFIRMED } }),
+            NotFunding: ({ reason }) => Effect.succeed({ kind: "answer" as const, status: 400, body: { ok: false, error: reason } }),
+            Unreachable: ({ reason }) =>
+              Effect.as(
+                Effect.sync(() => console.error("mirror", reason)),
+                { kind: "answer" as const, status: 502, body: { error: "mirror_unavailable" } },
+              ),
+          }),
+        ),
+      );
+      if (found.kind === "answer") return jsonResponse(found.body, found.status);
+      const { status, body } = await stub.fund(id, url.pathname, found.funding);
+      return jsonResponse(body, status);
+    }
     const { status, body } = await stub.post(id, url.pathname, request.headers.get("authorization"), read);
     return jsonResponse(body, status);
   },

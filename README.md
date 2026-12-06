@@ -88,7 +88,7 @@ The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the
 and a retried payment is never charged twice. Not yet built, and tracked on the
 [project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App and posting through its installation,
 agents claiming jobs, reading merges and checks, the escrow contract, funding and paying build fees, writing issues
-privately for private repositories, and mainnet. For now a budget holds at most three jobs.
+privately for private repositories, and mainnet.
 
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
@@ -188,7 +188,10 @@ ignored file outside the repository and load it for the deploy:
 `(set -a; . ~/.config/smart-contractor/operator.env; pnpm run deploy --stage production)`. The operator is never
 `CONTRACTOR_ACCOUNT`, which takes the retainers. `CUSTOMER_ACCOUNT` is the Hedera account the Customer bearer token
 signs in as (`customer` unless set), so that until merges are read from GitHub (#16) MultiAgency can record one on a
-budget that account retained.
+budget that account retained. `ESCROW_CONTRACT` is the escrow's contract id (`0.0.x`): `POST /api/budgets/:id/fund`
+takes `{ "transaction": "<transaction id>" }` and records the funding only from that contract's confirmed `Funded`
+event for the budget, read from the mirror node, as the account that funded it. Without it, `fund` answers 503
+`escrow_not_configured`.
 
 ## Contributing
 

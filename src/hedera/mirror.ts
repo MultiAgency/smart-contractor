@@ -14,11 +14,27 @@ interface MirrorTransaction {
   readonly token_transfers?: readonly { readonly token_id: string; readonly account: string; readonly amount: number }[];
 }
 
+/** An event a contract emitted in a transaction: the contract, its topics and its data, as 0x-prefixed hex. */
+export interface ContractLog {
+  readonly contract_id: string;
+  readonly topics: readonly string[];
+  readonly data: string;
+}
+
+/** What a transaction that called a contract did: its result, and the events emitted on the way. */
+export interface ContractResult {
+  readonly result: string;
+  readonly logs: readonly ContractLog[];
+}
+
 const ACCOUNT = /^\d+\.\d+\.\d+$/;
+
+/** A Hedera transaction id: the paying account, `@`, and when it was valid from, in seconds and nanoseconds. */
+export const TRANSACTION_ID = /^(\d+\.\d+\.\d+)@(\d+)\.(\d{1,9})$/;
 
 /** The mirror node's form of a transaction id: `0.0.1@1700000000.5` becomes `0.0.1-1700000000-000000005`. */
 const mirrorTransactionId = (transaction: string): string => {
-  const match = /^(\d+\.\d+\.\d+)@(\d+)\.(\d{1,9})$/.exec(transaction);
+  const match = TRANSACTION_ID.exec(transaction);
   if (!match) throw new Error(`not a Hedera transaction id: ${transaction}`);
   return `${match[1]}-${match[2]}-${match[3].padStart(9, "0")}`;
 };
@@ -47,6 +63,14 @@ export const mirrorNode = (base: string) => {
       if (parent === undefined) return undefined;
       if (parent.result !== "SUCCESS") return "failed";
       return (parent.token_transfers ?? []).map((t) => ({ token: t.token_id, account: t.account, amount: BigInt(t.amount) }));
+    },
+    /** What a transaction did to the contracts it called, or undefined while the mirror node lacks it. */
+    async contractResult(transaction: string): Promise<ContractResult | undefined> {
+      return ask<ContractResult>(`/contracts/results/${mirrorTransactionId(transaction)}`);
+    },
+    /** The Hedera account at an EVM address, or undefined where none is. */
+    async accountAt(address: string): Promise<string | undefined> {
+      return (await ask<{ account?: string }>(`/accounts/${address}`))?.account;
     },
     /** Whether the mirror node has published everything that reached consensus up to `time`, in ms since the epoch. */
     async caughtUp(time: number): Promise<boolean> {

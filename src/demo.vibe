@@ -1,5 +1,5 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
-import type { Job, PersonId, Role } from "../gen/index.effect.vibe"
+import { type Job, type PersonId, type Role, jobAt } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory, reason } from "./app.vibe"
 import { signedIn } from "./sign-in.auth.vibe"
 
@@ -52,7 +52,7 @@ effect function main() {
       const sent = `${id} ${who.padEnd(4)}${role.padEnd(11)}${[type, ...Object.values(carried)].join(" ").padEnd(30)}`
       const line = effect {
         const b = try budgets.dispatch(id, { ...carried, type }, signedIn(role, who))
-        return `✓ ${sent} ${b.status.padEnd(8)} day ${b.now} uncommitted ${b.uncommitted} refunded ${b.refunded} | ${shown(b.first)} | ${shown(b.second)} | ${shown(b.third)}`
+        return `✓ ${sent} ${b.status.padEnd(8)} day ${b.now} uncommitted ${b.uncommitted} refunded ${b.refunded} | ${b.hired.map((job) => shown(jobAt(b, job))).join(" | ")}`
       } catch (error) => `✗ ${sent} ${reason(error)}`
       try Console.log(line)
     }

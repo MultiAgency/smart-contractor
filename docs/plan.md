@@ -55,5 +55,4 @@ A demo video of two to four minutes, showing the agent earning and spending.
 | Customers don't merge, so agents go unpaid | Start from work the repository already asks for: failing CI and open issues |
 | Vibestack is weeks old, with one maintainer and daily releases | Pinned at v0.3.3; integrations stay in the shell, outside the generated core |
 | No browser wallet can sign an x402 payment on Hedera | Customers pay the retainer from a script with their key |
-| A budget holds at most three jobs | Jobs in a map with stored totals (#23) |
 | Hedera SDK fails in deployed Workers | It has signed and written to HCS from a deployed Worker; else a Node service for signing and HCS |
