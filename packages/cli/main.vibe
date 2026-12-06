@@ -114,7 +114,7 @@ const deployEscrowCommand = Command.make("deploy-escrow", { contractor: Flag.Str
   deploy catch effect (error) => match (error) {
     when NoDeployerKey: throw new CliError.UserError({ cause: error, userMessage: "deploy-escrow needs ESCROW_DEPLOYER_KEY in .env: the ECDSA key of a funded testnet account, which pays for the deployment" });
     when BadContractor: throw new CliError.UserError({ cause: error, userMessage: `--contractor is not an EVM address: ${error.contractor}` });
-    when NotDeployed: throw new CliError.UserError({ cause: error, userMessage: `the escrow was not deployed and associated: ${error.reason}` });
+    when NotDeployed: throw new CliError.UserError({ cause: error, userMessage: `the ERC-8183 kernel and the escrow were not both deployed and associated: ${error.reason}` });
     default: throw error;
   }
 })
