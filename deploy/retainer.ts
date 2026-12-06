@@ -18,6 +18,7 @@ export interface RetainerEnv {
   readonly NETWORK: string;
   readonly CONTRACTOR_ACCOUNT: string;
   readonly FACILITATOR_URL: string;
+  readonly MIRROR_NODE?: string;
 }
 
 export const RETAINER_CENTS = 800;
@@ -166,9 +167,12 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
 export const collect = async (env: RetainerEnv, held: Held): Promise<ProcessSettleResultResponse> =>
   (await paywall(env)).processSettlement(held.payload, held.requirements);
 
+export const refusedBeforeSubmitting = (settlement: ProcessSettleResultResponse | undefined): boolean =>
+  settlement !== undefined && !settlement.success && settlement.errorReason.startsWith("invalid_");
+
 export const credited = async (env: RetainerEnv, held: Held, attempts: number): Promise<boolean | undefined> => {
   const { payTo, asset, amount } = held.requirements;
-  const mirror = mirrorNode(mirrorNodeUrlForNetwork(env.NETWORK as Network));
+  const mirror = mirrorNode(env.MIRROR_NODE ?? mirrorNodeUrlForNetwork(env.NETWORK as Network));
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, MIRROR_DELAY_MS));
     const credits = await mirror.credits(held.identity.transaction);
