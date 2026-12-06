@@ -4,7 +4,7 @@ import { type PaymentRequirements, paymentHeaders, paymentRequired, settledTrans
 
 export type { PaymentRequirements } from "./x402.ts";
 
-import { type ContractCall, fundingRefusal } from "../src/hedera/calls.ts";
+import { type ContractCall, fundingRefusal, refundRefusal } from "../src/hedera/calls.ts";
 
 export type { ContractCall } from "../src/hedera/calls.ts";
 export { budgetId, isoWeek, parseRepository, type Repository } from "../src/github/repository.ts";
@@ -109,6 +109,23 @@ export async function fundBudget(wallet: Wallet, id: string, repository: string,
     onSigned(call, funded);
   }
   return funded;
+}
+
+// spec/index.md, "Nobody has to ask for what is not spent"
+/** The calls anyone may sign now for the escrow to pay budget `id`'s customer back, refused unless each is the escrow's own refund or settle of that budget. */
+export async function dueRefundCalls(id: string): Promise<readonly ContractCall[]> {
+  const answer = await fetch(budgetPath(id, "refunds"), { credentials: "same-origin" });
+  if (!answer.ok) throw await refusal(answer, "What the escrow owes back could not be read");
+  const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
+  const refused = config.escrowContract === "" ? "no escrow contract is configured" : refundRefusal(calls, config.escrowContract, await budgetKey(id));
+  if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
+  return calls;
+}
+
+/** Signs and submits each refund call in order; the escrow pays the budget's customer, whoever signs. */
+export async function payBack(wallet: Wallet, calls: readonly ContractCall[], onSigned: (call: ContractCall, transactionId: string) => void): Promise<void> {
+  const { executeCall } = await import("./hedera.ts");
+  for (const call of calls) onSigned(call, await executeCall(wallet, call));
 }
 
 /** Records the funding of the budget from the escrow transaction that made it; safe to retry with the same transaction. */
