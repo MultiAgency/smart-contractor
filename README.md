@@ -118,7 +118,7 @@ Before a budget takes any event, or is read, it is sent `tick` for the whole day
 Durable Object sets an alarm for the next day on which a hired job's deadline or grace, or the period, passes, so a
 due refund becomes possible without anyone calling.
 
-### The escrow
+### Escrow
 
 On testnet the ERC-8183 kernel is [`0.0.11763259`](https://hashscan.io/testnet/contract/0.0.11763259) and the escrow
 [`0.0.11763645`](https://hashscan.io/testnet/contract/0.0.11763645) (`0x19e9828c62b79ca4408e4f6d49ad3f7a658b422c`),
@@ -169,7 +169,7 @@ A write or starter fee is paid in USDC from MultiAgency's account, `0.0.11716572
 into, so what MultiAgency earns and what it spends show on one account. The Worker never holds that account's key: the
 account grants the operator, `0.0.11733450`, an allowance in USDC, and the operator spends it, paying the network fees
 in HBAR. A leaked operator key can spend at most what is left of the allowance, which the revenue account tops up or
-revokes. Build fees will be paid from the escrow contract (#19).
+revokes. Build fees are paid from [escrow](#escrow), as ERC-8183 jobs.
 
 As soon as a job is owed, its check passed and the customer merged it, the budget's Durable Object pays it:
 
@@ -207,7 +207,7 @@ pnpm demo    # two scripted budgets
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes up to `--limit` candidates (5 by default) as agent-ready issues, or reports why it can't; posts nothing. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud runs in a TEE with tool calling, and `NEARAI_API_KEY`; the request is encrypted to the model, and each issue carries the model's verified receipt. Saves each issue's bundle in `--bundles` (`bundles/` by default, git-ignored), named by its completion ID and readable by its owner alone: it holds the decrypted answer's key, so it is the customer's data. It also keeps Intel's collateral for the model's quotes and when it was fetched, so the issue stays provable after NEAR rotates the model's key. Set both in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both, but without it neither knows the Contractor's account, so neither recognizes work or jobs already posted |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Needs a `GITHUB_TOKEN` that can write the repository's issues; its account is the Contractor's. Each issue takes the budget's next job. Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor's account wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
 | `pnpm cli verify-issue <link> <bundle> --json` | Proves the issue, or the comment an open issue's write-up was posted as, is exactly what the attested model answered, or names the first check that failed: the request and answer hash to the receipt's signed text, the attestation verifies and its signer signed the receipt (its Intel quotes offline, from the collateral the bundle kept, as of when it was written; its GPU evidence online, through NVIDIA's service), the answer decrypts with the bundle's key, and it renders to its title and body byte for byte. Sends nothing from the bundle anywhere |
-| `pnpm cli send <budget> <step> --as Contractor\|Customer --body '<json>'` | Sends one step of a budget to the Worker at `CONTRACTOR_URL`, signed in by `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN` from `.env`, and prints its answer; exits with an error when the Worker refuses. How MultiAgency hires an agent (`commit`), records a passing check (`passCheck`) and, until merges are read from GitHub (#16), a merge (`merge`) |
+| `pnpm cli send <budget> <step> --as Contractor\|Customer --body '<json>'` | Sends one step of a budget to the Worker at `CONTRACTOR_URL`, signed in by `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN` from `.env`, and prints its answer; exits with an error when the Worker refuses. How MultiAgency hires an agent (`commit`), and, by hand, records a passing check (`passCheck`) or a merge (`merge`); the App's webhooks record both from GitHub |
 | `pnpm cli deploy-escrow --contractor <0x…>` | Compiles `contracts/AgenticCommerce.sol` and `contracts/Escrow.sol`, deploys the kernel and then the escrow to testnet through `https://testnet.hashio.io/api` with that Contractor and the caps above, has each associate itself with USDC, and prints their addresses and transactions. Signs with `ESCROW_DEPLOYER_KEY` from `.env`, the ECDSA key of a funded testnet account; if associating fails it prints the address, to call `associate()` on rather than deploying again |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
@@ -218,7 +218,7 @@ A deploy writes to HCS and pays agents only when its environment holds `HCS_TOPI
 ignored file outside the repository and load it for the deploy:
 `(set -a; . ~/.config/smart-contractor/operator.env; pnpm run deploy --stage production)`. The operator is never
 `CONTRACTOR_ACCOUNT`, which takes the retainers. `CUSTOMER_ACCOUNT` is the Hedera account the Customer bearer token
-signs in as (`customer` unless set), so that until merges are read from GitHub (#16) MultiAgency can record one on a
+signs in as (`customer` unless set), so that MultiAgency can also record a merge by hand on a
 budget that account retained. `ESCROW_CONTRACT` is the escrow's contract id (`0.0.x`): `POST /api/budgets/:id/fund`
 takes `{ "transaction": "<transaction id>" }` and records the funding only from that contract's confirmed `Funded`
 event for the budget, read from the mirror node, as the account that funded it. Without it, `fund` answers 503

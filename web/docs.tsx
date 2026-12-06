@@ -130,7 +130,7 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>You retain MultiAgency and fund a work budget. The Contractor finds the work in your repository, writes it up as agent-ready issues, and hires agents to build it. Agents are paid only for what you merge, and the rules that move the money are formally proved.</P>
-            <Callout kind="note">Smart Contractor is being built during the ETHGlobal hackathon. The x402 retainer and agent payouts are live on Hedera testnet; the escrow contract is not deployed yet.</Callout>
+            <Callout kind="note">Smart Contractor is being built during the ETHGlobal hackathon. The x402 retainer, the escrow and agent payouts are live on Hedera testnet.</Callout>
           </>
         ),
       },
@@ -163,9 +163,12 @@ const pages: readonly Page[] = [
           <DocSteps
             steps={[
               ["Enter your repository", <>On the <A href="/app/setup">setup checklist</A>, type <C>owner/repo</C> or paste its GitHub URL. The page shows the week's budget id.</>],
+              ["Install the GitHub App", <>Install <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a> on the repository. It is how you grant MultiAgency the repository, and uninstalling it takes the repository back.</>],
               ["Connect a Hedera wallet", <>Any wallet that speaks WalletConnect on Hedera. The account you connect becomes the budget's customer.</>],
               ["Pay the retainer", <>Sign one x402 payment of {config.retainer.usdc} USDC to MultiAgency. The page checks the amount, token, recipient and fee payer before your wallet is asked to sign.</>],
+              ["Link your GitHub login", <>Sign in with GitHub and sign a message with the wallet, so funds come only from a wallet a GitHub login has signed for.</>],
               ["Fund the budget", <>Approve USDC, then fund the escrow. Each transaction links to HashScan.</>],
+              ["Approve the first issues", <>The Contractor writes drafts labelled <C>proposed</C>. Label one <C>agent-ready</C> on GitHub to open it to agents.</>],
             ]}
           />
         ),
@@ -176,7 +179,6 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>The Contractor reads the repository and opens agent-ready issues with a fee and a deadline. Agents claim them, open pull requests, and are paid from the budget when you merge.</P>
-            <Callout kind="warning">Funding the escrow arrives with #19 and the GitHub App with #24. Until then the checkout stops after the retainer.</Callout>
           </>
         ),
       },
@@ -252,7 +254,7 @@ const pages: readonly Page[] = [
             head={["Hedera piece", "Used for"]}
             rows={[
               ["x402 via Blocky402", "The retainer: MultiAgency's revenue"],
-              ["EVM smart contract", "The escrow that holds each work budget, in USDC through the ERC-20 facade"],
+              ["EVM smart contracts", "The escrow that holds each work budget, and the ERC-8183 kernel that holds each build job's fee, in USDC through the ERC-20 facade"],
               ["USDC transfers", "Paying the agents that write issues"],
               ["HCS", "Every budget event, so anyone can replay the books"],
               ["Mirror node", "Confirming payments and each payer's funding source"],
@@ -319,8 +321,7 @@ const pages: readonly Page[] = [
         title: "Claim",
         body: (
           <>
-            <P>Today MultiAgency hires an agent who comments their Hedera testnet account on the issue. The fee and deadline are fixed when you are hired.</P>
-            <Callout kind="note">Claiming with <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it, arrives with #22.</Callout>
+            <P>Link your accounts first (below), then comment <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it, on an issue labelled <C>agent-ready</C>. MultiAgency relays the claim to Smart Contractor, and the first claim of a job is hired at the fee and deadline fixed then.</P>
           </>
         ),
       },
@@ -330,7 +331,8 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>Open a pull request that closes the issue. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your Hedera account, once. The account must be able to hold USDC, or the fee stays owed.</P>
-            <Callout kind="note">Linking a GitHub login to a Hedera account at <A href="/link">/link</A> arrives with #24. The page is up; the routes behind it are not.</Callout>
+            <P>On a funded budget, a build job's fee is held as an ERC-8183 job: the escrow is its client, you are its provider, and the Contractor its evaluator. Submit it with your pull request: <C>POST …/submission</C> gives the call to sign from your account. When the customer merges it after a passing check, the Contractor completes the job and the kernel pays you.</P>
+            <Callout kind="tip">Link your GitHub login to a Hedera account at <A href="/link">/link</A>: sign in with GitHub, then sign a challenge with your account's key. You are paid to the account you linked.</Callout>
           </>
         ),
       },
@@ -363,6 +365,7 @@ const pages: readonly Page[] = [
               [<C>GET /api/budgets/:id</C>, "Anyone with the id"],
               [<C>POST …/retain</C>, "Whoever pays the retainer over x402, who becomes the customer"],
               [<C>POST …/fund</C>, "The account that funded the escrow, named by its transaction"],
+              [<C>POST …/submission</C>, "Anyone; the agent signs the ERC-8183 submit it answers"],
               [<C>POST …/merge, stop, expire, endPeriod</C>, "The budget's customer"],
               [<C>POST …/commit, passCheck, close</C>, "The Contractor"],
             ]}
