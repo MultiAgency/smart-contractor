@@ -1,0 +1,20 @@
+// spec/work/index.md, "Story: Read merges and checks"; spec/work/index.md, "A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"
+import { type Job, checksPass, mergeCounts } from "../../gen/work.effect.vibe"
+import { postedJobs } from "./find.vibe"
+import { readChecks, readClosing, slugOf } from "./github.vibe"
+
+/** A pull request GitHub says was closed: its repository, by id and name, its number, whether it merged, and whether into the default branch. */
+export interface ClosedPull { readonly repository: number; readonly slug: string; readonly number: number; readonly merged: boolean; readonly intoDefaultBranch: boolean }
+
+/** The jobs a closed pull request's merge is for: those the Contractor wrote on the issues of its own repository that it closes, none unless it merged into the default branch. */
+export effect function jobsMerged(pull: ClosedPull, contractors: readonly string[]) {
+  if (!pull.merged || !pull.intoDefaultBranch) return [] as Job[]
+  const closing = try readClosing(try slugOf(pull.slug), pull.number, contractors)
+  return postedJobs(closing.filter((closed) => mergeCounts({ merged: pull.merged, intoDefaultBranch: pull.intoDefaultBranch, sameRepository: closed.repository === pull.repository })).map((closed) => closed.issue))
+}
+
+/** Whether the check of commit `sha` passed: every check run and status on it was read, and they pass with the checks `branch` requires. */
+export effect function checkPassed(slug: string, sha: string, branch: string) {
+  const checks = try readChecks(try slugOf(slug), sha, branch)
+  return checks.complete && checksPass([...checks.results], [...checks.required])
+}

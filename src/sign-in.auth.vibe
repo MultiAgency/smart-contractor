@@ -1,4 +1,4 @@
-// spec/index.md, "Budget"; spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "Story: Pay the retainer"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Time passes"
+// spec/index.md, "Budget"; spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Read merges and checks"; spec/index.md, "Story: Pay the retainer"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Time passes"
 import { type Sender, authenticated } from "../gen/_machine.ts"
 import { type PersonId, type Role, Schemas } from "../gen/index.effect.vibe"
 
@@ -39,3 +39,9 @@ export const clock: Caller<"Contractor"> = signedIn("Contractor", "")
 
 /** The host paying a fee it owes, which releases the fee as the Contractor, in the name of the operator account that signed the payment. */
 export function paymaster(account: PersonId): Caller<"Contractor"> { return signedIn("Contractor", account) }
+
+/** The customer a merge on GitHub signs in: the Hedera account the GitHub user who merged linked, never what the delivery says. */
+export function merger(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
+
+/** The App reading a repository's own CI, which records a passing check as the Contractor, in the App's name. */
+export function checker(app: PersonId): Caller<"Contractor"> { return signedIn("Contractor", app) }

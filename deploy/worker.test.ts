@@ -207,6 +207,9 @@ process.env.CONTRACTOR_LOGIN = CONTRACTOR_LOGIN;
 process.env.GITHUB_CLIENT_ID = "Iv1.test";
 process.env.GITHUB_CLIENT_SECRET = "github-client-secret";
 const githubApp = generateKeyPairSync("rsa", { modulusLength: 2048 });
+process.env.GITHUB_APP_PRIVATE_KEY = githubApp.privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+const gitHubClosing = new Map<string, unknown[]>();
+const gitHubRuns = new Map<string, { name: string; status: string; conclusion: string | null }[]>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
 const githubIds = new Map([["ana-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104]]);
 const github = createServer((request, response) => {
@@ -231,6 +234,17 @@ const github = createServer((request, response) => {
       const claims = JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: unknown; iat: number; exp: number };
       minted.push({ installation: minting[1] ?? "", iss: claims.iss, lifetime: claims.exp - claims.iat });
       return reply(201, { token: "ghs_installation", expires_at: "2026-12-05T13:00:00Z" });
+    }
+    if (request.method === "POST" && request.url === "/graphql") {
+      const { owner, name, number } = (JSON.parse(raw) as { variables: { owner: string; name: string; number: number } }).variables;
+      const nodes = gitHubClosing.get(`${owner}/${name}#${number}`);
+      return reply(200, { data: { repository: { pullRequest: nodes === undefined ? null : { closingIssuesReferences: { nodes } } } } });
+    }
+    const ci = /^\/repos\/[^/]+\/[^/]+\/(?:commits\/([0-9a-f]{40})\/(check-runs|status)|rules\/branches\/main|branches\/main)(?:\?per_page=100)?$/.exec(request.url ?? "");
+    if (request.method === "GET" && ci) {
+      if (ci[2] === "check-runs") return reply(200, { total_count: gitHubRuns.get(ci[1] ?? "")?.length ?? 0, check_runs: gitHubRuns.get(ci[1] ?? "") ?? [] });
+      if (ci[2] === "status") return reply(200, { state: "pending", total_count: 0, statuses: [] });
+      return reply(200, request.url?.includes("/rules/") ? [] : { name: "main" });
     }
     const token = /^Bearer token-(\S+)$/.exec(request.headers.authorization ?? "");
     if (request.url === "/user" && token) return reply(200, { login: token[1], id: githubIds.get(token[1]) });
@@ -870,6 +884,62 @@ test(
 );
 
 test(
+  'reads merges and checks only from signed pull request, check suite and status deliveries: a pull request closed without merging, or merged by a user who linked no account, records nothing, and a commit no merge waits on reads nothing (spec/work/index.md, "Story: Read merges and checks")',
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const deliver = (event: string, payload: unknown, signature = hmac(WEBHOOK_SECRET, JSON.stringify(payload))) =>
+      HttpClient.post(`${base}/api/github/webhook`, {
+        body: HttpBody.text(JSON.stringify(payload), "application/json"),
+        headers: { "x-github-event": event, "x-hub-signature-256": signature },
+      }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    const budget = `merges-${Date.now()}`;
+    const at = { installation: { id: 4242 }, repository: { id: 7, full_name: `acme-${Date.now()}/widgets`, private: false, default_branch: "main" } };
+    const head = "a".repeat(40);
+    const pull = (merged: boolean, extra: Record<string, unknown> = {}) => ({
+      action: "closed",
+      ...at,
+      pull_request: {
+        number: 12,
+        merged,
+        merged_by: merged ? { id: 501, login: "ana" } : null,
+        head: { sha: head },
+        base: { ref: "main" },
+        html_url: `https://github.com/${at.repository.full_name}/pull/12`,
+        merge_commit_sha: merged ? "b".repeat(40) : null,
+        merged_at: merged ? "2026-12-06T10:00:00Z" : null,
+        body: `Closes #8. Contractor budget ${budget} job 1`,
+        ...extra,
+      },
+    });
+
+    expect((yield* deliver("pull_request", pull(true), hmac("a guessed secret", JSON.stringify(pull(true))))).status).toBe(401);
+    expect(yield* deliver("pull_request", { ...pull(true), action: "opened" })).toEqual({ status: 202, body: { ok: true, ignored: "pull_request.opened" } });
+    expect(yield* deliver("pull_request", pull(false))).toEqual({ status: 202, body: { ok: true, ignored: "pull_request.closed without a merge" } });
+    expect(yield* deliver("pull_request", pull(true))).toEqual({ status: 200, body: { ok: true, merged: [], passed: [], unlinked: 501 } });
+    expect((yield* deliver("pull_request", pull(true, { merged_by: null }))).status).toBe(400);
+    expect((yield* deliver("pull_request", pull(true, { head: { sha: "not-a-commit" } }))).status).toBe(400);
+    expect((yield* deliver("pull_request", pull(true, { merge_commit_sha: null }))).status).toBe(400);
+    expect((yield* deliver("pull_request", pull(true, { html_url: "https://example.com/acme/widgets/pull/12" }))).status).toBe(400);
+    expect((yield* deliver("pull_request", pull(true, { base: { ref: "" } }))).status).toBe(400);
+    expect((yield* deliver("pull_request", { ...pull(true), repository: { id: 7, full_name: at.repository.full_name, private: false } })).status).toBe(400);
+
+    expect(yield* deliver("check_suite", { action: "completed", ...at, check_suite: { head_sha: head } })).toEqual({ status: 200, body: { ok: true, passed: [] } });
+    expect(yield* deliver("check_suite", { action: "requested", ...at, check_suite: { head_sha: head } })).toEqual({
+      status: 202,
+      body: { ok: true, ignored: "check_suite.requested" },
+    });
+    expect((yield* deliver("check_suite", { action: "completed", ...at, check_suite: {} })).status).toBe(400);
+    expect(yield* deliver("status", { ...at, sha: head, state: "success", context: "ci" })).toEqual({ status: 200, body: { ok: true, passed: [] } });
+    expect((yield* deliver("status", { ...at, sha: "HEAD", state: "success" })).status).toBe(400);
+    expect((yield* deliver("status", { sha: head, state: "success" })).status).toBe(400);
+
+    const read = yield* HttpClient.get(`${base}/api/budgets/${budget}`).pipe(Effect.flatMap((response) => response.json));
+    expect((read as { log: unknown[] }).log).toEqual([]);
+  }),
+);
+
+test(
   `pays a starter job as promptly on a budget funded before the Worker kept its escrow period, and leaves its build jobs out of the escrow (spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
@@ -1071,23 +1141,38 @@ test(
     expect([`0x${customerWord.slice(24)}`, `0x${agentWord.slice(24)}`, BigInt(`0x${feeWord}`)]).toEqual([CUSTOMER_EVM, AGENT_EVM, 2_000_000n]);
     expect(Number(BigInt(`0x${deadlineWord}`))).toBeLessThanOrEqual(periodEnd);
 
-    expect((yield* step("passCheck", { job: 3 }, "Contractor")).status).toBe(200);
-    expect((yield* step("merge", { job: 3 }, "Customer")).status).toBe(200);
+    const merge = { job: 3, pullRequest: `https://github.com/${repository}/pull/3`, mergeCommit: "3".repeat(40), mergedAt: "2026-12-06T10:00:00Z" };
+    const head = "c".repeat(40);
+    const repositoryId = 7_000 + (Date.now() % 1_000);
+    gitHubClosing.set(`${repository}#3`, [{
+      number: 3,
+      url: `https://github.com/${repository}/issues/3`,
+      body: `## Goal\nShip it.\n\nContractor budget ${id} job 3`,
+      repository: { databaseId: repositoryId },
+      author: { __typename: "Bot", login: "general-contractor" },
+      labels: { nodes: [{ name: "proposed" }, { name: "agent-ready" }] },
+      comments: { nodes: [] },
+    }]);
+    gitHubRuns.set(head, [{ name: "ci", status: "completed", conclusion: "success" }]);
+    const mergedOnGitHub = {
+      action: "closed",
+      installation: { id: 4243 },
+      repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" },
+      pull_request: { number: 3, merged: true, merged_by: { id: githubIds.get("acme-owner"), login: "acme-owner" }, head: { sha: head }, base: { ref: "main" }, html_url: merge.pullRequest, merge_commit_sha: merge.mergeCommit, merged_at: merge.mergedAt },
+    };
+    const webhook = (event: string, payload: unknown) =>
+      post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
+    escrow.refuseNext = "release job 3";
+    expect(yield* webhook("pull_request", mergedOnGitHub)).toMatchObject({ status: 200, body: { ok: true, merged: [{ budget: id, job: 3 }], passed: [{ budget: id, job: 3 }] } });
+    const evidence = createHash("sha256").update(`${merge.pullRequest}\n${merge.mergeCommit}\n${merge.mergedAt}`).digest("hex");
     yield* Effect.sleep("1500 millis");
     expect(onChain("complete")).toEqual([]);
     expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ budget: { jobs: { 3: { status: "Committed", merged: true, passed: true } } } });
 
-    const merge = { job: 3, pullRequest: "https://github.com/acme/app/pull/3", mergeCommit: "3".repeat(40), mergedAt: "2026-12-06T10:00:00Z" };
     const relay = (body: unknown, by: "Contractor" | "Customer") => post(`/api/budgets/${id}/merged`, body, { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` });
     expect((yield* relay(merge, "Customer")).status).toBe(403);
     expect((yield* relay({ ...merge, pullRequest: "https://example.com/acme/app/pull/3" }, "Contractor")).status).toBe(400);
-    escrow.refuseNext = "release job 3";
-    const relayed = yield* relay(merge, "Contractor");
-    const evidence = createHash("sha256").update(`${merge.pullRequest}\n${merge.mergeCommit}\n${merge.mergedAt}`).digest("hex");
-    expect(relayed).toMatchObject({ status: 200, body: { ok: true, job: 3, evidence } });
     expect((yield* relay({ ...merge, job: 1 }, "Contractor"))).toMatchObject({ status: 409, body: { ok: false } });
-    yield* Effect.sleep("1500 millis");
-    expect(onChain("complete")).toEqual([]);
 
     const submission = (body: unknown) => post(`/api/budgets/${id}/submission`, body);
     expect((yield* submission({ job: 3, pullRequest: "https://example.com/acme/app/pull/3" })).status).toBe(400);
@@ -1137,7 +1222,7 @@ test(
     expect(await installationToken(env(githubApp.privateKey.export({ type: "pkcs8", format: "pem" }).toString().replace(/\n/g, "\\n")), 43)).toEqual(token);
     expect(await installationToken(env(other.privateKey.export({ type: "pkcs1", format: "pem" }).toString()), 44)).toEqual({ kind: "refused", status: 401 });
     expect(await installationToken(env(undefined), 45)).toEqual({ kind: "unconfigured" });
-    expect(minted).toEqual([
+    expect(minted.filter(({ installation }) => ["42", "43", "44", "45"].includes(installation))).toEqual([
       { installation: "42", iss: 6062487, lifetime: 600 },
       { installation: "43", iss: 6062487, lifetime: 600 },
     ]);

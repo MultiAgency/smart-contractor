@@ -432,3 +432,96 @@ export effect function addLabels(slug: Slug, number: number, labels: readonly st
   const access = try GitHubAccess
   try post(slug, `${access.api}/repos/${slug}/issues/${number}/labels`, { labels }, 200)
 }
+
+schema GraphAuthor { __typename: string; login: string }
+schema GraphComment { author: GraphAuthor | null; body: string }
+schema GraphComments { nodes: GraphComment[] }
+schema GraphLabels { nodes: LabelReply[] }
+schema GraphRepository { databaseId: number }
+schema GraphIssue { number: number; url: string; body: string; repository: GraphRepository; author: GraphAuthor | null; labels: GraphLabels; comments: GraphComments }
+schema GraphClosing { nodes: GraphIssue[] }
+schema GraphPull { closingIssuesReferences: GraphClosing }
+schema GraphPullRepository { pullRequest: GraphPull | null }
+schema GraphData { repository: GraphPullRepository | null }
+schema ClosingReply { data: GraphData | null }
+
+const closingQuery = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { closingIssuesReferences(first: 25) { nodes { number url body repository { databaseId } author { __typename login } labels(first: 50) { nodes { name } } comments(last: 100) { nodes { author { __typename login } body } } } } } } }"
+
+/** A login as GitHub's REST API spells it: GraphQL drops a bot's `[bot]`. */
+function loginOf(author: GraphAuthor | null): string {
+  if (author === null) return ""
+  return (author.__typename === "Bot" ? `${author.login}[bot]` : author.login).toLowerCase()
+}
+
+/** An issue a pull request closes, by the id of the repository it is in, with what the Contractor wrote on it. */
+export interface ClosedIssue { readonly repository: number; readonly issue: Issue }
+
+/**
+ * The issues GitHub lists among a pull request's closing references, open or closed, each with what `contractors`
+ * wrote on it: its body, where one of them opened it, and each of their own comments on it.
+ */
+export effect function readClosing(slug: Slug, pull: number, contractors: readonly string[]) {
+  const access = try GitHubAccess
+  const url = `${access.api}/graphql`
+  const [owner, name] = slug.split("/")
+  const ours = new Set(contractors.map((login) => login.toLowerCase()))
+  const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), { query: closingQuery, variables: { owner, name, number: pull } }), false)
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  const found = (try decoded(url, response, ClosingReply)).data?.repository?.pullRequest
+  if (found === null || found === undefined) throw new Unreadable({ url, reason: `no pull request ${slug}#${pull}` })
+  return found.closingIssuesReferences.nodes.map((node): ClosedIssue => ({
+    repository: node.repository.databaseId,
+    issue: {
+      number: node.number,
+      title: "",
+      body: node.body,
+      link: node.url,
+      open: false,
+      labels: node.labels.nodes.map((label) => label.name),
+      assignees: [],
+      notes: [...(ours.has(loginOf(node.author)) ? [node.body] : []), ...node.comments.nodes.filter((comment) => ours.has(loginOf(comment.author))).map((comment) => comment.body)],
+    },
+  }))
+}
+
+schema CheckRunReply { name: string; status: string; conclusion: string | null }
+schema CheckRunsReply { total_count: number; check_runs: CheckRunReply[] }
+schema StatusReply { context: string; state: string }
+schema CombinedStatusReply { total_count: number; statuses: StatusReply[] }
+schema RequiredCheckReply { context: string }
+schema RuleParametersReply { required_status_checks?: RequiredCheckReply[] }
+schema RuleReply { type: string; parameters?: RuleParametersReply }
+schema RequiredStatusChecksReply { contexts: string[] }
+schema ProtectionReply { required_status_checks?: RequiredStatusChecksReply }
+schema BranchReply { protection?: ProtectionReply }
+
+/** One check run or status on a commit: whether it finished, and whether it succeeded as GitHub counts a required check. */
+export interface CiRun { readonly name: string; readonly done: boolean; readonly ok: boolean }
+
+/** What a commit's CI says: each check run and status on it, the checks its branch requires, and whether every run and status was read. */
+export interface CommitChecks { readonly results: readonly CiRun[]; readonly required: readonly string[]; readonly complete: boolean }
+
+const succeeded = new Set(["success", "neutral", "skipped"])
+
+/** The check runs and statuses on commit `sha`, the latest of each name, and the checks `branch` requires by its protection and rulesets. */
+export effect function readChecks(slug: Slug, sha: string, branch: string) {
+  const access = try GitHubAccess
+  const base = `${access.api}/repos/${slug}`
+  const ref = encodeURIComponent(branch)
+  const [runs, combined, rules, protectedBranch] = try.all [
+    getJson(`${base}/commits/${sha}/check-runs?per_page=100`, CheckRunsReply),
+    getJson(`${base}/commits/${sha}/status?per_page=100`, CombinedStatusReply),
+    getJson(`${base}/rules/branches/${ref}?per_page=100`, Schema.Array(RuleReply)),
+    getJson(`${base}/branches/${ref}`, BranchReply),
+  ]
+  const results: CiRun[] = [
+    ...runs.check_runs.map((run) => ({ name: run.name, done: run.status === "completed", ok: succeeded.has(run.conclusion ?? "") })),
+    ...combined.statuses.map((status) => ({ name: status.context, done: status.state !== "pending", ok: status.state === "success" })),
+  ]
+  const required = new Set([
+    ...rules.filter((rule) => rule.type === "required_status_checks").flatMap((rule) => (rule.parameters?.required_status_checks ?? []).map((check) => check.context)),
+    ...(protectedBranch.protection?.required_status_checks?.contexts ?? []),
+  ])
+  const checks: CommitChecks = { results, required: [...required], complete: runs.total_count <= runs.check_runs.length && combined.total_count <= combined.statuses.length }
+  return checks
+}

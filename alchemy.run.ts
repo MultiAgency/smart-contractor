@@ -17,7 +17,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BudgetDO, InstallationsDO, LinksDO, PaymentsDO } from "./deploy/worker.ts";
+import type { BudgetDO, InstallationsDO, LinksDO, MergesDO, PaymentsDO } from "./deploy/worker.ts";
 
 const FACILITATORS = {
   "hedera:testnet": "https://api.testnet.blocky402.com",
@@ -91,6 +91,9 @@ const SmartContractor = (
       }),
       LINKS: Workers.DurableObject<LinksDO>("LinksDO", {
         className: "LinksDO",
+      }),
+      MERGES: Workers.DurableObject<MergesDO>("MergesDO", {
+        className: "MergesDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
       BEARER_TOKENS: Output.map(
