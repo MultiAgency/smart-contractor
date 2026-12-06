@@ -43,5 +43,8 @@ export function paymaster(account: PersonId): Caller<"Contractor"> { return sign
 /** The customer a merge on GitHub signs in: the Hedera account the GitHub user who merged linked, never what the delivery says. */
 export function merger(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
 
+/** The App relaying a claim an agent commented on an issue, which hires as the Contractor, in the App's name. */
+export function relayer(app: PersonId): Caller<"Contractor"> { return signedIn("Contractor", app) }
+
 /** The App reading a repository's own CI, which records a passing check as the Contractor, in the App's name. */
 export function checker(app: PersonId): Caller<"Contractor"> { return signedIn("Contractor", app) }

@@ -113,6 +113,10 @@ once every check run and status there succeeded and every check the base branch 
 among them. Text on an issue counts as the Contractor's when the App (`general-contractor[bot]`) or `CONTRACTOR_LOGIN`,
 the account issues are posted with, wrote it.
 
+Claims come from the same webhook. A new `/claim write` or `/claim build` comment is hired on in the App's name, as
+`POST /api/claims` hires on one the Contractor relays by hand, and the reply is commented on the issue with the
+installation's token.
+
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
 Durable Object sets an alarm for the next day on which a hired job's deadline or grace, or the period, passes, so a
