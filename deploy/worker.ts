@@ -2581,7 +2581,7 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
   if (shown instanceof Response) return shown;
   const account = await accountOf(request, env);
   if (account instanceof Response) return account;
-  if (account !== body.account) return jsonResponse({ ok: false, error: NOT_LINKED }, 403, shown.headers);
+  if (account !== body.account || !(await env.LINKS.getByName("links").linked(account))) return jsonResponse({ ok: false, error: NOT_LINKED }, 403, shown.headers);
   const periodEnd = weekEnd(id)!;
   const refused = await budget.fundingRefused(body.account, Number(body.units / UNITS_PER_CENT), periodEnd);
   if (refused !== undefined) return jsonResponse({ ok: false, error: refused }, 409, shown.headers);

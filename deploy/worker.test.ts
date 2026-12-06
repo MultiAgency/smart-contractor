@@ -671,6 +671,12 @@ test(
     const locked = yield* installRepository(base, `acme/locked-${stamp}`, ["acme-admin-4001"]);
     const flaky = yield* installRepository(base, `acme/flaky-${stamp}`);
     gitHubFailing.add(`acme/flaky-${stamp}`);
+    // spec/index.md, "Story: Fund a budget"
+    const unlinked = yield* HttpClient.post(`${base}/api/budgets/${id}/funding`, {
+      body: HttpBody.jsonUnsafe({ repository: `acme/app-${stamp}`, account: CUSTOMER, amount: String(1000n * UNITS_PER_CENT) }),
+      headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` },
+    });
+    expect({ status: unlinked.status, body: yield* unlinked.json }).toEqual({ status: 403, body: { ok: false, error: "link the funding account to a GitHub login at /link first" } });
     yield* linkCustomer(base);
     for (const [account, key] of ADMINS) yield* linkAs(base, `acme-admin-${account.slice(4)}`, account, key);
     const retain = `${base}/api/budgets/${id}/retain`;
