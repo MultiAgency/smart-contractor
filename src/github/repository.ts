@@ -1,11 +1,12 @@
 // spec/index.md, "Story: Pay the retainer"; spec/index.md, "Story: Fund a budget"
 export type Repository = { readonly owner: string; readonly name: string } & { readonly __brand: "Repository" };
 
-const part = /^[A-Za-z0-9._-]{1,39}$/;
+const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
 export function parseRepository(input: string): Repository | undefined {
   const [owner, name, ...rest] = input.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, "").split("/");
-  return owner && name && rest.length === 0 && part.test(owner) && part.test(name) ? ({ owner, name } as Repository) : undefined;
+  return owner && name && rest.length === 0 && OWNER.test(owner) && NAME.test(name) ? ({ owner, name } as Repository) : undefined;
 }
 
 /** The ISO week a date falls in, as `yyyy-ww`. */
@@ -26,13 +27,14 @@ const fnv1a = (text: string) => {
 };
 
 /**
- * One customer's retainer and budget for a week share this id: `<owner>-<repo>-<yyyy-ww>` (#8).
- * The week is never cut: a repository too long to fit keeps its prefix and a hash of its full name instead.
+ * One customer's retainer and budget for a week share this id: `<owner>.<repo>-<yyyy-ww>` (#8). An owner holds no
+ * `.`, so the first `.` ends it and no two repositories share an id. The week is never cut: a repository too long to
+ * fit is `_<hash of its full name>.<its prefix>`, which no owner starts with.
  */
 export function budgetId(repository: Repository, date: Date): string {
   const week = `-${isoWeek(date)}`;
-  const name = `${repository.owner}-${repository.name}`.toLowerCase();
+  const name = `${repository.owner}.${repository.name}`.toLowerCase();
   const room = maxBudgetId - week.length;
-  const fitted = name.length <= room ? name : `${name.slice(0, room - 9)}-${fnv1a(name)}`;
+  const fitted = name.length <= room ? name : `_${fnv1a(name)}.${name.slice(0, room - 10)}`;
   return `${fitted}${week}`;
 }

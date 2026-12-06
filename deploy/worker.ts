@@ -212,7 +212,7 @@ class BudgetStore implements Logs, Outbox {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS fundings (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, PRIMARY KEY (job, step))");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, settled_ms INTEGER, PRIMARY KEY (job, step))");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)");
   }
 
@@ -227,9 +227,11 @@ class BudgetStore implements Logs, Outbox {
   }
 
   /** The escrow call `step` signed for a job, kept from before it was first sent until the network says it never ran, and what became of it. */
-  escrowCall(job: number, step: EscrowStep): { readonly signed: SignedCall; readonly state: EscrowCallState } | undefined {
-    const [row] = this.storage.sql.exec<{ signed: string; done: number }>("SELECT signed, done FROM escrow_calls WHERE job = ? AND step = ?", job, step).toArray();
-    return row === undefined ? undefined : { signed: JSON.parse(row.signed) as SignedCall, state: ESCROW_CALL_STATES[row.done] ?? "sent" };
+  escrowCall(job: number, step: EscrowStep): { readonly signed: SignedCall; readonly state: EscrowCallState; readonly settled: number } | undefined {
+    const [row] = this.storage.sql
+      .exec<{ signed: string; done: number; settled_ms: number | null }>("SELECT signed, done, settled_ms FROM escrow_calls WHERE job = ? AND step = ?", job, step)
+      .toArray();
+    return row === undefined ? undefined : { signed: JSON.parse(row.signed) as SignedCall, state: ESCROW_CALL_STATES[row.done] ?? "sent", settled: row.settled_ms ?? 0 };
   }
 
   keepEscrowCall(job: number, step: EscrowStep, signed: SignedCall): void {
@@ -237,7 +239,7 @@ class BudgetStore implements Logs, Outbox {
   }
 
   settleEscrowCall(job: number, step: EscrowStep, state: "done" | "reverted"): void {
-    this.storage.sql.exec("UPDATE escrow_calls SET done = ? WHERE job = ? AND step = ?", ESCROW_CALL_STATES.indexOf(state), job, step);
+    this.storage.sql.exec("UPDATE escrow_calls SET done = ?, settled_ms = ? WHERE job = ? AND step = ?", ESCROW_CALL_STATES.indexOf(state), Date.now(), job, step);
   }
 
   dropEscrowCall(job: number, step: EscrowStep): void {
@@ -493,7 +495,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   /** Whether the escrow call `step` for a job is due to be sent: it has not run, or it reverted before today, in UTC. */
   private escrowDue(job: number, step: EscrowStep): boolean {
     const kept = this.store.escrowCall(job, step);
-    if (kept?.state === "reverted") return Math.floor(Date.now() / DAY_MS) > Math.floor(kept.signed.expires / DAY_MS);
+    if (kept?.state === "reverted") return Math.floor(Date.now() / DAY_MS) > Math.floor(kept.settled / DAY_MS);
     return kept?.state !== "done";
   }
 

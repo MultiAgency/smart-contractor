@@ -14,7 +14,7 @@ const repository = (input: string) => {
 
 describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the retainer")', () => {
   it("names a short repository's budget for the week, in full", () => {
-    expect(budgetId(repository("https://github.com/MultiAgency/smart-contractor"), new Date("2026-12-04T12:00:00Z"))).toBe("multiagency-smart-contractor-2026-49");
+    expect(budgetId(repository("https://github.com/MultiAgency/smart-contractor"), new Date("2026-12-04T12:00:00Z"))).toBe("multiagency.smart-contractor-2026-49");
   });
 
   it("keeps the week, and keeps repositories apart, when owner and repository are each 39 characters", () => {
@@ -27,6 +27,16 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
     expect(ids.map((id) => id.length <= 64 && /^[a-z0-9._-]+$/.test(id))).toEqual([true, true, true]);
     expect(ids.map((id) => id.slice(-8))).toEqual(["-2026-49", "-2026-50", "-2026-49"]);
     expect(new Set(ids).size).toBe(3);
+  });
+
+  it("never gives two repositories one budget, however their owners and names split around a hyphen", () => {
+    const week = new Date("2026-12-04T12:00:00Z");
+    const long = "r".repeat(60);
+    const ids = ["foo/bar-baz", "foo-bar/baz", "a/b.c", `o/${long}`, `o/${long}x`, `o/_${long.slice(0, 50)}`].map((input) => budgetId(repository(input), week));
+    expect(ids.slice(0, 3)).toEqual(["foo.bar-baz-2026-49", "foo-bar.baz-2026-49", "a.b.c-2026-49"]);
+    expect(ids.every((id) => id.length <= 64 && /^[a-z0-9._-]+$/.test(id))).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect([parseRepository("foo.bar/baz"), parseRepository("-foo/baz")]).toEqual([undefined, undefined]);
   });
 
   it("has the wallet sign exactly the bytes the Hedera SDK submits", () => {
