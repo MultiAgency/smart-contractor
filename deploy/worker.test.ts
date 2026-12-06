@@ -398,7 +398,9 @@ test(
     const llms = yield* HttpClient.get(`${url}/llms.txt`);
     expect(llms.status).toBe(200);
     expect(llms.headers["content-type"]).toContain("text/plain");
-    expect(yield* llms.text).toContain("POST /api/budgets/:id/retain");
+    const guide = yield* llms.text;
+    expect(guide).toContain("POST /api/budgets/:id/retain");
+    expect(guide).toContain("POST /api/mcp");
     const health = yield* HttpClient.get(`${url}/api/health`);
     expect(health.status).toBe(200);
     expect(health.headers["x-content-type-options"]).toBe("nosniff");
@@ -588,5 +590,59 @@ test(
     const ticks = tickDays(later);
     expect(ticks.every((tick) => tick.by === "Contractor" && (tick.days ?? 0) > 0)).toBe(true);
     expect(ticks.reduce((days, tick) => days + (tick.days ?? 0), 0)).toBe(later.budget.now);
+  }),
+);
+
+test(
+  'serves each route of the spec but retain as an MCP tool, answered exactly as its HTTP route answers it (spec/index.md, "Story: Reach the Contractor over HTTP")',
+  Effect.gen(function* () {
+    const { url, bearerTokens } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const id = `acme-mcp-${Date.now()}`;
+    const customer = { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` };
+    interface Answered {
+      readonly result: {
+        readonly tools: readonly { readonly name: string; readonly inputSchema: { readonly properties: Record<string, unknown>; readonly required: string[] } }[];
+        readonly isError: boolean;
+        readonly structuredContent: { readonly status: number; readonly body: unknown };
+      };
+      readonly error?: { readonly code: number };
+    }
+    const rpc = (method: string, params: unknown, headers: Record<string, string> = {}) =>
+      HttpClient.post(`${base}/api/mcp`, { body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id: 1, method, params }), headers }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json as unknown as Answered }))),
+      );
+    const call = (name: string, args: unknown, headers: Record<string, string> = {}) =>
+      rpc("tools/call", { name, arguments: args }, headers).pipe(Effect.map(({ body }) => body.result));
+    const http = (step: string, body: unknown, headers: Record<string, string> = {}) =>
+      HttpClient.post(`${base}/api/budgets/${id}/${step}`, { body: HttpBody.jsonUnsafe(body), headers }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json }))),
+      );
+
+    const initialized = yield* rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
+    expect(initialized).toMatchObject({ status: 200, body: { result: { capabilities: { tools: {} }, serverInfo: { name: "smart-contractor" } } } });
+
+    const listed = (yield* rpc("tools/list", {})).body.result.tools;
+    expect(listed.map(({ name }) => name).sort()).toEqual(["close", "commit", "endPeriod", "expire", "fund", "merge", "passCheck", "read", "stop"]);
+    const commit = listed.find(({ name }) => name === "commit")!;
+    expect(Object.keys(commit.inputSchema.properties).sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
+    expect([...commit.inputSchema.required].sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
+    expect(Object.keys(listed.find(({ name }) => name === "fund")!.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
+
+    const read = yield* call("read", { id });
+    expect(read).toMatchObject({ isError: false, structuredContent: { status: 200, body: yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json } });
+    expect(read.structuredContent.body).toMatchObject({ id, budget: { status: "Unfunded" }, log: [] });
+
+    for (const [args, headers] of [[{ job: 1 }, {}], [{ job: 1 }, { authorization: "Bearer forged" }], [{ job: 1 }, customer], [{ job: "one" }, customer]] as const) {
+      const answered = yield* call("merge", { id, ...args }, headers);
+      expect(answered.structuredContent).toEqual(yield* http("merge", args, headers));
+      expect(answered.isError).toBe(true);
+    }
+    const wrongSender = yield* call("commit", { id, job: 1, kind: "Starter", fee: 50, agent: "agent", deadline: 7 }, customer);
+    expect(wrongSender).toMatchObject({ isError: true, structuredContent: { status: 403, body: { ok: false, error: "/api/budgets/:id/commit is sent as Contractor" } } });
+    for (const unsafe of ["..", "a/b", ""]) expect((yield* rpc("tools/call", { name: "merge", arguments: { id: unsafe, job: 1 } }, customer)).body.error).toMatchObject({ code: -32602 });
+
+    expect((yield* rpc("tools/call", { name: "retain", arguments: { id } })).body.error).toMatchObject({ code: -32602 });
+    expect((yield* rpc("resources/list", {})).body.error).toMatchObject({ code: -32601 });
   }),
 );
