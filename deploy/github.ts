@@ -293,20 +293,21 @@ export const installationToken = async (
 };
 
 /**
- * Whether the GitHub user with id `user` has admin rights on the repository `slug`, read with an installation's token:
- * the login is looked up by the id a link is kept under, and the permission counts only while that login is still the id's.
+ * The permission the GitHub user with id `user` has on the repository `slug`, read with an installation's token, or
+ * undefined where they have none: the login is looked up by the id a link is kept under, and the permission counts only
+ * while that login is still the id's.
  */
-export const isAdmin = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<boolean> => {
+const permissionOf = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<string | undefined> => {
   const found = await api(env, `/user/${user}`, token);
-  if (found.status === 404) return false;
+  if (found.status === 404) return undefined;
   if (!found.ok) throw new Error(`GitHub answered ${found.status} for user ${user}`);
   const { login } = (await found.json()) as { login?: unknown };
-  if (typeof login !== "string" || !LOGIN.test(login)) return false;
+  if (typeof login !== "string" || !LOGIN.test(login)) return undefined;
   const asked = await api(env, `/repos/${slug}/collaborators/${login}/permission`, token);
-  if (asked.status === 404) return false;
+  if (asked.status === 404) return undefined;
   if (!asked.ok) throw new Error(`GitHub answered ${asked.status} for ${login}'s permission on ${slug}`);
   const body: unknown = await asked.json();
-  return isRecord(body) && body.permission === "admin" && isRecord(body.user) && String(body.user.id) === user;
+  return isRecord(body) && typeof body.permission === "string" && body.permission !== "none" && isRecord(body.user) && String(body.user.id) === user ? body.permission : undefined;
 };
 
 /** The JSON GitHub answers at `path` with an installation's token, "missing" when it answers 404, or undefined when it answers anything else unreadable. */
@@ -340,6 +341,13 @@ export const postedJobs = async (env: Pick<GitHubEnv, "GITHUB_API">, token: stri
   const found = await readJson(env, token, `/search/issues?q=${query}&sort=updated&per_page=100`);
   return isRecord(found) && Array.isArray(found.items) ? issuesIn(found.items) : undefined;
 };
+/** Whether the GitHub user with id `user` has admin rights on the repository `slug`. */
+export const isAdmin = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<boolean> =>
+  (await permissionOf(env, token, slug, user)) === "admin";
+
+/** Whether the GitHub user with id `user` can read the repository `slug`. */
+export const canRead = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<boolean> =>
+  (await permissionOf(env, token, slug, user)) !== undefined;
 
 /** An installation of the App as GitHub lists it now: the repositories it grants, undefined where GitHub would not list them. */
 export interface Listed {
