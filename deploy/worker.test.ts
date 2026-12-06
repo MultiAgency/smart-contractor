@@ -210,6 +210,7 @@ const githubApp = generateKeyPairSync("rsa", { modulusLength: 2048 });
 process.env.GITHUB_APP_PRIVATE_KEY = githubApp.privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 const gitHubClosing = new Map<string, unknown[]>();
 const gitHubRuns = new Map<string, { name: string; status: string; conclusion: string | null }[]>();
+const gitHubFailing = new Set<string>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
 const githubIds = new Map([["ana-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104]]);
 const github = createServer((request, response) => {
@@ -242,6 +243,7 @@ const github = createServer((request, response) => {
     }
     const ci = /^\/repos\/[^/]+\/[^/]+\/(?:commits\/([0-9a-f]{40})\/(check-runs|status)|rules\/branches\/main|branches\/main)(?:\?per_page=100)?$/.exec(request.url ?? "");
     if (request.method === "GET" && ci) {
+      if (ci[2] === "check-runs" && gitHubFailing.has(ci[1] ?? "")) return reply(502, { message: "Server Error" });
       if (ci[2] === "check-runs") return reply(200, { total_count: gitHubRuns.get(ci[1] ?? "")?.length ?? 0, check_runs: gitHubRuns.get(ci[1] ?? "") ?? [] });
       if (ci[2] === "status") return reply(200, { state: "pending", total_count: 0, statuses: [] });
       return reply(200, request.url?.includes("/rules/") ? [] : { name: "main" });
@@ -1163,11 +1165,17 @@ test(
     const webhook = (event: string, payload: unknown) =>
       post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
     escrow.refuseNext = "release job 3";
-    expect(yield* webhook("pull_request", mergedOnGitHub)).toMatchObject({ status: 200, body: { ok: true, merged: [{ budget: id, job: 3 }], passed: [{ budget: id, job: 3 }] } });
+    gitHubFailing.add(head);
+    expect(yield* webhook("pull_request", mergedOnGitHub)).toMatchObject({ status: 502, body: { error: "github_unavailable" } });
+    gitHubFailing.delete(head);
     const evidence = createHash("sha256").update(`${merge.pullRequest}\n${merge.mergeCommit}\n${merge.mergedAt}`).digest("hex");
+    const checked = yield* call(`/api/budgets/${id}`).pipe(
+      Effect.filterOrFail((read) => (read.body as { budget: Budget }).budget.jobs[3]?.passed === true, () => new Error("the check of the merged pull request is not recorded yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect(checked.body).toMatchObject({ budget: { jobs: { 3: { status: "Committed", merged: true, passed: true } } } });
     yield* Effect.sleep("1500 millis");
     expect(onChain("complete")).toEqual([]);
-    expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ budget: { jobs: { 3: { status: "Committed", merged: true, passed: true } } } });
 
     const relay = (body: unknown, by: "Contractor" | "Customer") => post(`/api/budgets/${id}/merged`, body, { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` });
     expect((yield* relay(merge, "Customer")).status).toBe(403);

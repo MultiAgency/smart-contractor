@@ -614,7 +614,7 @@ const closingReply = { data: { repository: { pullRequest: { closingIssuesReferen
 const shaOf = (n: number) => String(n).repeat(40)
 const commit = (sha: string) => `https://api.github.com/repos/acme/widgets/commits/${sha}`
 /** A commit's check runs and statuses, as GitHub answers them. */
-function ciOn(sha: string, runs: { name: string; status: string; conclusion: string | null }[], statuses: { context: string; state: string }[], totalRuns = runs.length): Record<string, Reply[]> {
+function ciOn(sha: string, runs: { name: string; status: string; conclusion: string | null; app?: { id: number } }[], statuses: { context: string; state: string }[], totalRuns = runs.length): Record<string, Reply[]> {
   return {
     [`GET ${commit(sha)}/check-runs?per_page=100`]: [{ body: { total_count: totalRuns, check_runs: runs } }],
     [`GET ${commit(sha)}/status?per_page=100`]: [{ body: { state: "success", total_count: statuses.length, statuses } }],
@@ -638,10 +638,18 @@ const checksRecorded: Record<string, Reply[]> = {
   ...ciOn(shaOf(6), [passing], [lint], 101),
   ...ciOn(shaOf(7), [], []),
   ...ciOn(shaOf(8), [{ name: "build", status: "completed", conclusion: "neutral" }], []),
+  "GET https://api.github.com/repos/acme/widgets/rules/branches/release?per_page=100": [{ body: [
+    { type: "required_status_checks", parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: "ci", integration_id: 15368 }] } },
+  ] }],
+  "GET https://api.github.com/repos/acme/widgets/branches/release": [{ body: { name: "release", protection: { enabled: false, required_status_checks: { enforcement_level: "off", contexts: [], checks: [] } } } }],
+  "GET https://api.github.com/repos/acme/widgets/rules/branches/hotfix?per_page=100": [{ body: [] }],
+  "GET https://api.github.com/repos/acme/widgets/branches/hotfix": [{ body: { name: "hotfix", protection: { enabled: true, required_status_checks: { enforcement_level: "non_admins", contexts: ["ci"], checks: [{ context: "ci", app_id: 15368 }] } } } }],
+  ...ciOn(shaOf(9), [{ ...passing, app: { id: 99 } }], []),
+  ...ciOn(shaOf(10), [{ ...passing, app: { id: 15368 } }], []),
 }
 
 // spec/work/index.md, "Story: Read merges and checks"; spec/work/index.md, "A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"; spec/index.md, "Story: Check and merge"
-it.effect("Read merges and checks: a pull request merged into the default branch is for the jobs the Contractor wrote on the posted issues of its own repository that it closes, an unmerged one or one merged into another branch for none; its check passes only when every run and status on the commit succeeded and every required check is among them; the merge counts only from the budget's customer", () => effect {
+it.effect("Read merges and checks: a pull request merged into the default branch is for the jobs the Contractor wrote on the posted issues of its own repository that it closes, an unmerged one or one merged into another branch for none; its check passes only when every run and status on the commit succeeded and every required check is among them, from the app it names if it names one; the merge counts only from the budget's customer", () => effect {
   const pull = { repository: 7, slug: "acme/widgets", number: 12, merged: true, intoDefaultBranch: true }
   const served = gitHubServing({ [graphql]: [{ body: closingReply }], ...checksRecorded })
   const read = effect {
@@ -651,6 +659,7 @@ it.effect("Read merges and checks: a pull request merged into the default branch
       const passes = []
       for (const n of [1, 2, 3, 4, 5, 6, 7]) passes.push(try checkPassed("acme/widgets", shaOf(n), "main"))
       passes.push(try checkPassed("acme/widgets", shaOf(7), "dev"), try checkPassed("acme/widgets", shaOf(8), "dev"))
+      for (const branch of ["release", "hotfix"]) passes.push(try checkPassed("acme/widgets", shaOf(9), branch), try checkPassed("acme/widgets", shaOf(10), branch))
       return { merged, unmerged, passes }
     }
   }
@@ -682,7 +691,7 @@ it.effect("Read merges and checks: a pull request merged into the default branch
       1,
       { owner: "acme", name: "widgets", number: 12 },
       "Unreadable",
-      [true, false, false, false, false, false, false, false, true],
+      [true, false, false, false, false, false, false, false, true, false, true, false, true],
       ["Rejected", true, true],
     ],
   ))

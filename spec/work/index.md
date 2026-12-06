@@ -267,35 +267,48 @@ pure val closingValues: Set[Closing] = Set(
 ### A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them
 
 The check is read after the merge, on the head commit of the pull request
-whose merge the budget took: when the merge arrives, and again on each
-`check_suite` and `status` webhook for that commit until it passes, so a later
-commit never rides on an earlier pass, and nothing revokes a pass. A run that
+whose merge the budget took: when the merge arrives, again on each
+`check_suite` and `status` webhook for that commit, and again a minute later,
+then twice as long each time up to an hour, so a read that failed is never the
+last; until it passes, the budget refuses the pass, or the job's deadline is
+past. A later commit never rides on an earlier pass, and nothing revokes a
+pass. A run that
 was skipped or ended neutral succeeded, as GitHub counts a required check; one
-that failed, was cancelled, timed out or has not finished did not. A check
-that failed or is missing records nothing, and the job expires at its
-deadline.
+that failed, was cancelled, timed out or has not finished did not. Where a
+ruleset or the branch's protection names the app a required check must come
+from, only a check run that app made counts for it, so a same-named check from
+another app never stands in; a status names no app, so it never meets such a
+check. A check that failed or is missing records nothing, and the job expires
+at its deadline.
 
 ```quint
-type CiResult = { name: str, done: bool, ok: bool }
+type CiResult = { name: str, app: int, done: bool, ok: bool }
+type RequiredCheck = { name: str, app: int }
 
-pure def checksPass(results: List[CiResult], required: List[str]): bool =
-  results.length() > 0 and results.every(r => r.done and r.ok) and required.every(name => results.some(r => r.name == name))
+pure def meets(result: CiResult, check: RequiredCheck): bool = result.name == check.name and (check.app == 0 or result.app == check.app)
 
-pure def lawAFailedOrUnfinishedCheckNeverPasses(results: List[CiResult], required: List[str]): bool =
+pure def checksPass(results: List[CiResult], required: List[RequiredCheck]): bool =
+  results.length() > 0 and results.every(r => r.done and r.ok) and required.every(check => results.some(r => meets(r, check)))
+
+pure def lawAFailedOrUnfinishedCheckNeverPasses(results: List[CiResult], required: List[RequiredCheck]): bool =
   results.some(r => not(r.done and r.ok)) implies not(checksPass(results, required))
 
-pure def lawAMissingRequiredCheckNeverPasses(results: List[CiResult], required: List[str]): bool =
-  required.some(name => not(results.some(r => r.name == name))) implies not(checksPass(results, required))
+pure def lawAMissingRequiredCheckNeverPasses(results: List[CiResult], required: List[RequiredCheck]): bool =
+  required.some(check => not(results.some(r => r.name == check.name))) implies not(checksPass(results, required))
 
-pure def lawACommitWithNoCheckNeverPasses(required: List[str]): bool = not(checksPass(List(), required))
+pure def lawACheckFromAnotherAppNeverStandsIn(results: List[CiResult], required: List[RequiredCheck]): bool =
+  required.some(check => check.app != 0 and not(results.some(r => r.name == check.name and r.app == check.app))) implies not(checksPass(results, required))
+
+pure def lawACommitWithNoCheckNeverPasses(required: List[RequiredCheck]): bool = not(checksPass(List(), required))
 
 pure val resultsValues: Set[List[CiResult]] = Set(
   List(),
-  List({ name: "ci", done: true, ok: true }),
-  List({ name: "ci", done: true, ok: true }, { name: "lint", done: true, ok: false }),
-  List({ name: "ci", done: false, ok: false }),
+  List({ name: "ci", app: 15368, done: true, ok: true }),
+  List({ name: "ci", app: 99, done: true, ok: true }),
+  List({ name: "ci", app: 15368, done: true, ok: true }, { name: "lint", app: 0, done: true, ok: false }),
+  List({ name: "ci", app: 15368, done: false, ok: false }),
 )
-pure val requiredValues: Set[List[str]] = Set(List(), List("ci"), List("lint"))
+pure val requiredValues: Set[List[RequiredCheck]] = Set(List(), List({ name: "ci", app: 0 }), List({ name: "ci", app: 15368 }), List({ name: "lint", app: 0 }))
 ```
 
 ## Story: Prove an issue
