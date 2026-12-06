@@ -46,10 +46,10 @@ export const SELECTORS = {
 type Fn = keyof typeof SELECTORS;
 
 const FUNDING_GAS = { approve: 800_000, fund: 300_000 } as const;
-export const COMMIT_GAS = 500_000;
+export const COMMIT_GAS = 600_000;
 export const COMPLETE_GAS = 100_000;
 export const SUBMIT_GAS = 60_000;
-export const SETTLE_GAS = 150_000;
+export const SETTLE_GAS = 200_000;
 
 /** A budget's key in the escrow, its hash, as 64 hex digits with no prefix. */
 export type BudgetKey = string;
@@ -92,6 +92,14 @@ export const submitData = (jobId: bigint, deliverable: string): string => `0x${S
 
 /** The escrow's `settle` of a job on the customer's budget, booking its paid fee as released or returning its refunded fee to the customer. */
 export const settleData = (customer: string, budget: BudgetKey, job: number): string => `0x${SELECTORS.settle}${addressWord(customer)}${budget}${word(BigInt(job))}`;
+
+/** Whether the escrow has settled a job, from its `jobs` answer: its own status, the second word, is 2 Released or 3 Refunded. */
+export const escrowSettledOf = (answer: string): boolean | undefined => {
+  const words = answer.replace(/^0x/, "").match(/.{64}/g) ?? [];
+  if (words.length < 3) return undefined;
+  const status = BigInt(`0x${words[1]}`);
+  return status === 2n || status === 3n;
+};
 
 /** The escrow's `jobs` view of a job on the customer's budget, whose first word is its ERC-8183 job id. */
 export const jobsData = (customer: string, budget: BudgetKey, job: number): string => `0x${SELECTORS.jobs}${addressWord(customer)}${budget}${word(BigInt(job))}`;

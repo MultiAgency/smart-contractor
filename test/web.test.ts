@@ -3,7 +3,7 @@ import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hiero-l
 import { createHash } from "node:crypto";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
-import { commitData, completeData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
+import { commitData, completeData, escrowSettledOf, evidenceOf, evmAddress, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { legacyBudgetId } from "../src/github/repository.ts";
 
@@ -75,7 +75,7 @@ describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a bud
     "function complete(uint256 jobId, bytes32 reason, bytes optParams)",
     "function settle(address customer, bytes32 budget, uint8 job)",
     "function submit(uint256 jobId, bytes32 deliverable, bytes optParams)",
-    "function jobs(address customer, bytes32 budget, uint8 job)",
+    "function jobs(address customer, bytes32 budget, uint8 job) view returns (uint256 jobId, uint8 status, uint64 fee)",
     "function getJob(uint256 jobId) view returns ((uint256 id, address client, address provider, address evaluator, string description, uint256 budget, uint256 expiredAt, uint8 status, address hook))",
     "function approve(address spender, uint256 amount)",
   ]);
@@ -99,6 +99,8 @@ describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a bud
     const answered = escrowAbi.encodeFunctionResult("getJob", [[7n, customer, agent, customer, "a job", 2_000_000n, NOW, 2, `0x${"00".repeat(20)}`]]);
     expect(jobStatusOf(answered)).toBe(2);
     expect(jobStatusOf("0x")).toBeUndefined();
+    expect([1, 2, 3].map((status) => escrowSettledOf(escrowAbi.encodeFunctionResult("jobs", [7n, status, 2_000_000n])))).toEqual([false, true, true]);
+    expect(escrowSettledOf("0x")).toBeUndefined();
   });
 
   it("signs the approval and the funding exactly as the customer entered them", () => {

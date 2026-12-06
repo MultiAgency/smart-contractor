@@ -123,6 +123,7 @@ const consensusNode = createServer((request, response) => {
         [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
         const jobId = escrow.jobs.get(`${decoded.words[0].slice(24)}/${budget}/${job}`);
         const found = jobId === undefined ? undefined : escrow.kernel.get(jobId);
+        if (found !== undefined && escrow.settleFirst) escrow.settled.add(jobId!);
         ran = found !== undefined && !escrow.settled.has(jobId!) && ([ACP.Completed, ACP.Rejected, ACP.Expired] as readonly number[]).includes(found.status);
         if (ran) escrow.settled.add(jobId!);
       } else if (decoded.fn === "commit") {
@@ -245,6 +246,7 @@ const escrow = {
   jobs: new Map<string, bigint>(),
   kernel: new Map<bigint, { status: number; budget: string; job: number }>(),
   settled: new Set<bigint>(),
+  settleFirst: false,
   calls: [] as { fn: string; budget: string; job: number; words: readonly string[]; transaction: string; payer: string; contract: string; ran: boolean }[],
   refuseNext: undefined as string | undefined,
 };
@@ -268,7 +270,7 @@ const viewOf = (to: string, data: string): string => {
   const decoded = decodeCall(data);
   if (decoded?.fn === "jobs" && to === evmAddress(ESCROW)) {
     const jobId = escrow.jobs.get(`${decoded.words[0].slice(24)}/${decoded.words[1]}/${Number(BigInt(`0x${decoded.words[2]}`))}`) ?? 0n;
-    return `0x${word(jobId)}${word(jobId === 0n ? 0n : 1n)}${word(0n)}`;
+    return `0x${word(jobId)}${word(jobId === 0n ? 0n : escrow.settled.has(jobId) ? 2n : 1n)}${word(0n)}`;
   }
   if (decoded?.fn === "getJob" && to === evmAddress(COMMERCE)) {
     const jobId = BigInt(`0x${decoded.words[0]}`);
@@ -1095,6 +1097,7 @@ test(
     const deliverable = createHash("sha256").update(merge.pullRequest).digest("hex");
     expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), call: { contractId: COMMERCE, data: submitData(jobId, deliverable) } } });
     escrow.kernel.get(jobId)!.status = ACP.Submitted;
+    escrow.settleFirst = true;
 
     const built = yield* call(`/api/budgets/${id}`).pipe(
       Effect.map(({ body }) => (body as { budget: Budget }).budget),
@@ -1109,7 +1112,8 @@ test(
       Effect.filterOrFail((made) => made.length > 0, () => new Error("the released build job is not settled in the escrow yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
     );
-    expect(settled).toEqual([expect.objectContaining({ ran: true, contract: ESCROW, payer: "0.0.5006", words: [committed[0].words[0], hashOf(id), word(3n)] })]);
+    expect(settled).toEqual([expect.objectContaining({ ran: false, contract: ESCROW, payer: "0.0.5006", words: [committed[0].words[0], hashOf(id), word(3n)] })]);
+    expect(escrow.settled.has(jobId)).toBe(true);
     yield* Effect.sleep("1500 millis");
     expect(onChain("complete")).toHaveLength(1);
     expect(onChain("commit")).toHaveLength(1);

@@ -3,7 +3,7 @@ import { ContractExecuteTransaction, ContractId, ReceiptStatusError, Status, Sta
 import { mirrorNodeUrlForNetwork } from "@x402/hedera"
 import { type ContractLog, fromBase64, mirrorNode, toBase64 } from "./mirror.ts"
 import type { Operator } from "./operator.vibe"
-import { evmAddress, getJobData, jobStatusOf, jobsData } from "./calls.ts"
+import { escrowSettledOf, evmAddress, getJobData, jobStatusOf, jobsData } from "./calls.ts"
 
 /** The topic of the escrow's `Funded(bytes32 indexed budget, address indexed customer, uint64 amount, uint64 periodEnd)`: the keccak-256 of that signature. */
 export const FUNDED = "0x42f714e74dfd5b4c6381a5b2fcd57cee62b8cf60405b37c44c64d73674f55c3b"
@@ -32,6 +32,8 @@ export interface Escrow {
   funding(budget: string, transaction: string): Funding!(Unconfirmed | NotFunding | Unreachable)
   /** The ERC-8183 job the escrow opened for a job of the customer's budget, or 0 where it opened none. */
   jobId(customer: string, budget: string, job: number): bigint!Unreachable
+  /** Whether the escrow has settled a job of the customer's budget, booking its fee released or refunded, whoever called `settle`. */
+  settled(customer: string, budget: string, job: number): boolean!Unreachable
   /** The ERC-8183 status of a job, as `getJob` answers it. */
   jobStatus(jobId: bigint): number!Unreachable
   /** The address an agent's account calls a contract from, which an ERC-8183 job must name as its provider for the agent to submit it; undefined for an account Hedera does not know. */
@@ -93,6 +95,12 @@ export function hederaEscrow(config: EscrowConfig): Escrow | undefined {
     effect jobId(customer, budget, job) {
       const answer = try ask(() => mirror.view(escrowAt, jobsData(customer, budget, job)))
       return try word(answer.replace(/^0x/, "").slice(0, 64).padEnd(64, "0"))
+    },
+    effect settled(customer, budget, job) {
+      const answer = try ask(() => mirror.view(escrowAt, jobsData(customer, budget, job)))
+      const settled = try orDie(Effect.try(() => escrowSettledOf(answer)))
+      if (settled === undefined) throw new Unreachable({ reason: `jobs(${job}) answered ${answer}` })
+      return settled
     },
     effect addressOf(account) {
       return try ask(() => mirror.evmAddressOf(account))

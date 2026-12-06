@@ -673,13 +673,25 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return released !== undefined && this.released(job, released.transaction, operator);
   }
 
-  /** Settles a committed build job in the escrow, booking its released fee or returning its expired fee to the customer; false until it is settled, `parked` once the escrow refused it. */
+  /**
+   * Settles a committed build job in the escrow, booking its released fee or returning its expired fee to the customer;
+   * false until it is settled, `parked` once the escrow refused it before it was due. Anyone may settle a job, so a
+   * refusal because someone already did counts as settled.
+   */
   private async settleInEscrow(escrow: EscrowWriter, job: number): Promise<boolean | "parked"> {
-    const settled = await this.callEscrow(escrow, job, "settle", async () => {
-      const customer = this.store.escrowFunder();
-      return customer === undefined ? undefined : { label: `Smart Contractor settle job ${job}`, data: settleData(customer, await sha256(this.name()), job), gas: SETTLE_GAS };
-    });
-    return settled === "parked" ? settled : settled !== undefined;
+    const customer = this.store.escrowFunder();
+    if (customer === undefined || this.reader === undefined) return false;
+    const budget = await sha256(this.name());
+    const settled = await this.callEscrow(escrow, job, "settle", async () => ({ label: `Smart Contractor settle job ${job}`, data: settleData(customer, budget, job), gas: SETTLE_GAS }));
+    if (settled !== "parked") return settled !== undefined;
+    const elsewhere = await Effect.runPromiseExit(this.reader.settled(customer, budget, job));
+    if (Exit.isFailure(elsewhere)) {
+      console.error("escrow", "settled", job, JSON.stringify(Cause.squash(elsewhere.cause)));
+      return settled;
+    }
+    if (!elsewhere.value) return settled;
+    this.store.settleEscrowCall(job, "settle", "done");
+    return true;
   }
 
   /** The address the agent's account calls contracts from, so the ERC-8183 job names the provider that can submit it; undefined while it cannot be read. */
