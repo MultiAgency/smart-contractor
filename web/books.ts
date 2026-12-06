@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { legacyBudgetId } from "../src/github/repository.ts";
 import { type Repository, budgetId, currentBudget, parseRepository } from "./contractor.ts";
-import { keep } from "./github.ts";
+import { keep, stored } from "./github.ts";
 
 export interface Job {
   readonly kind: string;
@@ -22,6 +22,7 @@ export interface Budget {
   readonly uncommitted: number;
   readonly refunded: number;
   readonly periodEnd: number;
+  readonly now: number;
   readonly jobs: Record<string, Job>;
   readonly buildCommitted: number;
   readonly buildPaid: number;
@@ -91,8 +92,8 @@ type Found = Extract<Books, { kind: "found" }>;
 const asking = new Map<string, Promise<Found>>();
 
 const remembered = (key: string): Found | undefined => {
-  const saved = sessionStorage.getItem(`books:${key}`);
-  return saved === null ? undefined : { ...(JSON.parse(saved) as Found), updating: true };
+  const saved = stored(`books:${key}`);
+  return saved === undefined ? undefined : { ...(saved as Found), updating: true };
 };
 
 function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found> {
@@ -106,7 +107,7 @@ function lookUp(key: string, source: { readonly repository?: Repository; readonl
   return asked;
 }
 
-const keyOf = (source: { readonly repository?: Repository; readonly id?: string }) => source.id ?? (source.repository === undefined ? undefined : `${source.repository.owner}/${source.repository.name}`);
+const keyOf = (source: { readonly repository?: Repository; readonly id?: string }) => source.id ?? (source.repository === undefined ? undefined : `${budgetId(source.repository, new Date())}@${source.repository.owner}/${source.repository.name}`);
 
 export const prefetchBooks = (repository: Repository | undefined) => {
   const key = keyOf({ repository });
@@ -116,22 +117,23 @@ export const prefetchBooks = (repository: Repository | undefined) => {
 export function useBooks(source: { readonly repository?: Repository; readonly id?: string }, refresh: unknown = undefined): Books {
   const key = keyOf(source);
   const [attempt, setAttempt] = useState(0);
-  const [books, setBooks] = useState<Books>(() => (key === undefined ? { kind: "none" } : remembered(key) ?? { kind: "loading" }));
+  const first = (): Books => (key === undefined ? { kind: "none" } : remembered(key) ?? { kind: "loading" });
+  const [held, setHeld] = useState(() => ({ key, books: first() }));
   useEffect(() => {
     if (key === undefined) {
-      setBooks({ kind: "none" });
+      setHeld({ key, books: { kind: "none" } });
       return;
     }
     let live = true;
-    setBooks(remembered(key) ?? { kind: "loading" });
+    setHeld({ key, books: remembered(key) ?? { kind: "loading" } });
     lookUp(key, source)
-      .then((found) => live && setBooks(found))
-      .catch((error: unknown) => live && setBooks((shown) => (shown.kind === "found" ? { ...shown, updating: false } : { kind: "failed", error: error instanceof Error ? error.message : String(error), retry: () => setAttempt((n) => n + 1) })));
+      .then((found) => live && setHeld({ key, books: found }))
+      .catch((error: unknown) => live && setHeld(({ books: shown }) => ({ key, books: shown.kind === "found" ? { ...shown, updating: false } : { kind: "failed", error: error instanceof Error ? error.message : String(error), retry: () => setAttempt((n) => n + 1) } })));
     return () => {
       live = false;
     };
   }, [key, refresh, attempt]);
-  return books;
+  return held.key === key ? held.books : first();
 }
 
 export function repositoryOfBudget(id: string): Repository | undefined {

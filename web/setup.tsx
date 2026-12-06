@@ -137,8 +137,9 @@ export function Setup() {
 
   useEffect(() => {
     if (books.kind !== "found") return;
-    if (books.budget.retainer > 0) setRetaining((shown) => (shown.kind === "done" ? shown : { kind: "done", transactions: [] }));
-    if (books.budget.funded > 0) setFunding((shown) => (shown.kind === "done" ? shown : { kind: "done", transactions: [] }));
+    const follow = (paid: boolean) => (shown: StepState): StepState => (paid ? (shown.kind === "done" ? shown : { kind: "done", transactions: [] }) : shown.kind === "done" && shown.transactions.length === 0 ? ready : shown);
+    setRetaining(follow(books.budget.retainer > 0));
+    setFunding(follow(books.budget.funded > 0));
   }, [books]);
 
   useEffect(() => {

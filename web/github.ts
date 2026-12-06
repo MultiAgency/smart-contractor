@@ -60,11 +60,20 @@ export const keep = (key: string, value: unknown) => {
   }
 };
 
-const cache = new Map<string, Promise<unknown>>();
+export const stored = (key: string): unknown => {
+  try {
+    const saved = sessionStorage.getItem(key);
+    return saved === null ? undefined : JSON.parse(saved);
+  } catch {
+    return undefined;
+  }
+};
+
+const cache = new Map<string, { readonly at: number; readonly asked: Promise<unknown> }>();
 
 const get = <T,>(path: string): Promise<T> => {
   const known = cache.get(path);
-  if (known !== undefined) return known as Promise<T>;
+  if (known !== undefined && Date.now() - known.at < 30000) return known.asked as Promise<T>;
   const asked = fetch(`${API}${path}`, { headers: { accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(8000) }).catch(() => {
     throw new Error("Couldn't reach GitHub within 8 seconds");
   }).then(async (answer) => {
@@ -74,7 +83,7 @@ const get = <T,>(path: string): Promise<T> => {
     return (await answer.json()) as T;
   });
   asked.catch(() => cache.delete(path));
-  cache.set(path, asked);
+  cache.set(path, { at: Date.now(), asked });
   return asked;
 };
 
@@ -96,8 +105,8 @@ export const oneIssue = (owner: string, repo: string, number: number) =>
   get<RawIssue>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${number}`).then((raw) => issueOf({ ...raw, repository_url: `${API}/repos/${owner}/${repo}` }));
 
 const recalled = <T,>(key: string): Read<T> | undefined => {
-  const saved = sessionStorage.getItem(`read:${key}`);
-  return saved === null ? undefined : { kind: "found", value: JSON.parse(saved) as T, updating: true };
+  const saved = stored(`read:${key}`);
+  return saved === undefined ? undefined : { kind: "found", value: saved as T, updating: true };
 };
 
 export const prefetch = (key: string, load: () => Promise<unknown>) => {
@@ -106,25 +115,26 @@ export const prefetch = (key: string, load: () => Promise<unknown>) => {
 
 export function useRead<T>(load: (() => Promise<T>) | undefined, key: string): Read<T> | undefined {
   const [attempt, setAttempt] = useState(0);
-  const [read, setRead] = useState<Read<T> | undefined>(() => (load === undefined ? undefined : recalled<T>(key) ?? { kind: "loading" }));
+  const first = (): Read<T> | undefined => (load === undefined ? undefined : recalled<T>(key) ?? { kind: "loading" });
+  const [held, setHeld] = useState(() => ({ key, read: first() }));
   useEffect(() => {
     if (load === undefined) {
-      setRead(undefined);
+      setHeld({ key, read: undefined });
       return;
     }
     let live = true;
-    setRead(recalled<T>(key) ?? { kind: "loading" });
+    setHeld({ key, read: recalled<T>(key) ?? { kind: "loading" } });
     load()
       .then((value) => {
         keep(`read:${key}`, value);
-        if (live) setRead({ kind: "found", value, updating: false });
+        if (live) setHeld({ key, read: { kind: "found", value, updating: false } });
       })
-      .catch((error: unknown) => live && setRead((shown) => (shown?.kind === "found" ? { ...shown, updating: false } : { kind: "failed", error: error instanceof Error ? error.message : String(error), retry: () => setAttempt((n) => n + 1) })));
+      .catch((error: unknown) => live && setHeld(({ read: shown }) => ({ key, read: shown?.kind === "found" ? { ...shown, updating: false } : { kind: "failed", error: error instanceof Error ? error.message : String(error), retry: () => setAttempt((n) => n + 1) } })));
     return () => {
       live = false;
     };
   }, [key, attempt]);
-  return read;
+  return held.key === key ? held.read : first();
 }
 
 export const terms = (kind: JobKind) => ({ usdc: claimFee(kind) / 100, days: claimDays(kind) });

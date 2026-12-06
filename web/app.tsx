@@ -302,7 +302,7 @@ function Overview() {
   const reading = books.kind === "loading";
   const booksFailed = failure(books);
   const next = nextStep(books, open);
-  const left = budget === undefined || budget.periodEnd === 0 ? undefined : Math.max(0, Math.ceil((budget.periodEnd * 1000 - Date.now()) / 86400000));
+  const left = budget === undefined || budget.periodEnd === 0 ? undefined : Math.max(0, budget.periodEnd - budget.now);
   return (
     <>
       <PageTitle title="Overview" hint={<><span className="font-mono text-foreground">{repo.owner}/{repo.name}</span> · this {config.retainer.per}</>} action={<Updating on={books.kind === "found" && books.updating} />} />

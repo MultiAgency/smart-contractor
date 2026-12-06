@@ -235,6 +235,16 @@ export function WorkActions({ work }: { readonly work: Work }) {
 }
 
 export function Drawer({ work, onClose, children }: { readonly work: Work; readonly onClose: () => void; readonly children: ReactNode }) {
+  const closer = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    closer.current?.focus({ preventScroll: true });
+    if (!window.matchMedia("(max-width: 1023px)").matches) return;
+    const before = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = before;
+    };
+  }, [work.issue.url]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", close);
@@ -244,7 +254,7 @@ export function Drawer({ work, onClose, children }: { readonly work: Work; reado
     <aside key={work.issue.url} className="sheet-up fixed inset-0 z-50 flex flex-col overflow-y-auto bg-background lg:sticky lg:inset-auto lg:top-6 lg:z-auto lg:max-h-[calc(100dvh-3rem)] lg:rounded-2xl lg:border lg:border-border lg:bg-card" aria-label={`Issue #${work.issue.number}`}>
       <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-inherit px-5 py-3 text-sm">
         <span className="flex items-center gap-3"><span className="font-mono text-muted-foreground">#{work.issue.number}</span><StatusDot status={work.status} /></span>
-        <button type="button" className="ghost px-2.5 py-1.5" onClick={onClose}><Icon name="close" className="size-4" /><span className="sr-only">Close</span></button>
+        <button ref={closer} type="button" className="ghost px-2.5 py-1.5" onClick={onClose}><Icon name="close" className="size-4" /><span className="sr-only">Close</span></button>
       </div>
       <div className="flex flex-col gap-6 p-5">{children}</div>
     </aside>
