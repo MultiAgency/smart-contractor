@@ -191,23 +191,27 @@ Funding is recorded only from the escrow's confirmed `Funded` event for the
 budget, sent as the account that funded it. The request names only the
 transaction: what was funded, until when and by whom is what the event says.
 
-### Only a customer funds a budget, once, a positive amount for a period that ends after today, and the funder is the budget's customer
+### Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today
+
+A budget nobody has retained cannot be funded, so nobody can make
+themselves a repository's customer, and lock out its retainer, by funding
+its budget first.
 
 ```quint
 pure def canFund(b: Budget, amount: int, periodEnd: int, who: PersonId, by: Role): bool =
-  by == Customer and b.status == Unfunded and amount > 0 and periodEnd > b.now and named(who) and samePerson(b, who)
+  by == Customer and b.status == Unfunded and amount > 0 and periodEnd > b.now and named(b.customer) and who == b.customer
 
 pure def fund(b: Budget, amount: int, periodEnd: int, who: PersonId, by: Role): Budget =
   { ...b, status: Active, customer: who, funded: amount, uncommitted: amount, periodEnd: periodEnd }
 ```
 
-### An unfunded budget holds nothing and has no jobs but a starter job; a funded one has its funder as its customer
+### A budget has a customer exactly when its retainer is paid; an unfunded budget holds nothing and has no jobs but a starter job; a funded one has its funder as its customer
 
 ```quint
 pure def unfundedJob(j: Job): bool = j == noJob or j.kind == Starter
 
 pure def alwaysFundedByItsCustomer(b: Budget): bool =
-  0 <= b.retainer and (b.retainer > 0 implies named(b.customer))
+  0 <= b.retainer and (b.retainer > 0 iff named(b.customer))
     and (if (b.status == Unfunded)
       b.funded == 0 and b.uncommitted == 0 and b.refunded == 0 and b.hired.every(job => unfundedJob(jobAt(b, job)))
     else named(b.customer) and b.funded > 0)
@@ -438,7 +442,7 @@ pure def paidBuild(j: Job): bool = j.kind == Build and j.status == Paid
 pure def sometimesABuildJobIsPaid(b: Budget): bool = b.hired.some(job => paidBuild(jobAt(b, job)))
 
 pure val eval_witness_sometimesABuildJobIsPaid = (
-  ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 2, "ben", Contractor),
+  ("retain", 300, "ana", Customer), ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 2, "ben", Contractor),
   ("passCheck", 1, "ben", Contractor), ("merge", 1, "ana", Customer), ("release", 1, "t1", "ben", Contractor),
 )
 ```
@@ -565,7 +569,7 @@ pure def stepRefundsOnlyGrow(before: Budget, via: str, after: Budget): bool =
 pure def sometimesPaidAfterStopping(b: Budget): bool = b.status == Stopped and b.refunded > 0 and sometimesABuildJobIsPaid(b)
 
 pure val eval_witness_sometimesPaidAfterStopping = (
-  ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 2, "ben", Contractor), ("stop", "ana", Customer),
+  ("retain", 300, "ana", Customer), ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 2, "ben", Contractor), ("stop", "ana", Customer),
   ("passCheck", 1, "ben", Contractor), ("merge", 1, "ana", Customer), ("release", 1, "t1", "ben", Contractor),
 )
 ```
@@ -578,7 +582,7 @@ pure def sometimesAnExpiredJobIsRefunded(b: Budget): bool =
   b.hired.some(job => expiredBuild(jobAt(b, job))) and b.refunded > 0
 
 pure val eval_witness_sometimesAnExpiredJobIsRefunded = (
-  ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 1, "ben", Contractor), ("tick", 4, Customer),
+  ("retain", 300, "ana", Customer), ("fund", 300, 5, "ana", Customer), ("commit", 1, Build, 100, "cy", 1, "ben", Contractor), ("tick", 4, Customer),
   ("tick", 4, Customer), ("expire", 1, Customer),
 )
 ```

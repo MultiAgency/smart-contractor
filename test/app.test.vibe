@@ -93,6 +93,10 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
 
   // spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Story: Trust the money"
   it.effect("a budget is stopped, a job hired before is still released, another expires after its grace, and a period ends, refunding the customer each time", () => effect {
+    // spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"
+    const unretained = try refusal("B2", { type: "fund", amount: 5000, periodEnd: 10 }, "Customer", "ana")
+    try send("B2", { type: "retain", amount: 500 }, "Customer", "ana")
+    const stranger = try refusal("B2", { type: "fund", amount: 5000, periodEnd: 10 }, "Customer", "eve")
     try send("B2", { type: "fund", amount: 5000, periodEnd: 10 }, "Customer", "ana")
     try send("B2", { type: "commit", job: 1, kind: "Build", fee: 2000, agent: "cy", deadline: 5 }, "Contractor", "op")
     try send("B2", { type: "commit", job: 2, kind: "Build", fee: 1000, agent: "dee", deadline: 8 }, "Contractor", "op")
@@ -106,21 +110,22 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     const late = [try refusal("B2", { type: "merge", job: 1 }, "Customer", "ana"), try refusal("B2", { type: "expire", job: 1 }, "Agent", "cy")]
     try send("B2", { type: "tick", days: 3 }, "Agent", "cy")
     const expired = try send("B2", { type: "expire", job: 1 }, "Agent", "cy")
+    try send("B3", { type: "retain", amount: 200 }, "Customer", "ana")
     try send("B3", { type: "fund", amount: 700, periodEnd: 2 }, "Customer", "ana")
     try send("B3", { type: "tick", days: 3 }, "Contractor", "op")
     const ended = try send("B3", { type: "endPeriod" }, "Contractor", "op")
     const settled = try books(["ana", "cy", "dee"])
     try Effect.try(() => assert.deepStrictEqual(
-      [[stopped.status, stopped.refunded], afterStop, late, [jobAt(expired, 1).status, expired.refunded], [ended.status, ended.refunded], settled],
+      [[unretained, stranger], [stopped.status, stopped.refunded], afterStop, late, [jobAt(expired, 1).status, expired.refunded], [ended.status, ended.refunded], settled],
       [
-        ["Stopped", 2000], "Rejected", ["Rejected", "Rejected"], ["Expired", 4000], ["Ended", 700],
+        ["Rejected", "Rejected"], ["Stopped", 2000], "Rejected", ["Rejected", "Rejected"], ["Expired", 4000], ["Ended", 700],
         {
           balances: [
-            { retainer: 0, funded: 5700, refunded: 4700, owed: 0, paid: 0 },
+            { retainer: 700, funded: 5700, refunded: 4700, owed: 0, paid: 0 },
             { retainer: 0, funded: 0, refunded: 0, owed: 0, paid: 0 },
             { retainer: 0, funded: 0, refunded: 0, owed: 1000, paid: 1000 },
           ],
-          totals: { retainer: 0, funded: 5700, buildPaid: 1000, refunded: 4700, buildCommitted: 0, uncommitted: 0, ownPaid: 0, ownCommitted: 0 },
+          totals: { retainer: 700, funded: 5700, buildPaid: 1000, refunded: 4700, buildCommitted: 0, uncommitted: 0, ownPaid: 0, ownCommitted: 0 },
         },
       ],
     ))
@@ -132,6 +137,7 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     effect function refused(path: string, body: unknown, by: Role, who: PersonId) {
       return effect { try posted(path, succeed(body), signedIn(by, who)); return "accepted" } catch (error) => error._tag
     }
+    try posted(at("retain"), succeed({ amount: 300 }), signedIn("Customer", "ana"))
     const funded = try posted(at("fund"), succeed({ amount: 300, periodEnd: 5, who: "ben" }), signedIn("Customer", "ana"))
     const tried = [
       try refused(at("commit"), { job: 1, kind: "Build", fee: 100, agent: "cy", deadline: 2 }, "Agent", "cy"),
