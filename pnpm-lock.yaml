@@ -146,8 +146,8 @@ importers:
         specifier: 0.0.13
         version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(metro@0.87.3)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.5/vibestack-0.3.5.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.5/vibestack-0.3.5.tgz(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))))(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(metro@0.87.3)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(metro@0.87.3)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.7/vibestack-0.3.7.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.3.7/vibestack-0.3.7.tgz(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))))(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(metro@0.87.3)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(metro@0.87.3)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(zod@4.6.7)
       vite:
         specifier: 8.3.5
         version: 8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
@@ -3953,9 +3953,9 @@ packages:
       typescript:
         optional: true
 
-  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.5/vibestack-0.3.5.tgz:
-    resolution: {tarball: https://github.com/lalalune/vibestack/releases/download/v0.3.5/vibestack-0.3.5.tgz}
-    version: 0.3.5
+  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.7/vibestack-0.3.7.tgz:
+    resolution: {tarball: https://github.com/lalalune/vibestack/releases/download/v0.3.7/vibestack-0.3.7.tgz}
+    version: 0.3.7
     engines: {node: '>=26'}
     hasBin: true
     peerDependencies:
@@ -8986,7 +8986,7 @@ snapshots:
       vibelang-linux-arm64: 0.0.13
       vibelang-linux-x64: 0.0.13
 
-  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.5/vibestack-0.3.5.tgz(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))))(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(metro@0.87.3)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(metro@0.87.3)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(zod@4.6.7):
+  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.7/vibestack-0.3.7.tgz(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))))(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(metro@0.87.3)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(metro@0.87.3)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.5(@types/node@26.6.11)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(zod@4.6.7):
     dependencies:
       '@informalsystems/quint': 0.33.1
       lemmascript: 0.6.9(zod@4.6.7)
