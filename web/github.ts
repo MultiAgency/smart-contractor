@@ -1,56 +1,12 @@
 import { useEffect, useState } from "react";
 import { type JobKind, claimDays, claimFee } from "../gen/index.ts";
 import { jobLineOf } from "../src/github/find.vibe";
+import { type Issue, isOpenJob } from "../src/github/issues.ts";
 import { config } from "./config.ts";
 
-const API = "https://api.github.com";
-
-export interface Issue {
-  readonly owner: string;
-  readonly repo: string;
-  readonly number: number;
-  readonly author: string;
-  readonly title: string;
-  readonly url: string;
-  readonly body: string;
-  readonly labels: readonly string[];
-  readonly state: string;
-  readonly updated: string;
-  readonly comments: number;
-}
+export type { Issue };
 
 export type Read<T> = { readonly kind: "loading" } | { readonly kind: "found"; readonly value: T; readonly updating: boolean } | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
-
-interface RawIssue {
-  readonly number: number;
-  readonly user?: { readonly login?: string } | null;
-  readonly title: string;
-  readonly html_url: string;
-  readonly body?: string | null;
-  readonly labels: readonly ({ readonly name?: string } | string)[];
-  readonly state: string;
-  readonly updated_at: string;
-  readonly comments: number;
-  readonly repository_url: string;
-  readonly pull_request?: unknown;
-}
-
-const issueOf = (raw: RawIssue): Issue => {
-  const [owner = "", repo = ""] = raw.repository_url.split("/").slice(-2);
-  return {
-    owner,
-    repo,
-    number: raw.number,
-    author: raw.user?.login ?? "",
-    title: raw.title,
-    url: raw.html_url,
-    body: raw.body ?? "",
-    labels: raw.labels.map((label) => (typeof label === "string" ? label : label.name ?? "")),
-    state: raw.state,
-    updated: raw.updated_at,
-    comments: raw.comments,
-  };
-};
 
 export const keep = (key: string, value: unknown) => {
   try {
@@ -74,35 +30,29 @@ const cache = new Map<string, { readonly at: number; readonly asked: Promise<unk
 const get = <T,>(path: string): Promise<T> => {
   const known = cache.get(path);
   if (known !== undefined && Date.now() - known.at < 30000) return known.asked as Promise<T>;
-  const asked = fetch(`${API}${path}`, { headers: { accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(8000) }).catch(() => {
-    throw new Error("Couldn't reach GitHub within 8 seconds");
+  const asked = fetch(path, { credentials: "same-origin", signal: AbortSignal.timeout(8000) }).catch(() => {
+    throw new Error("Couldn't reach the Contractor within 8 seconds");
   }).then(async (answer) => {
-    if (answer.status === 403 || answer.status === 429) throw new Error("GitHub's public rate limit is used up for now; try again in a minute");
-    if (answer.status === 404) throw new Error("GitHub has no such issue or repository");
-    if (!answer.ok) throw new Error(`GitHub answered ${answer.status}`);
-    return (await answer.json()) as T;
+    const body = (await answer.json().catch(() => undefined)) as (T & { readonly error?: string }) | undefined;
+    if (answer.status === 404) throw new Error(body?.error ?? "No such issue or repository");
+    if (!answer.ok || body === undefined) throw new Error("Couldn't read GitHub just now; try again in a minute");
+    return body;
   });
   asked.catch(() => cache.delete(path));
   cache.set(path, { at: Date.now(), asked });
   return asked;
 };
 
+const repositoryPath = (owner: string, repo: string) => `/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`;
+
 export const openJobs = () =>
-  config.contractorLogin === ""
-    ? Promise.resolve([])
-    : get<{ readonly items: readonly RawIssue[] }>(`/search/issues?q=${encodeURIComponent(`label:agent-ready is:issue is:open author:${config.contractorLogin} "Contractor budget"`)}&sort=updated&per_page=50`).then((found) =>
-    found.items.filter((raw) => raw.pull_request === undefined).map(issueOf),
-  );
+  config.contractorLogin === "" ? Promise.resolve([]) : get<{ readonly jobs: readonly Issue[] }>("/api/github/jobs").then(({ jobs }) => jobs);
 
-export const repositoryIssues = (owner: string, repo: string, query = "state=all&sort=updated&per_page=100") =>
-  get<readonly RawIssue[]>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?${query}`).then((raws) =>
-    raws.filter((raw) => raw.pull_request === undefined).map((raw) => issueOf({ ...raw, repository_url: `${API}/repos/${owner}/${repo}` })),
-  );
+export const repositoryIssues = (owner: string, repo: string) => get<{ readonly issues: readonly Issue[] }>(repositoryPath(owner, repo)).then(({ issues }) => issues);
 
-export const openJobIssues = (owner: string, repo: string) => repositoryIssues(owner, repo, "state=open&labels=agent-ready&per_page=100");
+export const openJobIssues = (owner: string, repo: string) => repositoryIssues(owner, repo).then((issues) => issues.filter(isOpenJob));
 
-export const oneIssue = (owner: string, repo: string, number: number) =>
-  get<RawIssue>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${number}`).then((raw) => issueOf({ ...raw, repository_url: `${API}/repos/${owner}/${repo}` }));
+export const oneIssue = (owner: string, repo: string, number: number) => get<Issue>(`${repositoryPath(owner, repo)}/${number}`);
 
 const recalled = <T,>(key: string): Read<T> | undefined => {
   const saved = stored(`read:${key}`);

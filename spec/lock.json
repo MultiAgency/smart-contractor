@@ -272,6 +272,11 @@
         "4293a7406fc0",
         "e5a159acca1d"
       ],
+      "Story: Reach the Contractor over HTTP / The public pages read a repository's issues through the Contractor, only for a public repository with the App": [
+        "5c5d4e1f5815",
+        "cef24c093956",
+        "ff1288e76e0a"
+      ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
         "563fc6687de7",
         "4f2fc64bbb99",

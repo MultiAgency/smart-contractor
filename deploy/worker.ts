@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type JobKind, type JobPost, budgetShown, claimFee, submissionShown, claimed, claimedKind, claimedPost, enabled, grace, instances, jobAt, mergedPosts, previewed } from "../gen/index.ts";
+import { type Budget, type JobKind, type JobPost, budgetShown, claimFee, issuesShown, submissionShown, claimed, claimedKind, claimedPost, enabled, grace, instances, jobAt, mergedPosts, previewed } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
@@ -20,6 +20,7 @@ import { GitHubAccess, NpmRegistry, type Slug, commentOn, slugOf as repositorySl
 import { found as findWorkIn } from "../src/github/find.vibe";
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
+import { type Issue, isOpenJob } from "../src/github/issues.ts";
 import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster, relayer } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
@@ -36,6 +37,9 @@ import {
   installUrl,
   installationToken,
   isAdmin,
+  postedJobs,
+  publicIssue,
+  publicIssues,
   sessionUser,
   signInConfigured,
   signedBy as signedByGitHub,
@@ -1289,15 +1293,24 @@ type MergesEnv = GitHubReader &
     readonly BUDGETS: { getByName(name: string): { passMergedCheck(job: number, app: string): Promise<PassOutcome> } };
   };
 
-const readGitHub = async <A, E>(env: GitHubReader, installation: number, read: Effect.Effect<A, E, GitHubAccess | HttpClient.HttpClient>): Promise<Read<A>> => {
+const GITHUB_UNAVAILABLE: Handled = { status: 502, body: { error: "github_unavailable" } };
+
+/** A token for `installation`, or how to answer when none is minted. */
+const tokenFor = async (env: GitHubReader, installation: number): Promise<Read<string>> => {
   const minted = await installationToken(env, installation);
   if (minted.kind === "unconfigured") return { ok: false, answer: { status: 503, body: { error: "github_not_configured" } } };
   if (minted.kind === "refused") return { ok: false, answer: { status: 502, body: { error: "github_token_refused", status: minted.status } } };
-  const access = Layer.succeed(GitHubAccess, { api: env.GITHUB_API ?? "https://api.github.com", token: minted.token });
+  return { ok: true, value: minted.token };
+};
+
+const readGitHub = async <A, E>(env: GitHubReader, installation: number, read: Effect.Effect<A, E, GitHubAccess | HttpClient.HttpClient>): Promise<Read<A>> => {
+  const token = await tokenFor(env, installation);
+  if (!token.ok) return token;
+  const access = Layer.succeed(GitHubAccess, { api: env.GITHUB_API ?? "https://api.github.com", token: token.value });
   const exit = await Effect.runPromiseExit(Effect.provide(read, Layer.mergeAll(FetchHttpClient.layer, access)));
   if (Exit.isSuccess(exit)) return { ok: true, value: exit.value };
   console.error("github", JSON.stringify(Cause.squash(exit.cause)));
-  return { ok: false, answer: { status: 502, body: { error: "github_unavailable" } } };
+  return { ok: false, answer: GITHUB_UNAVAILABLE };
 };
 
 /** The accounts whose text on an issue is the Contractor's: the App's own, and the account it posts with. */
@@ -2018,7 +2031,7 @@ const PREVIEW_MS = 600_000;
  */
 const PREVIEW_DEPENDENCIES = 10;
 
-/** A repository's preview as read through one installation of the App, and the GitHub users found to be its admins, each kept for {@link PREVIEW_MS}, then forgotten. */
+/** A repository's preview as read through one installation of the App, the GitHub users found to be its admins, and the issues the public pages show, each kept for {@link PREVIEW_MS}, then forgotten. */
 export class PreviewsDO extends DurableObject {
   private async kept<T>(key: string): Promise<T | undefined> {
     const found = await this.ctx.storage.get<{ until: number; value: T }>(key);
@@ -2047,6 +2060,15 @@ export class PreviewsDO extends DurableObject {
 
   previewed(preview: Preview): Promise<void> {
     return this.keep("preview", preview);
+  }
+
+  /** The issues read under `key` within {@link PREVIEW_MS}. */
+  issues(key: string): Promise<Issue[] | undefined> {
+    return this.kept<Issue[]>(`issues:${key}`);
+  }
+
+  issuesRead(key: string, issues: readonly Issue[]): Promise<void> {
+    return this.keep(`issues:${key}`, issues);
   }
 
   override async alarm(): Promise<void> {
@@ -2088,6 +2110,76 @@ const preview = async (request: Request, match: RegExpExecArray, env: SmartContr
   return { status: 200, body: answered };
 };
 
+const ISSUES_PATH = /^\/api\/github\/repos\/([^/]+)\/([^/]+)\/issues(?:\/([1-9]\d{0,9}))?$/;
+
+const NO_PUBLIC_REPOSITORY: Handled = { status: 404, body: { ok: false, error: "the App is installed on no public repository by this name" } };
+
+// spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App"
+/**
+ * What `read` reads of GitHub with a token for `installation`, kept in `kept` under `key` for {@link PREVIEW_MS}: GitHub is
+ * asked nothing while a read is kept, and a failed read is not kept.
+ */
+const keptIssues = async (
+  env: GitHubReader,
+  installation: number,
+  kept: { issues(key: string): Promise<Issue[] | undefined>; issuesRead(key: string, issues: readonly Issue[]): Promise<void> },
+  key: string,
+  read: (token: string) => Promise<Issue[] | undefined>,
+): Promise<Read<Issue[]>> => {
+  const cached = await kept.issues(key);
+  if (cached !== undefined) return { ok: true, value: cached };
+  const token = await tokenFor(env, installation);
+  if (!token.ok) return token;
+  const issues = await read(token.value).catch((error: unknown) => {
+    console.error("github", error);
+    return undefined;
+  });
+  if (issues === undefined) return { ok: false, answer: GITHUB_UNAVAILABLE };
+  await kept.issuesRead(key, issues);
+  return { ok: true, value: issues };
+};
+
+/**
+ * A repository's issues, or its issue `number`, to anyone, read through the App's installation on it and kept for
+ * {@link PREVIEW_MS}: only for a public repository the App is installed on. A private one is answered exactly as one the
+ * App is not installed on, before GitHub is asked anything.
+ */
+const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv): Promise<Handled> => {
+  const slug = slugOf(match[1] ?? "", match[2] ?? "");
+  if (slug === undefined) return { status: 400, body: { ok: false, error: "not a repository: /api/github/repos/<owner>/<name>/issues" } };
+  const found = await env.INSTALLATIONS.getByName("installations").installation(slug);
+  if (found === undefined || !issuesShown(true, found.private)) return NO_PUBLIC_REPOSITORY;
+  const kept = env.PREVIEWS.getByName(`${found.installation}/${slug}`);
+  if (match[3] === undefined) {
+    const read = await keptIssues(env, found.installation, kept, "all", (token) => publicIssues(env, token, slug));
+    return read.ok ? { status: 200, body: { issues: read.value } } : read.answer;
+  }
+  const number = Number(match[3]);
+  const read = await keptIssues(env, found.installation, kept, String(number), async (token) => {
+    const issue = await publicIssue(env, token, slug, number);
+    return issue === "missing" ? [] : issue && [issue];
+  });
+  if (!read.ok) return read.answer;
+  const [issue] = read.value;
+  return issue === undefined ? { status: 404, body: { ok: false, error: "no such issue" } } : { status: 200, body: issue };
+};
+
+/**
+ * The open `agent-ready` issues the Contractor posted, to anyone, in the public repositories the App is installed on,
+ * found by one search through one of their installations and kept for {@link PREVIEW_MS}; which repositories qualify is
+ * asked anew each time, so a repository made private or uninstalled drops out at once.
+ */
+const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
+  const open = (await env.INSTALLATIONS.getByName("installations").installed()).filter((repository) => issuesShown(true, repository.private));
+  const [first] = open;
+  if (first === undefined) return { status: 200, body: { jobs: [] } };
+  const login = env.CONTRACTOR_LOGIN ?? `${env.GITHUB_APP_SLUG}[bot]`;
+  const read = await keptIssues(env, first.installation, env.PREVIEWS.getByName("jobs"), "jobs", (token) => postedJobs(env, token, login));
+  if (!read.ok) return read.answer;
+  const slugs = new Set(open.map(({ slug }) => slug));
+  return { status: 200, body: { jobs: read.value.filter((issue) => isOpenJob(issue) && slugs.has(`${issue.owner}/${issue.repo}`.toLowerCase())) } };
+};
+
 const worker = {
   async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -2103,6 +2195,12 @@ const worker = {
     if (previewing !== null) {
       if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
       const { status, body } = await preview(request, previewing, env);
+      return jsonResponse(body, status);
+    }
+    const listing = ISSUES_PATH.exec(url.pathname);
+    if (listing !== null || url.pathname === "/api/github/jobs") {
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      const { status, body } = listing === null ? await postedOpenJobs(env) : await repositoryIssues(listing, env);
       return jsonResponse(body, status);
     }
     const repository = REPOSITORY_PATH.exec(url.pathname);
