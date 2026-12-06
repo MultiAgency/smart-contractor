@@ -4,7 +4,7 @@ import type { Operator } from "./operator.vibe"
 import type { Kept } from "../app.vibe"
 
 /**
- * One event of a budget's log as MultiAgency's HCS topic carries it: the budget by the SHA-256 of its id, never the id,
+ * One event of a budget's log as MultiAgency's HCS topic carries it: the budget by its key, a keyed hash of its id, never the id,
  * the event's position in the log, and the event and role exactly as the log keeps them.
  */
 export interface Message {

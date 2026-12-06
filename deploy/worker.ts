@@ -22,7 +22,12 @@ interface BudgetSnapshot {
     readonly ownPaid: number;
   };
   readonly log: readonly Sent[];
+  readonly key?: string;
 }
+
+type BudgetView = BudgetSnapshot | { readonly id: string };
+
+const SIGN_IN: Answer = { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
 
 const MAX_BODY_BYTES = 16_384;
 const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
@@ -122,7 +127,7 @@ const nextDueDay = (budget: Budget): number | undefined => {
 
 type BudgetEnv = RetainerEnv &
   OperatorConfig &
-  PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
+  PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string; readonly BUDGET_HASH_KEY: string };
 
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 300_000;
@@ -158,9 +163,13 @@ const owed = (budget: Budget, who: string): number[] =>
     (job) => jobAt(budget, job).kind !== "Build" && enabled(budget, { type: "release", job, tx: "unsent", who }, "Contractor"),
   );
 
-const sha256 = async (text: string): Promise<string> => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const hex = (bytes: ArrayBuffer): string => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+const sha256 = async (text: string): Promise<string> => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+
+const hmacSha256 = async (secret: string, text: string): Promise<string> => {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
 };
 
 /**
@@ -177,6 +186,20 @@ class BudgetStore implements Logs, Outbox {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS hcs_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS topic_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)");
+  }
+
+  topicKey(): string | undefined {
+    return this.storage.sql.exec<{ key: string }>("SELECT key FROM topic_key WHERE id = 0").toArray()[0]?.key;
+  }
+
+  fixTopicKey(key: string): string {
+    this.storage.sql.exec("INSERT OR IGNORE INTO topic_key (id, key) VALUES (0, ?)", key);
+    return this.topicKey()!;
+  }
+
+  hasWritten(): boolean {
+    return this.storage.sql.exec("SELECT 1 FROM hcs_written LIMIT 1").toArray().length > 0;
   }
 
   /** The payout signed for a job, kept from before it was first sent until the network says it never ran. */
@@ -324,6 +347,19 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return name;
   }
 
+  private async topicKey(): Promise<string> {
+    const fixed = this.store.topicKey();
+    if (fixed !== undefined) return fixed;
+    const id = this.name();
+    return this.store.fixTopicKey(this.store.hasWritten() ? await sha256(id) : await hmacSha256(this.env.BUDGET_HASH_KEY, id));
+  }
+
+  private async view(snapshot: BudgetSnapshot, caller: Caller): Promise<BudgetView> {
+    if (caller.by === "Contractor") return snapshot;
+    if (caller.by === "Customer" && caller.who === snapshot.budget.customer) return { ...snapshot, key: await this.topicKey() };
+    return { id: snapshot.id };
+  }
+
   /** Pays the fees owed, one run at a time. */
   private pay(): Promise<void> {
     this.paying ??= this.payOwed().finally(() => {
@@ -393,7 +429,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   // spec/index.md, "Story: Trust the money"
   private async drain(): Promise<void> {
     if (this.topic === undefined || !this.store.hasUnwritten() || this.writes.waiting()) return;
-    const exit = await Effect.runPromiseExit(publish(await sha256(this.name()), this.store, this.topic));
+    const exit = await Effect.runPromiseExit(publish(await this.topicKey(), this.store, this.topic));
     if (Exit.isSuccess(exit)) {
       this.writes.succeeded();
     } else {
@@ -461,22 +497,24 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     );
   }
 
-  async read(id: string): Promise<BudgetSnapshot> {
+  async read(id: string, authorization: string | null): Promise<Answer> {
+    const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
+    if (caller === undefined) return SIGN_IN;
     return this.gated(async () => {
       await this.settle();
-      return this.snapshot(id);
+      return { status: 200, body: await this.view(await this.snapshot(id), caller), headers: {} };
     });
   }
 
   async post(id: string, pathname: string, authorization: string | null, read: BodyRead): Promise<Answer> {
     const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
-    if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
+    if (caller === undefined) return SIGN_IN;
     return this.gated(async () => {
       await this.settle();
       const outcome = await this.step(pathname, carried(read), caller);
       if (outcome.status === 404) return { status: 404, body: { error: outcome.error }, headers: {} };
-      if (outcome.status === 200) return { status: 200, body: { ok: true, ...(await this.snapshot(id)) }, headers: {} };
-      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
+      if (outcome.status === 200) return { status: 200, body: { ok: true, ...(await this.view(await this.snapshot(id), caller)) }, headers: {} };
+      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.view(await this.snapshot(id), caller)) }, headers: {} };
       return { status: outcome.status, body: { ok: false, error: outcome.error }, headers: {} };
     });
   }
@@ -497,10 +535,11 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const seen = this.store.payment(held.identity);
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
       const budget = await this.settle();
+      const caller = payer(held.payer);
       if (seen === undefined) {
         if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
-          const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
-          return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
+          const error = `retain is not allowed for this budget from ${held.payer}`;
+          return { status: 409, body: { ok: false, error, ...(await this.view(await this.snapshot(id), caller)) }, headers: {} };
         }
         this.store.hold(held.identity);
       }
@@ -526,8 +565,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       }
       const headers = settlement?.success ? settlement.headers : {};
       await this.settle();
-      const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
-      const snapshot = await this.snapshot(id);
+      const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), caller);
+      const snapshot = await this.view(await this.snapshot(id), caller);
       if (outcome.status === 200) return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...snapshot }, headers });
       if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
       console.error("retain paid but refused", id, transaction);
@@ -600,7 +639,8 @@ export default {
     const { id, endpoint } = route;
     const stub = env.BUDGETS.getByName(id);
     if (endpoint.method === "Get") {
-      return jsonResponse(await stub.read(id));
+      const { status, body } = await stub.read(id, request.headers.get("authorization"));
+      return jsonResponse(body, status);
     }
     if (endpoint.does === "retain") {
       const held = await hold(request, env);

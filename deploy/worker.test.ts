@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -158,7 +158,7 @@ afterAll(Effect.sync(() => void mirrorNode.close()));
 test(
   'takes the retainer over x402, once, and only from the budget\'s customer, hires its one starter job before any funding, and pays it once it is merged, once, from MultiAgency\'s account through the allowance, to an agent that can hold USDC (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")',
   Effect.gen(function* () {
-    const { url, bearerTokens } = yield* stack;
+    const { url, bearerTokens, budgetHashKey } = yield* stack;
     const id = `acme-app-${Date.now()}`;
     const retain = `${url.replace(/\/$/, "")}/api/budgets/${id}/retain`;
     const post = (headers: Record<string, string> = {}) => HttpClient.post(retain, { body: HttpBody.jsonUnsafe({}), headers });
@@ -174,7 +174,7 @@ test(
     const paid = yield* post({ "payment-signature": payment });
     expect(paid.status).toBe(200);
     const body = (yield* paid.json) as { budget: { customer: string; retainer: number }; transaction: string };
-    expect(body.budget).toMatchObject({ customer, retainer: 800 });
+    expect(body).toMatchObject({ budget: { customer, retainer: 800 }, key: createHmac("sha256", Redacted.value(budgetHashKey)).update(id).digest("hex") });
     expect(settlements).toHaveLength(1);
 
     const again = yield* post({ "payment-signature": payment });
@@ -185,7 +185,7 @@ test(
     const stranger = yield* Effect.promise(() => pay(requirements, "0.0.9999999"));
     const refused = yield* post({ "payment-signature": stranger });
     expect(refused.status).toBe(409);
-    yield* refused.text;
+    expect(yield* refused.json).toEqual({ ok: false, error: "retain is not allowed for this budget from 0.0.9999999", id });
     expect(settlements).toHaveLength(1);
 
     const short = yield* Effect.promise(() => pay(requirements, customer, "1000000"));
@@ -202,11 +202,12 @@ test(
     yield* elsewhere.text;
     expect(settlements).toHaveLength(1);
 
-    const today = (yield* (yield* HttpClient.get(retain.replace(/\/retain$/, ""))).json) as { budget: { now: number } };
+    const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };
+    const today = (yield* (yield* HttpClient.get(retain.replace(/\/retain$/, ""), { headers: contractor })).json) as { budget: { now: number } };
     const hire = (job: number) =>
       HttpClient.post(retain.replace(/retain$/, "commit"), {
         body: HttpBody.jsonUnsafe({ job, kind: "Starter", fee: 100, agent: AGENT, deadline: today.budget.now + 7 }),
-        headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` },
+        headers: contractor,
       });
     const starter = yield* hire(1);
     expect(starter.status).toBe(200);
@@ -229,7 +230,7 @@ test(
         expect((yield* step(budget, "merge", { job: 1 }, "Customer")).status).toBe(200);
       });
     const read = (budget: string) =>
-      HttpClient.get(`${url.replace(/\/$/, "")}/api/budgets/${budget}`).pipe(
+      HttpClient.get(`${url.replace(/\/$/, "")}/api/budgets/${budget}`, { headers: contractor }).pipe(
         Effect.flatMap((answer) => answer.json),
         Effect.map((json) => json as unknown as { budget: Budget; money: { ownPaid: number } }),
       );
@@ -268,6 +269,19 @@ test(
     yield* Effect.sleep("1500 millis");
     expect((yield* read(other)).budget.first).toMatchObject({ status: "Committed", passed: true, merged: true, tx: "" });
     expect(paidTo(UNASSOCIATED)).toEqual([]);
+
+    const theirs = `their-app-${Date.now()}`;
+    const theirPayment = yield* Effect.promise(() => pay(requirements, "0.0.9999999"));
+    const theirRetainer = yield* HttpClient.post(`${url.replace(/\/$/, "")}/api/budgets/${theirs}/retain`, {
+      body: HttpBody.jsonUnsafe({}),
+      headers: { "payment-signature": theirPayment },
+    });
+    expect(theirRetainer.status).toBe(200);
+    yield* theirRetainer.text;
+    expect(yield* step(theirs, "fund", { amount: 10000, periodEnd: 30 }, "Customer")).toEqual({
+      status: 409,
+      json: { ok: false, error: "fund is not allowed for this budget", id: theirs },
+    });
   }),
 );
 
@@ -302,12 +316,14 @@ test(
 );
 
 test(
-  `persists a budget from funding to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Trust the money")`,
+  `persists a budget from funding to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's keyed hash, which only its customer is given, after a write that failed (spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
-    const { url, bearerTokens } = yield* stack;
+    const { url, bearerTokens, budgetHashKey } = yield* stack;
     const base = url.replace(/\/$/, "");
     const id = `acme-private-repo-2026-49-${Date.now()}`;
-    topic.refuseNextFor = createHash("sha256").update(id).digest("hex");
+    const keyed = createHmac("sha256", Redacted.value(budgetHashKey)).update(id).digest("hex");
+    const guessed = createHash("sha256").update(id).digest("hex");
+    topic.refuseNextFor = keyed;
 
     const post = (step: string, body: unknown, headers: Record<string, string> = {}) =>
       HttpClient.post(`${base}/api/budgets/${id}/${step}`, { body: HttpBody.jsonUnsafe(body), headers });
@@ -363,27 +379,48 @@ test(
     expect(stopped.status).toBe(200);
     yield* stopped.text;
 
-    const persisted = yield* HttpClient.get(`${base}/api/budgets/${id}`);
-    expect(persisted.status).toBe(200);
-    const body: unknown = yield* persisted.json;
-    expect(body).toMatchObject({
-      id,
-      budget: { status: "Stopped", customer: CUSTOMER, funded: 10000, uncommitted: 0, refunded: 3000, first: { status: "Committed", agent: "agent", fee: 7000, passed: true, merged: true } },
-      money: { buildCommitted: 7000, buildPaid: 0, ownCommitted: 0, ownPaid: 0 },
+    const readAs = (budget: string, headers: Record<string, string>) =>
+      HttpClient.get(`${base}/api/budgets/${budget}`, { headers }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    const signedIn = (by: keyof typeof bearerTokens) => ({ authorization: `Bearer ${Redacted.value(bearerTokens[by])}` });
+    const persisted = yield* readAs(id, signedIn("Customer"));
+    expect(persisted).toMatchObject({
+      status: 200,
+      body: {
+        id,
+        key: keyed,
+        budget: { status: "Stopped", customer: CUSTOMER, funded: 10000, uncommitted: 0, refunded: 3000, first: { status: "Committed", agent: "agent", fee: 7000, passed: true, merged: true } },
+        money: { buildCommitted: 7000, buildPaid: 0, ownCommitted: 0, ownPaid: 0 },
+      },
     });
-    const snapshot = body as { budget: Budget; log: Sent[] };
+    const snapshot = persisted.body as unknown as { budget: Budget; log: Sent[] };
+    const contractorRead = yield* readAs(id, signedIn("Contractor"));
+    expect(contractorRead).toEqual({ status: 200, body: { id, budget: snapshot.budget, money: expect.anything(), log: snapshot.log } });
+    const unknown = `someone-elses-repo-2026-49-${Date.now()}`;
+    expect([
+      yield* readAs(id, signedIn("Agent")),
+      yield* readAs(unknown, signedIn("Agent")),
+      yield* readAs(id, {}),
+      yield* readAs(id, { authorization: "Bearer forged" }),
+      yield* readAs(unknown, signedIn("Customer")),
+    ]).toEqual([
+      { status: 200, body: { id } },
+      { status: 200, body: { id: unknown } },
+      { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" } },
+      { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" } },
+      { status: 200, body: { id: unknown } },
+    ]);
 
-    const hashed = createHash("sha256").update(id).digest("hex");
-    const onTopic = yield* Effect.sync(() => topic.written.filter(({ text }) => text.includes(hashed))).pipe(
+    const onTopic = yield* Effect.sync(() => topic.written.filter(({ text }) => text.includes(keyed))).pipe(
       Effect.filterOrFail((written) => written.length >= snapshot.log.length, () => new Error("the topic does not hold the log yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
     );
-    expect(topic.refused.filter((text) => text.includes(hashed))).toHaveLength(1);
+    expect(topic.refused.filter((text) => text.includes(keyed))).toHaveLength(1);
+    expect([...topic.written.map(({ text }) => text), ...topic.refused].some((text) => text.includes(guessed))).toBe(false);
     expect(onTopic.every((message) => message.topic === "0.0.5005" && message.payer === "0.0.5006" && !message.text.includes("private-repo"))).toBe(true);
     const messages = onTopic.map(({ text }) => JSON.parse(text) as Message);
     expect(messages.map(({ seq }) => seq)).toEqual(messages.map((_, index) => index + 1));
     const replayed = messages.slice(0, snapshot.log.length).map(({ event, by }) => ({ event, by }) as Sent);
-    expect(messages[0]).toEqual({ v: 1, budget: hashed, seq: 1, event: snapshot.log[0].event, by: "Customer" });
+    expect(messages[0]).toEqual({ v: 1, budget: keyed, seq: 1, event: snapshot.log[0].event, by: "Customer" });
     expect(replayed).toEqual(snapshot.log);
     expect(replay(replayed)).toEqual(snapshot.budget);
   }),
@@ -408,7 +445,7 @@ test(
         body: HttpBody.jsonUnsafe(carried),
         headers: { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` },
       }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
-    const read = HttpClient.get(`${base}/api/budgets/${id}`).pipe(
+    const read = HttpClient.get(`${base}/api/budgets/${id}`, { headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` } }).pipe(
       Effect.flatMap((response) => response.json),
       Effect.flatMap(decodeClocked),
     );

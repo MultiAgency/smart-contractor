@@ -66,14 +66,16 @@ const world = async (config: { maxJobs?: number; perCall?: bigint; perDay?: bigi
 
   const balance = async (who: Person | "escrow") => (await view(usdcAbi, token, "balanceOf", [who === "escrow" ? escrow : people[who]]))[0] as bigint;
   const call = (as: Person, method: string, ...values: unknown[]) => send(escrowAbi, escrow, as, method, values);
-  const budget = async (id: string) => {
-    const [customer, status, periodEnd, funded, uncommitted, committed, released, refunded] = await view(escrowAbi, escrow, "budgets", [budgetOf(id)]);
-    return { customer, status: Number(status), periodEnd, funded, uncommitted, committed, released, refunded } as {
-      customer: string; status: number; periodEnd: bigint; funded: bigint; uncommitted: bigint; committed: bigint; released: bigint; refunded: bigint;
+  const funders = new Map<string, Person>();
+  const funder = (id: string) => people[funders.get(id) ?? "ana"];
+  const budget = async (id: string, customer = funder(id)) => {
+    const [status, periodEnd, funded, uncommitted, committed, released, refunded] = await view(escrowAbi, escrow, "budgets", [customer, budgetOf(id)]);
+    return { status: Number(status), periodEnd, funded, uncommitted, committed, released, refunded } as {
+      status: number; periodEnd: bigint; funded: bigint; uncommitted: bigint; committed: bigint; released: bigint; refunded: bigint;
     };
   };
   const job = async (id: string, number: number) => {
-    const [agent, status, fee, deadline] = await view(escrowAbi, escrow, "jobs", [budgetOf(id), number]);
+    const [agent, status, fee, deadline] = await view(escrowAbi, escrow, "jobs", [funder(id), budgetOf(id), number]);
     return { agent, status: Number(status), fee, deadline };
   };
 
@@ -88,6 +90,7 @@ const world = async (config: { maxJobs?: number; perCall?: bigint; perDay?: bigi
       now += seconds;
     },
     call,
+    funder,
     balance,
     budget,
     job,
@@ -95,12 +98,16 @@ const world = async (config: { maxJobs?: number; perCall?: bigint; perDay?: bigi
     fund: async (as: Person, id: string, amount: bigint, periodEnd: number) => {
       await send(usdcAbi, token, as, "mint", [people[as], amount]);
       await send(usdcAbi, token, as, "approve", [escrow, amount]);
-      return call(as, "fund", budgetOf(id), amount, periodEnd);
+      const outcome = await call(as, "fund", budgetOf(id), amount, periodEnd);
+      if (outcome.ok && !funders.has(id)) funders.set(id, as);
+      return outcome;
     },
     commit: (id: string, number: number, agent: Person, fee: bigint, deadline: number, as: Person = "contractor") =>
-      call(as, "commit", budgetOf(id), number, people[agent], fee, deadline),
-    release: (id: string, number: number, as: Person = "contractor") => call(as, "release", budgetOf(id), number, evidence),
-    refundJob: (id: string, number: number, as: Person = "eve") => call(as, "refundJob", budgetOf(id), number),
+      call(as, "commit", funder(id), budgetOf(id), number, people[agent], fee, deadline),
+    release: (id: string, number: number, as: Person = "contractor") => call(as, "release", funder(id), budgetOf(id), number, evidence),
+    refundJob: (id: string, number: number, as: Person = "eve") => call(as, "refundJob", funder(id), budgetOf(id), number),
+    close: (id: string, as: Person = "contractor") => call(as, "close", funder(id), budgetOf(id)),
+    refundUncommitted: (id: string, as: Person = "eve") => call(as, "refundUncommitted", funder(id), budgetOf(id)),
   };
 };
 
@@ -129,7 +136,7 @@ describe('The escrow holds a budget (spec/index.md, "Story: Fund a budget")', ()
     const periodEnd = w.now + 7 * day;
     const outcome = await w.fund("ana", id, usdc(300), periodEnd);
     expect(outcome).toMatchObject({ ok: true, events: [{ name: "Funded", args: { budget: budgetOf(id), customer: getAddress(people.ana), amount: usdc(300), periodEnd: BigInt(periodEnd) } }] });
-    expect(await w.budget(id)).toMatchObject({ customer: getAddress(people.ana), status: Status.Active, funded: usdc(300), uncommitted: usdc(300) });
+    expect(await w.budget(id)).toMatchObject({ status: Status.Active, funded: usdc(300), uncommitted: usdc(300) });
     expect([await w.balance("ana"), await w.balance("escrow")]).toEqual([0n, usdc(300)]);
   });
 
@@ -141,8 +148,32 @@ describe('The escrow holds a budget (spec/index.md, "Story: Fund a budget")', ()
     await w.usdc("bob", "mint", people.bob, usdc(10));
     expect(await w.call("bob", "fund", budgetOf(id), usdc(10), end)).toEqual(refused("TransferFailed"));
     expect(await w.fund("ana", id, usdc(5), end)).toMatchObject({ ok: true });
-    expect(await w.fund("bob", id, usdc(5), end)).toEqual(refused("AlreadyFunded"));
-    expect(await w.budget(id)).toMatchObject({ customer: getAddress(people.ana), funded: usdc(5) });
+    expect(await w.fund("ana", id, usdc(5), end)).toEqual(refused("AlreadyFunded"));
+    expect(await w.budget(id)).toMatchObject({ funded: usdc(5) });
+  });
+
+  it("keys a budget by its funder and hash, so whoever funds the same hash first neither blocks the customer nor touches their budget", async () => {
+    const w = await world();
+    const end = w.now + 7 * day;
+    expect(await w.fund("eve", id, 1n, end)).toMatchObject({ ok: true });
+    expect(await w.fund("ana", id, usdc(300), end)).toMatchObject({ ok: true, events: [{ name: "Funded", args: { budget: budgetOf(id), customer: getAddress(people.ana) } }] });
+    expect(await w.budget(id, people.ana)).toMatchObject({ status: Status.Active, funded: usdc(300) });
+    expect(await w.budget(id, people.eve)).toMatchObject({ status: Status.Active, funded: 1n });
+    expect(await w.call("contractor", "commit", people.ana, budgetOf(id), 1, people.ben, usdc(40), end)).toMatchObject({
+      ok: true,
+      events: [{ name: "Committed", args: { budget: budgetOf(id), customer: getAddress(people.ana), job: 1n } }],
+    });
+    expect(await w.call("eve", "stop", budgetOf(id))).toMatchObject({ ok: true, events: [{ name: "Stopped", args: { customer: getAddress(people.eve) } }, { name: "Refunded", args: { customer: getAddress(people.eve), amount: 1n } }] });
+    expect(await w.call("contractor", "release", people.eve, budgetOf(id), 1, evidence)).toEqual(refused("NotCommitted"));
+    expect(await w.call("contractor", "release", people.ana, budgetOf(id), 1, evidence)).toMatchObject({ ok: true, events: [{ name: "Released", args: { customer: getAddress(people.ana), job: 1n } }] });
+    expect(await w.budget(id, people.ana)).toMatchObject({ status: Status.Active, uncommitted: usdc(260), released: usdc(40) });
+    expect(await w.call("contractor", "close", people.ana, budgetOf(id))).toMatchObject({ ok: true, events: [{ name: "Closed", args: { customer: getAddress(people.ana) } }, { name: "Refunded", args: { customer: getAddress(people.ana), amount: usdc(260) } }] });
+    expect([await w.balance("ana"), await w.balance("eve"), await w.balance("ben")]).toEqual([usdc(260), 1n, usdc(40)]);
+    expect([await w.budget(id, people.ana), await w.budget(id, people.eve)]).toMatchObject([
+      { status: Status.Closed, funded: usdc(300), released: usdc(40), refunded: usdc(260), committed: 0n, uncommitted: 0n },
+      { status: Status.Stopped, funded: 1n, refunded: 1n, committed: 0n, uncommitted: 0n },
+    ]);
+    expect(await w.balance("escrow")).toBe(0n);
   });
 
   it("associates itself with USDC, and fails loudly when the token refuses", async () => {
@@ -185,7 +216,7 @@ describe('The Contractor hires agents from the budget (spec/index.md, "Story: Hi
     expect(await w.commit(id, 1, "ben", usdc(10), soon, "ana")).toEqual(refused("NotContractor"));
     expect(await w.commit(id, 0, "ben", usdc(10), soon)).toEqual(refused("NoSuchJob"));
     expect(await w.commit(id, 4, "ben", usdc(10), soon)).toEqual(refused("NoSuchJob"));
-    expect(await w.call("contractor", "commit", budgetOf(id), 1, "0x" + "00".repeat(20), usdc(10), soon)).toEqual(refused("NoAgent"));
+    expect(await w.call("contractor", "commit", people.ana, budgetOf(id), 1, "0x" + "00".repeat(20), usdc(10), soon)).toEqual(refused("NoAgent"));
     expect(await w.commit(id, 1, "ben", 0n, soon)).toEqual(refused("ZeroAmount"));
     expect(await w.commit(id, 1, "ben", caps.perCall + 1n, soon)).toEqual(refused("FeeOverCallCap"));
     expect(await w.commit(id, 1, "ben", usdc(10), w.now)).toEqual(refused("BadDeadline"));
@@ -278,12 +309,12 @@ describe('The customer gets back what is not spent (spec/index.md, "Story: Get b
   it("lets only the customer stop, refunds what is uncommitted at once, hires nothing more, and still pays a job hired before", async () => {
     const { w, periodEnd } = await funded();
     await w.commit(id, 1, "ben", usdc(40), periodEnd);
-    expect(await w.call("eve", "stop", budgetOf(id))).toEqual(refused("NotCustomer"));
-    expect(await w.call("contractor", "stop", budgetOf(id))).toEqual(refused("NotCustomer"));
+    expect(await w.call("eve", "stop", budgetOf(id))).toEqual(refused("NotActive"));
+    expect(await w.call("contractor", "stop", budgetOf(id))).toEqual(refused("NotActive"));
     expect(await w.call("ana", "stop", budgetOf(id))).toMatchObject({ ok: true, events: [{ name: "Stopped" }, { name: "Refunded", args: { job: 0n, amount: usdc(260) } }] });
     expect(await w.balance("ana")).toBe(usdc(260));
     expect(await w.call("ana", "stop", budgetOf(id))).toEqual(refused("NotActive"));
-    expect(await w.call("contractor", "close", budgetOf(id))).toEqual(refused("NotActive"));
+    expect(await w.close(id, "contractor")).toEqual(refused("NotActive"));
     expect(await w.commit(id, 2, "cat", usdc(1), periodEnd)).toEqual(refused("NotActive"));
     expect(await w.release(id, 1)).toMatchObject({ ok: true });
     expect(await w.budget(id)).toMatchObject({ status: Status.Stopped, uncommitted: 0n, released: usdc(40), refunded: usdc(260) });
@@ -293,10 +324,10 @@ describe('The customer gets back what is not spent (spec/index.md, "Story: Get b
   it("lets only the Contractor close, refunding what is uncommitted to the customer", async () => {
     const { w, periodEnd } = await funded();
     await w.commit(id, 1, "ben", usdc(40), periodEnd);
-    expect(await w.call("ana", "close", budgetOf(id))).toEqual(refused("NotContractor"));
-    expect(await w.call("contractor", "close", budgetOf(id))).toMatchObject({ ok: true, events: [{ name: "Closed" }, { name: "Refunded", args: { customer: getAddress(people.ana), amount: usdc(260) } }] });
+    expect(await w.close(id, "ana")).toEqual(refused("NotContractor"));
+    expect(await w.close(id, "contractor")).toMatchObject({ ok: true, events: [{ name: "Closed" }, { name: "Refunded", args: { customer: getAddress(people.ana), amount: usdc(260) } }] });
     expect(await w.balance("ana")).toBe(usdc(260));
-    expect(await w.call("contractor", "close", budgetOf(id))).toEqual(refused("NotActive"));
+    expect(await w.close(id, "contractor")).toEqual(refused("NotActive"));
     expect(await w.call("ana", "stop", budgetOf(id))).toEqual(refused("NotActive"));
     expect(await w.commit(id, 2, "cat", usdc(1), periodEnd)).toEqual(refused("NotActive"));
     await conserved(w, [id]);
@@ -306,12 +337,12 @@ describe('The customer gets back what is not spent (spec/index.md, "Story: Get b
     const { w, periodEnd } = await funded();
     await w.commit(id, 1, "ben", usdc(40), periodEnd);
     w.advance(periodEnd - w.now);
-    expect(await w.call("eve", "refundUncommitted", budgetOf(id))).toEqual(refused("NotDue"));
+    expect(await w.refundUncommitted(id, "eve")).toEqual(refused("NotDue"));
     w.advance(1);
     expect(await w.commit(id, 2, "cat", usdc(1), periodEnd)).toEqual(refused("BadDeadline"));
-    expect(await w.call("eve", "refundUncommitted", budgetOf(id))).toMatchObject({ ok: true, events: [{ name: "Refunded", args: { customer: getAddress(people.ana), amount: usdc(260) } }] });
+    expect(await w.refundUncommitted(id, "eve")).toMatchObject({ ok: true, events: [{ name: "Refunded", args: { customer: getAddress(people.ana), amount: usdc(260) } }] });
     expect([await w.balance("ana"), await w.balance("eve")]).toEqual([usdc(260), 0n]);
-    expect(await w.call("eve", "refundUncommitted", budgetOf(id))).toEqual(refused("NotActive"));
+    expect(await w.refundUncommitted(id, "eve")).toEqual(refused("NotActive"));
     expect(await w.call("ana", "stop", budgetOf(id))).toEqual(refused("NotActive"));
     expect(await w.budget(id)).toMatchObject({ status: Status.Ended });
     expect(await w.release(id, 1)).toMatchObject({ ok: true });
@@ -320,9 +351,9 @@ describe('The customer gets back what is not spent (spec/index.md, "Story: Get b
 
   it("ends nothing never funded", async () => {
     const w = await world();
-    expect(await w.call("eve", "refundUncommitted", budgetOf(id))).toEqual(refused("NotActive"));
+    expect(await w.refundUncommitted(id, "eve")).toEqual(refused("NotActive"));
     expect(await w.call("ana", "stop", budgetOf(id))).toEqual(refused("NotActive"));
-    expect(await w.call("contractor", "close", budgetOf(id))).toEqual(refused("NotActive"));
+    expect(await w.close(id, "contractor")).toEqual(refused("NotActive"));
   });
 });
 
@@ -348,8 +379,8 @@ describe('The money adds up (spec/index.md, "Story: Trust the money"; spec/index
         case 1: await w.release(budget, job, as); break;
         case 2: await w.refundJob(budget, job, as); break;
         case 3: if (next(10) === 0) await w.call(as, "stop", budgetOf(budget)); break;
-        case 4: if (next(10) === 0) await w.call(as, "close", budgetOf(budget)); break;
-        case 5: await w.call(as, "refundUncommitted", budgetOf(budget)); break;
+        case 4: if (next(10) === 0) await w.close(budget, as); break;
+        case 5: await w.refundUncommitted(budget, as); break;
         default: w.advance(next(day)); break;
       }
       await conserved(w, ids);

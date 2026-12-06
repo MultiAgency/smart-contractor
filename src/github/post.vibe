@@ -19,11 +19,12 @@ export error NotRetained { budget: string; retainer: number }
 schema RetainerReply { retainer: number }
 schema BudgetReply { budget: RetainerReply }
 
-/** The retainer paid for the budget this period, as the Worker keeps it: 0 for a budget nobody retained. */
+/** The retainer paid for the budget this period, as the Worker shows it to the Contractor: 0 for a budget nobody retained. */
 export effect function retainerOf(budget: string) {
   const api = try ContractorApi
   const url = `${api.url}/api/budgets/${encodeURIComponent(budget)}`
-  const response = try Effect.mapError(HttpClient.get(url), (error) => new Unreadable({ url, reason: error.message }))
+  const request = HttpClientRequest.setHeaders(HttpClientRequest.get(url), { authorization: `Bearer ${Redacted.value(try bearerToken("Contractor"))}` })
+  const response = try Effect.mapError(HttpClient.execute(request), (error) => new Unreadable({ url, reason: error.message }))
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
   const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
   return (try Effect.mapError(Schema.decodeUnknownEffect(BudgetReply)(body), (error) => new Unreadable({ url, reason: error.message }))).budget.retainer
@@ -35,15 +36,20 @@ export type Signer = "Contractor" | "Customer"
 /** The environment holds no bearer token for the role, `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN`. */
 export error NoBearer { variable: string }
 
+effect function bearerToken(as: Signer) {
+  const variable = as === "Contractor" ? "CONTRACTOR_TOKEN" : "CUSTOMER_TOKEN"
+  const token = Option.getOrUndefined(try Config.option(Config.Redacted(variable)))
+  if (token === undefined) throw new NoBearer({ variable })
+  return token
+}
+
 /**
  * Sends one step of a budget to the Worker, signed in as `as` by its bearer token, and answers with the Worker's
  * status and reply. The Worker decodes what `body` carries and applies the rules; nothing is judged here.
  */
 export effect function sendStep(budget: string, step: string, body: unknown, as: Signer) {
   const api = try ContractorApi
-  const variable = as === "Contractor" ? "CONTRACTOR_TOKEN" : "CUSTOMER_TOKEN"
-  const token = Option.getOrUndefined(try Config.option(Config.Redacted(variable)))
-  if (token === undefined) throw new NoBearer({ variable })
+  const token = try bearerToken(as)
   const url = `${api.url}/api/budgets/${encodeURIComponent(budget)}/${encodeURIComponent(step)}`
   const request = HttpClientRequest.setHeaders(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), body), {
     authorization: `Bearer ${Redacted.value(token)}`,

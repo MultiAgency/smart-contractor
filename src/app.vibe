@@ -118,6 +118,6 @@ export function reason(error: NotAnEvent | NotTheCaller | Rejected): string {
   return match (error) {
     when NotAnEvent: "not a well-formed event";
     when NotTheCaller: `${error.who} is not who signed in`;
-    when Rejected: `${error.event.type} is not allowed for this ${error.state.status} budget`;
+    when Rejected: `${error.event.type} is not allowed for this budget`;
   }
 }

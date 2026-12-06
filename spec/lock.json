@@ -217,8 +217,8 @@
       "## Story: Reach the Contractor over HTTP": [
         "8f7f6a76a4f7"
       ],
-      "Story: Reach the Contractor over HTTP / A budget can be read by anyone who has its address": [
-        "e3b0c44298fc",
+      "Story: Reach the Contractor over HTTP / A budget is read in full only by its customer and the Contractor": [
+        "171109fd5901",
         "de9fc45fdeb3",
         "e5a159acca1d"
       ],

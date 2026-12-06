@@ -4,8 +4,8 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 /** One recorded answer: its status, 200 unless said, its headers, and its body, JSON unless it is already text. */
 export interface Reply { status?: number; headers?: Partial<Record<string, string>>; body: unknown }
 
-/** A request the recorded client was asked, with the body it carried. */
-export interface Asked { method: string; url: string; body: string }
+/** A request the recorded client was asked, with the body and any authorization it carried. */
+export interface Asked { method: string; url: string; body: string; authorization?: string }
 
 /**
  * An HTTP client that answers each request with the next reply recorded for its method and URL, the last one again once
@@ -16,7 +16,8 @@ export function recorded(replies: Record<string, Reply[]>): { layer: Layer.Layer
   const asked: Asked[] = [];
   const client = HttpClient.make((request, url) => {
     const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
-    asked.push({ method: request.method, url: url.href, body });
+    const authorization = request.headers.authorization;
+    asked.push({ method: request.method, url: url.href, body, ...(authorization === undefined ? {} : { authorization }) });
     const queue = queues.get(`${request.method} ${url.href}`) ?? [];
     const reply = queue.length > 1 ? queue.shift() : queue[0];
     const response = reply === undefined
