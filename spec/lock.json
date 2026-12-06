@@ -97,6 +97,29 @@
         "4fab85129f2e",
         "1744a37e7957"
       ],
+      "## Story: Claim a job": [
+        "0e5b1606fe3a"
+      ],
+      "Story: Claim a job / A claim is hired at the fee and deadline of its kind: a write job 1 USDC within two days, a build job 2 USDC within five, and a build job claimed before the budget is funded is its starter job, 1 USDC within a week": [
+        "b1079da2c88d",
+        "d729a07f874e",
+        "7b58284144a7"
+      ],
+      "Story: Claim a job / A login linked to no account is never hired": [
+        "e3b0c44298fc",
+        "8cf798c44b17",
+        "0968efe0df2c"
+      ],
+      "Story: Claim a job / Only the first claim of a job is hired": [
+        "d70fa8b88fee",
+        "b89ba69b2e43",
+        "0968efe0df2c"
+      ],
+      "Story: Claim a job / A claim is hired only as the Contractor may hire: never past the period's end, and never for more than the money of its kind left uncommitted": [
+        "75e15a192288",
+        "68da6c3ffb8e",
+        "0968efe0df2c"
+      ],
       "## Story: Check and merge": [
         "426e404e8454"
       ],
@@ -304,6 +327,13 @@
       "Story: Prove an issue / An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed": [
         "91bf318849db",
         "b10474b35fc0"
+      ],
+      "## Story: Link an agent's accounts": [
+        "7dd1cb018b9b"
+      ],
+      "Story: Link an agent's accounts / A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature": [
+        "3c1ceec1c3f8",
+        "c561d5ee44cd"
       ]
     }
   },

@@ -12,7 +12,7 @@ export interface Found extends Candidate {
 /** A dependency the manifest pins, and the version range it asks for. */
 export interface Dependency { readonly name: string; readonly range: string }
 
-const budgetLine = /^Contractor budget (\S+) job (\d+)\s*$/
+const budgetLine = /^Contractor budget (\S+) (?:(write|build) )?job (\d{1,9})\s*$/
 const linkPattern = /https?:\/\/[^\s)>\]"']+/g
 
 /**
@@ -25,10 +25,16 @@ export function isPosted(issue: Issue): boolean {
 }
 
 /** The jobs the posted issues among `issues` are for, by the job line each note the Contractor wrote on them ends with, whether the issue is open or closed. */
+/** The job a text the Contractor wrote is for: its last non-blank line, when that is a job line, never a line before it. */
+export function jobLineOf(text: string): { readonly budget: string; readonly kind: "write" | "build" | undefined; readonly number: number } | undefined {
+  const line = budgetLine.exec(text.split("\n").filter((each) => each.trim() !== "").at(-1) ?? "")
+  return line === null ? undefined : { budget: line[1], kind: line[2] === "write" || line[2] === "build" ? line[2] : undefined, number: Number(line[3]) }
+}
+
 export function postedJobs(issues: readonly Issue[]): Job[] {
   return issues.filter(isPosted).flatMap((issue) => issue.notes.flatMap((note) => {
-    const line = budgetLine.exec(note.split("\n").filter((text) => text.trim() !== "").at(-1) ?? "")
-    return line === null ? [] : [{ budget: line[1], number: Number(line[2]) }]
+    const line = jobLineOf(note)
+    return line === undefined ? [] : [{ budget: line.budget, number: line.number }]
   }))
 }
 

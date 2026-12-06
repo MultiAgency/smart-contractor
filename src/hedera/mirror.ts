@@ -27,7 +27,13 @@ export interface ContractResult {
   readonly logs: readonly ContractLog[];
 }
 
-const ACCOUNT = /^\d+\.\d+\.\d+$/;
+/** An account's own public key, as hex: one Ed25519 or ECDSA (secp256k1) key. */
+export interface AccountKey {
+  readonly type: "ED25519" | "ECDSA_SECP256K1";
+  readonly key: string;
+}
+
+export const ACCOUNT = /^\d+\.\d+\.\d+$/;
 
 /** A Hedera transaction id: the paying account, `@`, and when it was valid from, in seconds and nanoseconds. */
 export const TRANSACTION_ID = /^(\d+\.\d+\.\d+)@(\d+)\.(\d{1,9})$/;
@@ -55,6 +61,14 @@ export const mirrorNode = (base: string) => {
       if ((held?.tokens?.length ?? 0) > 0) return true;
       const slots = (await ask<{ max_automatic_token_associations?: number }>(`/accounts/${account}`))?.max_automatic_token_associations ?? 0;
       return slots === -1 || slots > 0;
+    },
+    /** The account's key where it is one Ed25519 or ECDSA key; undefined for an account Hedera does not know, or one held by a key list or a contract. */
+    async accountKey(account: string): Promise<AccountKey | undefined> {
+      if (!ACCOUNT.test(account)) return undefined;
+      const key = (await ask<{ key?: { _type?: string; key?: string } | null }>(`/accounts/${account}`))?.key;
+      const type = key?._type;
+      if ((type !== "ED25519" && type !== "ECDSA_SECP256K1") || typeof key?.key !== "string" || !/^[0-9a-f]+$/i.test(key.key)) return undefined;
+      return { type, key: key.key };
     },
     /** What a transaction credited once it reached consensus, `failed` if it ran and failed, or undefined while the mirror node lacks it. */
     async credits(transaction: string): Promise<readonly Credit[] | "failed" | undefined> {
