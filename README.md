@@ -110,7 +110,11 @@ it answers a repository the App is not installed on, so nobody can confirm a gue
 installation, with no model call and nothing written, and only to a GitHub login signed in here with admin rights on a
 repository the App is installed on; anyone else gets one refusal, whatever the reason, and no sooner than a fixed floor.
 It reads at most 10 dependencies, proposing no upgrade while any is unread, and keeps its answer for ten minutes per
-repository and installation. The App's private key (`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
+repository and installation. The public pages never ask GitHub from the browser:
+`GET /api/github/repos/<owner>/<name>/issues` answers a repository's hundred issues updated last and every open
+`agent-ready` one, `.../issues/<number>` one issue, and `GET /api/github/jobs` the open `agent-ready` issues the Contractor
+posted in the public repositories the App is installed on. Each is read with an installation token and kept for ten
+minutes, and a private repository is answered exactly as one without the App, before GitHub is asked anything. The App's private key (`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
 deploy, and installation tokens are minted from the key.
 
 Merges and checks come from the same webhook. When a pull request merges, the Worker reads its closing references and
@@ -250,6 +254,24 @@ As soon as a job is owed, its check passed and the customer merged it, the budge
 - Only once the network, or the mirror node, says the transfer ran does it record `release` under its transaction id,
   sent as the Contractor in the operator's name. Until then it sends the same transfer again from its alarm, and signs a
   new one only once the network or the mirror node shows the first never ran. No HTTP route releases a fee.
+
+### Alerts
+
+The Worker tells MultiAgency of trouble before money stops moving, as an issue the App opens on this repository,
+labelled `alert`, saying what is wrong, with which account or budget, and what to do. Once a day, at noon UTC, its cron
+reads the operator's HBAR and what is left of the revenue account's USDC allowance to it from the mirror node:
+
+| Alert | When | Why that line |
+|---|---|---|
+| The operator is low on HBAR | below 50 HBAR | it pays the fee of every transaction the Worker sends; a build job's client account calls, the costliest, take under a million gas, so 50 HBAR pays for dozens and leaves days to top it up |
+| The allowance is low | below 8 USDC | a week's retainer, the most MultiAgency pays in write and starter fees on one budget |
+| Payouts, client account calls, HCS writes or check reads keep failing for a budget | failing with no success since for a quarter of an hour (check reads: of the Worker's day) | past several retries, so a single failure never alerts |
+| A client account call reverted for a budget | at once | it is retried only the next UTC day |
+
+Each alert is one issue, found again by its title, which names a budget only by its key. While the trouble lasts nothing
+more is posted; once it has cleared and comes back, the Worker reopens the closed issue, or comments on the open one.
+Top the operator up by sending it HBAR, and the allowance by approving more USDC to it from the revenue account. Only
+production posts alerts here; a personal stage only logs them, and the deploy tests post to their fake GitHub.
 
 The shell is [VibeLang](https://github.com/smithersai/vibelang): TypeScript syntax in which an `effect` function
 returns an [Effect](https://effect.website). `gen/index.ts` and `src/ledger.ts` stay TypeScript, because they are what

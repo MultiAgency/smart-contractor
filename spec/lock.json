@@ -290,6 +290,11 @@
         "4293a7406fc0",
         "e5a159acca1d"
       ],
+      "Story: Reach the Contractor over HTTP / The public pages read a repository's issues through the Contractor, only for a public repository with the App": [
+        "5c5d4e1f5815",
+        "cef24c093956",
+        "ff1288e76e0a"
+      ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
         "97d4c278046b",
         "4f2fc64bbb99",
@@ -299,6 +304,21 @@
         "d4e7a6c83d38",
         "4e4c820acd8f",
         "a2efcf8a9b64"
+      ],
+      "## Story: Be told before money stops moving": [
+        "cd9f9c211b7f"
+      ],
+      "Story: Be told before money stops moving / The operator is low below 50 HBAR, and its allowance below a week's retainer": [
+        "c526667aa66e",
+        "0f8f3aefd74b"
+      ],
+      "Story: Be told before money stops moving / A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once": [
+        "a6c76be04cd6",
+        "cb8520e6a624"
+      ],
+      "Story: Be told before money stops moving / A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared": [
+        "f1fc8cd45c6d",
+        "ee53d7e17142"
       ]
     },
     "spec/work/index.md": {

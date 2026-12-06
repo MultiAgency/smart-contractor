@@ -76,6 +76,17 @@ export const mirrorNode = (base: string) => {
       const found = (await ask<{ evm_address?: string | null }>(`/accounts/${account}`))?.evm_address;
       return typeof found === "string" && /^0x[0-9a-f]{40}$/i.test(found) ? found.toLowerCase() : undefined;
     },
+    /** The account's HBAR balance, in tinybars; undefined for an account Hedera does not know. */
+    async tinybars(account: string): Promise<number | undefined> {
+      if (!ACCOUNT.test(account)) return undefined;
+      const balance = (await ask<{ balance?: { balance?: number } }>(`/accounts/${account}`))?.balance?.balance;
+      return typeof balance === "number" ? balance : undefined;
+    },
+    /** What is left of the allowance of `token` that `owner` granted `spender`, in the token's smallest unit: zero where none was granted. */
+    async allowance(owner: string, spender: string, token: string): Promise<bigint> {
+      const found = await ask<{ allowances?: readonly { amount?: number | string }[] }>(`/accounts/${owner}/allowances/tokens?spender.id=${spender}&token.id=${token}`);
+      return BigInt(found?.allowances?.[0]?.amount ?? 0);
+    },
     /** What a transaction credited once it reached consensus, `failed` if it ran and failed, or undefined while the mirror node lacks it. */
     async credits(transaction: string): Promise<readonly Credit[] | "failed" | undefined> {
       const reply = await ask<{ transactions?: readonly MirrorTransaction[] }>(`/transactions/${mirrorTransactionId(transaction)}`);

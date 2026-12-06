@@ -935,6 +935,28 @@ pure def lawAStrangerGetsASubmissionOnlyForAPublicInstalledRepository(openReposi
   submissionShown(openRepository, false, false, false) == openRepository
 ```
 
+### The public pages read a repository's issues through the Contractor, only for a public repository with the App
+
+The jobs board, a job's page and a repository's pages never ask GitHub from
+the visitor's browser: the Contractor reads what they show with the App's
+installation token, and keeps each read for ten minutes, a repository's
+issues, one issue or the open jobs it posted, so a reload within that time
+asks GitHub nothing. Anyone may ask, so a repository's issues are shown as its
+budget is to a stranger: only for a public repository the App is installed
+on. A private repository is answered exactly as one without the App, before
+GitHub is asked anything, so neither the answer nor its time tells that it
+exists. The jobs board lists only the jobs of such repositories.
+
+```quint
+pure def issuesShown(installed: bool, privateRepository: bool): bool = budgetShown(installed and not(privateRepository), false, false)
+
+pure def lawAPrivateRepositoryShowsNoIssues(installed: bool): bool = not(issuesShown(installed, true))
+
+pure def lawARepositoryWithoutTheAppShowsNoIssues(privateRepository: bool): bool = not(issuesShown(false, privateRepository))
+
+pure def lawAPublicRepositoryWithTheAppShowsItsIssues(installed: bool): bool = installed implies issuesShown(installed, false)
+```
+
 ### Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer
 
 The customer may also expire a job or end the period, as anyone may. Funding
@@ -960,4 +982,90 @@ payment's transaction id, as its clock sends `tick`, `expire` and `endPeriod`.
 pure val commitRoute: Endpoint = { method: Post, path: "/api/budgets/:id/commit", does: "commit", as: senderName(Contractor), machine: reflected }
 pure val passCheckRoute: Endpoint = { method: Post, path: "/api/budgets/:id/passCheck", does: "passCheck", as: senderName(Contractor), machine: reflected }
 pure val closeRoute: Endpoint = { method: Post, path: "/api/budgets/:id/close", does: "close", as: senderName(Contractor), machine: reflected }
+```
+
+## Story: Be told before money stops moving
+
+> As MultiAgency, I want to be told when the operator, its allowance or a
+> payment runs into trouble, once for each trouble and with what to do, so
+> that someone acts before money stops moving.
+
+The Worker watches, once a day on its own clock, the operator's HBAR, which
+pays every network fee, and what is left of the USDC allowance the revenue
+account granted the operator, which pays every write and starter fee. It also
+watches, as it retries them, each budget's payouts, client account calls, HCS
+writes and check reads. A trouble is told as an issue the GitHub App opens on
+MultiAgency's own repository, titled by the trouble and the account or budget
+it concerns, which names a budget only by its key; it says what is wrong and
+what to do.
+
+### The operator is low below 50 HBAR, and its allowance below a week's retainer
+
+The operator pays the fee of every transaction the Worker sends; a build job's
+client account calls, the costliest, take under a million gas, so 50 HBAR pays
+for dozens of them and leaves days to top it up. A week's retainer, 8 USDC, is
+the most MultiAgency pays in write and starter fees on one budget, so an
+allowance below it may not cover the next budget's.
+
+```quint
+pure val minOperatorTinybars = 5000000000
+pure val minAllowance = 800
+
+pure def operatorLow(tinybars: int): bool = tinybars < minOperatorTinybars
+
+pure def allowanceLow(cents: int): bool = cents < minAllowance
+
+pure def lawAnAllowanceThatPaysAWeeksRetainerIsNotLow(cents: int): bool = cents >= 800 implies not(allowanceLow(cents))
+
+pure val tinybarsValues = Set(0, 4999999999, 5000000000)
+pure val centsValues = Set(0, 799, 800)
+```
+
+### A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once
+
+A ninety-sixth of a day is a quarter of an hour: payouts, calls and writes
+are retried after a second, then twice as long each time up to five minutes,
+and check reads after a minute of the Worker's day, so a trouble is told only
+past several retries, and a single failure never is. A call the client account
+reverted is retried only the next day, so it is told at once.
+
+```quint
+type Failure = { first: int, last: int, reverted: bool }
+
+pure val patience = 96
+
+pure def keepsFailing(failure: Failure, dayLength: int): bool =
+  failure.reverted or failure.last - failure.first >= dayLength / patience
+
+pure def lawASingleFailureIsNeverTold(at: int, dayLength: int): bool =
+  dayLength >= patience implies not(keepsFailing({ first: at, last: at, reverted: false }, dayLength))
+
+pure def lawARevertIsToldAtOnce(at: int, dayLength: int): bool = keepsFailing({ first: at, last: at, reverted: true }, dayLength)
+
+pure val dayLengthValues = Set(96, 1000, 86400000)
+```
+
+### A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared
+
+The issue is found by its title among the issues the App labelled as alerts,
+so a trouble never has two.
+
+```quint
+type AlertIssue = IssueNone | IssueOpen | IssueClosed
+type AlertStep = Quiet | Opening | Reopening | Commenting
+
+pure def alertStep(told: bool, troubled: bool, found: AlertIssue): AlertStep =
+  if (told or not(troubled)) Quiet
+  else if (found == IssueOpen) Commenting
+  else if (found == IssueClosed) Reopening
+  else Opening
+
+pure def lawNothingMoreIsToldWhileATroubleLasts(troubled: bool, found: AlertIssue): bool = alertStep(true, troubled, found) == Quiet
+
+pure def lawNothingIsToldWithoutATrouble(told: bool, found: AlertIssue): bool = alertStep(told, false, found) == Quiet
+
+pure def lawATroubleNeverOpensASecondIssue(told: bool, troubled: bool, found: AlertIssue): bool =
+  alertStep(told, troubled, found) == Opening implies found == IssueNone
+
+pure def lawATroubleThatComesBackIsTold(found: AlertIssue): bool = alertStep(false, true, found) != Quiet
 ```

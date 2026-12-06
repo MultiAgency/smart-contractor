@@ -1,4 +1,5 @@
 import { type MergeEvidence, parseEvidence } from "../src/hedera/calls.ts";
+import { type Issue, issueOf } from "../src/github/issues.ts";
 
 /**
  * The GitHub App: its id and slug, the secret it signs webhook deliveries with, the private key it mints installation
@@ -309,6 +310,37 @@ const permissionOf = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, s
   return isRecord(body) && typeof body.permission === "string" && body.permission !== "none" && isRecord(body.user) && String(body.user.id) === user ? body.permission : undefined;
 };
 
+/** The JSON GitHub answers at `path` with an installation's token, "missing" when it answers 404, or undefined when it answers anything else unreadable. */
+const readJson = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, path: string): Promise<unknown> => {
+  const answer = await api(env, path, token);
+  if (answer.status === 404) return "missing";
+  return answer.ok ? answer.json().catch(() => undefined) : undefined;
+};
+
+const issuesIn = (raws: readonly unknown[]): Issue[] => raws.flatMap((raw) => issueOf(raw) ?? []);
+
+const ISSUE_LISTS = ["state=all&sort=updated&per_page=100", "state=open&labels=agent-ready&per_page=100"];
+
+/** The issues of `slug` the public pages show, read with an installation's token: the hundred updated last and every open `agent-ready` one, newest first; undefined when GitHub does not list them. */
+export const publicIssues = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string): Promise<Issue[] | undefined> => {
+  const lists = await Promise.all(ISSUE_LISTS.map((query) => readJson(env, token, `/repos/${slug}/issues?${query}`)));
+  if (!lists.every(Array.isArray)) return undefined;
+  const byNumber = new Map(issuesIn(lists.flat()).map((issue) => [issue.number, issue]));
+  return [...byNumber.values()].sort((a, b) => b.updated.localeCompare(a.updated));
+};
+
+/** Issue `number` of `slug`, read with an installation's token: "missing" when GitHub has no such issue, or it is a pull request; undefined when GitHub fails. */
+export const publicIssue = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, number: number): Promise<Issue | "missing" | undefined> => {
+  const raw = await readJson(env, token, `/repos/${slug}/issues/${number}`);
+  return raw === undefined ? undefined : raw === "missing" ? raw : (issueOf(raw) ?? "missing");
+};
+
+/** The open `agent-ready` issues `login` opened with a job line, in any repository GitHub's search shows the installation, newest first; undefined when GitHub fails. */
+export const postedJobs = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, login: string): Promise<Issue[] | undefined> => {
+  const query = encodeURIComponent(`label:agent-ready is:issue is:open author:${login} "Contractor budget"`);
+  const found = await readJson(env, token, `/search/issues?q=${query}&sort=updated&per_page=100`);
+  return isRecord(found) && Array.isArray(found.items) ? issuesIn(found.items) : undefined;
+};
 /** Whether the GitHub user with id `user` has admin rights on the repository `slug`. */
 export const isAdmin = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<boolean> =>
   (await permissionOf(env, token, slug, user)) === "admin";
