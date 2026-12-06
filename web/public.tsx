@@ -6,6 +6,7 @@ import { type Books, type Budget, budgetPage, cents, untouched, useBooks } from 
 import { config, hashscan } from "./config.ts";
 import { parseRepository } from "./contractor.ts";
 import { type Issue, bullets, jobOf, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
+import { Refunds } from "./refunds.tsx";
 import { Link, navigate } from "./router.tsx";
 import { Money, Shell } from "./ui.tsx";
 import { type Column, Copy, CountChips, Drawer, Search, WorkDetail, WorkTable, claimCommand, rewardColumn, updatedColumn, workOf } from "./work.tsx";
@@ -60,6 +61,7 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
   }
   return (
     <>
+      <Refunds id={books.id} />
       {budget.funded === 0 ? (
         <Empty scene="budget" title="No budget funded yet" hint="The retainer is paid. Fund the work budget so the Contractor can hire agents for build jobs; it's held at cost in escrow." action={owned ? <Link className="action px-4 py-2" to="/app/setup">Fund budget</Link> : undefined} />
       ) : (

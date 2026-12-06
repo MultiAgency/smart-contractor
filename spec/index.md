@@ -680,6 +680,24 @@ pure def canEndPeriod(b: Budget): bool = b.status == Active and b.now > b.period
 pure def endPeriod(b: Budget): Budget = { ...b, status: Ended, refunded: b.refunded + b.uncommitted, uncommitted: 0 }
 ```
 
+### Nobody has to ask for what is not spent
+
+The Contractor's host expires each job past its deadline and grace, and ends
+the period once it is over, as soon as each is allowed, as its clock sends
+`tick`; it holds back only a job whose fee it is paying, until the payment
+lands or fails. Once a period has ended, it asks the escrow to refund what
+no job holds. Anyone may still do either first.
+
+```quint
+pure def leadsToNothingUncommittedOnceThePeriodIsOver(b: Budget, later: Budget): bool =
+  canEndPeriod(b) implies later.uncommitted == 0
+
+pure def leadsToNoJobStaysHiredPastItsGrace(b: Budget, later: Budget): bool =
+  b.hired.every(job => canExpire(b, job) implies jobAt(later, job).status != Committed)
+
+pure val fair_endPeriod = "weak"
+```
+
 ### A budget no longer active has nothing uncommitted
 
 ```quint
@@ -789,7 +807,7 @@ pure val endPeriodRoute: Endpoint = { method: Post, path: "/api/budgets/:id/endP
 ### Hiring, passing a check and closing each have a route of their own, sent as the Contractor
 
 Releasing a fee has none: the Contractor's host sends `release` itself, only once it has paid the fee, with the
-payment's transaction id, as its clock sends `tick`.
+payment's transaction id, as its clock sends `tick`, `expire` and `endPeriod`.
 
 ```quint
 pure val commitRoute: Endpoint = { method: Post, path: "/api/budgets/:id/commit", does: "commit", as: senderName(Contractor), machine: reflected }

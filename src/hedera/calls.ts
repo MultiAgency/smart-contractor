@@ -39,6 +39,8 @@ export const SELECTORS = {
   complete: selector("complete(uint256,bytes32,bytes)"),
   submit: selector("submit(uint256,bytes32,bytes)"),
   settle: selector("settle(address,bytes32,uint8)"),
+  refundUncommitted: selector("refundUncommitted(address,bytes32)"),
+  budgets: selector("budgets(address,bytes32)"),
   jobs: selector("jobs(address,bytes32,uint8)"),
   getJob: selector("getJob(uint256)"),
 } as const;
@@ -50,6 +52,7 @@ export const COMMIT_GAS = 600_000;
 export const COMPLETE_GAS = 100_000;
 export const SUBMIT_GAS = 60_000;
 export const SETTLE_GAS = 200_000;
+export const REFUND_GAS = 200_000;
 
 /** How far from an ERC-8183 job's expiry the Contractor keeps clear: longer than a signed call stays valid, 180 seconds, and than any clock skew. */
 export const EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -99,6 +102,25 @@ export const submitData = (jobId: bigint, deliverable: string): string => `0x${S
 /** The escrow's `settle` of a job on the customer's budget, booking its paid fee as released or returning its refunded fee to the customer. */
 export const settleData = (customer: string, budget: BudgetKey, job: number): string => `0x${SELECTORS.settle}${addressWord(customer)}${budget}${word(BigInt(job))}`;
 
+/** The escrow's `refundUncommitted` of the customer's budget whose period is over, returning what no job holds to the customer. */
+export const refundUncommittedData = (customer: string, budget: BudgetKey): string => `0x${SELECTORS.refundUncommitted}${addressWord(customer)}${budget}`;
+
+/** The escrow's `budgets` view of the customer's budget, whose first word is its status. */
+export const budgetsData = (customer: string, budget: BudgetKey): string => `0x${SELECTORS.budgets}${addressWord(customer)}${budget}`;
+
+/** A budget as the escrow holds it: its status (1 Active), when its period ends, in seconds since the epoch, and what no job holds, in USDC units. */
+export interface EscrowBudget {
+  readonly status: number;
+  readonly periodEnd: number;
+  readonly uncommitted: bigint;
+}
+
+/** The budget the escrow's `budgets` answered: its status, period end and uncommitted amount are the first, second and fourth words. */
+export const escrowBudgetOf = (answer: string): EscrowBudget | undefined => {
+  const words = answer.replace(/^0x/, "").match(/.{64}/g) ?? [];
+  return words.length < 7 ? undefined : { status: Number(BigInt(`0x${words[0]}`)), periodEnd: Number(BigInt(`0x${words[1]}`)), uncommitted: BigInt(`0x${words[3]}`) };
+};
+
 /** Whether the escrow has settled a job, from its `jobs` answer: its own status, the second word, is 2 Released or 3 Refunded. */
 export const escrowSettledOf = (answer: string): boolean | undefined => {
   const words = answer.replace(/^0x/, "").match(/.{64}/g) ?? [];
@@ -119,6 +141,42 @@ export const jobStatusOf = (answer: string): number | undefined => {
   return words.length < 9 ? undefined : Number(BigInt(`0x${words[8]}`));
 };
 
+/** When an ERC-8183 job expires, in seconds since the epoch, from the struct's seventh field of `getJob`'s answer. */
+export const expiredAtOf = (answer: string): number | undefined => {
+  const words = answer.replace(/^0x/, "").match(/.{64}/g) ?? [];
+  return words.length < 9 ? undefined : Number(BigInt(`0x${words[7]}`));
+};
+
+/** A build job the escrow holds committed, with its ERC-8183 job's status and when that job expires, in seconds since the epoch. */
+export interface HeldJob {
+  readonly job: number;
+  readonly status: number;
+  readonly expiredAt: number;
+}
+
+/** The escrow's status of an active budget. */
+export const ESCROW_ACTIVE = 1;
+
+/** The ERC-8183 statuses of a job, as the kernel's `JobStatus` numbers them. */
+export const KERNEL = { open: 0, funded: 1, submitted: 2, completed: 3, rejected: 4, expired: 5 } as const;
+
+/** Whether the escrow's `settle` of a job pays its fee back to the customer at `now`: its ERC-8183 job was rejected or expired, or is past its expiry while still open to work. */
+const refundsFee = ({ status, expiredAt }: HeldJob, now: number): boolean =>
+  status === KERNEL.rejected || status === KERNEL.expired || ((status === KERNEL.funded || status === KERNEL.submitted) && now >= expiredAt);
+
+// spec/index.md, "Nobody has to ask for what is not spent"
+/**
+ * The calls anyone may make on the escrow at `now`, in seconds since the epoch, to settle what it owes the customer:
+ * `refundUncommitted` once the period is over and something is uncommitted, and `settle` of each committed job whose fee
+ * it would pay back. The escrow pays only the customer.
+ */
+export const dueRefunds = (escrow: string, customer: string, budget: BudgetKey, held: EscrowBudget, jobs: readonly HeldJob[], now: number): ContractCall[] => [
+  ...(held.status === ESCROW_ACTIVE && now > held.periodEnd && held.uncommitted > 0n ? [{ label: "Refund what no job holds", contractId: escrow, data: refundUncommittedData(customer, budget), gas: REFUND_GAS }] : []),
+  ...jobs
+    .filter((job) => refundsFee(job, now))
+    .map(({ job }) => ({ label: `Settle job ${job}`, contractId: escrow, data: settleData(customer, budget, job), gas: SETTLE_GAS })),
+];
+
 /** A call's function and its 32-byte arguments, as hex words, when its selector is one the Contractor makes and its data is whole words. */
 export const decodeCall = (data: string): { readonly fn: Fn; readonly words: readonly string[] } | undefined => {
   const body = data.replace(/^0x/, "").toLowerCase();
@@ -128,7 +186,25 @@ export const decodeCall = (data: string): { readonly fn: Fn; readonly words: rea
   return { fn, words: rest.match(/.{64}/g) ?? [] };
 };
 
-const ARITY: Partial<Record<Fn, number>> = { approve: 2, fund: 3 };
+const ARITY: Partial<Record<Fn, number>> = { approve: 2, fund: 3, refundUncommitted: 2, settle: 3 };
+
+const REFUND_GAS_OF: Partial<Record<Fn, number>> = { refundUncommitted: REFUND_GAS, settle: SETTLE_GAS };
+
+/**
+ * Why the page must not have the wallet sign the calls it was handed to pay a budget back, or undefined when each is
+ * the escrow's own `refundUncommitted` or `settle` of the budget keyed `budget`, at the gas the Contractor sets for it.
+ */
+export const refundRefusal = (calls: readonly ContractCall[], escrow: string, budget: BudgetKey): string | undefined => {
+  for (const call of calls) {
+    const decoded = decodeCall(call.data);
+    const gas = decoded === undefined ? undefined : REFUND_GAS_OF[decoded.fn];
+    if (decoded === undefined || gas === undefined) return `${call.label} calls a function other than the escrow's refundUncommitted or settle`;
+    if (call.contractId !== escrow) return `${call.label} calls ${call.contractId}, not the escrow ${escrow}`;
+    if (decoded.words.length !== ARITY[decoded.fn] || decoded.words[1] !== budget) return `${call.label} is not for this budget`;
+    if (call.gas !== gas) return `${call.label} asks for ${call.gas} gas, not ${gas}`;
+  }
+  return undefined;
+};
 
 /**
  * Why the page must not have the wallet sign the calls it was handed to fund a budget, or undefined when they are

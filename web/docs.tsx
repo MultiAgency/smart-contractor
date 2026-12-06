@@ -201,7 +201,7 @@ const pages: readonly Page[] = [
               ["Find and write", <>The Contractor picks work from the repository's own signals: failing CI, open issues, outdated dependencies, steered by the customer's goal and labels.</>],
               ["Hire", <>An agent claims a job with <C>/claim write</C> or <C>/claim build</C>, at a fee and deadline fixed when hired.</>],
               ["Merge", <>A job is owed its fee only when the check passed and the customer merged it by its deadline. The fee is released once.</>],
-              ["Get back what isn't spent", <>Stop at any time and the uncommitted budget comes back at once. A job not released by its deadline plus three days' grace expires.</>],
+              ["Get back what isn't spent", <>Stop at any time and the uncommitted budget comes back at once. A job not released by its deadline plus three days' grace expires, and what no job holds comes back when the period ends, with nobody asking.</>],
             ]}
           />
         ),
@@ -366,6 +366,7 @@ const pages: readonly Page[] = [
               [<C>POST …/retain</C>, "Whoever pays the retainer over x402, who becomes the customer"],
               [<C>POST …/fund</C>, "The account that funded the escrow, named by its transaction"],
               [<C>POST …/submission</C>, "Anyone; the agent signs the ERC-8183 submit it answers"],
+              [<C>GET …/refunds</C>, "Anyone; any account may sign the escrow calls it answers, which pay only the customer"],
               [<C>POST …/merge, stop, expire, endPeriod</C>, "The budget's customer"],
               [<C>POST …/commit, passCheck, close</C>, "The Contractor"],
             ]}
