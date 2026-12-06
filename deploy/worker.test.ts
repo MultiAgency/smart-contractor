@@ -189,15 +189,15 @@ const fund = (base: string, budget: string, body: unknown, headers: Record<strin
     Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json }))),
   );
 
-const retainAsCustomer = (base: string, budget: string) =>
+const retainAsCustomer = (base: string, budget: string, payer = CUSTOMER) =>
   Effect.gen(function* () {
     const retain = (headers: Record<string, string> = {}) => HttpClient.post(`${base}/api/budgets/${budget}/retain`, { body: HttpBody.jsonUnsafe({}), headers });
     const unpaid = yield* retain();
     const [requirements] = decodePaymentRequiredHeader(unpaid.headers["payment-required"]).accepts;
     yield* unpaid.text;
-    const paid = yield* retain({ "payment-signature": yield* Effect.promise(() => pay(requirements, CUSTOMER)) });
+    const paid = yield* retain({ "payment-signature": yield* Effect.promise(() => pay(requirements, payer)) });
     expect(paid.status).toBe(200);
-    yield* paid.text;
+    expect(yield* paid.json).toMatchObject({ budget: { customer: CUSTOMER } });
   });
 
 test(
@@ -393,7 +393,7 @@ test(
     const unretained = yield* fund(base, id, { transaction });
     expect(unretained).toMatchObject({ status: 409, body: { ok: false, budget: { status: "Unfunded", customer: "" } } });
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", customer: "", retainer: 0 }, log: [] });
-    yield* retainAsCustomer(base, id);
+    yield* retainAsCustomer(base, id, `0.0.${CUSTOMER_EVM.slice(2)}`);
     const retained = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { log: Sent[] };
 
     const before = Date.now();
