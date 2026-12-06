@@ -758,6 +758,10 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
         return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
       }
       const { kind, fee, deadline } = terms;
+      const escrowEnd = this.store.escrowPeriodEnd();
+      if (kind === "Build" && escrowEnd !== undefined && Date.now() / 1000 >= escrowEnd) {
+        return { status: 409, body: { ok: false, error: `the escrow's period for budget ${id} has ended, so it cannot hire a build job now`, ...(await this.snapshot(id)) }, headers: {} };
+      }
       const outcome = await this.step(`/api/budgets/${id}/commit`, Effect.succeed({ job, kind, fee, agent, deadline }), caller);
       if (outcome.status !== 200) return { status: outcome.status, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
       const due = new Date((this.store.origin(budget.now) ?? Date.now()) + (deadline + 1) * this.dayMs).toISOString();
