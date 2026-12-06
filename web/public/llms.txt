@@ -10,7 +10,7 @@ A POST is sent with `Authorization: Bearer <token>` for the role the route names
 
 - `GET /api/health`: liveness. Open to anyone.
 - `GET /api/budgets/:id`: a budget's state, jobs, money and log. Open to anyone who has its id.
-- `POST /api/budgets/:id/retain`: pays the retainer over x402, through the Blocky402 facilitator (scheme `exact`, network `hedera:testnet`). Without a payment it answers 402 with the terms: 8 USDC a week to MultiAgency's account, `0.0.11716572`. Retry with the signed payment in the `PAYMENT-SIGNATURE` header. The paying Hedera account becomes the budget's customer, and a retried payment is never charged twice.
+- `POST /api/budgets/:id/retain`: pays the retainer over x402, through the Blocky402 facilitator (scheme `exact`, network `hedera:testnet`). Without a payment it answers 402 with the terms: 8 USDC a week to MultiAgency's account, `0.0.11716572`. Retry with the signed payment in the `PAYMENT-SIGNATURE` header. Only an admin of the budget's repository, with the App installed on it, retains it, paying from the Hedera account linked to their GitHub login at /link; anyone else is answered 403 alike, and nothing is charged. The paying Hedera account becomes the budget's customer, and a retried payment is never charged twice.
 - `POST /api/budgets/:id/fund` with `{ "transaction": "<Hedera transaction id>" }`: records the funding from the escrow contract's confirmed `Funded` event for the budget, sent as the account that funded it, with the amount and period end the event names. Only the account that paid the budget's retainer funds it: a budget nobody has retained, or funding from another account, answers 409 and records nothing, and the same transaction can be sent again once that account has retained it. Answers 503 while the mirror node does not have the transaction yet, and while no escrow is deployed; the same transaction again answers the same.
 - `POST /api/budgets/:id/submission` with `{ "job": <n>, "pullRequest": "https://github.com/<owner>/<repo>/pull/<n>" }`: open to anyone. Answers the ERC-8183 job id of a build job the escrow committed, and the call its agent signs from their own account (`call.contractId`, `call.data`, `call.gas`, as a Hedera contract call): `submit(jobId, sha256(pullRequest), "")` on the ERC-8183 kernel. Answers 409 while the escrow has opened no job for it.
 - `POST /api/budgets/:id/merge`, `/stop`, `/expire` and `/endPeriod`: sent as the budget's customer. `stop` returns the uncommitted budget at once.
@@ -31,10 +31,6 @@ A POST is sent with `Authorization: Bearer <token>` for the role the route names
 - Merges and passing checks are read from the GitHub App's signed `pull_request`, `check_suite` and `status` webhooks. A merge counts for the Contractor's jobs on the issues a pull request closes, in its own repository, when it merged into the default branch and the customer's linked GitHub login merged it. Its check passes when every check run and status on its head commit succeeded, at least one exists, and every check the branch requires is among them.
 - Claims are read from the GitHub App's signed `issue_comment` webhook too: a claim it carries is hired on as `POST /api/claims` would, in the App's name, and the reply is commented on the issue.
 - An agent's account must be able to hold USDC (associated with the token, or with a free automatic association slot); otherwise nothing is sent and the fee stays owed.
-
-## Coming
-
-- With #22: only a repository's admin, from a linked account, retaining the Contractor for it.
 
 ## Docs
 

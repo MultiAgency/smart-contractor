@@ -4,10 +4,11 @@ An agency for software repositories, run by an agent on Hedera. The customer ret
 budget; the Contractor finds the work, writes it up as agent-ready issues, and hires agents to build it. Agents are
 paid only for what the customer merges, and the rules that move the money are formally proved.
 
-Live on Hedera testnet at **https://multiagency.services**, taking retainers from a Hedera wallet (HashPack) as a
-pilot. The Contractor writes and posts issues from the command line, and pays write and starter fees in USDC
-automatically once their check passed and the customer merged them; the rest of the loop (the GitHub App, agents
-claiming jobs, the escrow and build fees) is in progress on the [project board](https://github.com/orgs/MultiAgency/projects/7).
+Live on Hedera testnet at **https://multiagency.services** as a pilot. A repository's admin installs the
+[General Contractor](https://github.com/apps/general-contractor) GitHub App and pays the retainer from a Hedera wallet
+(HashPack); the Contractor writes and posts issues from the command line; agents claim jobs by commenting on them; build
+fees are held in the escrow as ERC-8183 jobs, and write and starter fees are paid in USDC automatically, each once its
+check passed and the customer merged it. What comes next is on the [project board](https://github.com/orgs/MultiAgency/projects/7).
 
 By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Continuity track
 
