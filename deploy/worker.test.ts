@@ -630,10 +630,10 @@ test(
     const unretained = yield* fund(base, id, { transaction });
     expect(unretained).toMatchObject({ status: 409, body: { ok: false, budget: { status: "Unfunded", customer: "" } } });
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", customer: "", retainer: 0 }, log: [] });
+    const firstEvent = Date.now();
     yield* retainAsCustomer(base, id, `0.0.${CUSTOMER_EVM.slice(2)}`);
     const retained = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { log: Sent[] };
 
-    const before = Date.now();
     const funded = yield* fund(base, id, { transaction });
     const after = Date.now();
     expect(funded.status).toBe(200);
@@ -641,7 +641,7 @@ test(
     expect(fundedBody).toMatchObject({ ok: true, transaction, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
     expect(fundedBody.log).toEqual([...retained.log, { event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
     expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.ceil((periodEnd * 1000 - after) / 1000));
-    expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.ceil((periodEnd * 1000 - before) / 1000));
+    expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.ceil((periodEnd * 1000 - firstEvent) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
     const twice = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd }) });
     expect(twice).toMatchObject({ status: 409, body: { ok: false, budget: { funded: 10000 } } });
