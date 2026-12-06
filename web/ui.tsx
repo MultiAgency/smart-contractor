@@ -49,7 +49,7 @@ const footerColumns = (): readonly (readonly [string, readonly (readonly [string
       ["Budgets", "/r"],
       ...(config.hcsTopic === "" ? [] : [["Event log on HCS", hashscan.topic(config.hcsTopic)] as const]),
       ...(config.multiAgencyAccount === "" ? [] : [["MultiAgency's account", hashscan.account(config.multiAgencyAccount)] as const]),
-      ...(config.escrowContract === "" ? [] : [["Escrow contract", hashscan.account(config.escrowContract)] as const]),
+      ...(config.escrowContract === "" ? [] : [["Escrow contract", hashscan.contract(config.escrowContract)] as const]),
     ],
   ],
 ];
@@ -96,7 +96,6 @@ function Footer() {
   );
 }
 
-/** The page frame: the header every public page shares, floating over the landing page's hero and pinned elsewhere, and the footer. */
 export function Shell({ children, float = false }: { readonly children: ReactNode; readonly float?: boolean }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {

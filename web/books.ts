@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { type Repository, currentBudgetId, parseRepository } from "./contractor.ts";
+import { legacyBudgetId } from "../src/github/repository.ts";
+import { type Repository, budgetId, currentBudgetId, parseRepository } from "./contractor.ts";
 
 export interface Job {
   readonly kind: string;
@@ -99,4 +100,10 @@ export function useBooks(source: { readonly repository?: Repository; readonly id
 export function repositoryOfBudget(id: string): Repository | undefined {
   const named = /^([a-z0-9][a-z0-9-]*)\.(.+)-\d{4}-\d{2}$/.exec(id);
   return named === null ? undefined : parseRepository(`${named[1]}/${named[2]}`);
+}
+
+export function budgetPage(id: string | null, now: Date): string {
+  if (id === null) return "/r";
+  const repository = repositoryOfBudget(id);
+  return repository !== undefined && id === budgetId(repository, now) && legacyBudgetId(repository, now) === undefined ? `/r/${repository.owner}/${repository.name}` : `/r?id=${encodeURIComponent(id)}`;
 }

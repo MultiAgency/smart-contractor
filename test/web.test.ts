@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
 import { commitData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, parseEvidence, releaseData, weekEnd } from "../src/hedera/calls.ts";
+import { budgetPage } from "../web/books.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { legacyBudgetId } from "../src/github/repository.ts";
 
@@ -43,6 +44,15 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
   it("keeps a budget named <owner>-<repo> only in the last week budgets were named so", () => {
     expect(legacyBudgetId(repository("acme/app"), new Date("2026-12-04T12:00:00Z"))).toBe("acme-app-2026-49");
     expect(legacyBudgetId(repository("acme/app"), new Date("2026-12-11T12:00:00Z"))).toBeUndefined();
+  });
+
+  it("sends an old /budget link to the repository's page only when that page shows the same budget", () => {
+    const nextWeek = new Date("2026-12-11T12:00:00Z");
+    expect(budgetPage(null, nextWeek)).toBe("/r");
+    expect(budgetPage("acme.widgets-2026-50", nextWeek)).toBe("/r/acme/widgets");
+    expect(budgetPage("acme.widgets-2026-49", nextWeek)).toBe("/r?id=acme.widgets-2026-49");
+    expect(budgetPage("acme.widgets-2026-49", new Date("2026-12-04T12:00:00Z"))).toBe("/r?id=acme.widgets-2026-49");
+    expect(budgetPage("acme-widgets-2026-49", nextWeek)).toBe("/r?id=acme-widgets-2026-49");
   });
 
   it("has the wallet sign exactly the bytes the Hedera SDK submits", () => {

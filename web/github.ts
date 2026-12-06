@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { type JobKind, claimDays, claimFee } from "../gen/index.ts";
 import { JOB_LINE } from "../src/github/claim.ts";
+import { config } from "./config.ts";
 
 const API = "https://api.github.com";
 
@@ -8,6 +9,7 @@ export interface Issue {
   readonly owner: string;
   readonly repo: string;
   readonly number: number;
+  readonly author: string;
   readonly title: string;
   readonly url: string;
   readonly body: string;
@@ -21,6 +23,7 @@ export type Read<T> = { readonly kind: "loading" } | { readonly kind: "found"; r
 
 interface RawIssue {
   readonly number: number;
+  readonly user?: { readonly login?: string } | null;
   readonly title: string;
   readonly html_url: string;
   readonly body?: string | null;
@@ -38,6 +41,7 @@ const issueOf = (raw: RawIssue): Issue => {
     owner,
     repo,
     number: raw.number,
+    author: raw.user?.login ?? "",
     title: raw.title,
     url: raw.html_url,
     body: raw.body ?? "",
@@ -65,12 +69,14 @@ const get = <T,>(path: string): Promise<T> => {
 };
 
 export const openJobs = () =>
-  get<{ readonly items: readonly RawIssue[] }>(`/search/issues?q=${encodeURIComponent('label:agent-ready is:issue is:open "Contractor budget"')}&sort=updated&per_page=50`).then((found) =>
+  config.contractorLogin === ""
+    ? Promise.resolve([])
+    : get<{ readonly items: readonly RawIssue[] }>(`/search/issues?q=${encodeURIComponent(`label:agent-ready is:issue is:open author:${config.contractorLogin} "Contractor budget"`)}&sort=updated&per_page=50`).then((found) =>
     found.items.filter((raw) => raw.pull_request === undefined).map(issueOf),
   );
 
 export const repositoryIssues = (owner: string, repo: string) =>
-  get<readonly RawIssue[]>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=all&per_page=50`).then((raws) =>
+  get<readonly RawIssue[]>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=all&sort=updated&per_page=100`).then((raws) =>
     raws.filter((raw) => raw.pull_request === undefined).map((raw) => issueOf({ ...raw, repository_url: `${API}/repos/${owner}/${repo}` })),
   );
 
@@ -99,6 +105,7 @@ export function useRead<T>(load: (() => Promise<T>) | undefined, key: string): R
 export const terms = (kind: JobKind) => ({ usdc: claimFee(kind) / 100, days: claimDays(kind) });
 
 export function jobOf(issue: Issue): { readonly budget: string; readonly kind: JobKind; readonly job: number } | undefined {
+  if (config.contractorLogin === "" || issue.author !== config.contractorLogin) return undefined;
   const line = JOB_LINE.exec(issue.body);
   return line === null ? undefined : { budget: line[1], kind: line[2] === "write" ? "Write" : "Build", job: Number(line[3]) };
 }

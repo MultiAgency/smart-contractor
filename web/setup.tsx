@@ -17,7 +17,7 @@ function Row({ n, icon, title, hint, state, action, outcome, children }: { reado
   const open = state.kind === "ready" || state.kind === "busy" || state.kind === "failed";
   return (
     <li className={`ico-host relative flex flex-col gap-3 px-5 py-4 transition-[opacity,background-color] duration-300 ${state.kind === "waiting" ? "opacity-55" : ""} ${open ? "bg-background/60 shadow-[inset_3px_0_0_var(--color-foreground)]" : ""}`} data-proto-id={`setup-${n}`}>
-      <div className="flex items-start gap-4">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <span aria-label={`Step ${n}, ${stateName[state.kind]}`} className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs transition-colors duration-300 ${state.kind === "done" ? "pop border-foreground bg-lime text-foreground" : state.kind === "failed" ? "border-destructive text-destructive" : state.kind === "waiting" ? "border-border text-muted-foreground" : "border-foreground"} ${state.kind === "busy" ? "motion-safe:animate-pulse" : ""}`}>
           {state.kind === "done" ? <Check /> : n}
         </span>
@@ -25,7 +25,7 @@ function Row({ n, icon, title, hint, state, action, outcome, children }: { reado
           <h3 className="flex items-center gap-2 font-medium"><Icon name={icon} className="size-4 text-muted-foreground" />{title}</h3>
           <div className="text-sm text-muted-foreground">{state.kind === "done" && outcome !== undefined ? outcome : hint}</div>
         </div>
-        {open && action !== undefined && <div className="shrink-0">{action}</div>}
+        {open && action !== undefined && <div className="basis-full pl-11 sm:basis-auto sm:pl-0">{action}</div>}
       </div>
       {open && children !== undefined && <div className="fade-in flex flex-col gap-3 pl-11">{children}</div>}
       {state.kind === "busy" && <p className="pl-11 text-sm text-muted-foreground" role="status">{state.doing}…</p>}
@@ -84,6 +84,7 @@ export function Setup() {
   const [linking, setLinking] = useState<StepState>(ready);
   const [paying, setPaying] = useState(false);
   const [approved, setApproved] = useState<number>();
+  const [resolved, setResolved] = useState<string>();
 
   const id = repo === undefined ? undefined : budgetId(repo, new Date());
   const amount = Number(budget);
@@ -115,8 +116,12 @@ export function Setup() {
     let live = true;
     setRetaining(ready);
     setFunding(ready);
+    setResolved(undefined);
     currentBudgetId(repo, new Date())
-      .then(budgetStanding)
+      .then((current) => {
+        if (live) setResolved(current);
+        return budgetStanding(current);
+      })
       .then((standing) => {
         if (!live) return;
         if (standing.retainer > 0) setRetaining({ kind: "done", transactions: [] });
@@ -179,7 +184,7 @@ export function Setup() {
 
   const linked = wallet !== undefined && github?.account === wallet.account;
   const retainState = retaining.kind !== "done" && wallet === undefined ? waiting : retaining;
-  const linkState: StepState = retaining.kind !== "done" ? waiting : linked ? { kind: "done", transactions: [] } : linking.kind === "done" ? ready : linking;
+  const linkState: StepState = retaining.kind !== "done" || wallet === undefined ? waiting : linked ? { kind: "done", transactions: [] } : linking.kind === "done" ? ready : linking;
   const fundState = retaining.kind === "done" && linked ? funding : waiting;
   const reviewState: StepState = funding.kind !== "done" ? waiting : approved !== undefined && approved > 0 ? { kind: "done", transactions: [] } : ready;
   const finished = retaining.kind === "done" && funding.kind === "done" && repo !== undefined;
@@ -203,7 +208,7 @@ export function Setup() {
             Repository
             <input className="field font-mono" placeholder="acme/widgets" autoComplete="off" spellCheck={false} value={repository} onChange={(e) => setRepository(e.target.value)} aria-invalid={repository !== "" && repo === undefined} />
           </label>
-          {id !== undefined && <p className="text-sm text-muted-foreground">Budget <span className="break-all font-mono text-foreground">{id}</span></p>}
+          {id !== undefined && <p className="text-sm text-muted-foreground">Budget <span className="break-all font-mono text-foreground">{resolved ?? id}</span></p>}
           {repository !== "" && repo === undefined && <p className="text-sm text-destructive">Enter it as owner/repo</p>}
           <dl className="flex flex-col gap-2 border-t border-border pt-5 text-sm" aria-label="Order summary">
             <div className="flex justify-between gap-4">

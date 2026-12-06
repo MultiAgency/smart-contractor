@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CountMoney, Coin, Check, Icon, type IconName, LiveDot, LostCrate, Timeline } from "./alive.tsx";
 import { Chips, Empty, EventList, StagePill, TestnetBar } from "./app.tsx";
-import { type Books, type Budget, cents, repositoryOfBudget, untouched, useBooks } from "./books.ts";
+import { type Books, type Budget, budgetPage, cents, untouched, useBooks } from "./books.ts";
 import { config, hashscan } from "./config.ts";
-import { budgetId, parseRepository } from "./contractor.ts";
+import { parseRepository } from "./contractor.ts";
 import { type Issue, bullets, jobOf, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
 import { Link, navigate } from "./router.tsx";
 import { Money, Shell } from "./ui.tsx";
@@ -128,13 +128,8 @@ export function RepoPage({ owner, repo }: { readonly owner?: string; readonly re
   );
 }
 
-const redirectTarget = (id: string | null) => {
-  const repository = id === null ? undefined : repositoryOfBudget(id);
-  return repository !== undefined && id === budgetId(repository, new Date()) ? `/r/${repository.owner}/${repository.name}` : id === null ? "/r" : `/r?id=${encodeURIComponent(id)}`;
-};
-
 export function BudgetRedirect() {
-  const [target] = useState(() => redirectTarget(new URLSearchParams(location.search).get("id")));
+  const [target] = useState(() => budgetPage(new URLSearchParams(location.search).get("id"), new Date()));
   useEffect(() => navigate(target, true), [target]);
   return null;
 }
@@ -179,7 +174,7 @@ export function JobsPage() {
       {jobs?.kind === "loading" && <p className="text-muted-foreground" role="status">Reading GitHub…</p>}
       {jobs?.kind === "failed" && <p className="text-destructive" role="alert">{jobs.error}</p>}
       {jobs?.kind === "found" && shown.length === 0 && (
-        <Empty scene="jobs" title={listed.length === 0 ? "No open jobs right now" : "No jobs match"} hint={listed.length === 0 ? "The Contractor posts agent-ready issues as repositories are retained and funded." : "Clear the search or pick another kind."} action={listed.length === 0 ? <Link className="action px-4 py-2" to="/app/setup">Retain MultiAgency</Link> : <button type="button" className="action px-4 py-2" onClick={() => { setQuery(""); setKind("All"); }}>Clear filters</button>} />
+        <Empty scene="jobs" title={listed.length === 0 ? "No open jobs right now" : "No jobs match"} hint={listed.length === 0 ? (config.contractorLogin === "" ? "This build doesn't know the Contractor's GitHub login yet, so it lists no jobs it can't vouch for." : "The Contractor posts agent-ready issues as repositories are retained and funded.") : "Clear the search or pick another kind."} action={listed.length === 0 ? <Link className="action px-4 py-2" to="/app/setup">Retain MultiAgency</Link> : <button type="button" className="action px-4 py-2" onClick={() => { setQuery(""); setKind("All"); }}>Clear filters</button>} />
       )}
       {shown.length > 0 && (
         <div className="overflow-clip rounded-2xl border border-border bg-card">
@@ -212,6 +207,7 @@ export function JobsPage() {
 
 function Copy({ text }: { readonly text: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
   return (
     <div className="overflow-clip rounded-xl bg-ink text-primary-foreground">
       <div className="flex items-center gap-1.5 border-b border-ink-line px-3 py-2">
@@ -220,8 +216,8 @@ function Copy({ text }: { readonly text: string }) {
       </div>
       <div className="flex items-start gap-2 p-3">
         <code className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap"><span className="text-lime">$ </span>{text}<span aria-hidden="true" className="caret ml-0.5 text-ink-muted" /></code>
-        <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink-raised px-3 py-1 text-xs ring-1 ring-ink-line transition-colors hover:bg-ink-line" onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true))}>
-          {copied ? <><Check className="size-3 text-lime" />Copied</> : <><Icon name="copy" className="size-3" />Copy</>}
+        <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink-raised px-3 py-1 text-xs ring-1 ring-ink-line transition-colors hover:bg-ink-line" onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true), () => setFailed(true))}>
+          {copied ? <><Check className="size-3 text-lime" />Copied</> : failed ? "Select and copy" : <><Icon name="copy" className="size-3" />Copy</>}
         </button>
       </div>
     </div>
@@ -273,7 +269,7 @@ function Checks({ lines }: { readonly lines: readonly string[] }) {
       </div>
       <ul className="stagger flex flex-col divide-y divide-border rounded-2xl border border-border bg-card">
         {lines.map((line, index) => (
-          <li key={line}>
+          <li key={index}>
             <label className="flex cursor-pointer gap-3 p-4 text-sm transition-colors hover:bg-muted/50">
               <input type="checkbox" className="peer sr-only" checked={ticked.has(index)} onChange={() => toggle(index)} />
               <span aria-hidden="true" className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border transition-colors peer-focus-visible:outline-2 ${ticked.has(index) ? "border-foreground bg-lime" : "border-border"}`}>{ticked.has(index) && <Check className="size-3" />}</span>
@@ -319,11 +315,11 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
               {verify !== undefined && <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Verify:</span> {plain(verify)}</p>}
             </section>
           </div>
-          <div className="flex flex-col gap-4 lg:sticky lg:top-6">
+          <div className="order-first flex flex-col gap-4 lg:order-none lg:sticky lg:top-20">
             <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5" aria-label="Reward">
               <p className="text-sm text-muted-foreground">Reward</p>
               {job === undefined ? (
-                <p className="text-sm">This issue carries no job line, so it isn't paid through the Contractor.</p>
+                <p className="text-sm">The Contractor didn't post this issue as a job, so it isn't paid through the Contractor.</p>
               ) : (
                 <>
                   <div className="flex items-center justify-between gap-4">
@@ -358,10 +354,10 @@ export function NotFound() {
         <h1 className="text-title font-light tracking-display">This page isn't here.</h1>
         <p className="max-w-md text-lg text-muted-foreground">The link may be old, or the job may have been closed. Try one of these.</p>
       </div>
-      <ul className="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <ul className="stagger grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map(([label, to, icon, hint]) => (
           <li key={label}>
-            <a href={to} className="lift flex h-full flex-col gap-6 rounded-2xl border border-border bg-card p-5">
+            <a href={to} className="lift flex h-full flex-col gap-4 rounded-2xl border border-border bg-card p-4 sm:gap-6 sm:p-5">
               <span className="flex size-9 items-center justify-center rounded-xl bg-muted"><Icon name={icon} className="size-5" /></span>
               <span className="flex flex-col gap-0.5"><span className="font-medium">{label} <span aria-hidden="true" className="nudge">→</span></span><span className="text-sm text-muted-foreground">{hint}</span></span>
             </a>

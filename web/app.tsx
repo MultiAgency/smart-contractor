@@ -214,7 +214,7 @@ export function Empty({ scene, title, hint, action }: { readonly scene: SceneNam
 
 function Card({ title, icon, to, loading = false, children }: { readonly title: string; readonly icon: IconName; readonly to: string; readonly loading?: boolean; readonly children: ReactNode }) {
   return (
-    <section className="lift ico-host flex min-h-48 flex-col gap-4 rounded-2xl border border-border bg-card p-5" aria-label={title}>
+    <section className="lift ico-host flex min-h-36 flex-col sm:min-h-48 gap-4 rounded-2xl border border-border bg-card p-5" aria-label={title}>
       <div className="flex items-center justify-between gap-3 text-sm">
         <h2 className="flex items-center gap-2 font-medium"><span className="flex size-7 items-center justify-center rounded-lg bg-muted"><Icon name={icon} /></span>{title}</h2>
         <Link to={to} className="text-muted-foreground hover:text-foreground">View all <span aria-hidden="true" className="nudge">→</span></Link>

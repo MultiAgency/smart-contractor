@@ -29,6 +29,7 @@ export const config = {
   escrowContract: import.meta.env.VITE_ESCROW_CONTRACT ?? "",
   escrowAddress: import.meta.env.VITE_ESCROW_ADDRESS ?? "",
   multiAgencyAccount: import.meta.env.VITE_MULTIAGENCY_ACCOUNT ?? "",
+  contractorLogin: import.meta.env.VITE_CONTRACTOR_LOGIN ?? "",
   retainer: { usdc: 8, per: "week" },
   usdcDecimals: 6,
   links: {
@@ -41,6 +42,7 @@ export const config = {
 export const hashscan = {
   transaction: (id: string) => `${config.network.hashscan}/transaction/${id}`,
   account: (id: string) => `${config.network.hashscan}/account/${id}`,
+  contract: (id: string) => `${config.network.hashscan}/contract/${id}`,
   topic: (id: string) => `${config.network.hashscan}/topic/${id}`,
 };
 
