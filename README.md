@@ -153,24 +153,25 @@ Three kinds of money move, each along its own path, and each is checkable on Has
 **The client account and the ERC-8183 escrow**
 
 Two contracts hold build fees. The **client account** (`contracts/ClientAccount.sol`) holds every customer's budget for
-a period, keyed by the account that funded it and the hash of the budget's id (`budgetKey`), so whoever funds a
-repository's hash first only opens a budget of their own. The **ERC-8183 escrow** (`contracts/AgenticCommerce.sol`, a
+a period, keyed by the account that funded it and the budget's key (`budgetKey`), so whoever funds a repository's key first
+only opens a budget of their own. The **ERC-8183 escrow** (`contracts/AgenticCommerce.sol`, a
 job kernel without hooks or fees) holds each hired job's fee: the client account is every job's client and its
-evaluator, the agent its provider. A job's description on the kernel names its budget by the SHA-256 of its id, as HCS
+evaluator, the agent its provider. A job's description on the kernel names its budget by its key, as HCS
 does, never the id.
 
 - **Hire:** the Contractor commits a job on the client account, which moves the fee from the budget into a new ERC-8183
   job with the job's deadline and three days of grace as its expiry. Jobs are numbered from one to 4,294,967,295. Hires
   are capped at 100 USDC a job and 500 USDC a UTC day across every budget.
-- **Submit:** the agent submits the job from their own account, with the hash of their pull request.
+- **Submit:** the agent submits the job from their own account, with the HMAC of their pull request's link under the
+  budget's key.
 - **Pay:** once the customer merged it after a passing check, the Contractor completes the job through the client
   account, with the hash of the merge's evidence as its reason. The ERC-8183 escrow pays the agent, and the client
   account books the fee released in the same transaction. The escrow refuses a completion at or past the job's expiry.
 - **Refund:** a job the Contractor rejects through the client account returns its fee to the customer in the same
   transaction. A job not completed by its expiry returns its fee through `settle`, which anyone may call. Once the period
   is over, `refundUncommitted`, which anyone may call, returns what no job holds; `stop` returns it to the customer at
-  once. The Worker calls each as soon as it is due, and the budget's refunds route offers anyone the calls that are due
-  if the Worker hasn't.
+  once. The Worker calls each as soon as it is due, and the budget's refunds route offers whoever may read the budget
+  the calls that are due if the Worker hasn't.
 
 Money in the client account only ever goes to an agent the Contractor hired, through the ERC-8183 escrow, or back to the
 customer who funded it. Nothing in a budget goes to MultiAgency.
@@ -198,12 +199,15 @@ can write to it: its key is the topic's submit key. An event the rules refuse is
 event, as JSON:
 
 ```json
-{ "v": 1, "budget": "<sha256 of the budget id, hex>", "seq": 3, "event": { "type": "commit", "job": 1, "kind": "Build", "fee": 7000, "agent": "0.0.1234", "deadline": 10, "who": "0.0.5678" }, "by": "Contractor" }
+{ "v": 1, "budget": "<the budget's key, hex>", "seq": 3, "event": { "type": "commit", "job": 1, "kind": "Build", "fee": 7000, "agent": "0.0.1234", "deadline": 10, "who": "0.0.5678" }, "by": "Contractor" }
 ```
 
-- `budget` is the SHA-256 of the budget's id in lowercase hex, never the id: an id is `<owner>.<repo>-<yyyy-ww>`, and
-  would name a private repository. The hash is unsalted, so anyone who can guess a repository's name can hash its
-  ids week by week and confirm which messages are its.
+- `budget` is the budget's key in lowercase hex, never the id: an id is `<owner>.<repo>-<yyyy-ww>`, and would name a
+  private repository. The key is the HMAC-SHA256 of the id under a secret only the Worker holds (`BUDGET_KEY_SECRET`,
+  made by the deploy), fixed the first time the budget uses one, so a guessed repository name confirms nothing. A
+  budget that published on HCS or funded the escrow before keys existed keeps the SHA-256 of its id, so its books
+  never split. `GET /api/budgets/:id` answers the key with the budget: to anyone for a public repository the App is
+  installed on, and otherwise only to the budget's customer and the Contractor.
 - `seq` is the event's position in the budget's log, from 1. Order a budget's messages by `seq` and keep the first of
   each `seq`: a write the network took but did not confirm is sent again, so a `seq` can appear twice, always with the
   same event.
@@ -212,7 +216,7 @@ event, as JSON:
 
 To check a budget, read the topic from a mirror node
 (`https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11733451/messages`), base64-decode each message, keep those
-whose `budget` is the hash of its id, and replay `{ event, by }` in `seq` order with `replay` in `src/ledger.ts`: the
+whose `budget` is the key `GET /api/budgets/:id` answers, and replay `{ event, by }` in `seq` order with `replay` in `src/ledger.ts`: the
 result is the budget `GET /api/budgets/:id` answers.
 
 Each event is kept in the budget's Durable Object, in the same SQLite write that accepts it, until the network confirms
@@ -279,7 +283,8 @@ ignored file outside the repository and load it for the deploy:
 signs in as (`customer` unless set), so that MultiAgency can also record a merge by hand on a
 budget that account retained. `CLIENT_ACCOUNT_CONTRACT` is the client account's contract id (`0.0.x`), and `CLIENT_ACCOUNT_ADDRESS` its EVM address: `POST /api/budgets/:id/fund`
 takes `{ "transaction": "<transaction id>" }` and records the funding only from that contract's confirmed `Funded`
-event for the budget, read from the mirror node, as the account that funded it. Without it, `fund` answers 503
+event for the budget, read from the mirror node, sent by the account that funded it, signed in by the Customer bearer
+token or a GitHub sign-in linked to it. Without it, `fund` answers 503
 `client_account_not_configured`. `COMMERCE_CONTRACT` is the ERC-8183 kernel's contract id: without both, build fees wait.
 `RETIRED_CLIENT_ACCOUNTS` lists earlier client accounts as JSON, `[{"contract", "address", "commerce"}]`, so their
 budgets still settle and refund. The site reads `VITE_CLIENT_ACCOUNT_CONTRACT`, `VITE_CLIENT_ACCOUNT_ADDRESS` and

@@ -128,7 +128,7 @@ export const commitData = (customer: string, budgetKey: BudgetKey, job: number, 
 export const completeData = (customer: string, budgetKey: BudgetKey, job: number, evidence: string): string =>
   `0x${SELECTORS.complete}${addressWord(customer)}${budgetKey}${word(BigInt(job))}${evidence}`;
 
-/** The ERC-8183 kernel's `submit` of a job by its agent, its deliverable the hash of the pull request. */
+/** The ERC-8183 kernel's `submit` of a job by its agent, its deliverable the HMAC of the pull request's link under its budget's key. */
 export const submitData = (jobId: bigint, deliverable: string): string => `0x${SELECTORS.submit}${word(jobId)}${deliverable}${word(3n * 32n)}${word(0n)}`;
 
 /** The client account's `settle` of a job on the customer's budget, booking its paid fee as released or returning its refunded fee to the customer. */

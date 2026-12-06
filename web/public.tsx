@@ -53,6 +53,16 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
   if (books.kind === "none") return null;
   if (books.kind === "loading") return <BudgetSkeleton />;
   if (books.kind === "failed") return <Failed error={books.error} retry={books.retry} />;
+  if (books.kind === "hidden") {
+    return (
+      <Empty
+        scene="budget"
+        title="No budget to show"
+        hint="Nothing may be retained here, or the repository is private: its budget is shown only to its customer."
+        action={books.signIn !== undefined && <a className="action px-4 py-2" href={books.signIn}>Sign in with GitHub</a>}
+      />
+    );
+  }
   const { budget, log } = books;
   if (untouched(budget)) {
     return owned

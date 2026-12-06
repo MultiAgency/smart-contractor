@@ -226,6 +226,15 @@ const pages: readonly Page[] = [
         ),
       },
       {
+        id: "visibility",
+        title: "Who sees a budget",
+        body: (
+          <P>
+            A public repository's work and money are public, like its code, and anyone can replay its books from HCS. A private repository is never shown to be a customer: its records are published under a key only the Contractor can make, and its budget is read only by its customer and the Contractor. Amounts still move on a public ledger; what is hidden is whose they are, not how much.
+          </P>
+        ),
+      },
+      {
         id: "proved-rules",
         title: "Proved rules",
         body: (
@@ -362,7 +371,7 @@ const pages: readonly Page[] = [
             head={["Route", "Who"]}
             rows={[
               [<C>GET /api/health</C>, "Anyone"],
-              [<C>GET /api/budgets/:id</C>, "Anyone with the id"],
+              [<C>GET /api/budgets/:id</C>, "Anyone, for a public repository the App is installed on; otherwise its customer and the Contractor"],
               [<C>POST …/retain</C>, "Whoever pays the retainer over x402, who becomes the customer"],
               [<C>POST …/fund</C>, "The account that funded the client account, named by its transaction"],
               [<C>POST …/submission</C>, "Anyone; the agent signs the ERC-8183 submit it answers"],
