@@ -1,17 +1,17 @@
 
 # vibestack:start
 node_modules/
-gen/
-.spec-cache/
-.studio/
 dist/
 .vibe/
-.cache/
 .turbo/
 .alchemy/
 .wrangler/
-.worktrees/
 test/__traces__/
+gen/
+.spec-cache/
+.studio/
+.cache/
+.worktrees/
 .env
 .env.*
 !.env.example
