@@ -26,6 +26,7 @@ import { installationToken } from "./github.ts";
 import { type Budget, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/hedera/topic.vibe";
 import { signedBytes } from "../src/hedera/link.ts";
+import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
 import { type ContractCall, decodeCall, evmAddress, fundingRefusal, submitData } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../src/github/repository.ts";
 import { type Sent, replay } from "../src/ledger.ts";
@@ -211,7 +212,28 @@ process.env.GITHUB_APP_PRIVATE_KEY = githubApp.privateKey.export({ type: "pkcs1"
 const gitHubClosing = new Map<string, unknown[]>();
 const gitHubRuns = new Map<string, { name: string; status: string; conclusion: string | null }[]>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
+const gitHubComments: { path: string; body: string; token: string | undefined }[] = [];
 const githubIds = new Map([["ana-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104]]);
+const backfilled = `backfilled-${Date.now()}`;
+const installedOnGitHub = new Map<number, string>();
+const reconciling = Promise.withResolvers<void>();
+const listedInstallations = () => [
+  [{ id: 900_001, account: { login: backfilled }, suspended_at: null }],
+  [
+    { id: 900_002, account: { login: backfilled }, suspended_at: "2026-12-01T00:00:00Z" },
+    ...[...installedOnGitHub].map(([id, login]) => ({ id, account: { login }, suspended_at: null })),
+  ],
+];
+const listedRepositories = new Map([
+  ["ghs_installation_900001", [[{ id: 9001, full_name: `${backfilled}/tools`, private: false }], [{ id: 9002, full_name: `${backfilled}/vault`, private: true }]]],
+  ["ghs_installation_900002", [[{ id: 9003, full_name: `${backfilled}/frozen`, private: false }]]],
+]);
+const appSigned = (authorization: string | undefined) => {
+  const [header, payload, signature] = (authorization ?? "").replace(/^Bearer /, "").split(".");
+  const signed =
+    header !== undefined && payload !== undefined && signature !== undefined && verify("sha256", Buffer.from(`${header}.${payload}`), githubApp.publicKey, Buffer.from(signature, "base64url"));
+  return signed ? (JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: unknown; iat: number; exp: number }) : undefined;
+};
 const github = createServer((request, response) => {
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
@@ -224,21 +246,38 @@ const github = createServer((request, response) => {
     }
     const minting = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(request.url ?? "");
     if (request.method === "POST" && minting) {
-      const [header, payload, signature] = (request.headers.authorization ?? "").replace(/^Bearer /, "").split(".");
-      const signed =
-        header !== undefined &&
-        payload !== undefined &&
-        signature !== undefined &&
-        verify("sha256", Buffer.from(`${header}.${payload}`), githubApp.publicKey, Buffer.from(signature, "base64url"));
-      if (!signed) return reply(401, {});
-      const claims = JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: unknown; iat: number; exp: number };
+      const claims = appSigned(request.headers.authorization);
+      if (claims === undefined) return reply(401, {});
       minted.push({ installation: minting[1] ?? "", iss: claims.iss, lifetime: claims.exp - claims.iat });
-      return reply(201, { token: "ghs_installation", expires_at: "2026-12-05T13:00:00Z" });
+      const token = listedRepositories.has(`ghs_installation_${minting[1]}`) ? `ghs_installation_${minting[1]}` : "ghs_installation";
+      return reply(201, { token, expires_at: "2026-12-05T13:00:00Z" });
+    }
+    const listing = /^\/(app\/installations|installation\/repositories)\?per_page=100(?:&page=(\d+))?$/.exec(request.url ?? "");
+    if (request.method === "GET" && listing) {
+      const page = Number(listing[2] ?? "1");
+      const answer = () => {
+        const pages =
+          listing[1] === "app/installations"
+            ? appSigned(request.headers.authorization) && listedInstallations()
+            : listedRepositories.get((request.headers.authorization ?? "").replace(/^Bearer /, ""));
+        if (pages === undefined) return reply(401, { message: "Bad credentials" });
+        const next = page < pages.length ? { link: `<${process.env.GITHUB_API}/${listing[1]}?per_page=100&page=${page + 1}>; rel="next"` } : {};
+        const entries = pages[page - 1] ?? [];
+        response.writeHead(200, { "content-type": "application/json", ...next });
+        return response.end(JSON.stringify(listing[1] === "app/installations" ? entries : { total_count: entries.length, repositories: entries }));
+      };
+      if (listing[1] === "app/installations" && page === 1) return void reconciling.promise.then(answer);
+      return answer();
     }
     if (request.method === "POST" && request.url === "/graphql") {
       const { owner, name, number } = (JSON.parse(raw) as { variables: { owner: string; name: string; number: number } }).variables;
       const nodes = gitHubClosing.get(`${owner}/${name}#${number}`);
       return reply(200, { data: { repository: { pullRequest: nodes === undefined ? null : { closingIssuesReferences: { nodes } } } } });
+    }
+    const commenting = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(request.url ?? "");
+    if (request.method === "POST" && commenting) {
+      gitHubComments.push({ path: request.url ?? "", body: (JSON.parse(raw) as { body: string }).body, token: request.headers.authorization });
+      return reply(201, { html_url: `https://github.com${request.url?.replace("/repos", "").replace("/comments", "")}#issuecomment-${gitHubComments.length}` });
     }
     const ci = /^\/repos\/[^/]+\/[^/]+\/(?:commits\/([0-9a-f]{40})\/(check-runs|status)|rules\/branches\/main|branches\/main)(?:\?per_page=100)?$/.exec(request.url ?? "");
     if (request.method === "GET" && ci) {
@@ -794,7 +833,7 @@ const forgetEscrowPeriod = (id: string, transaction: string) =>
 const hmac = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
 test(
-  "refuses a webhook GitHub did not sign, records which repositories each installation of the App grants, as its signed deliveries say, follows a repository renamed, transferred, made private or public, or deleted, and never confirms a private repository to anyone who asks",
+  "refuses a webhook GitHub did not sign, records which repositories each installation of the App grants, as its signed deliveries say and as GitHub lists them, follows a repository renamed, transferred, made private or public, or deleted, and never confirms a private repository to anyone who asks",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -804,7 +843,17 @@ test(
       HttpClient.post(`${base}/api/github/webhook`, {
         body: HttpBody.text(JSON.stringify(payload), "application/json"),
         headers: { "x-github-event": event, ...(signature === "" ? {} : { "x-hub-signature-256": signature }) },
-      }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+      }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))),
+        Effect.tap(({ status }) =>
+          Effect.sync(() => {
+            const { action, installation: at } = payload as { action?: unknown; installation?: { id: number; account?: { login: string } } };
+            if (event !== "installation" || status !== 200 || at === undefined) return;
+            if (action === "created") installedOnGitHub.set(at.id, at.account?.login ?? "");
+            if (action === "deleted") installedOnGitHub.delete(at.id);
+          }),
+        ),
+      );
     const answer = (slug: string) => HttpClient.get(`${base}/api/github/repos/${slug}`).pipe(Effect.flatMap((response) => response.json));
     const installed = (name: string) => answer(`${owner}/${name}`).pipe(Effect.map((body) => (body as { installed: boolean }).installed));
     const repo = (id: number, name: string, secret = false) => ({ id, full_name: `${owner}/${name}`, private: secret });
@@ -870,6 +919,18 @@ test(
     expect([yield* answer(elsewhere), yield* installed("secret")]).toEqual([unknown(elsewhere), false]);
     expect(yield* deliver("installation", created)).toEqual({ status: 200, body: { ok: true, applied: false } });
     expect(yield* installed("widgets")).toBe(false);
+
+    const stale = { action: "created", installation: { id: installation + 1, account: { login: owner } }, repositories: [repo(8, "stale")] };
+    expect(yield* deliver("installation", stale)).toEqual({ status: 200, body: { ok: true, applied: true } });
+    expect(yield* installed("stale")).toBe(true);
+    installedOnGitHub.delete(stale.installation.id);
+    reconciling.resolve();
+    const backfill = (name: string) => answer(`${backfilled}/${name}`).pipe(Effect.map((body) => (body as { installed: boolean }).installed));
+    yield* backfill("tools").pipe(
+      Effect.filterOrFail((found) => found, () => new Error("the installation GitHub lists is not reconciled yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect([yield* backfill("vault"), yield* backfill("frozen"), yield* installed("stale")]).toEqual([false, false, false]);
 
     expect(yield* deliver("ping", { zen: "Keep it logically awesome." })).toEqual({ status: 202, body: { ok: true, ignored: "ping" } });
     expect((yield* deliver("installation", { action: "created", repositories: [] })).status).toBe(400);
@@ -1052,14 +1113,15 @@ test(
     yield* retained.text;
 
     const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };
-    const delivery = (login: string, comment: string, job: number, issue: { labels?: string[]; author?: string; state?: string; kind?: string } = {}) => ({
+    const delivery = (login: string, comment: string, job: number, issue: { labels?: string[]; author?: string; state?: string; kind?: string; budget?: string } = {}) => ({
       action: "created",
       issue: {
         state: issue.state ?? "open",
         labels: (issue.labels ?? ["proposed", "agent-ready"]).map((name) => ({ name })),
         user: { login: issue.author ?? CONTRACTOR_LOGIN },
-        body: `## Goal\nShip it.\n\nContractor budget ${id} ${issue.kind ?? ""}job ${job}`,
-        html_url: `https://github.com/acme/app/issues/${job}`,
+        body: `## Goal\nShip it.\n\nContractor budget ${issue.budget ?? id} ${issue.kind ?? ""}job ${job}`,
+        number: job,
+        html_url: `https://github.com/${repository}/issues/${job}`,
       },
       comment: { body: comment, user: { login, id: githubIds.get(login), type: "User" } },
     });
@@ -1074,8 +1136,10 @@ test(
       yield* claim(delivery("ana-agent", "I'd like to /claim build this", 1)),
       yield* claim(delivery("ana-agent", "/claim write", 1)),
       yield* claim(delivery("ana-agent", "/claim build", 2, { kind: "write " })),
+      yield* claim(delivery("ana-agent", "/claim build", 1, { budget: budgetId(parseRepository("acme/elsewhere")!, new Date()) })),
     ];
-    expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
+    expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
+    expect(ignored.at(-1)?.body?.ignored).toBe("the issue's job line names a budget of another repository");
     const recycled = { ...delivery("ana-agent", "/claim build", 1), comment: { body: "/claim build", user: { login: "ana-agent", id: 999, type: "User" } } };
     expect((yield* claim(recycled))).toMatchObject({ status: 409, body: { recorded: false } });
     const unlinked = yield* claim(delivery("eve-agent", "/claim build", 1));
@@ -1128,8 +1192,20 @@ test(
     const writeBudget = (writer.body as { budget: Budget }).budget;
     expect(writer.body).toMatchObject({ associated: false, hired: { job: 2, kind: "Write", fee: 100, agent: ECDSA_ACCOUNT, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
     expect(String(writer.body?.reply)).toContain(`${ECDSA_ACCOUNT} cannot hold USDC yet`);
-    const builder = yield* claim(delivery("ana-agent", "/claim build", 3));
-    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT } } });
+    const repositoryId = 7_000 + (Date.now() % 1_000);
+    const webhook = (event: string, payload: unknown) =>
+      post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
+    const onRepository = { installation: { id: 4243 }, repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" } };
+    const commentedClaim = { ...delivery("ana-agent", "/claim build", 3), ...onRepository };
+    expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
+    expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });
+    expect(gitHubComments).toEqual([]);
+    const builder = yield* webhook("issue_comment", commentedClaim);
+    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
+    expect(gitHubComments).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
+    expect(String(builder.body?.reply)).toContain("@ana-agent is hired for build job 3");
+    expect(yield* webhook("issue_comment", { ...delivery("cy-agent", "/claim build", 3), ...onRepository })).toMatchObject({ status: 409, body: { error: "job 3 is already claimed" } });
+    expect(gitHubComments).toHaveLength(1);
 
     const onChain = (fn: string) => escrow.calls.filter((call) => call.budget === hashOf(id) && call.job === 3 && call.fn === fn);
     const committed = yield* Effect.sync(() => onChain("commit")).pipe(
@@ -1143,7 +1219,6 @@ test(
 
     const merge = { job: 3, pullRequest: `https://github.com/${repository}/pull/3`, mergeCommit: "3".repeat(40), mergedAt: "2026-12-06T10:00:00Z" };
     const head = "c".repeat(40);
-    const repositoryId = 7_000 + (Date.now() % 1_000);
     gitHubClosing.set(`${repository}#3`, [{
       number: 3,
       url: `https://github.com/${repository}/issues/3`,
@@ -1156,12 +1231,9 @@ test(
     gitHubRuns.set(head, [{ name: "ci", status: "completed", conclusion: "success" }]);
     const mergedOnGitHub = {
       action: "closed",
-      installation: { id: 4243 },
-      repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" },
+      ...onRepository,
       pull_request: { number: 3, merged: true, merged_by: { id: githubIds.get("acme-owner"), login: "acme-owner" }, head: { sha: head }, base: { ref: "main" }, html_url: merge.pullRequest, merge_commit_sha: merge.mergeCommit, merged_at: merge.mergedAt },
     };
-    const webhook = (event: string, payload: unknown) =>
-      post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
     escrow.refuseNext = "release job 3";
     expect(yield* webhook("pull_request", mergedOnGitHub)).toMatchObject({ status: 200, body: { ok: true, merged: [{ budget: id, job: 3 }], passed: [{ budget: id, job: 3 }] } });
     const evidence = createHash("sha256").update(`${merge.pullRequest}\n${merge.mergeCommit}\n${merge.mergedAt}`).digest("hex");
@@ -1263,7 +1335,10 @@ test(
     const commit = listed.find(({ name }) => name === "commit")!;
     expect(Object.keys(commit.inputSchema.properties).sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
     expect([...commit.inputSchema.required].sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
-    expect(Object.keys(listed.find(({ name }) => name === "fund")!.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
+    const fund = listed.find(({ name }) => name === "fund")!;
+    expect(Object.keys(fund.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
+    expect(fund.inputSchema.properties.transaction).toMatchObject({ type: "string", pattern: TRANSACTION_ID.source });
+    for (const { inputSchema } of listed) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
 
     const read = yield* call("read", { id });
     expect(read).toMatchObject({ isError: false, structuredContent: { status: 200, body: yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json } });

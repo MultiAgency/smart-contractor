@@ -1,9 +1,9 @@
 // spec/index.md, "Story: Reach the Contractor over HTTP"
-import { instances } from "../gen/index.ts";
+import * as generated from "../gen/index.ts";
 import { StandardJsonSchemas } from "../gen/index.effect.vibe";
 import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
 
-type Endpoint = (typeof instances.Endpoint)[number];
+type Endpoint = (typeof generated.instances.Endpoint)[number];
 
 interface JsonSchemaObject {
   readonly type: "object";
@@ -24,10 +24,25 @@ const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 /** What a budget id may be: it names one Durable Object, and stays one segment of a path. */
 export const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const jsonSchema = (schema: (typeof StandardJsonSchemas)[keyof typeof StandardJsonSchemas]): Record<string, unknown> => {
+  const document: unknown = schema["~standard"].jsonSchema.input({ target: "draft-2020-12" });
+  return isRecord(document) ? Object.fromEntries(Object.entries(document).filter(([key]) => key !== "$schema")) : {};
+};
+
+/** A route's tool name: the name the spec gives its endpoint, without `Route`. */
+const named = (endpoint: Endpoint): string => {
+  const [name] = Object.entries(generated).find(([, value]) => value === endpoint) ?? [];
+  if (name === undefined || !name.endsWith("Route")) throw new Error(`the spec names no endpoint ${endpoint.path}`);
+  return name.slice(0, -"Route".length);
+};
+
 const BUDGET_ID = { type: "string", description: "The budget's id: `<owner>-<repo>-<yyyy-ww>`.", pattern: SAFE_ID.source };
 
 const FUND_TRANSACTION = {
-  type: "string",
+  ...jsonSchema(StandardJsonSchemas.TxId),
   pattern: TRANSACTION_ID.source,
   description: "The Hedera transaction id of the escrow's `fund` call for this budget, e.g. 0.0.1234@1700000000.000000000.",
 };
@@ -37,14 +52,11 @@ interface Variant {
   readonly required: readonly string[];
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** Each event's fields as the spec's Event schema gives them, by the event's type. */
 const variants = (): Map<string, Variant> => {
-  const document: unknown = StandardJsonSchemas.Event["~standard"].jsonSchema.input({ target: "draft-2020-12" });
+  const document = jsonSchema(StandardJsonSchemas.Event);
   const found = new Map<string, Variant>();
-  for (const variant of isRecord(document) && Array.isArray(document.anyOf) ? document.anyOf : []) {
+  for (const variant of Array.isArray(document.anyOf) ? document.anyOf : []) {
     if (!isRecord(variant) || !isRecord(variant.properties) || !Array.isArray(variant.required)) continue;
     const type = variant.properties.type;
     const [name] = isRecord(type) && Array.isArray(type.enum) ? type.enum : [];
@@ -72,16 +84,16 @@ const objectSchema = ({ properties, required }: Variant): JsonSchemaObject => ({
  */
 export const tools: readonly Tool[] = (() => {
   const events = variants();
-  return instances.Endpoint.flatMap((endpoint): Tool[] => {
+  return generated.instances.Endpoint.flatMap((endpoint): Tool[] => {
     if (endpoint.does === "retain") return [];
     if (endpoint.method === "Get") {
-      return [{ name: "read", description: "A budget's state, jobs, money and log. Open to anyone who has its id.", inputSchema: objectSchema({ properties: {}, required: [] }), endpoint }];
+      return [{ name: named(endpoint), description: "A budget's state, jobs, money and log. Open to anyone who has its id.", inputSchema: objectSchema({ properties: {}, required: [] }), endpoint }];
     }
     const event = events.get(endpoint.does);
     if (event === undefined) throw new Error(`the spec's Event has no ${endpoint.does}`);
     const body = endpoint.does === "fund" ? { properties: { transaction: FUND_TRANSACTION }, required: ["transaction"] } : carries(event);
     const description = `${endpoint.method.toUpperCase()} ${endpoint.path}: sends \`${endpoint.does}\` as the ${endpoint.as}${endpoint.does === "fund" ? ", recorded from the escrow's confirmed Funded event; takes no token" : ", with the bearer token of that role"}.`;
-    return [{ name: endpoint.does, description, inputSchema: objectSchema(body), endpoint }];
+    return [{ name: named(endpoint), description, inputSchema: objectSchema(body), endpoint }];
   });
 })();
 
