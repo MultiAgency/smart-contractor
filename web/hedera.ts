@@ -16,7 +16,7 @@ import {
   TransferTransaction,
 } from "@hiero-ledger/sdk";
 import { config } from "./config.ts";
-import type { ContractCall } from "./contractor.ts";
+import type { ContractCall } from "../src/hedera/calls.ts";
 import type { PaymentRequirements } from "./x402.ts";
 
 const submitNode = AccountId.fromString("0.0.3");

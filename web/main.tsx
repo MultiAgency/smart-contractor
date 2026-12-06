@@ -181,6 +181,7 @@ const waiting: StepState = { kind: "waiting" };
 function Start() {
   const [repository, setRepository] = useState("");
   const [budget, setBudget] = useState("100");
+  const [goal, setGoal] = useState("");
   const [wallet, setWallet] = useState<Wallet>();
   const [connecting, setConnecting] = useState<StepState>(ready);
   const [retaining, setRetaining] = useState<StepState>(ready);
@@ -218,7 +219,7 @@ function Start() {
     const signed: Transaction[] = [];
     setFunding({ kind: "busy", doing: "Sign the approval, then the funding, in your wallet" });
     try {
-      await fundBudget(wallet, id, amount, (call, transactionId) => signed.push({ label: call.label, id: transactionId }));
+      await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId }));
       setFunding({ kind: "done", transactions: signed });
     } catch (error) {
       setFunding({ kind: "failed", error: errorText(error), transactions: signed });
@@ -277,6 +278,10 @@ function Start() {
             <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
               Budget, USDC
               <input className="field" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} aria-invalid={!amountValid} />
+            </label>
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Goal for the period, optional
+              <textarea className="field" rows={2} maxLength={500} value={goal} onChange={(e) => setGoal(e.target.value)} />
             </label>
             <Button onClick={fund} disabled={!amountValid || funding.kind === "busy"}>Approve and fund</Button>
           </Step>

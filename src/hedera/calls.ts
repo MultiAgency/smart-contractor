@@ -1,0 +1,143 @@
+// spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"
+import { keccak_256 } from "@noble/hashes/sha3.js";
+
+/** One contract call on Hedera: the contract's id, its ABI-encoded data as 0x-prefixed hex, and the gas it may use. */
+export interface ContractCall {
+  readonly label: string;
+  readonly contractId: string;
+  readonly data: string;
+  readonly gas: number;
+}
+
+const ENTITY = /^0\.0\.(\d+)$/;
+const HEX_WORD = /^[0-9a-f]{64}$/;
+const UINT64_MAX = 2n ** 64n - 1n;
+
+/** The long-zero EVM address of a Hedera entity `0.0.n`, lower case, or undefined for anything else. */
+export const evmAddress = (entity: string): string | undefined => {
+  const match = ENTITY.exec(entity);
+  if (match === null) return undefined;
+  const num = BigInt(match[1]);
+  return num > 2n ** 64n - 1n ? undefined : `0x${num.toString(16).padStart(40, "0")}`;
+};
+
+const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+const selector = (signature: string) => hex(keccak_256(new TextEncoder().encode(signature))).slice(0, 8);
+const word = (value: bigint) => value.toString(16).padStart(64, "0");
+const addressWord = (address: string) => address.slice(2).toLowerCase().padStart(64, "0");
+
+export const SELECTORS = {
+  approve: selector("approve(address,uint256)"),
+  fund: selector("fund(bytes32,uint64,uint64)"),
+  commit: selector("commit(bytes32,uint8,address,uint64,uint64)"),
+  release: selector("release(bytes32,uint8,bytes32)"),
+} as const;
+
+type Fn = keyof typeof SELECTORS;
+
+const FUNDING_GAS = { approve: 800_000, fund: 300_000 } as const;
+export const COMMIT_GAS = 200_000;
+export const RELEASE_GAS = 300_000;
+
+/** A budget's key in the escrow, its hash, as 64 hex digits with no prefix. */
+export type BudgetKey = string;
+
+/** What funding a budget takes: USDC's and the escrow's ids, the budget's key, the amount in USDC units, and when the period ends, in seconds since the epoch. */
+export interface Funding {
+  readonly usdc: string;
+  readonly escrow: string;
+  readonly budget: BudgetKey;
+  readonly units: bigint;
+  readonly periodEnd: number;
+}
+
+/** The two calls the customer signs, in order, to fund a budget: USDC's approval of the escrow for the amount, then the escrow's `fund`. */
+export const fundingCalls = ({ usdc, escrow, budget, units, periodEnd }: Funding): readonly ContractCall[] => {
+  const spender = evmAddress(escrow);
+  if (spender === undefined || evmAddress(usdc) === undefined) throw new Error(`not Hedera entities: ${usdc}, ${escrow}`);
+  if (!HEX_WORD.test(budget) || units <= 0n || units > UINT64_MAX) throw new Error("a budget key of 32 bytes and an amount within uint64");
+  return [
+    { label: "Approve USDC", contractId: usdc, data: `0x${SELECTORS.approve}${addressWord(spender)}${word(units)}`, gas: FUNDING_GAS.approve },
+    { label: "Fund the budget", contractId: escrow, data: `0x${SELECTORS.fund}${budget}${word(units)}${word(BigInt(periodEnd))}`, gas: FUNDING_GAS.fund },
+  ];
+};
+
+/** The escrow's `commit` of a job: its agent's EVM address, its fee in USDC units and its deadline, in seconds since the epoch. */
+export const commitData = (budget: BudgetKey, job: number, agent: string, units: bigint, deadline: number): string =>
+  `0x${SELECTORS.commit}${budget}${word(BigInt(job))}${addressWord(agent)}${word(units)}${word(BigInt(deadline))}`;
+
+/** The escrow's `release` of a job's fee, with the hash of the evidence that it merged. */
+export const releaseData = (budget: BudgetKey, job: number, evidence: string): string => `0x${SELECTORS.release}${budget}${word(BigInt(job))}${evidence}`;
+
+/** A call's function and its 32-byte arguments, as hex words, when its selector is one the Contractor makes and its data is whole words. */
+export const decodeCall = (data: string): { readonly fn: Fn; readonly words: readonly string[] } | undefined => {
+  const body = data.replace(/^0x/, "").toLowerCase();
+  const fn = (Object.keys(SELECTORS) as Fn[]).find((name) => body.startsWith(SELECTORS[name]));
+  const rest = body.slice(8);
+  if (fn === undefined || rest.length % 64 !== 0 || !/^[0-9a-f]*$/.test(rest)) return undefined;
+  return { fn, words: rest.match(/.{64}/g) ?? [] };
+};
+
+const ARITY: Record<Fn, number> = { approve: 2, fund: 3, commit: 5, release: 3 };
+
+/**
+ * Why the page must not have the wallet sign the calls it was handed to fund a budget, or undefined when they are
+ * exactly USDC's `approve(escrow, amount)` and then the escrow's `fund(budget, amount, …)` for a period not yet over.
+ */
+export const fundingRefusal = (calls: readonly ContractCall[], expected: Omit<Funding, "periodEnd">, now: number): string | undefined => {
+  const spender = evmAddress(expected.escrow);
+  if (calls.length !== 2) return `expected two calls, the approval and the funding, not ${calls.length}`;
+  const [approval, funding] = calls.map((call) => ({ call, decoded: decodeCall(call.data) }));
+  for (const { call, decoded } of [approval, funding]) {
+    if (decoded === undefined) return `${call.label} calls a function the Contractor never asks a customer to sign`;
+    if (decoded.words.length !== ARITY[decoded.fn]) return `${call.label} does not carry the arguments of ${decoded.fn}`;
+  }
+  const [approveWords, fundWords] = [approval.decoded!.words, funding.decoded!.words];
+  if (approval.decoded!.fn !== "approve" || approval.call.contractId !== expected.usdc) return `the first call must be USDC's approve, not ${approval.decoded!.fn} on ${approval.call.contractId}`;
+  if (spender === undefined || approveWords[0] !== addressWord(spender)) return `the approval names spender 0x${approveWords[0].slice(24)}, not the escrow ${spender}`;
+  if (BigInt(`0x${approveWords[1]}`) !== expected.units) return `the approval is for ${BigInt(`0x${approveWords[1]}`)} units, not the ${expected.units} entered`;
+  if (funding.decoded!.fn !== "fund" || funding.call.contractId !== expected.escrow) return `the second call must be the escrow's fund, not ${funding.decoded!.fn} on ${funding.call.contractId}`;
+  if (fundWords[0] !== expected.budget.toLowerCase()) return "the funding names another budget";
+  if (BigInt(`0x${fundWords[1]}`) !== expected.units) return `the funding is for ${BigInt(`0x${fundWords[1]}`)} units, not the ${expected.units} entered`;
+  if (BigInt(`0x${fundWords[2]}`) <= BigInt(now)) return "the funding's period is already over";
+  return undefined;
+};
+
+/** The SHA-256 of a merge, as 64 hex digits: of its pull request's link, its merge commit and when it merged, one to a line. */
+export const evidenceOf = async ({ pullRequest, mergeCommit, mergedAt }: MergeEvidence): Promise<string> => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${pullRequest}\n${mergeCommit}\n${mergedAt}`));
+  return hex(new Uint8Array(digest));
+};
+
+/** What proves a job merged, kept in the budget's own log and never on-chain: its pull request's link, merge commit and merge time. */
+export interface MergeEvidence {
+  readonly pullRequest: string;
+  readonly mergeCommit: string;
+  readonly mergedAt: string;
+}
+
+const PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9._-]{1,39}\/[A-Za-z0-9._-]{1,100}\/pull\/[1-9]\d{0,9}$/;
+const COMMIT = /^[0-9a-f]{40}$/;
+
+/** A merge's evidence, when what was sent is one: a GitHub pull request's link, a full commit SHA and an ISO 8601 time. */
+export const parseEvidence = (value: unknown): MergeEvidence | undefined => {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { pullRequest, mergeCommit, mergedAt } = value as Record<string, unknown>;
+  if (typeof pullRequest !== "string" || !PULL_REQUEST.test(pullRequest)) return undefined;
+  if (typeof mergeCommit !== "string" || !COMMIT.test(mergeCommit)) return undefined;
+  if (typeof mergedAt !== "string" || Number.isNaN(Date.parse(mergedAt))) return undefined;
+  return { pullRequest, mergeCommit, mergedAt };
+};
+
+const WEEK = /-(\d{4})-(\d{2})$/;
+
+/** When the ISO week a budget's id ends with is over, in seconds since the epoch: the Monday after it, 00:00 UTC. */
+export const weekEnd = (budgetId: string): number | undefined => {
+  const match = WEEK.exec(budgetId);
+  if (match === null) return undefined;
+  const [year, week] = [Number(match[1]), Number(match[2])];
+  if (week < 1 || week > 53) return undefined;
+  const jan4 = Date.UTC(year, 0, 4);
+  const mondayOfWeek1 = jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * 86_400_000;
+  return (mondayOfWeek1 + week * 7 * 86_400_000) / 1000;
+};

@@ -1,6 +1,9 @@
 import { proto } from "@hiero-ledger/proto";
 import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hiero-ledger/sdk";
+import { createHash } from "node:crypto";
+import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
+import { commitData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, parseEvidence, releaseData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 
 const repository = (input: string) => {
@@ -39,5 +42,84 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
     const submittedBody = proto.SignedTransaction.decode(submitted.signedTransactionBytes!).bodyBytes;
     const body = (transfer as unknown as { _makeTransactionBody(node: AccountId): proto.ITransactionBody })._makeTransactionBody(node);
     expect(Buffer.from(proto.TransactionBody.encode(body).finish()).toString("hex")).toBe(Buffer.from(submittedBody!).toString("hex"));
+  });
+});
+
+const ESCROW_ID = "0.0.6006";
+const USDC_ID = "0.0.429274";
+const BUDGET_KEY = "ab".repeat(32);
+const NOW = 1_800_000_000;
+const signable = () => fundingCalls({ usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 5_000_000n, periodEnd: NOW + 86_400 });
+const expected = { usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 5_000_000n };
+
+describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a budget")', () => {
+  const escrowAbi = new Interface([
+    "function fund(bytes32 budget, uint64 amount, uint64 periodEnd)",
+    "function commit(bytes32 budget, uint8 job, address agent, uint64 fee, uint64 deadline)",
+    "function release(bytes32 budget, uint8 job, bytes32 evidence)",
+    "function approve(address spender, uint256 amount)",
+  ]);
+
+  it("encodes the approval, the funding, the commit and the release as the escrow's ABI does", () => {
+    const [approve, fund] = signable();
+    const escrow = `0x${"0".repeat(36)}1776`;
+    expect(evmAddress(ESCROW_ID)).toBe(escrow);
+    expect(approve).toMatchObject({ contractId: USDC_ID, data: escrowAbi.encodeFunctionData("approve", [escrow, 5_000_000n]) });
+    expect(fund).toMatchObject({ contractId: ESCROW_ID, data: escrowAbi.encodeFunctionData("fund", [`0x${BUDGET_KEY}`, 5_000_000n, NOW + 86_400]) });
+    const agent = evmAddress("0.0.7777")!;
+    expect(commitData(BUDGET_KEY, 3, agent, 2_000_000n, NOW)).toBe(escrowAbi.encodeFunctionData("commit", [`0x${BUDGET_KEY}`, 3, agent, 2_000_000n, NOW]));
+    expect(releaseData(BUDGET_KEY, 3, "cd".repeat(32))).toBe(escrowAbi.encodeFunctionData("release", [`0x${BUDGET_KEY}`, 3, `0x${"cd".repeat(32)}`]));
+  });
+
+  it("signs the approval and the funding exactly as the customer entered them", () => {
+    expect(fundingRefusal(signable(), expected, NOW)).toBeUndefined();
+  });
+
+  it("refuses an approval to another spender, a larger amount, an unknown function, another budget and a period already over, and signs nothing", () => {
+    const [approve, fund] = signable();
+    const stranger = { ...approve, data: approve.data.replace(evmAddress(ESCROW_ID)!.slice(2), evmAddress("0.0.6666")!.slice(2)) };
+    const larger = fundingCalls({ usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 50_000_000n, periodEnd: NOW + 86_400 });
+    const unknown = { ...approve, data: `0xa9059cbb${approve.data.slice(10)}` };
+    const otherBudget = fundingCalls({ usdc: USDC_ID, escrow: ESCROW_ID, budget: "cd".repeat(32), units: 5_000_000n, periodEnd: NOW + 86_400 });
+    const over = fundingCalls({ usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 5_000_000n, periodEnd: NOW });
+    const refusals = [
+      fundingRefusal([stranger, fund], expected, NOW),
+      fundingRefusal(larger, expected, NOW),
+      fundingRefusal([unknown, fund], expected, NOW),
+      fundingRefusal([approve, { ...fund, contractId: "0.0.6666" }], expected, NOW),
+      fundingRefusal(otherBudget, expected, NOW),
+      fundingRefusal(over, expected, NOW),
+      fundingRefusal([approve], expected, NOW),
+      fundingRefusal([fund, approve], expected, NOW),
+    ];
+    expect(refusals).toEqual([
+      `the approval names spender ${evmAddress("0.0.6666")}, not the escrow ${evmAddress(ESCROW_ID)}`,
+      "the approval is for 50000000 units, not the 5000000 entered",
+      "Approve USDC calls a function the Contractor never asks a customer to sign",
+      "the second call must be the escrow's fund, not fund on 0.0.6666",
+      "the funding names another budget",
+      "the funding's period is already over",
+      "expected two calls, the approval and the funding, not 1",
+      "the first call must be USDC's approve, not fund on 0.0.6006",
+    ]);
+  });
+
+  it("funds a budget until the end of the ISO week its id names", () => {
+    expect(weekEnd("multiagency-smart-contractor-2026-49")).toBe(Date.parse("2026-12-07T00:00:00Z") / 1000);
+    expect(weekEnd("acme-app-2027-01")).toBe(Date.parse("2027-01-11T00:00:00Z") / 1000);
+    expect(weekEnd("acme-app")).toBeUndefined();
+  });
+});
+
+describe('Release a build fee with the evidence of its merge (spec/index.md, "Story: Pay what is owed")', () => {
+  it("hashes the pull request's link, merge commit and merge time, and takes only a GitHub pull request, a full SHA and a time", async () => {
+    const merge = { pullRequest: "https://github.com/acme/app/pull/12", mergeCommit: "a".repeat(40), mergedAt: "2026-12-06T10:00:00Z" };
+    expect(parseEvidence(merge)).toEqual(merge);
+    expect(await evidenceOf(merge)).toBe(createHash("sha256").update(`${merge.pullRequest}\n${merge.mergeCommit}\n${merge.mergedAt}`).digest("hex"));
+    expect([
+      parseEvidence({ ...merge, pullRequest: "https://example.com/acme/app/pull/12" }),
+      parseEvidence({ ...merge, mergeCommit: "abc" }),
+      parseEvidence({ ...merge, mergedAt: "yesterday" }),
+    ]).toEqual([undefined, undefined, undefined]);
   });
 });

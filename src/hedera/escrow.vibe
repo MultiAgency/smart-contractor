@@ -1,6 +1,8 @@
-// spec/index.md, "Story: Fund a budget"
+// spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
+import { ContractExecuteTransaction, ContractId, ReceiptStatusError, Status, StatusError, Transaction, TransactionId } from "@hiero-ledger/sdk-x402"
 import { mirrorNodeUrlForNetwork } from "@x402/hedera"
-import { type ContractLog, mirrorNode } from "./mirror.ts"
+import { type ContractLog, fromBase64, mirrorNode, toBase64 } from "./mirror.ts"
+import type { Operator } from "./operator.vibe"
 
 /** The topic of the escrow's `Funded(bytes32 indexed budget, address indexed customer, uint64 amount, uint64 periodEnd)`: the keccak-256 of that signature. */
 export const FUNDED = "0x42f714e74dfd5b4c6381a5b2fcd57cee62b8cf60405b37c44c64d73674f55c3b"
@@ -73,6 +75,96 @@ export function hederaEscrow(config: EscrowConfig): Escrow | undefined {
   return {
     effect funding(budget, transaction) {
       return try retry(read(budget, transaction), { schedule: Schedule.spaced("1 second"), times: ATTEMPTS - 1, while: (error) => error._tag === "Unconfirmed" })
+    },
+  }
+}
+
+/** A call the Contractor makes on the escrow as its operator: `commit` of a build job, or `release` of its fee. */
+export interface EscrowCall {
+  readonly label: string
+  readonly data: string
+  readonly gas: number
+}
+
+/**
+ * An escrow call signed under a transaction id fixed from now on, kept before it is first sent: sending it again can
+ * never run it twice, because Hedera runs a transaction id at most once.
+ */
+export interface SignedCall extends EscrowCall {
+  readonly transaction: string
+  /** The signed transaction, base64. */
+  readonly bytes: string
+  /** When the transaction can no longer reach consensus, in ms since the epoch. */
+  readonly expires: number
+}
+
+/** Done: the call ran and succeeded. Failed: it never will, so a new one may be signed. Pending: not known yet; send it again later. */
+export type CallOutcome = "done" | "failed" | "pending"
+
+/** The network could not be asked, or the transaction not signed: nothing is known, and the call is tried again later. */
+export error Unsent { reason: string }
+
+/** Calls the escrow as its contractor, the operator. */
+export interface EscrowWriter {
+  sign(call: EscrowCall): SignedCall!Unsent
+  send(signed: SignedCall): CallOutcome!Unsent
+}
+
+const VALID_SECONDS = 180
+
+/** The escrow, called as the operator, or undefined where `ESCROW_CONTRACT` or the operator is not configured: build fees then wait. */
+export function hederaEscrowWriter(config: EscrowConfig, operator: Operator | undefined): EscrowWriter | undefined {
+  const { NETWORK, ESCROW_CONTRACT, MIRROR_NODE } = config
+  if (!ESCROW_CONTRACT || operator === undefined) return undefined
+  const mirror = mirrorNode(MIRROR_NODE ?? mirrorNodeUrlForNetwork(NETWORK))
+  const settled = async ({ transaction, expires }: SignedCall): Promise<CallOutcome> => {
+    const called = await mirror.contractResult(transaction)
+    if (called !== undefined) return called.result === "SUCCESS" ? "done" : "failed"
+    return Date.now() > expires && (await mirror.caughtUp(expires)) ? "failed" : "pending"
+  }
+  return {
+    effect sign(call) {
+      return try tryPromise({
+        try: async () => {
+          const id = TransactionId.generate(operator.account)
+          const client = operator.client()
+          try {
+            const execute = new ContractExecuteTransaction()
+              .setContractId(ContractId.fromString(ESCROW_CONTRACT))
+              .setGas(call.gas)
+              .setFunctionParameters(Uint8Array.from(call.data.slice(2).match(/../g) ?? [], (pair) => Number.parseInt(pair, 16)))
+              .setTransactionId(id)
+              .setTransactionValidDuration(VALID_SECONDS)
+              .setTransactionMemo(call.label)
+            await execute.freezeWith(client).signWithOperator(client)
+            return { ...call, transaction: id.toString(), bytes: toBase64(execute.toBytes()), expires: id.validStart!.toDate().getTime() + VALID_SECONDS * 1000 }
+          } finally {
+            client.close()
+          }
+        },
+        catch: (error) => new Unsent({ reason: String(error) }),
+      })
+    },
+    effect send(signed) {
+      return try tryPromise({
+        try: async () => {
+          if (Date.now() < signed.expires) {
+            const client = operator.client()
+            try {
+              const submitted = await Transaction.fromBytes(fromBase64(signed.bytes)).execute(client)
+              await submitted.getReceipt(client)
+              return "done" as const
+            } catch (error) {
+              const duplicate = error instanceof StatusError && error.status === Status.DuplicateTransaction
+              if (error instanceof ReceiptStatusError && !duplicate) return "failed" as const
+            } finally {
+              client.close()
+            }
+          }
+          return settled(signed)
+        },
+        catch: (error) => new Unsent({ reason: String(error) }),
+      })
     },
   }
 }
