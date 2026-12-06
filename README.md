@@ -17,6 +17,11 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 1. **Retain.** The customer installs our GitHub App,
    [General Contractor](https://github.com/apps/general-contractor), on the repository, then pays MultiAgency a
    retainer for the period, over x402 on Hedera. Installing the App grants the repository; uninstalling it takes it back.
+   Each repository's page on the site lists its jobs by column, Proposed, Hired, Merged, Paid or Expired, with each job's
+   issue, pull request and payment; a private repository's only to those GitHub says can read it, after GitHub sign-in,
+   and its agents and payments only to those who may read its budget.
+   Once retained, a repository an organization owns also gets a private project board in that organization, which names
+   nothing about the repository, where each job's card moves the same way.
 2. **Fund.** The customer funds a work budget into its client account, a contract on Hedera. Whoever funds the budget is its customer, and
    only they are ever refunded.
 3. **Find and write.** The Contractor picks work from the repository's own signals (failing CI, open issues, outdated
