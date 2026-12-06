@@ -1,6 +1,7 @@
 // spec/index.md, "Story: Claim a job"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"
 import { type JobKind } from "../../gen/index.ts";
 import { type Posted, claimable } from "../../gen/work.ts";
+import { jobLineOf } from "./find.vibe";
 
 /** A claim an agent commented: the GitHub user that commented, by login and id, the job it asks for, and the budget and job the issue is for. */
 export interface Claim {
@@ -18,7 +19,6 @@ export interface NotAClaim {
 }
 
 const COMMAND = /^\s*\/claim\s+(write|build)\s*$/im;
-const JOB_LINE = /^Contractor budget (\S+) (?:(write|build) )?job (\d{1,9})\s*$/m;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -43,9 +43,10 @@ export const claimIn = (delivery: unknown, contractor: string): Claim | NotAClai
   const labels = Array.isArray(issue.labels) ? issue.labels.map((label) => (isRecord(label) ? text(label.name) : text(label))) : [];
   const posted: Posted = { labels: labels.flatMap((label) => (label === "proposed" ? ["Proposed" as const] : label === "agent-ready" ? ["AgentReady" as const] : [])), open: issue.state === "open" };
   if (!claimable(posted)) return { ignored: "only an open issue labelled agent-ready is claimed" };
-  const line = contractor !== "" && loginOf(issue.user) === contractor ? JOB_LINE.exec(text(issue.body)) : null;
-  if (line === null) return { ignored: "the issue names no job of the Contractor's" };
+  const line = contractor !== "" && loginOf(issue.user) === contractor ? jobLineOf(text(issue.body)) : undefined;
+  if (line === undefined) return { ignored: "the issue names no job of the Contractor's" };
   const asked = command[1].toLowerCase();
-  if (asked !== (line[2] ?? "build")) return { ignored: `the issue's job is a ${line[2] ?? "build"} job, not a ${asked} job` };
-  return { login, user: id, asked: asked === "write" ? "Write" : "Build", budget: line[1], job: Number(line[3]), issue: text(issue.html_url) };
+  const kind = line.kind ?? "build";
+  if (asked !== kind) return { ignored: `the issue's job is a ${kind} job, not a ${asked} job` };
+  return { login, user: id, asked: asked === "write" ? "Write" : "Build", budget: line.budget, job: line.number, issue: text(issue.html_url) };
 };

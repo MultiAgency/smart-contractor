@@ -4,9 +4,9 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { proto } from "@hiero-ledger/proto";
 import { PrivateKey, TopicMessageSubmitTransaction, Transaction, TransferTransaction } from "@hiero-ledger/sdk-x402";
-import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
-import { createClientHederaSigner } from "@x402/hedera";
+import { createClientHederaSigner, inspectHederaTransaction } from "@x402/hedera";
 import { id as topicOf } from "ethers";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
@@ -26,6 +26,7 @@ import { signedBytes } from "../src/hedera/link.ts";
 import { type Sent, replay } from "../src/ledger.ts";
 
 const settlements: string[] = [];
+const facilitatorFaults = new Map<string, "lose the reply" | "expire">();
 const facilitator = createServer((request, response) => {
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
@@ -36,8 +37,15 @@ const facilitator = createServer((request, response) => {
     }
     const { paymentPayload } = JSON.parse(raw) as { paymentPayload: PaymentPayload };
     if (request.url === "/verify") return reply({ isValid: true });
-    const transaction = `0.0.7162784@${1_800_000_000 + settlements.length}.000000001`;
     settlements.push(JSON.stringify(paymentPayload.payload));
+    const signed = Transaction.fromBytes(Buffer.from((paymentPayload.payload as { transaction: string }).transaction, "base64"));
+    const fault = facilitatorFaults.get(String(signed.transactionId));
+    if (fault !== undefined) {
+      if (signed instanceof TransferTransaction) land(signed);
+      if (fault === "lose the reply") return response.destroy();
+      return reply({ success: false, errorReason: "transaction_failed", errorMessage: "receipt for transaction failed: TRANSACTION_EXPIRED", transaction: "", network: "hedera:testnet" });
+    }
+    const transaction = `0.0.7162784@${1_800_000_000 + settlements.length}.000000001`;
     return reply({ success: true, transaction, network: "hedera:testnet" });
   });
 });
@@ -64,6 +72,20 @@ interface Paid {
 const MIRROR_LAG_MS = 1_500;
 const reachedConsensus = new Map<string, number>();
 const ledger = new Map<string, Paid>();
+const mirrorLagging = new Set<string>();
+const failedAtConsensus = new Set<string>();
+const land = (submitted: TransferTransaction) => {
+  const transaction = String(submitted.transactionId);
+  if (ledger.has(transaction)) return;
+  const body = (submitted as unknown as { _makeTransactionBody(node: null): proto.ITransactionBody })._makeTransactionBody(null);
+  const entity = (id: { shardNum?: unknown; realmNum?: unknown; accountNum?: unknown; tokenNum?: unknown } | null | undefined) =>
+    `${String(id?.shardNum ?? 0)}.${String(id?.realmNum ?? 0)}.${String(id?.accountNum ?? id?.tokenNum ?? 0)}`;
+  const transfers = (body.cryptoTransfer?.tokenTransfers ?? []).flatMap((list) =>
+    (list.transfers ?? []).map((t) => ({ token: entity(list.token), account: entity(t.accountID), amount: String(t.amount), approved: t.isApproval ?? false })),
+  );
+  ledger.set(transaction, { transaction, payer: String(submitted.transactionId?.accountId), memo: submitted.transactionMemo, transfers });
+  reachedConsensus.set(transaction, Date.now());
+};
 const precheck = (code: proto.ResponseCodeEnum) => grpcWeb(proto.TransactionResponse.encode({ nodeTransactionPrecheckCode: code }).finish());
 const consensusNode = createServer((request, response) => {
   const chunks: Buffer[] = [];
@@ -73,16 +95,8 @@ const consensusNode = createServer((request, response) => {
     if (request.url === "/proto.CryptoService/cryptoTransfer") {
       const submitted = Transaction.fromBytes(Buffer.concat(chunks).subarray(5));
       if (!(submitted instanceof TransferTransaction)) throw new Error(`not a transfer: ${submitted.constructor.name}`);
-      const transaction = String(submitted.transactionId);
-      if (ledger.has(transaction)) return response.end(precheck(proto.ResponseCodeEnum.DUPLICATE_TRANSACTION));
-      const body = (submitted as unknown as { _makeTransactionBody(node: null): proto.ITransactionBody })._makeTransactionBody(null);
-      const entity = (id: { shardNum?: unknown; realmNum?: unknown; accountNum?: unknown; tokenNum?: unknown } | null | undefined) =>
-        `${String(id?.shardNum ?? 0)}.${String(id?.realmNum ?? 0)}.${String(id?.accountNum ?? id?.tokenNum ?? 0)}`;
-      const transfers = (body.cryptoTransfer?.tokenTransfers ?? []).flatMap((list) =>
-        (list.transfers ?? []).map((t) => ({ token: entity(list.token), account: entity(t.accountID), amount: String(t.amount), approved: t.isApproval ?? false })),
-      );
-      ledger.set(transaction, { transaction, payer: String(submitted.transactionId?.accountId), memo: submitted.transactionMemo, transfers });
-      reachedConsensus.set(transaction, Date.now());
+      if (ledger.has(String(submitted.transactionId))) return response.end(precheck(proto.ResponseCodeEnum.DUPLICATE_TRANSACTION));
+      land(submitted);
       return response.end(precheck(proto.ResponseCodeEnum.BUSY));
     }
     if (request.url === "/proto.ConsensusService/submitMessage") {
@@ -186,9 +200,13 @@ const mirrorNode = createServer((request, response) => {
   if (account) return reply(200, { max_automatic_token_associations: 0, key: accountKeys.get(account[1]) ?? null });
   if (url.pathname === "/api/v1/blocks") return reply(200, { blocks: [{ timestamp: { to: String(Date.now() / 1000) } }] });
   const paid = [...ledger.values()].find(
-    ({ transaction }) => url.pathname === `/api/v1/transactions/${mirrorId(transaction)}` && Date.now() - reachedConsensus.get(transaction)! > MIRROR_LAG_MS,
+    ({ transaction }) =>
+      url.pathname === `/api/v1/transactions/${mirrorId(transaction)}` &&
+      Date.now() - reachedConsensus.get(transaction)! > MIRROR_LAG_MS &&
+      !mirrorLagging.has(transaction),
   );
   if (paid === undefined) return reply(404, {});
+  if (failedAtConsensus.has(paid.transaction)) return reply(200, { transactions: [{ nonce: 0, scheduled: false, result: "INSUFFICIENT_TOKEN_BALANCE" }] });
   const token_transfers = paid.transfers.map(({ token, account, amount }) => ({ token_id: token, account, amount: Number(amount) }));
   return reply(200, { transactions: [{ nonce: 0, scheduled: false, result: "SUCCESS", token_transfers }] });
 });
@@ -335,6 +353,52 @@ test(
     yield* Effect.sleep("1500 millis");
     expect(jobAt((yield* read(other)).budget, 1)).toMatchObject({ status: "Committed", passed: true, merged: true, tx: "" });
     expect(paidTo(UNASSOCIATED)).toEqual([]);
+
+    const retainOn = (budget: string, payment: string) =>
+      HttpClient.post(`${url.replace(/\/$/, "")}/api/budgets/${budget}/retain`, { body: HttpBody.jsonUnsafe({}), headers: { "payment-signature": payment } }).pipe(
+        Effect.flatMap((answer) => Effect.map(answer.json, (json) => ({ status: answer.status, body: json }))),
+      );
+    const heldAfterLostReply = (budget: string, payer: string) =>
+      Effect.gen(function* () {
+        const payment = yield* Effect.promise(() => pay(requirements, payer));
+        const transaction = inspectHederaTransaction((decodePaymentSignatureHeader(payment).payload as { transaction: string }).transaction).transactionId;
+        facilitatorFaults.set(transaction, "lose the reply");
+        mirrorLagging.add(transaction);
+        expect(yield* retainOn(budget, payment)).toMatchObject({ status: 503, body: { error: "payment_unconfirmed" } });
+        facilitatorFaults.delete(transaction);
+        mirrorLagging.delete(transaction);
+        return { payment, transaction };
+      });
+
+    const expired = `acme-expired-${Date.now()}`;
+    const collectedBefore = settlements.length;
+    const lost = yield* heldAfterLostReply(expired, "0.0.4001");
+    facilitatorFaults.set(lost.transaction, "expire");
+    const recovered = yield* retainOn(expired, lost.payment);
+    expect(recovered).toMatchObject({ status: 200, body: { ok: true, transaction: lost.transaction, budget: { customer: "0.0.4001", retainer: 800 } } });
+    expect(yield* retainOn(expired, lost.payment)).toEqual(recovered);
+    expect(settlements).toHaveLength(collectedBefore + 2);
+    const retainsOnTopic = yield* Effect.sync(() =>
+      topic.written.map(({ text }) => JSON.parse(text) as Message).filter((message) => message.budget === hashOf(expired) && (message.event as { type: string }).type === "retain"),
+    ).pipe(
+      Effect.filterOrFail((retains) => retains.length > 0, () => new Error("the topic does not hold the retain yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect(retainsOnTopic).toHaveLength(1);
+
+    const contested = `acme-contested-${Date.now()}`;
+    const landedFirst = yield* heldAfterLostReply(contested, "0.0.4002");
+    const failedFirst = yield* heldAfterLostReply(contested, "0.0.4002");
+    failedAtConsensus.add(failedFirst.transaction);
+    expect(yield* retainOn(contested, yield* Effect.promise(() => pay(requirements, "0.0.4003")))).toMatchObject({ status: 200, body: { budget: { customer: "0.0.4003" } } });
+    const collectedAfterHolds = settlements.length;
+    const paidButRefused = yield* retainOn(contested, landedFirst.payment);
+    expect(paidButRefused).toMatchObject({ status: 409, body: { ok: false, transaction: landedFirst.transaction } });
+    expect(yield* retainOn(contested, landedFirst.payment)).toEqual(paidButRefused);
+    const unpaidRefused = yield* retainOn(contested, failedFirst.payment);
+    expect(unpaidRefused).toMatchObject({ status: 409, body: { ok: false, budget: { customer: "0.0.4003", retainer: 800 } } });
+    expect(unpaidRefused.body).not.toHaveProperty("transaction");
+    expect(settlements).toHaveLength(collectedAfterHolds);
   }),
 );
 
