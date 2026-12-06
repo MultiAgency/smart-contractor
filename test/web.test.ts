@@ -7,7 +7,7 @@ import { EXPIRY_MARGIN_MS, commitData, completable, completeData, escrowSettledO
 import { budgetPage, repositoryOfBudget } from "../web/books.ts";
 import { currentBudget } from "../web/contractor.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
-import { legacyBudgetId } from "../src/github/repository.ts";
+import { isBudgetOf, legacyBudgetId } from "../src/github/repository.ts";
 
 const repository = (input: string) => {
   const parsed = parseRepository(input);
@@ -18,6 +18,17 @@ const repository = (input: string) => {
 describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the retainer")', () => {
   it("names a short repository's budget for the week, in full", () => {
     expect(budgetId(repository("https://github.com/MultiAgency/smart-contractor"), new Date("2026-12-04T12:00:00Z"))).toBe("multiagency.smart-contractor-2026-49");
+  });
+
+  it("knows a repository's budget in any week and by its legacy name, and never another repository's", () => {
+    const own = repository("https://github.com/MultiAgency/smart-contractor");
+    const long = repository(`${"o".repeat(39)}/${"a".repeat(38)}1`);
+    const other = repository(`${"o".repeat(39)}/${"a".repeat(38)}2`);
+    const weeks = [new Date("2026-12-04T12:00:00Z"), new Date("2027-03-10T12:00:00Z")];
+    expect(weeks.flatMap((week) => [isBudgetOf(own, budgetId(own, week)), isBudgetOf(long, budgetId(long, week))])).toEqual([true, true, true, true]);
+    expect(isBudgetOf(own, "multiagency-smart-contractor-2026-49")).toBe(true);
+    expect(isBudgetOf(own, "multiagency-smart-contractor-2026-50")).toBe(false);
+    expect([isBudgetOf(other, budgetId(long, weeks[0])), isBudgetOf(own, budgetId(repository("acme/app"), weeks[0])), isBudgetOf(own, "multiagency.smart-contractor")]).toEqual([false, false, false]);
   });
 
   it("keeps the week, and keeps repositories apart, when owner and repository are each 39 characters", () => {

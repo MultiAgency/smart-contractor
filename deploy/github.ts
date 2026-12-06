@@ -83,8 +83,17 @@ export interface Checked {
   readonly sha: string;
 }
 
+/** A new comment GitHub says was written on an issue or pull request: where to answer it, and the delivery as GitHub sent it, which a claim is read from. */
+export interface Commented {
+  readonly installation: number;
+  readonly repository: Repository;
+  readonly issue: number;
+  readonly delivery: Record<string, unknown>;
+}
+
 export type Delivery =
   | { readonly kind: "change"; readonly change: Change }
+  | { readonly kind: "commented"; readonly comment: Commented }
   | { readonly kind: "closed"; readonly pull: Closed }
   | { readonly kind: "checked"; readonly commit: Checked }
   | { readonly kind: "ignored"; readonly event: string };
@@ -156,12 +165,23 @@ const closedIn = (payload: Record<string, unknown>): Delivery | undefined => {
   return { kind: "closed", pull: { installation: installation.id, repository, number: number as number, merged, intoDefaultBranch, mergedBy, head, base, evidence } };
 };
 
+/** A comment on an issue of a repository the App is installed on, as an `issue_comment` delivery names it: only a new one is read. */
+const commentedIn = (payload: Record<string, unknown>): Delivery | undefined => {
+  if (payload.action !== "created") return { kind: "ignored", event: `issue_comment.${String(payload.action)}` };
+  const installation = installationIn(payload);
+  const [repository] = repositoriesIn([payload.repository]) ?? [];
+  const issue = isRecord(payload.issue) ? payload.issue.number : undefined;
+  if (installation === undefined || repository === undefined || !Number.isSafeInteger(issue) || (issue as number) <= 0) return undefined;
+  return { kind: "commented", comment: { installation: installation.id, repository, issue: issue as number, delivery: payload } };
+};
+
 /** What a delivery GitHub signed asks of the Contractor, or undefined when its payload is not what GitHub sends for its event. */
 export const deliveryOf = (event: string, payload: unknown): Delivery | undefined => {
-  if (!["installation", "installation_repositories", "repository", "pull_request", "check_suite", "status"].includes(event)) return { kind: "ignored", event };
+  if (!["installation", "installation_repositories", "repository", "pull_request", "check_suite", "status", "issue_comment"].includes(event)) return { kind: "ignored", event };
   if (!isRecord(payload)) return undefined;
   if (event === "status") return checkedIn(payload, payload.sha);
   if (typeof payload.action !== "string") return undefined;
+  if (event === "issue_comment") return commentedIn(payload);
   if (event === "pull_request") return payload.action === "closed" ? closedIn(payload) : { kind: "ignored", event: `${event}.${payload.action}` };
   if (event === "check_suite") {
     if (payload.action !== "completed") return { kind: "ignored", event: `${event}.${payload.action}` };
