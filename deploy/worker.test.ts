@@ -212,6 +212,26 @@ const gitHubClosing = new Map<string, unknown[]>();
 const gitHubRuns = new Map<string, { name: string; status: string; conclusion: string | null }[]>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
 const githubIds = new Map([["ana-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104]]);
+const backfilled = `backfilled-${Date.now()}`;
+const installedOnGitHub = new Map<number, string>();
+const reconciling = Promise.withResolvers<void>();
+const listedInstallations = () => [
+  [{ id: 900_001, account: { login: backfilled }, suspended_at: null }],
+  [
+    { id: 900_002, account: { login: backfilled }, suspended_at: "2026-12-01T00:00:00Z" },
+    ...[...installedOnGitHub].map(([id, login]) => ({ id, account: { login }, suspended_at: null })),
+  ],
+];
+const listedRepositories = new Map([
+  ["ghs_installation_900001", [[{ id: 9001, full_name: `${backfilled}/tools`, private: false }], [{ id: 9002, full_name: `${backfilled}/vault`, private: true }]]],
+  ["ghs_installation_900002", [[{ id: 9003, full_name: `${backfilled}/frozen`, private: false }]]],
+]);
+const appSigned = (authorization: string | undefined) => {
+  const [header, payload, signature] = (authorization ?? "").replace(/^Bearer /, "").split(".");
+  const signed =
+    header !== undefined && payload !== undefined && signature !== undefined && verify("sha256", Buffer.from(`${header}.${payload}`), githubApp.publicKey, Buffer.from(signature, "base64url"));
+  return signed ? (JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: unknown; iat: number; exp: number }) : undefined;
+};
 const github = createServer((request, response) => {
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
@@ -224,16 +244,28 @@ const github = createServer((request, response) => {
     }
     const minting = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(request.url ?? "");
     if (request.method === "POST" && minting) {
-      const [header, payload, signature] = (request.headers.authorization ?? "").replace(/^Bearer /, "").split(".");
-      const signed =
-        header !== undefined &&
-        payload !== undefined &&
-        signature !== undefined &&
-        verify("sha256", Buffer.from(`${header}.${payload}`), githubApp.publicKey, Buffer.from(signature, "base64url"));
-      if (!signed) return reply(401, {});
-      const claims = JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: unknown; iat: number; exp: number };
+      const claims = appSigned(request.headers.authorization);
+      if (claims === undefined) return reply(401, {});
       minted.push({ installation: minting[1] ?? "", iss: claims.iss, lifetime: claims.exp - claims.iat });
-      return reply(201, { token: "ghs_installation", expires_at: "2026-12-05T13:00:00Z" });
+      const token = listedRepositories.has(`ghs_installation_${minting[1]}`) ? `ghs_installation_${minting[1]}` : "ghs_installation";
+      return reply(201, { token, expires_at: "2026-12-05T13:00:00Z" });
+    }
+    const listing = /^\/(app\/installations|installation\/repositories)\?per_page=100(?:&page=(\d+))?$/.exec(request.url ?? "");
+    if (request.method === "GET" && listing) {
+      const page = Number(listing[2] ?? "1");
+      const answer = () => {
+        const pages =
+          listing[1] === "app/installations"
+            ? appSigned(request.headers.authorization) && listedInstallations()
+            : listedRepositories.get((request.headers.authorization ?? "").replace(/^Bearer /, ""));
+        if (pages === undefined) return reply(401, { message: "Bad credentials" });
+        const next = page < pages.length ? { link: `<${process.env.GITHUB_API}/${listing[1]}?per_page=100&page=${page + 1}>; rel="next"` } : {};
+        const entries = pages[page - 1] ?? [];
+        response.writeHead(200, { "content-type": "application/json", ...next });
+        return response.end(JSON.stringify(listing[1] === "app/installations" ? entries : { total_count: entries.length, repositories: entries }));
+      };
+      if (listing[1] === "app/installations" && page === 1) return void reconciling.promise.then(answer);
+      return answer();
     }
     if (request.method === "POST" && request.url === "/graphql") {
       const { owner, name, number } = (JSON.parse(raw) as { variables: { owner: string; name: string; number: number } }).variables;
@@ -794,7 +826,7 @@ const forgetEscrowPeriod = (id: string, transaction: string) =>
 const hmac = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
 test(
-  "refuses a webhook GitHub did not sign, records which repositories each installation of the App grants, as its signed deliveries say, follows a repository renamed, transferred, made private or public, or deleted, and never confirms a private repository to anyone who asks",
+  "refuses a webhook GitHub did not sign, records which repositories each installation of the App grants, as its signed deliveries say and as GitHub lists them, follows a repository renamed, transferred, made private or public, or deleted, and never confirms a private repository to anyone who asks",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -804,7 +836,17 @@ test(
       HttpClient.post(`${base}/api/github/webhook`, {
         body: HttpBody.text(JSON.stringify(payload), "application/json"),
         headers: { "x-github-event": event, ...(signature === "" ? {} : { "x-hub-signature-256": signature }) },
-      }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+      }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))),
+        Effect.tap(({ status }) =>
+          Effect.sync(() => {
+            const { action, installation: at } = payload as { action?: unknown; installation?: { id: number; account?: { login: string } } };
+            if (event !== "installation" || status !== 200 || at === undefined) return;
+            if (action === "created") installedOnGitHub.set(at.id, at.account?.login ?? "");
+            if (action === "deleted") installedOnGitHub.delete(at.id);
+          }),
+        ),
+      );
     const answer = (slug: string) => HttpClient.get(`${base}/api/github/repos/${slug}`).pipe(Effect.flatMap((response) => response.json));
     const installed = (name: string) => answer(`${owner}/${name}`).pipe(Effect.map((body) => (body as { installed: boolean }).installed));
     const repo = (id: number, name: string, secret = false) => ({ id, full_name: `${owner}/${name}`, private: secret });
@@ -870,6 +912,18 @@ test(
     expect([yield* answer(elsewhere), yield* installed("secret")]).toEqual([unknown(elsewhere), false]);
     expect(yield* deliver("installation", created)).toEqual({ status: 200, body: { ok: true, applied: false } });
     expect(yield* installed("widgets")).toBe(false);
+
+    const stale = { action: "created", installation: { id: installation + 1, account: { login: owner } }, repositories: [repo(8, "stale")] };
+    expect(yield* deliver("installation", stale)).toEqual({ status: 200, body: { ok: true, applied: true } });
+    expect(yield* installed("stale")).toBe(true);
+    installedOnGitHub.delete(stale.installation.id);
+    reconciling.resolve();
+    const backfill = (name: string) => answer(`${backfilled}/${name}`).pipe(Effect.map((body) => (body as { installed: boolean }).installed));
+    yield* backfill("tools").pipe(
+      Effect.filterOrFail((found) => found, () => new Error("the installation GitHub lists is not reconciled yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect([yield* backfill("vault"), yield* backfill("frozen"), yield* installed("stale")]).toEqual([false, false, false]);
 
     expect(yield* deliver("ping", { zen: "Keep it logically awesome." })).toEqual({ status: 202, body: { ok: true, ignored: "ping" } });
     expect((yield* deliver("installation", { action: "created", repositories: [] })).status).toBe(400);
