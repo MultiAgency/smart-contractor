@@ -358,8 +358,8 @@ const pages: readonly Page[] = [
         title: "Authentication",
         body: (
           <>
-            <P>A POST carries a bearer token for the role the route names. Without one the Worker answers 401, and with another role's token 403. <C>retain</C> and <C>fund</C> take no token: the x402 payment or the client account transaction proves who sent them.</P>
-            <Code title="request" code={`curl -X POST ${location.origin}/api/budgets/<id>/stop \\\n  -H "Authorization: Bearer <token>"`} />
+            <P>A POST carries a bearer token for the role the route names. Without one the Worker answers 401, and with another role's token 403. <C>retain</C> takes no token: the x402 payment proves who sent it. <C>fund</C> and <C>stop</C> are sent by the account that signed their client account transaction, signed in by a customer token or a GitHub sign-in linked to that account.</P>
+            <Code title="request" code={`curl -X POST ${location.origin}/api/budgets/<id>/merge \\\n  -H "Authorization: Bearer <token>" -d '{"job": 1}'`} />
           </>
         ),
       },
@@ -373,10 +373,10 @@ const pages: readonly Page[] = [
               [<C>GET /api/health</C>, "Anyone"],
               [<C>GET /api/budgets/:id</C>, "Anyone, for a public repository the App is installed on; otherwise its customer and the Contractor"],
               [<C>POST …/retain</C>, "Whoever pays the retainer over x402, who becomes the customer"],
-              [<C>POST …/fund</C>, "The account that funded the client account, named by its transaction"],
+              [<C>POST …/fund, stop</C>, "The account that funded the client account, named by its transaction"],
               [<C>POST …/submission</C>, "Anyone; the agent signs the ERC-8183 submit it answers"],
               [<C>GET …/refunds</C>, "Anyone; any account may sign the client account calls it answers, which pay only the customer"],
-              [<C>POST …/merge, stop, expire, endPeriod</C>, "The budget's customer"],
+              [<C>POST …/merge, expire, endPeriod</C>, "The budget's customer"],
               [<C>POST …/commit, passCheck, close</C>, "The Contractor"],
             ]}
           />

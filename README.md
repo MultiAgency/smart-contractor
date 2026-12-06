@@ -169,8 +169,10 @@ does, never the id.
   account books the fee released in the same transaction. The escrow refuses a completion at or past the job's expiry.
 - **Refund:** a job the Contractor rejects through the client account returns its fee to the customer in the same
   transaction. A job not completed by its expiry returns its fee through `settle`, which anyone may call. Once the period
-  is over, `refundUncommitted`, which anyone may call, returns what no job holds; `stop` returns it to the customer at
-  once. The Worker calls each as soon as it is due, and the budget's refunds route offers whoever may read the budget
+  is over, `refundUncommitted`, which anyone may call, returns what no job holds; `stop`, which the customer signs from the account
+  that funded the budget, returns it to them at once, and the Worker records the stop from its `Stopped` event. Once the
+  client account holds a budget stopped, the Contractor hires nobody on it; a stop that lands while a hire is being
+  committed leaves that job booked until it expires, when the books return its fee too. The Worker calls each as soon as it is due, and the budget's refunds route offers whoever may read the budget
   the calls that are due if the Worker hasn't.
 
 Money in the client account only ever goes to an agent the Contractor hired, through the ERC-8183 escrow, or back to the

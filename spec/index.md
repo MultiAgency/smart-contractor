@@ -659,6 +659,11 @@ pure val fair_expire = "weak"
 > when the period ends, and for each job not merged by its deadline, so that I
 > pay only for work I merged, and I need nobody's help to get it.
 
+A stop is recorded only from the client account's confirmed `Stopped` event
+for the budget, sent as the account that funded it. The request names only the
+transaction: the customer signs `stop` on the client account from that
+account, which refunds what is uncommitted to them in the same transaction.
+
 ### Time passes
 
 ```quint
@@ -852,7 +857,8 @@ pure def lawAStrangerGetsASubmissionOnlyForAPublicInstalledRepository(openReposi
 
 The customer may also expire a job or end the period, as anyone may. Funding
 is recorded only from the client account's confirmed `Funded` event for the budget,
-sent as the account that funded it; the request names only the transaction.
+and stopping only from its confirmed `Stopped` event, each sent as the account
+that funded the budget; the request names only the transaction.
 
 ```quint
 pure val retainRoute: Endpoint = { method: Post, path: "/api/budgets/:id/retain", does: "retain", as: senderName(Customer), machine: reflected }

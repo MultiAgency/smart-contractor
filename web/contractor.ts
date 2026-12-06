@@ -4,7 +4,7 @@ import { type PaymentRequirements, paymentHeaders, paymentRequired, settledTrans
 
 export type { PaymentRequirements } from "./x402.ts";
 
-import { type ContractCall, fundingRefusal, refundRefusal } from "../src/hedera/calls.ts";
+import { type ContractCall, fundingRefusal, refundRefusal, stopCall } from "../src/hedera/calls.ts";
 
 export type { ContractCall } from "../src/hedera/calls.ts";
 export { budgetId, isoWeek, parseRepository, type Repository } from "../src/github/repository.ts";
@@ -114,17 +114,33 @@ export async function fundBudget(wallet: Wallet, id: string, repository: string,
   return funded;
 }
 
+/** The client account holding a budget, as this site knows it, and what it holds for the customer now. */
+export interface Held {
+  /** The client account holding the budget, when it is one this site knows. */
+  readonly account?: string;
+  /** Whether it holds the budget active, so its customer may stop it there. */
+  readonly active: boolean;
+  /** The calls anyone may sign for it to pay the customer back. */
+  readonly calls: readonly ContractCall[];
+}
+
 // spec/index.md, "Nobody has to ask for what is not spent"
-/** The calls anyone may sign now for the client account holding budget `id` to pay its customer back, refused unless that account is one this site knows and each call is its own refund or settle of that budget. */
-export async function dueRefundCalls(id: string): Promise<readonly ContractCall[]> {
+/**
+ * The client account holding budget `id` and what it owes its customer back now, refused unless that account is one
+ * this site knows and each call is its own refund or settle of that budget.
+ */
+export async function heldFor(id: string): Promise<Held> {
   const answer = await fetch(budgetPath(id, "refunds"), { credentials: "same-origin" });
-  if (!answer.ok) throw await refusal(answer, "What the client account owes back could not be read");
-  const { account, calls } = (await answer.json()) as { readonly account?: string; readonly calls: readonly ContractCall[] };
-  if (calls.length === 0) return calls;
+  if (!answer.ok) throw await refusal(answer, "What the client account holds could not be read");
+  const { account, active = false, calls } = (await answer.json()) as { readonly account?: string; readonly active?: boolean; readonly calls: readonly ContractCall[] };
   const known = config.clientAccountContract === "" ? [] : [config.clientAccountContract, ...config.retiredClientAccounts];
-  const refused = account === undefined || !known.includes(account) ? `the calls are for ${account ?? "no"} client account, not one this site knows` : refundRefusal(calls, account, await budgetKey(id));
+  if (account === undefined || !known.includes(account)) {
+    if (calls.length > 0) throw new Error(`Refusing to sign: the calls are for ${account ?? "no"} client account, not one this site knows`);
+    return { active: false, calls };
+  }
+  const refused = refundRefusal(calls, account, await budgetKey(id));
   if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
-  return calls;
+  return { account, active, calls };
 }
 
 /** Signs and submits each refund call in order; the client account pays the budget's customer, whoever signs. */
@@ -137,6 +153,24 @@ export async function payBack(wallet: Wallet, calls: readonly ContractCall[], on
 export async function recordFunding(id: string, transaction: string): Promise<void> {
   const recorded = await postJson(budgetPath(id, "fund"), { transaction });
   if (!recorded.ok) throw await refusal(recorded, `Funded in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);
+}
+
+// spec/index.md, "Story: Get back what is not spent"
+/**
+ * Signs the client account's `stop` of the budget from the wallet, which refunds what is uncommitted to its customer in
+ * the same transaction; refused before signing unless the wallet is the budget's customer, whose stop alone stops it.
+ * The transaction, to record with `recordStop`.
+ */
+export async function signStop(wallet: Wallet, id: string, account: string, customer: string): Promise<string> {
+  if (wallet.account !== customer) throw new Error(`Refusing to sign: ${wallet.account} is not the budget's customer, ${customer}, whose stop alone stops it`);
+  const { executeCall } = await import("./hedera.ts");
+  return executeCall(wallet, stopCall(account, await budgetKey(id)));
+}
+
+/** Records the stop of the budget from the client account transaction that made it; safe to retry with the same transaction. */
+export async function recordStop(id: string, transaction: string): Promise<void> {
+  const recorded = await postJson(budgetPath(id, "stop"), { transaction });
+  if (!recorded.ok) throw await refusal(recorded, `Stopped in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);
 }
 
 export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/link")}`;
