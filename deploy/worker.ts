@@ -1062,9 +1062,10 @@ const checkCommit = async (env: SmartContractorEnv, { installation, repository, 
   return { ok: true, value: passed };
 };
 
-/** A pull request closed: when it merged, each job of the Contractor's issues it closes is merged in the name of the account the user who merged linked, and its check is read. */
+// spec/index.md, "Story: Pay what is owed"
+/** A pull request closed: when it merged, each job of the Contractor's issues it closes is merged in the name of the account the user who merged linked, with what proves the merge for a build fee held in escrow, and its check is read. */
 const closedPull = async (env: SmartContractorEnv, pull: Closed): Promise<Handled> => {
-  if (!pull.merged || pull.mergedBy === undefined) return { status: 202, body: { ok: true, ignored: "pull_request.closed without a merge" } };
+  if (!pull.merged || pull.mergedBy === undefined || pull.evidence === undefined) return { status: 202, body: { ok: true, ignored: "pull_request.closed without a merge" } };
   const account = await env.LINKS.getByName("links").account(String(pull.mergedBy));
   if (account === undefined) return { status: 200, body: { ok: true, merged: [], passed: [], unlinked: pull.mergedBy } };
   const closing = { repository: pull.repository.id, slug: pull.repository.fullName, number: pull.number, merged: pull.merged, intoDefaultBranch: pull.intoDefaultBranch };
@@ -1073,7 +1074,9 @@ const closedPull = async (env: SmartContractorEnv, pull: Closed): Promise<Handle
   const merged: { budget: string; job: number }[] = [];
   for (const { budget, number: job } of read.value) {
     if (!SAFE_ID.test(budget) || !Number.isSafeInteger(job)) continue;
-    if (!(await env.BUDGETS.getByName(budget).merge(job, account))) continue;
+    const taken = env.BUDGETS.getByName(budget);
+    if (!(await taken.merge(job, account))) continue;
+    await taken.mergedAs(job, pull.evidence);
     await env.MERGES.getByName("merges").merged(budget, job, pull.repository.id, pull.head, pull.base);
     merged.push({ budget, job });
   }
