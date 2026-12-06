@@ -952,11 +952,18 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   async retain(id: string, pathname: string, held: Held, repository: Retained | undefined): Promise<Answer> {
+    const floor = Date.now() + REFUSAL_FLOOR_MS;
+    const answer = await this.retaining(id, pathname, held, repository);
+    if (answer === NOT_RETAINER) await Effect.runPromise(Effect.sleep(`${Math.max(0, floor - Date.now())} millis`));
+    return answer;
+  }
+
+  private retaining(id: string, pathname: string, held: Held, repository: Retained | undefined): Promise<Answer> {
     return this.gated(async () => {
       const seen = this.store.payment(held.identity);
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
       const refused = seen === undefined ? await notRetainer(this.env, repository, held.payer) : undefined;
-      if (refused !== undefined) return { ...refused, headers: {} };
+      if (refused !== undefined) return refused;
       const budget = await this.settle();
       if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
         const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
@@ -1781,31 +1788,39 @@ const retainedRepository = async (env: SmartContractorEnv, id: string): Promise<
   });
 };
 
-const NOT_RETAINER: Handled = {
+const NOT_RETAINER: Answer = {
   status: 403,
-  body: { ok: false, error: "only an admin of a repository the App is installed on, paying from a Hedera account linked to their GitHub login at /link, retains the Contractor for it: nothing was charged" },
+  body: {
+    ok: false,
+    error:
+      "only an admin of a repository the App is installed on, paying from a Hedera account linked to their GitHub login at /link, retains the Contractor for it. Nothing was charged: an admin may retry the same payment",
+  },
+  headers: {},
 };
+
+/** How soon after a payment is held a refusal to retain is answered at the earliest: longer than asking GitHub whether a payer is an admin takes. */
+const REFUSAL_FLOOR_MS = 2_000;
 
 // spec/index.md, "Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one"
 /**
  * Why `payer` may not retain the Contractor for `repository`, before the payment is settled: undefined when a GitHub
- * login linked to it is the admin of a repository the App is installed on. Every such refusal answers alike, so a payer
- * never learns whether the App is installed on a repository it is not an admin of.
+ * login linked to it is the admin of a repository the App is installed on. Every such refusal, a GitHub failure for
+ * anyone not yet confirmed as the admin among them, answers alike and no sooner than {@link REFUSAL_FLOOR_MS}, so a
+ * payer never learns whether the App is installed on a repository it is not an admin of.
  */
-const notRetainer = async (env: RetainerVetting, repository: Retained | undefined, payer: string): Promise<Handled | undefined> => {
+const notRetainer = async (env: RetainerVetting, repository: Retained | undefined, payer: string): Promise<Answer | undefined> => {
   if (repository === undefined) return NOT_RETAINER;
   const { slug, installation } = repository;
   const users = await env.LINKS.getByName("links").users(payer);
   if (users.length === 0) return NOT_RETAINER;
   const minted = await installationToken(env, installation);
-  if (minted.kind === "unconfigured") return { status: 503, body: { error: "github_not_configured" } };
-  if (minted.kind === "refused") return { status: 502, body: { error: "github_token_refused", status: minted.status, message: "Retry the same payment: it is not charged." } };
+  if (minted.kind === "unconfigured") return { status: 503, body: { error: "github_not_configured" }, headers: {} };
+  if (minted.kind === "refused") return NOT_RETAINER;
   for (const user of users) {
     const admin = await isAdmin(env, minted.token, slug, user).catch((error: unknown) => {
       console.error("github", error);
-      return null;
+      return false;
     });
-    if (admin === null) return { status: 502, body: { error: "github_unavailable", message: "Retry the same payment: it is not charged." } };
     if (admin) return undefined;
   }
   return NOT_RETAINER;
