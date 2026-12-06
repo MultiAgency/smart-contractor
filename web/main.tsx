@@ -1,7 +1,7 @@
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { config, hashscan } from "./config.ts";
-import { budgetId, fundBudget, parseRepository, payRetainer } from "./contractor.ts";
+import { budgetId, budgetStanding, checkoutSignIn, currentBudgetId, fundBudget, githubLink, linkAccount, parseRepository, payRetainer, recordFunding, usdcBalance } from "./contractor.ts";
 import type { Wallet } from "./hedera.ts";
 import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow, Shape } from "./art.tsx";
 import { Button, Money, Shell, Step, type StepState, Steps, type Transaction, errorText } from "./ui.tsx";
@@ -175,21 +175,91 @@ function Landing() {
   );
 }
 
+const savedWalletSession = async (): Promise<boolean> => {
+  if (Object.keys(localStorage).some((key) => key.startsWith("wc@"))) return true;
+  const databases = await indexedDB.databases?.().catch(() => []) ?? [];
+  return databases.some((database) => database.name?.startsWith("WALLET_CONNECT") === true);
+};
+
 const ready: StepState = { kind: "ready" };
 const waiting: StepState = { kind: "waiting" };
 
 function Start() {
-  const [repository, setRepository] = useState("");
+  const [repository, setRepository] = useState(() => sessionStorage.getItem("checkout.repository") ?? "");
   const [budget, setBudget] = useState("100");
+  const [goal, setGoal] = useState("");
+  const [fundedFor, setFundedFor] = useState<{ readonly repository: string; readonly transaction: string }>();
   const [wallet, setWallet] = useState<Wallet>();
+  const [balance, setBalance] = useState<number | null>();
   const [connecting, setConnecting] = useState<StepState>(ready);
   const [retaining, setRetaining] = useState<StepState>(ready);
   const [funding, setFunding] = useState<StepState>(ready);
+  const [github, setGithub] = useState<{ readonly login: string; readonly account: string | undefined } | null>();
+  const [linking, setLinking] = useState<StepState>(ready);
 
   const repo = parseRepository(repository);
   const id = repo === undefined ? undefined : budgetId(repo, new Date());
   const amount = Number(budget);
   const amountValid = Number.isFinite(amount) && amount > 0;
+  const fundedIn = fundedFor !== undefined && fundedFor.repository === repository ? fundedFor.transaction : undefined;
+  const retainerDue = retaining.kind === "done" ? 0 : config.retainer.usdc;
+  const fundingDue = funding.kind === "done" ? 0 : amountValid ? amount : 0;
+  const short = balance === undefined || balance === null ? undefined : retainerDue + fundingDue > balance ? retainerDue + fundingDue - balance : undefined;
+
+  useEffect(() => {
+    if (config.walletConnectProjectId === "") return;
+    let live = true;
+    savedWalletSession()
+      .then((saved) => (saved ? import("./hedera.ts").then(({ restoreWallet }) => restoreWallet(config.walletConnectProjectId)) : undefined))
+      .then((restored) => {
+        if (!live || restored === undefined) return;
+        setWallet((current) => current ?? restored);
+        setConnecting({ kind: "done", transactions: [] });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (wallet === undefined) return;
+    let live = true;
+    usdcBalance(wallet.account).then((usdc) => live && setBalance(usdc ?? null));
+    return () => {
+      live = false;
+    };
+  }, [wallet, retaining.kind, funding.kind]);
+
+  useEffect(() => {
+    sessionStorage.setItem("checkout.repository", repository);
+  }, [repository]);
+
+  useEffect(() => {
+    let live = true;
+    githubLink().then((found) => live && setGithub(found ?? null));
+    return () => {
+      live = false;
+    };
+  }, [linking.kind]);
+
+  useEffect(() => {
+    if (repo === undefined) return;
+    let live = true;
+    setRetaining(ready);
+    setFunding(ready);
+    currentBudgetId(repo, new Date())
+      .then(budgetStanding)
+      .then((standing) => {
+        if (!live) return;
+        if (standing.retainer > 0) setRetaining({ kind: "done", transactions: [] });
+        if (standing.funded > 0) setFunding({ kind: "done", transactions: [] });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [repo?.owner, repo?.name]);
 
   const connect = async () => {
     setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
@@ -203,10 +273,10 @@ function Start() {
   };
 
   const retain = async () => {
-    if (wallet === undefined || id === undefined) return;
+    if (wallet === undefined || repo === undefined) return;
     setRetaining({ kind: "busy", doing: "Sign the retainer in your wallet" });
     try {
-      const transactionId = await payRetainer(wallet, id);
+      const transactionId = await payRetainer(wallet, await currentBudgetId(repo, new Date()));
       setRetaining({ kind: "done", transactions: [{ label: "Retainer", id: transactionId }] });
     } catch (error) {
       setRetaining({ kind: "failed", error: errorText(error), transactions: [] });
@@ -214,19 +284,36 @@ function Start() {
   };
 
   const fund = async () => {
-    if (wallet === undefined || id === undefined) return;
-    const signed: Transaction[] = [];
-    setFunding({ kind: "busy", doing: "Sign the approval, then the funding, in your wallet" });
+    if (wallet === undefined || repo === undefined) return;
+    const id = await currentBudgetId(repo, new Date());
+    const signed: Transaction[] = fundedIn === undefined ? [] : [{ label: "Fund the budget", id: fundedIn }];
+    setFunding({ kind: "busy", doing: fundedIn === undefined ? "Sign the approval, then the funding, in your wallet" : "Recording the funding" });
     try {
-      await fundBudget(wallet, id, amount, (call, transactionId) => signed.push({ label: call.label, id: transactionId }));
+      const transaction = fundedIn ?? (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })));
+      setFundedFor({ repository, transaction });
+      await recordFunding(id, transaction);
       setFunding({ kind: "done", transactions: signed });
     } catch (error) {
       setFunding({ kind: "failed", error: errorText(error), transactions: signed });
     }
   };
 
+  const link = async () => {
+    if (wallet === undefined) return;
+    setLinking({ kind: "busy", doing: "Sign the link in your wallet" });
+    try {
+      await linkAccount(wallet);
+      setLinking({ kind: "done", transactions: [] });
+    } catch (error) {
+      setLinking({ kind: "failed", error: errorText(error), transactions: [] });
+    }
+  };
+
+  const linked = wallet !== undefined && github?.account === wallet.account;
   const retainState = wallet === undefined ? waiting : retaining;
-  const fundState = retaining.kind === "done" ? funding : waiting;
+  const linkState: StepState = retaining.kind !== "done" ? waiting : linked ? { kind: "done", transactions: [] } : linking.kind === "done" ? ready : linking;
+  const fundState = retaining.kind === "done" && linked ? funding : waiting;
+  const finished = retaining.kind === "done" && funding.kind === "done" && repo !== undefined;
 
   return (
     <section id="start" className="scroll-mt-4 px-5 pb-24" aria-labelledby="checkout" data-proto-id="start">
@@ -254,37 +341,91 @@ function Start() {
           </label>
           {id !== undefined && <p className="text-sm text-muted-foreground">Budget <span className="font-mono text-foreground">{id}</span></p>}
           {repository !== "" && repo === undefined && <p className="text-sm text-destructive">Enter it as owner/repo</p>}
+          <dl className="flex flex-col gap-2 border-t border-border pt-5 text-sm" aria-label="Order summary">
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted-foreground">Retainer, this {config.retainer.per}</dt>
+              <dd className="font-mono">{retaining.kind === "done" ? "paid" : <Money usdc={config.retainer.usdc} />}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted-foreground">Work budget, in escrow, refunded if unspent</dt>
+              <dd className="font-mono">{funding.kind === "done" ? "funded" : <Money usdc={amountValid ? amount : 0} />}</dd>
+            </div>
+            <div className="flex justify-between gap-4 border-t border-border pt-2 font-medium">
+              <dt>Due now</dt>
+              <dd className="font-mono"><Money usdc={retainerDue + fundingDue} /> USDC</dd>
+            </div>
+          </dl>
         </div>
-        <Steps>
-          <Step n={1} title={`Install our GitHub App, ${config.githubApp.name}`} state={ready}>
-            <p className="text-sm text-muted-foreground">Install it on the repository before you pay: it is how you grant us the repository, and uninstalling it takes the repository back.</p>
-            <a className="action w-fit px-4 py-2" href={config.githubApp.install} target="_blank" rel="noreferrer">Install {config.githubApp.name}</a>
-          </Step>
-          <Step
-            n={2}
-            title="Connect a Hedera wallet"
-            state={connecting}
-            outcome={wallet && (
-              <a className="font-mono text-sm underline underline-offset-4" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">
-                {wallet.account}
+        {finished ? (
+          <div className="flex flex-col gap-5" role="status" data-proto-id="done">
+            <span className="flex size-10 items-center justify-center rounded-full bg-ok text-primary-foreground" aria-hidden="true">✓</span>
+            <h3 className="text-2xl font-light tracking-display">You're set for {repo.owner}/{repo.name}</h3>
+            <ol className="flex list-decimal flex-col gap-2 pl-5 text-muted-foreground">
+              <li>The Contractor reads the repository and writes agent-ready issues in it.</li>
+              <li>Agents claim them by comment and open pull requests.</li>
+              <li>A fee leaves the escrow only when its pull request merges with the check passing.</li>
+              <li>Whatever isn't spent by the end of the {config.retainer.per} comes back to your wallet.</li>
+            </ol>
+            <div className="flex flex-wrap gap-3">
+              <a className="action px-4 py-2" href={`/budget?id=${encodeURIComponent(budgetId(repo, new Date()))}`}>Open the budget</a>
+              <a className="rounded-full border border-border px-4 py-2 text-sm" href={`https://github.com/${repo.owner}/${repo.name}/issues`} target="_blank" rel="noreferrer">Watch the issues</a>
+              {wallet !== undefined && <a className="rounded-full border border-border px-4 py-2 text-sm" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">Your account on HashScan</a>}
+              {config.hcsTopic !== "" && <a className="rounded-full border border-border px-4 py-2 text-sm" href={hashscan.topic(config.hcsTopic)} target="_blank" rel="noreferrer">Event log</a>}
+            </div>
+            {[...(retaining.kind === "done" ? retaining.transactions : []), ...(funding.kind === "done" ? funding.transactions : [])].map((transaction) => (
+              <a key={transaction.id} className="flex flex-wrap items-baseline gap-x-2 text-sm" href={hashscan.transaction(transaction.id)} target="_blank" rel="noreferrer">
+                <span className="text-muted-foreground">{transaction.label}</span>
+                <span className="break-all font-mono underline underline-offset-4">{transaction.id}</span>
               </a>
-            )}
-          >
-            <Button onClick={connect} disabled={connecting.kind === "busy"}>Connect wallet</Button>
-          </Step>
-          <Step n={3} title={`Pay the retainer, ${config.retainer.usdc} USDC`} state={retainState}>
-            <Button onClick={retain} disabled={id === undefined || retaining.kind === "busy"}>
-              {id === undefined ? "Enter the repository first" : `Pay ${config.retainer.usdc} USDC`}
-            </Button>
-          </Step>
-          <Step n={4} title="Approve and fund the budget" state={fundState}>
-            <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
-              Budget, USDC
-              <input className="field" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} aria-invalid={!amountValid} />
-            </label>
-            <Button onClick={fund} disabled={!amountValid || funding.kind === "busy"}>Approve and fund</Button>
-          </Step>
-        </Steps>
+            ))}
+          </div>
+        ) : (
+          <Steps>
+            <Step n={1} title={`Install our GitHub App, ${config.githubApp.name}`} state={ready}>
+              <p className="text-sm text-muted-foreground">Install it on the repository before you pay: it is how you grant us the repository, and uninstalling it takes the repository back.</p>
+              <a className="action w-fit px-4 py-2" href={config.githubApp.install} target="_blank" rel="noreferrer">Install {config.githubApp.name}</a>
+            </Step>
+            <Step
+              n={2}
+              title="Connect a Hedera wallet"
+              state={connecting}
+              outcome={wallet && (
+                <p className="flex flex-wrap items-baseline gap-x-3 text-sm">
+                  <a className="font-mono underline underline-offset-4" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>
+                  {balance !== undefined && <span className="text-muted-foreground">{balance === null ? "USDC not associated yet" : <><Money usdc={balance} /> USDC</>}</span>}
+                </p>
+              )}
+            >
+              <Button onClick={connect} disabled={connecting.kind === "busy"}>Connect wallet</Button>
+            </Step>
+            <Step n={3} title={`Pay the retainer, ${config.retainer.usdc} USDC`} state={retainState} outcome={retaining.kind === "done" && retaining.transactions.length === 0 && <p className="text-sm text-muted-foreground">Already paid for this {config.retainer.per}.</p>}>
+              <Button onClick={retain} disabled={id === undefined || retaining.kind === "busy"}>
+                {id === undefined ? "Enter the repository first" : `Pay ${config.retainer.usdc} USDC`}
+              </Button>
+            </Step>
+            <Step n={4} title="Link your GitHub to this wallet" state={linkState} outcome={github && <p className="text-sm text-muted-foreground">@{github.login} funds from {github.account}</p>}>
+              <p className="text-sm text-muted-foreground">Funds can only come from a wallet a GitHub login has signed for, so refunds and the books name a real person.</p>
+              {github === null || github === undefined ? (
+                <a className="action self-start px-4 py-2" href={checkoutSignIn}>Sign in with GitHub</a>
+              ) : (
+                <Button onClick={link} disabled={linking.kind === "busy"}>Link @{github.login} to {wallet?.account}</Button>
+              )}
+            </Step>
+            <Step n={5} title="Approve and fund the budget" state={fundState}>
+              <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
+                Budget, USDC
+                <input className="field" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} aria-invalid={!amountValid} />
+              </label>
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                Goal for the period, optional
+                <textarea className="field" rows={2} maxLength={500} value={goal} onChange={(e) => setGoal(e.target.value)} />
+              </label>
+              <p className="text-sm text-muted-foreground">Two signatures: one lets the escrow take this amount of USDC, the other moves it in.</p>
+              <Button onClick={fund} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Approve and fund" : "Record the funding"}</Button>
+            </Step>
+            {short !== undefined && wallet !== undefined && <li className="relative pl-12 text-sm text-destructive" role="alert">Your wallet is <Money usdc={short} /> USDC short of what's due now.</li>}
+          </Steps>
+        )}
       </div>
     </section>
   );

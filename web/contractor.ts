@@ -4,50 +4,36 @@ import { type PaymentRequirements, paymentHeaders, paymentRequired, settledTrans
 
 export type { PaymentRequirements } from "./x402.ts";
 
-/** One contract call the Contractor hands back for the customer to sign: the USDC approval, then `fund` (#19). */
-export interface ContractCall {
-  readonly label: string;
-  readonly contractId: string;
-  readonly data: string;
-  readonly gas: number;
+import { type ContractCall, fundingRefusal } from "../src/hedera/calls.ts";
+
+export type { ContractCall } from "../src/hedera/calls.ts";
+export { budgetId, isoWeek, parseRepository, type Repository } from "../src/github/repository.ts";
+import { type Repository, budgetId, legacyBudgetId } from "../src/github/repository.ts";
+
+/** The repository's budget this week: under its name before `<owner>.<repo>` if it was retained under that name this week, else under its own. */
+export async function currentBudgetId(repository: Repository, date: Date): Promise<string> {
+  const legacy = legacyBudgetId(repository, date);
+  if (legacy !== undefined) {
+    const read = await fetch(`/api/budgets/${encodeURIComponent(legacy)}`, { credentials: "same-origin" }).catch(() => undefined);
+    const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly budget?: { readonly retainer?: number } } | undefined) : undefined;
+    if ((body?.budget?.retainer ?? 0) > 0) return legacy;
+  }
+  return budgetId(repository, date);
 }
 
-export type Repository = { readonly owner: string; readonly name: string } & { readonly __brand: "Repository" };
-
-const part = /^[A-Za-z0-9._-]{1,39}$/;
-
-export function parseRepository(input: string): Repository | undefined {
-  const [owner, name, ...rest] = input.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, "").split("/");
-  return owner && name && rest.length === 0 && part.test(owner) && part.test(name) ? ({ owner, name } as Repository) : undefined;
+/** What the Contractor holds for the budget so far, in USDC (the books keep cents): the retainer paid and the amount funded; zero for a budget it has never seen. */
+export async function budgetStanding(id: string): Promise<{ readonly retainer: number; readonly funded: number }> {
+  const read = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin" }).catch(() => undefined);
+  const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly budget?: { readonly retainer?: number; readonly funded?: number } } | undefined) : undefined;
+  return { retainer: (body?.budget?.retainer ?? 0) / 100, funded: (body?.budget?.funded ?? 0) / 100 };
 }
 
-/** The ISO week a date falls in, as `yyyy-ww`. */
-export function isoWeek(date: Date): string {
-  const day = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  day.setUTCDate(day.getUTCDate() + 4 - (day.getUTCDay() || 7));
-  const yearStart = Date.UTC(day.getUTCFullYear(), 0, 1);
-  const week = Math.ceil(((day.getTime() - yearStart) / 86_400_000 + 1) / 7);
-  return `${day.getUTCFullYear()}-${String(week).padStart(2, "0")}`;
-}
-
-const maxBudgetId = 64;
-
-const fnv1a = (text: string) => {
-  let hash = 0x811c9dc5;
-  for (const char of text) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
-  return hash.toString(16).padStart(8, "0");
-};
-
-/**
- * One customer's retainer and budget for a week share this id: `<owner>-<repo>-<yyyy-ww>` (#8).
- * The week is never cut: a repository too long to fit keeps its prefix and a hash of its full name instead.
- */
-export function budgetId(repository: Repository, date: Date): string {
-  const week = `-${isoWeek(date)}`;
-  const name = `${repository.owner}-${repository.name}`.toLowerCase();
-  const room = maxBudgetId - week.length;
-  const fitted = name.length <= room ? name : `${name.slice(0, room - 9)}-${fnv1a(name)}`;
-  return `${fitted}${week}`;
+/** The account's USDC from the mirror node: undefined when it has not associated USDC or the mirror node could not say. */
+export async function usdcBalance(account: string): Promise<number | undefined> {
+  const read = await fetch(`${config.network.mirror}/api/v1/accounts/${encodeURIComponent(account)}/tokens?token.id=${config.network.usdc}`).catch(() => undefined);
+  const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly tokens?: readonly { readonly balance?: number }[] } | undefined) : undefined;
+  const balance = body?.tokens?.[0]?.balance;
+  return balance === undefined ? undefined : balance / 10 ** config.usdcDecimals;
 }
 
 const budgetPath = (id: string, step: string) => `/api/budgets/${encodeURIComponent(id)}/${step}`;
@@ -91,19 +77,52 @@ export async function payRetainer(wallet: Wallet, id: string): Promise<string> {
   return settledTransactionId(settlement(paid), signed.transactionId);
 }
 
-/** The calls that fund the budget, as the Contractor returns them, each signed and submitted in order (#19). */
-export async function fundBudget(wallet: Wallet, id: string, usdc: number, onSigned: (call: ContractCall, transactionId: string) => void): Promise<void> {
+/** The budget's key in the escrow: the SHA-256 of its id, as 64 hex digits. */
+async function budgetKey(id: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Funds the budget: the Contractor returns USDC's approval and the escrow's `fund` for the repository and amount, the
+ * page refuses them unless they are exactly that, then each is signed and submitted in order (#19). The funding is
+ * recorded by `recordFunding`, which `onSigned` is given the funding's transaction to retry on its own.
+ */
+export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number, goal: string, onSigned: (call: ContractCall, transactionId: string) => void): Promise<string> {
   const { executeCall } = await import("./hedera.ts");
-  const answer = await postJson(budgetPath(id, "funding"), { account: wallet.account, amount: toUnits(usdc).toString() });
-  if (!answer.ok) throw await refusal(answer, "The Contractor has no funding calls for this budget yet");
+  if (config.escrowContract === "") throw new Error("No escrow contract is configured to fund");
+  const units = toUnits(usdc);
+  const answer = await postJson(budgetPath(id, "funding"), { repository, account: wallet.account, amount: units.toString(), ...(goal.trim() === "" ? {} : { goal: goal.trim() }) });
+  if (!answer.ok) throw await refusal(answer, "The Contractor has no funding calls for this budget");
   const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
-  const signable = [config.network.usdc, config.escrowContract].filter((id) => id !== "");
-  const stranger = calls.find((call) => !signable.includes(call.contractId));
-  if (stranger !== undefined) throw new Error(`Refusing to sign a call to ${stranger.contractId}: only USDC and the escrow contract are expected`);
-  for (const call of calls) onSigned(call, await executeCall(wallet, call));
+  const expected = { usdc: config.network.usdc, escrow: config.escrowContract, ...(config.escrowAddress === "" ? {} : { escrowAddress: config.escrowAddress }), budget: await budgetKey(id), units };
+  const refused = fundingRefusal(calls, expected, Math.floor(Date.now() / 1000));
+  if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
+  let funded = "";
+  for (const call of calls) {
+    funded = await executeCall(wallet, call);
+    onSigned(call, funded);
+  }
+  return funded;
+}
+
+/** Records the funding of the budget from the escrow transaction that made it; safe to retry with the same transaction. */
+export async function recordFunding(id: string, transaction: string): Promise<void> {
+  const recorded = await postJson(budgetPath(id, "fund"), { transaction });
+  if (!recorded.ok) throw await refusal(recorded, `Funded in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);
 }
 
 export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/link")}`;
+
+export const checkoutSignIn = `/api/github/login?return=${encodeURIComponent("/#start")}`;
+
+/** The signed-in GitHub login and the Hedera account it is linked to, or undefined when signed out. */
+export async function githubLink(): Promise<{ readonly login: string; readonly account: string | undefined } | undefined> {
+  const answer = await fetch("/api/github/session", { credentials: "same-origin" }).catch(() => undefined);
+  if (answer === undefined || !answer.ok) return undefined;
+  const body = (await answer.json().catch(() => undefined)) as { readonly login?: unknown; readonly account?: unknown } | undefined;
+  return typeof body?.login === "string" ? { login: body.login, account: typeof body.account === "string" ? body.account : undefined } : undefined;
+}
 
 /** The GitHub login of this browser's session, from the App's sign-in (#24), or undefined when signed out. */
 export async function githubSession(): Promise<string | undefined> {
