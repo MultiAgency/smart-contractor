@@ -8,6 +8,9 @@ import { openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
 import { Money, type StepState, type Transaction, errorText } from "./ui.tsx";
 
+// spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
+const VISIBILITY = "A public repository's work and money are public, like its code, and anyone can replay its books. A private repository is never shown to be a customer, and its budget is read only by you and the Contractor. Amounts still move on a public ledger: what is hidden is whose they are, not how much.";
+
 const ready: StepState = { kind: "ready" };
 const waiting: StepState = { kind: "waiting" };
 
@@ -265,6 +268,7 @@ export function Setup() {
               <dd className="font-mono"><Money usdc={retainerDue + fundingDue} /> USDC</dd>
             </div>
           </dl>
+          <p className="text-sm text-muted-foreground">{VISIBILITY}</p>
           {short !== undefined && wallet !== undefined && <p className="text-sm text-destructive" role="alert">Your wallet is <Money usdc={short} /> USDC short of what's due now.</p>}
         </section>
         <ol className="flex flex-col divide-y divide-border rounded-2xl border border-border bg-card" aria-label="Setup checklist">

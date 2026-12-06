@@ -11,13 +11,13 @@ export { budgetId, isoWeek, parseRepository, type Repository } from "../src/gith
 import { type Repository, budgetId, legacyBudgetId } from "../src/github/repository.ts";
 
 /** The repository's budget this week: under its name before `<owner>.<repo>` if it was retained under that name this week, else under its own. */
-export async function currentBudget<T extends { readonly budget?: { readonly retainer?: number } }>(repository: Repository, date: Date, read: (id: string) => Promise<T | undefined>): Promise<{ readonly id: string; readonly body: T | undefined }> {
+export async function currentBudget<T extends { readonly budget?: { readonly retainer?: number } } | { readonly kind: "hidden" }>(repository: Repository, date: Date, read: (id: string) => Promise<T | undefined>): Promise<{ readonly id: string; readonly body: T | undefined }> {
   const legacy = legacyBudgetId(repository, date);
   const id = budgetId(repository, date);
   const current = read(id);
   current.catch(() => undefined);
   const old = legacy === undefined ? undefined : await read(legacy).catch(() => undefined);
-  return legacy !== undefined && (old?.budget?.retainer ?? 0) > 0 ? { id: legacy, body: old } : { id, body: await current };
+  return legacy !== undefined && old !== undefined && "budget" in old && (old.budget?.retainer ?? 0) > 0 ? { id: legacy, body: old } : { id, body: await current };
 }
 
 const budgetBody = async (id: string) => {
@@ -82,10 +82,13 @@ export async function payRetainer(wallet: Wallet, id: string): Promise<string> {
   return settledTransactionId(settlement(paid), signed.transactionId);
 }
 
-/** The budget's key in the client account: the SHA-256 of its id, as 64 hex digits. */
+// spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
+/** The budget's key in the client account, as the budget the customer reads answers it: 64 hex digits. */
 async function budgetKey(id: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const read = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin" }).catch(() => undefined);
+  const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly key?: unknown } | undefined) : undefined;
+  if (typeof body?.key !== "string" || !/^[0-9a-f]{64}$/.test(body.key)) throw new Error("Sign in with GitHub as the budget's customer: its key is shown only to them");
+  return body.key;
 }
 
 /**

@@ -816,11 +816,36 @@ pure def refundedTo(b: Budget, who: PersonId): int = if (b.customer == who) b.re
 > I can do to a budget, so that what I am allowed to send is plain from where
 > I send it, and who I am is taken from how I signed in.
 
-### A budget can be read by anyone who has its address
+### A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it
+
+A budget's records on HCS and in the escrow are filed under its **key**: a
+hash of its id under a secret only the Contractor holds, fixed at first use, so
+guessing a repository's name confirms nothing. Anyone may read a public
+repository's budget and key, and replay its books from HCS. A private
+repository's budget shows money its GitHub readers don't see, so only its
+customer (by bearer token, or a GitHub sign-in linked to their account) and the
+Contractor (by bearer token) read it. A job's hired agent, signed in the same
+ways, also gets the call that submits its pull request. Anyone else gets the
+same answer as for a repository without the App, so it never learns whether a
+private repository exists.
 
 ```quint
 import endpoint.* from "./kinds/endpoint"
 pure val readRoute: Endpoint = { method: Get, path: "/api/budgets/:id", does: "", as: "", machine: reflected }
+
+pure def budgetShown(openRepository: bool, contractor: bool, customer: bool): bool = openRepository or contractor or customer
+
+pure def lawOnlyAPublicInstalledRepositoryShowsItsBudgetToAStranger(openRepository: bool): bool =
+  budgetShown(openRepository, false, false) == openRepository
+
+pure def lawTheCustomerAndTheContractorAlwaysReadTheBudget(openRepository: bool, contractor: bool, customer: bool): bool =
+  (contractor or customer) implies budgetShown(openRepository, contractor, customer)
+
+pure def submissionShown(openRepository: bool, contractor: bool, customer: bool, hiredAgent: bool): bool =
+  budgetShown(openRepository, contractor, customer) or hiredAgent
+
+pure def lawAStrangerGetsASubmissionOnlyForAPublicInstalledRepository(openRepository: bool): bool =
+  submissionShown(openRepository, false, false, false) == openRepository
 ```
 
 ### Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer

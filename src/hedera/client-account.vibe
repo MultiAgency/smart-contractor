@@ -23,8 +23,11 @@ export interface Funding {
 /** The mirror node does not have the transaction yet: it may still reach consensus. */
 export error Unconfirmed { transaction: string }
 
-/** The transaction is not one that funded the budget in the current client account, in whole cents, from an account Hedera knows. */
-export error NotFunding { reason: string }
+/**
+ * The transaction is not one that funded the budget in the current client account, in whole cents, from an account Hedera knows;
+ * `ofBudget` when it did emit the budget's `Funded` event, so that the reason tells of the budget's own funding.
+ */
+export error NotFunding { reason: string; ofBudget: boolean }
 
 /** The mirror node could not be asked: nothing is known. */
 export error Unreachable { reason: string }
@@ -81,16 +84,16 @@ export function hederaClientAccounts(config: ClientAccountConfig): ClientAccount
   const read = effect function (budget: string, transaction: string) {
     const called = try ask(() => mirror.contractResult(transaction))
     if (called === undefined) throw new Unconfirmed({ transaction })
-    if (called.result !== "SUCCESS") throw new NotFunding({ reason: `the transaction did not succeed: ${called.result}` })
+    if (called.result !== "SUCCESS") throw new NotFunding({ reason: `the transaction did not succeed: ${called.result}`, ofBudget: false })
     const event = fundedEvent(called.logs, current.contract, budget)
-    if (event === undefined) throw new NotFunding({ reason: "the client account emitted no Funded event for this budget in the transaction" })
+    if (event === undefined) throw new NotFunding({ reason: "the client account emitted no Funded event for this budget in the transaction", ofBudget: false })
     const words = DATA.exec(event.data)
     const customer = ADDRESS_TOPIC.exec(event.topics[2] ?? "")
-    if (words === null || customer === null) throw new NotFunding({ reason: "the Funded event is not the client account's" })
+    if (words === null || customer === null) throw new NotFunding({ reason: "the Funded event is not the client account's", ofBudget: true })
     const units = try word(words[1])
-    if (units % UNITS_PER_CENT !== 0n) throw new NotFunding({ reason: `the amount is not a whole number of cents: ${units} units of USDC` })
+    if (units % UNITS_PER_CENT !== 0n) throw new NotFunding({ reason: `the amount is not a whole number of cents: ${units} units of USDC`, ofBudget: true })
     const funder = try ask(() => mirror.accountAt(`0x${customer[1].toLowerCase()}`))
-    if (funder === undefined) throw new NotFunding({ reason: "the funder has no Hedera account" })
+    if (funder === undefined) throw new NotFunding({ reason: "the funder has no Hedera account", ofBudget: true })
     return { transaction, account: current.contract, funder, funderAddress: `0x${customer[1].toLowerCase()}`, cents: Number(units / UNITS_PER_CENT), periodEnd: Number(try word(words[2])) }
   }
   const held = effect function (at: AccountAt, customer: string, budget: string) {

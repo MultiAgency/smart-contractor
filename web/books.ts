@@ -37,6 +37,7 @@ export type Books =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
   | { readonly kind: "found"; readonly id: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly updating: boolean }
+  | Hidden
   | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
 
 export const cents = (value: number) => value / 100;
@@ -78,10 +79,22 @@ interface Page {
   readonly log: readonly Sent[];
 }
 
-async function readPage(id: string): Promise<Page> {
+// spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
+/** A budget not shown to whoever asked, as a repository the App is not installed on is not: with the link to sign in while nobody is. */
+export interface Hidden {
+  readonly kind: "hidden";
+  readonly signIn: string | undefined;
+}
+
+async function readPage(id: string): Promise<Page | Hidden> {
   const answer = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin", signal: AbortSignal.timeout(patience) }).catch((error: unknown) => {
     throw new Error(error instanceof DOMException && error.name === "TimeoutError" ? `The Contractor's books didn't answer within ${patience / 1000} seconds` : "Couldn't reach the Contractor's books");
   });
+  if (answer.status === 404) return { kind: "hidden", signIn: undefined };
+  if (answer.status === 401) {
+    const { signIn } = (await answer.json()) as { readonly signIn?: unknown };
+    if (typeof signIn === "string" && signIn.startsWith("/api/github/login")) return { kind: "hidden", signIn };
+  }
   if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
   const body = (await answer.json()) as Page;
   return { budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick") };
@@ -89,21 +102,21 @@ async function readPage(id: string): Promise<Page> {
 
 type Found = Extract<Books, { kind: "found" }>;
 
-const asking = new Map<string, Promise<Found>>();
+const asking = new Map<string, Promise<Found | Hidden>>();
 
 const remembered = (key: string): Found | undefined => {
   const saved = stored(`books:${key}`);
   return saved === undefined ? undefined : { ...(saved as Found), updating: true };
 };
 
-function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found> {
+function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found | Hidden> {
   const known = asking.get(key);
   if (known !== undefined) return known;
   const asked = (source.id !== undefined ? readPage(source.id).then((page) => ({ id: source.id!, page })) : currentBudget(source.repository!, new Date(), readPage).then(({ id, body }) => ({ id, page: body! })))
-    .then(({ id, page }): Found => ({ kind: "found", id, budget: page.budget, log: page.log, updating: false }))
+    .then(({ id, page }): Found | Hidden => ("kind" in page ? page : { kind: "found", id, budget: page.budget, log: page.log, updating: false }))
     .finally(() => asking.delete(key));
   asking.set(key, asked);
-  asked.then((found) => keep(`books:${key}`, found)).catch(() => undefined);
+  asked.then((read) => read.kind === "found" && keep(`books:${key}`, read)).catch(() => undefined);
   return asked;
 }
 

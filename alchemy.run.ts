@@ -48,6 +48,7 @@ interface GitHubSecrets {
 const SmartContractor = (
   tokens: Effect.Success<typeof BearerTokens>,
   sessionSecret: Effect.Success<ReturnType<typeof Alchemy.makeRandom>>,
+  budgetKeySecret: Effect.Success<ReturnType<typeof Alchemy.makeRandom>>,
   operatorKey: Option.Option<Redacted.Redacted<string>>,
   github: GitHubSecrets,
   dayMs: number,
@@ -81,6 +82,7 @@ const SmartContractor = (
       ...(process.env.GITHUB_API ? { GITHUB_API: process.env.GITHUB_API } : {}),
       ...(process.env.CONTRACTOR_LOGIN ? { CONTRACTOR_LOGIN: process.env.CONTRACTOR_LOGIN } : {}),
       SESSION_SECRET: sessionSecret,
+      BUDGET_KEY_SECRET: budgetKeySecret,
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
       }),
@@ -207,7 +209,8 @@ export default Alchemy.Stack(
       clientSecret: yield* Config.option(Config.Redacted("GITHUB_CLIENT_SECRET")),
     };
     const sessionSecret = yield* Alchemy.makeRandom("SessionSecret");
-    const worker = yield* SmartContractor(bearerTokens, sessionSecret, operatorKey, github, dayMs, stageTarget.kind === "production").pipe(
+    const budgetKeySecret = yield* Alchemy.makeRandom("BudgetKeySecret");
+    const worker = yield* SmartContractor(bearerTokens, sessionSecret, budgetKeySecret, operatorKey, github, dayMs, stageTarget.kind === "production").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {

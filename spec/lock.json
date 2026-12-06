@@ -267,9 +267,9 @@
       "## Story: Reach the Contractor over HTTP": [
         "8f7f6a76a4f7"
       ],
-      "Story: Reach the Contractor over HTTP / A budget can be read by anyone who has its address": [
-        "e3b0c44298fc",
-        "de9fc45fdeb3",
+      "Story: Reach the Contractor over HTTP / A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it": [
+        "51a9139722ed",
+        "4293a7406fc0",
         "e5a159acca1d"
       ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [

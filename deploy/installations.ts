@@ -134,11 +134,12 @@ export class InstallationsDO extends DurableObject<GitHubEnv> {
   }
 
   /** Every repository the Contractor may work on, as `owner/name`, with the installation it may work on it through. */
-  async installed(): Promise<{ readonly slug: string; readonly installation: number }[]> {
+  async installed(): Promise<{ readonly slug: string; readonly installation: number; readonly private: boolean }[]> {
     return this.ctx.storage.sql
-      .exec<{ slug: string; installation: number }>(
-        "SELECT r.full_name AS slug, r.installation AS installation FROM repositories r JOIN installations i ON i.id = r.installation WHERE i.suspended = 0",
+      .exec<{ slug: string; installation: number; private: number }>(
+        "SELECT r.full_name AS slug, r.installation AS installation, r.private AS private FROM repositories r JOIN installations i ON i.id = r.installation WHERE i.suspended = 0",
       )
-      .toArray();
+      .toArray()
+      .map((row) => ({ slug: row.slug, installation: row.installation, private: row.private === 1 }));
   }
 }
