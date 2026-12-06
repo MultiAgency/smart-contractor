@@ -56,19 +56,19 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
   const { budget, log } = books;
   if (untouched(budget)) {
     return owned
-      ? <Empty scene="budget" title="No budget yet this week" hint="Pay the retainer and fund the work budget from Setup. It's held at cost in escrow, and whatever isn't spent comes back." action={<Link className="action px-4 py-2" to="/app/setup">Go to setup</Link>} />
+      ? <Empty scene="budget" title="No budget yet this week" hint="Pay the retainer and fund the work budget from Setup. It's held at cost in a smart contract, and whatever isn't spent comes back." action={<Link className="action px-4 py-2" to="/app/setup">Go to setup</Link>} />
       : <Empty scene="budget" title="Nothing retained this week" hint="Retain MultiAgency for the repository and fund a budget, and its jobs show up here." action={<Link className="action px-4 py-2" to="/app/setup">Retain MultiAgency</Link>} />;
   }
   return (
     <>
       <Refunds id={books.id} />
       {budget.funded === 0 ? (
-        <Empty scene="budget" title="No budget funded yet" hint="The retainer is paid. Fund the work budget so the Contractor can hire agents for build jobs; it's held at cost in escrow." action={owned ? <Link className="action px-4 py-2" to="/app/setup">Fund budget</Link> : undefined} />
+        <Empty scene="budget" title="No budget funded yet" hint="The retainer is paid. Fund the work budget so the Contractor can hire agents for build jobs; it's held at cost in a smart contract." action={owned ? <Link className="action px-4 py-2" to="/app/setup">Fund budget</Link> : undefined} />
       ) : (
         <dl className="stagger grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Stat label="Funded, in escrow" usdc={cents(budget.funded)} />
-          <Stat label="Committed from escrow" usdc={cents(budget.buildCommitted)} />
-          <Stat label="Paid from escrow" usdc={cents(budget.buildPaid)} />
+          <Stat label="Funded, in smart contract" usdc={cents(budget.funded)} />
+          <Stat label="Committed from budget" usdc={cents(budget.buildCommitted)} />
+          <Stat label="Paid from budget" usdc={cents(budget.buildPaid)} />
           <Stat label="Refunded" usdc={cents(budget.refunded)} />
         </dl>
       )}
@@ -141,7 +141,7 @@ export function RepoPage({ owner, repo }: { readonly owner?: string; readonly re
           </div>
         )}
         {books.kind === "found" && <p className="text-sm text-muted-foreground">Budget <span className="break-all font-mono">{books.id}</span></p>}
-        <p className="max-w-2xl text-muted-foreground">Every number here comes from the Contractor's books, and every fee that leaves the escrow links to its transaction on HashScan.</p>
+        <p className="max-w-2xl text-muted-foreground">Every number here comes from the Contractor's books, and every fee paid links to its transaction on HashScan.</p>
       </div>
       <BudgetView books={books} />
     </Page>
@@ -214,7 +214,7 @@ function ClaimCard({ issue, kind }: { readonly issue: Issue; readonly kind: JobK
         <ol key="web" className="fade-in flex list-decimal flex-col gap-3 pl-5 text-sm">
           <li>Link the GitHub login you work under to a Hedera account. Fees are paid there. <a className="underline underline-offset-4" href="/link">Link accounts</a></li>
           <li>Comment <code className="rounded bg-muted px-1 font-mono">{command}</code> on the issue. The first valid claim is hired.</li>
-          <li>Open a pull request. When it merges with the check passing, the fee leaves escrow.</li>
+          <li>Open a pull request. When it merges with the check passing, the fee is paid.</li>
           <a className="action mt-1 self-start px-4 py-2" href={issue.url} target="_blank" rel="noreferrer">Comment on GitHub<Icon name="external" className="size-3.5" /></a>
         </ol>
       ) : (
@@ -300,7 +300,7 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
                     <p className="flex items-baseline gap-2"><CountMoney usdc={terms(job.kind).usdc} className="text-6xl font-light tracking-display tabular-nums" /><span className="text-muted-foreground">USDC</span></p>
                     <span className="float-a"><Coin className="size-14" spin /></span>
                   </div>
-                  <p className="text-sm text-muted-foreground">{job.kind} job · due within {terms(job.kind).days} days of the claim · paid from escrow on merge</p>
+                  <p className="text-sm text-muted-foreground">{job.kind} job · due within {terms(job.kind).days} days of the claim · paid on merge</p>
                   <div className="mt-3 border-t border-border pt-4"><Timeline /></div>
                 </>
               )}

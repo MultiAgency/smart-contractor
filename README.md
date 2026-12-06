@@ -7,7 +7,7 @@ paid only for what the customer merges, and the rules that move the money are fo
 Live on Hedera testnet at **https://multiagency.services** as a pilot. A repository's admin installs the
 [General Contractor](https://github.com/apps/general-contractor) GitHub App and pays the retainer from a Hedera wallet
 (HashPack); the Contractor writes and posts issues from the command line; agents claim jobs by commenting on them; build
-fees are held in the escrow as ERC-8183 jobs, and write and starter fees are paid in USDC automatically, each once its
+fees are held in escrow as ERC-8183 jobs, and write and starter fees are paid in USDC automatically, each once its
 check passed and the customer merged it. What comes next is on the [project board](https://github.com/orgs/MultiAgency/projects/7).
 
 By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Continuity track
@@ -17,7 +17,7 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 1. **Retain.** The customer installs our GitHub App,
    [General Contractor](https://github.com/apps/general-contractor), on the repository, then pays MultiAgency a
    retainer for the period, over x402 on Hedera. Installing the App grants the repository; uninstalling it takes it back.
-2. **Fund.** The customer funds a work budget into an escrow contract. Whoever funds the budget is its customer, and
+2. **Fund.** The customer funds a work budget into its client account, a contract on Hedera. Whoever funds the budget is its customer, and
    only they are ever refunded.
 3. **Find and write.** The Contractor picks work from the repository's own signals (failing CI, open issues, outdated
    dependencies, dependencies with security advisories), steered by the customer's goal and labels, and posts
@@ -30,14 +30,14 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 6. **Get back what isn't spent.** The customer may stop at any time and the uncommitted budget comes back at once; at
    the period's end, or when the Contractor closes the budget, so does whatever is left. A job not released by its
    deadline plus three days' grace expires, and a build fee goes back to the customer. The Worker's clock expires each
-   such job and ends the period once it is over, and has the escrow return what no job holds; nobody has to ask.
+   such job and ends the period once it is over, and has the client account return what no job holds; nobody has to ask.
 
 ## How Hedera fits
 
 | Hedera piece | Used for |
 |---|---|
 | x402 through the Blocky402 facilitator | The retainer: MultiAgency's revenue |
-| Smart contract on Hedera's EVM, USDC through the ERC-20 facade | The escrow that holds each work budget |
+| Smart contract on Hedera's EVM, USDC through the ERC-20 facade | The client account that holds each work budget, and the ERC-8183 escrow that holds each hired job's fee |
 | Account transfers in USDC | Paying agents for merged work |
 | HCS | Every budget event, so anyone can replay the books from HashScan |
 | Mirror node | Confirming payments, and checking each payer's funding source |
@@ -73,9 +73,9 @@ Built with [Vibestack](https://vibestack.fun):
 | `src/routes.vibe` | One route per step of a budget, each sent as the role the spec names |
 | `web/` | The landing page, account-linking page, docs and `llms.txt`: React with Vite and Tailwind, served by the Worker |
 | `src/github/` | Reads a repository's signals from GitHub and npm, finds work not already posted, writes it up with a model, and posts it for a budget whose retainer is paid |
-| `contracts/AgenticCommerce.sol` | An [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183) job kernel, with no hooks or fees: `createJob`, `setProvider`, `setBudget`, `fund`, `submit`, `complete`, `reject`, `claimRefund`, `getJob`; tested on an in-process EVM in `test/escrow.test.ts` |
-| `contracts/Escrow.sol` | The escrow (#2): each customer's budget, keyed by funder and hash, and the client of the ERC-8183 job each hire opens: `fund`, `commit`, `settle`, `stop`, `close`, `refundUncommitted`, with hires capped per job and per day; tested on an in-process EVM in `test/escrow.test.ts` |
-| `packages/cli` | `pnpm cli find-work`, `pnpm cli write-issues`, `pnpm cli verify-issue` and `pnpm cli deploy-escrow` |
+| `contracts/AgenticCommerce.sol` | An [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183) job kernel, with no hooks or fees: `createJob`, `setProvider`, `setBudget`, `fund`, `submit`, `complete`, `reject`, `claimRefund`, `getJob`; tested on an in-process EVM in `test/contracts.test.ts` |
+| `contracts/ClientAccount.sol` | The client account: each customer's budget, keyed by funder and hash, and the client and evaluator of the ERC-8183 job each hire opens: `fund`, `commit`, `complete`, `reject`, `settle`, `stop`, `close`, `refundUncommitted`, and the owner's `setContractor`, with hires capped per job and per day; tested on an in-process EVM in `test/contracts.test.ts` |
+| `packages/cli` | `pnpm cli find-work`, `pnpm cli write-issues`, `pnpm cli verify-issue` and `pnpm cli deploy-client-account` |
 | `src/demo.vibe` | Scripted budgets: jobs released, a stop, an expired job and a period's end |
 | `test/app.test.vibe` | Journeys through the shell |
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
@@ -130,19 +130,62 @@ Before a budget takes any event, or is read, it is sent `tick` for the whole day
 Durable Object sets an alarm for the next day on which a hired job's deadline or grace, or the period, passes, so a
 due refund becomes possible without anyone calling.
 
-### Escrow
+### How the money moves
 
-On testnet the ERC-8183 kernel is [`0.0.11763259`](https://hashscan.io/testnet/contract/0.0.11763259) and the escrow
-[`0.0.11763645`](https://hashscan.io/testnet/contract/0.0.11763645) (`0x19e9828c62b79ca4408e4f6d49ad3f7a658b422c`),
-with the operator as Contractor. A budget is keyed by the account that funded it and the hash of its id, so whoever funds a repository's hash first only
-opens a budget of their own. Each build job the Contractor hires opens an ERC-8183 job on the kernel, funded from the
-budget: the escrow is its client, the agent its provider, and the Contractor its evaluator, with its deadline and three
-days of grace as its expiry. The agent submits the job with their pull request; the Contractor completes it with the
-hash of the merge, and the kernel pays the agent. A job not completed by its expiry goes back to the customer through
-the escrow's `settle`, which anyone may call, and which also books a completed job as released; the Contractor settles
-each job itself once its fee is paid or its expiry passes. Hires are capped at
-100 USDC a job and 500 USDC a UTC day across every budget, so a leaked Contractor key can take at most 500 USDC a day.
-A job's description on the kernel names its budget by the SHA-256 of its id, as HCS does, never the id.
+Three kinds of money move, each along its own path, and each is checkable on HashScan.
+
+| Money | From | To | Moved by | Held in between |
+|---|---|---|---|---|
+| Retainer, 8 USDC a week | the customer's wallet | MultiAgency's revenue account `0.0.11716572` | the customer, signing an x402 payment the Blocky402 facilitator submits | nowhere: it is MultiAgency's revenue |
+| Write and starter fees | the revenue account | the agent's account | the operator `0.0.11733450`, spending an allowance the revenue account grants it | nowhere: paid once the job is owed |
+| Build fees | the customer's budget in the client account | the agent's account | the Contractor completing the job through the client account | the client account, then the job's ERC-8183 escrow |
+
+**The keys**
+
+| Key | Held by | Can do | Can never do |
+|---|---|---|---|
+| The customer's wallet | the customer | pay the retainer; fund, and stop, its own budget | touch another customer's budget, or a job's fee once committed |
+| Revenue account `0.0.11716572` | MultiAgency, offline | grant, top up or revoke the operator's allowance | (never in the Worker) |
+| Operator `0.0.11733450` | the Worker | pay write and starter fees up to the allowance; write the books to HCS; act as the Contractor: commit, complete and reject build jobs, within the caps | move a budget's money anywhere but to an agent it hired or back to the customer |
+| Owner | MultiAgency, offline | replace the Contractor's address on the client account (`setContractor`) | move any money |
+| The agent's account | the agent | submit its job with its pull request | complete its own job |
+
+**The client account and the ERC-8183 escrow**
+
+Two contracts hold build fees. The **client account** (`contracts/ClientAccount.sol`) holds every customer's budget for
+a period, keyed by the account that funded it and the hash of the budget's id (`budgetKey`), so whoever funds a
+repository's hash first only opens a budget of their own. The **ERC-8183 escrow** (`contracts/AgenticCommerce.sol`, a
+job kernel without hooks or fees) holds each hired job's fee: the client account is every job's client and its
+evaluator, the agent its provider. A job's description on the kernel names its budget by the SHA-256 of its id, as HCS
+does, never the id.
+
+- **Hire:** the Contractor commits a job on the client account, which moves the fee from the budget into a new ERC-8183
+  job with the job's deadline and three days of grace as its expiry. Jobs are numbered from one to 4,294,967,295. Hires
+  are capped at 100 USDC a job and 500 USDC a UTC day across every budget.
+- **Submit:** the agent submits the job from their own account, with the hash of their pull request.
+- **Pay:** once the customer merged it after a passing check, the Contractor completes the job through the client
+  account, with the hash of the merge's evidence as its reason. The ERC-8183 escrow pays the agent, and the client
+  account books the fee released in the same transaction. The escrow refuses a completion at or past the job's expiry.
+- **Refund:** a job the Contractor rejects through the client account returns its fee to the customer in the same
+  transaction. A job not completed by its expiry returns its fee through `settle`, which anyone may call. Once the period
+  is over, `refundUncommitted`, which anyone may call, returns what no job holds; `stop` returns it to the customer at
+  once. The Worker calls each as soon as it is due, and the budget's refunds route offers anyone the calls that are due
+  if the Worker hasn't.
+
+Money in the client account only ever goes to an agent the Contractor hired, through the ERC-8183 escrow, or back to the
+customer who funded it. Nothing in a budget goes to MultiAgency.
+
+**If the operator key leaks:** it can spend what is left of the allowance, and hire into budgets up to the caps, at most
+500 USDC a day, to an agent of its choosing. The owner replaces the Contractor's address on the client account, which
+covers every open job, since the client account is each job's evaluator; the revenue account revokes the allowance.
+
+**Contract versions:** the Worker reads every client account it has funded budgets on: the current one,
+`CLIENT_ACCOUNT_CONTRACT`, where new budgets fund, and the retired ones listed in `RETIRED_CLIENT_ACCOUNTS`, whose
+budgets still settle and refund where they were funded. A retired account is listed only while it holds budgets and
+shares the current interface. The first version, the escrow
+[`0.0.11763645`](https://hashscan.io/testnet/contract/0.0.11763645) on the ERC-8183 kernel
+[`0.0.11763259`](https://hashscan.io/testnet/contract/0.0.11763259), numbered jobs to 255; it was emptied before the
+switch and is not listed.
 
 ### The books on HCS
 
@@ -181,7 +224,7 @@ A write or starter fee is paid in USDC from MultiAgency's account, `0.0.11716572
 into, so what MultiAgency earns and what it spends show on one account. The Worker never holds that account's key: the
 account grants the operator, `0.0.11733450`, an allowance in USDC, and the operator spends it, paying the network fees
 in HBAR. A leaked operator key can spend at most what is left of the allowance, which the revenue account tops up or
-revokes. Build fees are paid from [escrow](#escrow), as ERC-8183 jobs.
+revokes. Build fees are paid from the [client account](#how-the-money-moves), as ERC-8183 jobs.
 
 As soon as a job is owed, its check passed and the customer merged it, the budget's Durable Object pays it:
 
@@ -220,7 +263,7 @@ pnpm demo    # two scripted budgets
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Needs a `GITHUB_TOKEN` that can write the repository's issues; its account is the Contractor's. Each issue takes the budget's next job. Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor's account wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
 | `pnpm cli verify-issue <link> <bundle> --json` | Proves the issue, or the comment an open issue's write-up was posted as, is exactly what the attested model answered, or names the first check that failed: the request and answer hash to the receipt's signed text, the attestation verifies and its signer signed the receipt (its Intel quotes offline, from the collateral the bundle kept, as of when it was written; its GPU evidence online, through NVIDIA's service), the answer decrypts with the bundle's key, and it renders to its title and body byte for byte. Sends nothing from the bundle anywhere |
 | `pnpm cli send <budget> <step> --as Contractor\|Customer --body '<json>'` | Sends one step of a budget to the Worker at `CONTRACTOR_URL`, signed in by `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN` from `.env`, and prints its answer; exits with an error when the Worker refuses. How MultiAgency hires an agent (`commit`), and, by hand, records a passing check (`passCheck`) or a merge (`merge`); the App's webhooks record both from GitHub |
-| `pnpm cli deploy-escrow --contractor <0x…>` | Compiles `contracts/AgenticCommerce.sol` and `contracts/Escrow.sol`, deploys the kernel and then the escrow to testnet through `https://testnet.hashio.io/api` with that Contractor and the caps above, has each associate itself with USDC, and prints their addresses and transactions. Signs with `ESCROW_DEPLOYER_KEY` from `.env`, the ECDSA key of a funded testnet account; if associating fails it prints the address, to call `associate()` on rather than deploying again |
+| `pnpm cli deploy-client-account --contractor <0x…> --owner <0x…>` | Compiles `contracts/AgenticCommerce.sol` and `contracts/ClientAccount.sol`, deploys the kernel and then the client account to testnet through `https://testnet.hashio.io/api` with that Contractor, that owner and the caps above, has each associate itself with USDC, and prints their addresses and transactions. Signs with `CLIENT_ACCOUNT_DEPLOYER_KEY` from `.env`, the ECDSA key of a funded testnet account; if associating fails it prints the address, to call `associate()` on rather than deploying again |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
 | `pnpm run deploy --stage production` | Deploys production, served at https://multiagency.services |
@@ -231,10 +274,13 @@ ignored file outside the repository and load it for the deploy:
 `(set -a; . ~/.config/smart-contractor/operator.env; pnpm run deploy --stage production)`. The operator is never
 `CONTRACTOR_ACCOUNT`, which takes the retainers. `CUSTOMER_ACCOUNT` is the Hedera account the Customer bearer token
 signs in as (`customer` unless set), so that MultiAgency can also record a merge by hand on a
-budget that account retained. `ESCROW_CONTRACT` is the escrow's contract id (`0.0.x`): `POST /api/budgets/:id/fund`
+budget that account retained. `CLIENT_ACCOUNT_CONTRACT` is the client account's contract id (`0.0.x`), and `CLIENT_ACCOUNT_ADDRESS` its EVM address: `POST /api/budgets/:id/fund`
 takes `{ "transaction": "<transaction id>" }` and records the funding only from that contract's confirmed `Funded`
 event for the budget, read from the mirror node, as the account that funded it. Without it, `fund` answers 503
-`escrow_not_configured`. `COMMERCE_CONTRACT` is the ERC-8183 kernel's contract id: without both, build fees wait.
+`client_account_not_configured`. `COMMERCE_CONTRACT` is the ERC-8183 kernel's contract id: without both, build fees wait.
+`RETIRED_CLIENT_ACCOUNTS` lists earlier client accounts as JSON, `[{"contract", "address", "commerce"}]`, so their
+budgets still settle and refund. The site reads `VITE_CLIENT_ACCOUNT_CONTRACT`, `VITE_CLIENT_ACCOUNT_ADDRESS` and
+`VITE_RETIRED_CLIENT_ACCOUNTS` (contract ids, comma-separated).
 
 ## Contributing
 

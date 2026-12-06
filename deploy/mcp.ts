@@ -44,7 +44,7 @@ const BUDGET_ID = { type: "string", description: "The budget's id: `<owner>-<rep
 const FUND_TRANSACTION = {
   ...jsonSchema(StandardJsonSchemas.TxId),
   pattern: TRANSACTION_ID.source,
-  description: "The Hedera transaction id of the escrow's `fund` call for this budget, e.g. 0.0.1234@1700000000.000000000.",
+  description: "The Hedera transaction id of the client account's `fund` call for this budget, e.g. 0.0.1234@1700000000.000000000.",
 };
 
 interface Variant {
@@ -80,7 +80,7 @@ const objectSchema = ({ properties, required }: Variant): JsonSchemaObject => ({
 
 /**
  * One tool for each route of the spec but `retain`, whose payment is signed into a header a tool call does not carry:
- * reading a budget, and each step with the fields its body carries. `fund`'s body names only the escrow transaction.
+ * reading a budget, and each step with the fields its body carries. `fund`'s body names only the transaction that funded the client account.
  */
 export const tools: readonly Tool[] = (() => {
   const events = variants();
@@ -92,7 +92,7 @@ export const tools: readonly Tool[] = (() => {
     const event = events.get(endpoint.does);
     if (event === undefined) throw new Error(`the spec's Event has no ${endpoint.does}`);
     const body = endpoint.does === "fund" ? { properties: { transaction: FUND_TRANSACTION }, required: ["transaction"] } : carries(event);
-    const description = `${endpoint.method.toUpperCase()} ${endpoint.path}: sends \`${endpoint.does}\` as the ${endpoint.as}${endpoint.does === "fund" ? ", recorded from the escrow's confirmed Funded event; takes no token" : ", with the bearer token of that role"}.`;
+    const description = `${endpoint.method.toUpperCase()} ${endpoint.path}: sends \`${endpoint.does}\` as the ${endpoint.as}${endpoint.does === "fund" ? ", recorded from the client account's confirmed Funded event; takes no token" : ", with the bearer token of that role"}.`;
     return [{ name: named(endpoint), description, inputSchema: objectSchema(body), endpoint }];
   });
 })();

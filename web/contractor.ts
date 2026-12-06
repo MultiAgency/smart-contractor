@@ -82,25 +82,25 @@ export async function payRetainer(wallet: Wallet, id: string): Promise<string> {
   return settledTransactionId(settlement(paid), signed.transactionId);
 }
 
-/** The budget's key in the escrow: the SHA-256 of its id, as 64 hex digits. */
+/** The budget's key in the client account: the SHA-256 of its id, as 64 hex digits. */
 async function budgetKey(id: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /**
- * Funds the budget: the Contractor returns USDC's approval and the escrow's `fund` for the repository and amount, the
+ * Funds the budget: the Contractor returns USDC's approval and the client account's `fund` for the repository and amount, the
  * page refuses them unless they are exactly that, then each is signed and submitted in order (#19). The funding is
  * recorded by `recordFunding`, which `onSigned` is given the funding's transaction to retry on its own.
  */
 export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number, goal: string, onSigned: (call: ContractCall, transactionId: string) => void): Promise<string> {
   const { executeCall } = await import("./hedera.ts");
-  if (config.escrowContract === "") throw new Error("No escrow contract is configured to fund");
+  if (config.clientAccountContract === "") throw new Error("No client account contract is configured to fund");
   const units = toUnits(usdc);
   const answer = await postJson(budgetPath(id, "funding"), { repository, account: wallet.account, amount: units.toString(), ...(goal.trim() === "" ? {} : { goal: goal.trim() }) });
   if (!answer.ok) throw await refusal(answer, "The Contractor has no funding calls for this budget");
   const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
-  const expected = { usdc: config.network.usdc, escrow: config.escrowContract, ...(config.escrowAddress === "" ? {} : { escrowAddress: config.escrowAddress }), budget: await budgetKey(id), units };
+  const expected = { usdc: config.network.usdc, account: config.clientAccountContract, ...(config.clientAccountAddress === "" ? {} : { accountAddress: config.clientAccountAddress }), budgetKey: await budgetKey(id), units };
   const refused = fundingRefusal(calls, expected, Math.floor(Date.now() / 1000));
   if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
   let funded = "";
@@ -112,23 +112,25 @@ export async function fundBudget(wallet: Wallet, id: string, repository: string,
 }
 
 // spec/index.md, "Nobody has to ask for what is not spent"
-/** The calls anyone may sign now for the escrow to pay budget `id`'s customer back, refused unless each is the escrow's own refund or settle of that budget. */
+/** The calls anyone may sign now for the client account holding budget `id` to pay its customer back, refused unless that account is one this site knows and each call is its own refund or settle of that budget. */
 export async function dueRefundCalls(id: string): Promise<readonly ContractCall[]> {
   const answer = await fetch(budgetPath(id, "refunds"), { credentials: "same-origin" });
-  if (!answer.ok) throw await refusal(answer, "What the escrow owes back could not be read");
-  const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
-  const refused = config.escrowContract === "" ? "no escrow contract is configured" : refundRefusal(calls, config.escrowContract, await budgetKey(id));
+  if (!answer.ok) throw await refusal(answer, "What the client account owes back could not be read");
+  const { account, calls } = (await answer.json()) as { readonly account?: string; readonly calls: readonly ContractCall[] };
+  if (calls.length === 0) return calls;
+  const known = config.clientAccountContract === "" ? [] : [config.clientAccountContract, ...config.retiredClientAccounts];
+  const refused = account === undefined || !known.includes(account) ? `the calls are for ${account ?? "no"} client account, not one this site knows` : refundRefusal(calls, account, await budgetKey(id));
   if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
   return calls;
 }
 
-/** Signs and submits each refund call in order; the escrow pays the budget's customer, whoever signs. */
+/** Signs and submits each refund call in order; the client account pays the budget's customer, whoever signs. */
 export async function payBack(wallet: Wallet, calls: readonly ContractCall[], onSigned: (call: ContractCall, transactionId: string) => void): Promise<void> {
   const { executeCall } = await import("./hedera.ts");
   for (const call of calls) onSigned(call, await executeCall(wallet, call));
 }
 
-/** Records the funding of the budget from the escrow transaction that made it; safe to retry with the same transaction. */
+/** Records the funding of the budget from the client account transaction that made it; safe to retry with the same transaction. */
 export async function recordFunding(id: string, transaction: string): Promise<void> {
   const recorded = await postJson(budgetPath(id, "fund"), { transaction });
   if (!recorded.ok) throw await refusal(recorded, `Funded in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);

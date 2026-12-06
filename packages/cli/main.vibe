@@ -9,7 +9,7 @@ import { ContractorApi, ContractorApiFromEnv, NoBearer, NotRetained, sendStep } 
 import { Nvidia } from "../../src/github/prove.vibe"
 import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
 import { NoBundle, Unsaved, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "./commands.vibe"
-import { BadContractor, NoDeployerKey, NotDeployed, deployEscrow } from "./escrow.vibe"
+import { BadAddress, NoDeployerKey, NotDeployed, deployClientAccount } from "./client-account.vibe"
 
 const repository = Argument.String("repository")
 const json = Flag.withDefault(Flag.Boolean("json"), false)
@@ -107,19 +107,19 @@ const sendCommand = Command.make("send", {
   }
 })
 
-const deployEscrowCommand = Command.make("deploy-escrow", { contractor: Flag.String("contractor") }, effect (config) => {
+const deployClientAccountCommand = Command.make("deploy-client-account", { contractor: Flag.String("contractor"), owner: Flag.String("owner") }, effect (config) => {
   const deploy = effect {
-    try Console.log(JSON.stringify(try deployEscrow(config.contractor), null, 2))
+    try Console.log(JSON.stringify(try deployClientAccount(config.contractor, config.owner), null, 2))
   }
   deploy catch effect (error) => match (error) {
-    when NoDeployerKey: throw new CliError.UserError({ cause: error, userMessage: "deploy-escrow needs ESCROW_DEPLOYER_KEY in .env: the ECDSA key of a funded testnet account, which pays for the deployment" });
-    when BadContractor: throw new CliError.UserError({ cause: error, userMessage: `--contractor is not an EVM address: ${error.contractor}` });
-    when NotDeployed: throw new CliError.UserError({ cause: error, userMessage: `the ERC-8183 kernel and the escrow were not both deployed and associated: ${error.reason}` });
+    when NoDeployerKey: throw new CliError.UserError({ cause: error, userMessage: "deploy-client-account needs CLIENT_ACCOUNT_DEPLOYER_KEY in .env: the ECDSA key of a funded testnet account, which pays for the deployment" });
+    when BadAddress: throw new CliError.UserError({ cause: error, userMessage: `${error.flag} is not an EVM address: ${error.address}` });
+    when NotDeployed: throw new CliError.UserError({ cause: error, userMessage: `the ERC-8183 kernel and the client account were not both deployed and associated: ${error.reason}` });
     default: throw error;
   }
 })
 
-const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand, verifyIssueCommand, sendCommand, deployEscrowCommand])
+const cli = Command.withSubcommands(Command.make("cli"), [findWorkCommand, writeIssuesCommand, verifyIssueCommand, sendCommand, deployClientAccountCommand])
 
 const layers = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerFetch, GitHubFromEnv, NpmRegistry, ContractorApiFromEnv)
 

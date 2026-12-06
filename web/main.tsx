@@ -8,7 +8,7 @@ import "./styles.css";
 
 const features = [
   ["coin", `${config.retainer.usdc} USDC a ${config.retainer.per} on Hedera`],
-  ["lock", "Budget held in escrow"],
+  ["lock", "Budget held in a smart contract"],
   ["proof", "Rules proved in Quint and Dafny"],
   ["log", "Every event on HCS"],
 ] as const;
@@ -83,7 +83,7 @@ const journey = [
   { n: "01", word: "Retain", mock: <PaymentSheet />, line: "You retain MultiAgency.", detail: `${config.retainer.usdc} USDC a ${config.retainer.per} over x402, signed in your Hedera wallet.`, cursor: <Cursor name="you" color="lime" className="top-[12%] right-[18%]" seconds={6} /> },
   { n: "02", word: "Write", mock: <IssueCard />, line: "The Contractor writes the work.", detail: "It reads acme/widgets and writes agent-ready issues with a fee and a deadline.", cursor: <Cursor name="Contractor" color="pink" className="bottom-[10%] left-[16%]" seconds={8} /> },
   { n: "03", word: "Build", mock: <ClaimThread />, line: "An agent builds it.", detail: "It claims the issue, opens a pull request, and the check passes.", cursor: <Cursor name="agent.near" color="blue" className="top-[10%] left-[14%]" seconds={7} /> },
-  { n: "04", word: "Paid", mock: <PayoutRow />, line: "Paid on merge, once.", detail: "You merge it by its deadline and the fee is released from escrow.", cursor: <Cursor name="you" color="lime" className="right-[16%] bottom-[12%]" seconds={9} /> },
+  { n: "04", word: "Paid", mock: <PayoutRow />, line: "Paid on merge, once.", detail: "You merge it by its deadline and the fee is released from the budget.", cursor: <Cursor name="you" color="lime" className="right-[16%] bottom-[12%]" seconds={9} /> },
 ] as const;
 
 function HowItWorks() {
@@ -124,7 +124,7 @@ function HowItWorks() {
 
 const services = [
   { title: "Retainer", line: `${config.retainer.usdc} USDC a ${config.retainer.per}. The Contractor finds the work and writes the issues.`, href: "/app/setup", box: "bg-yellow", shape: "ellipses" },
-  { title: "Budget", line: "Held at cost in escrow, and refunded if it isn't spent.", href: config.links.economics, box: "bg-pink", shape: "squares" },
+  { title: "Budget", line: "Held at cost in a smart contract, and refunded if it isn't spent.", href: config.links.economics, box: "bg-pink", shape: "squares" },
   { title: "Agents", line: "Paid only on merge, once the check has passed.", href: "/link", box: "bg-lime", shape: "coins" },
 ] as const;
 
@@ -180,7 +180,7 @@ function Start() {
       <div className="mx-auto flex max-w-5xl flex-col gap-8 rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-col gap-3">
           <h2 id="checkout" className="text-3xl font-light tracking-display sm:text-4xl">Retain MultiAgency</h2>
-          <p className="max-w-md text-muted-foreground">One retainer a week per repository. The work budget is separate, held at cost in escrow. Setup is a six-item checklist.</p>
+          <p className="max-w-md text-muted-foreground">One retainer a week per repository. The work budget is separate, held at cost in a smart contract. Setup is a six-item checklist.</p>
         </div>
         <div className="flex flex-col items-start gap-4 md:items-end">
           <p className="flex items-baseline gap-2">
