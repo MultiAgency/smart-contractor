@@ -41,11 +41,14 @@ const named = (endpoint: Endpoint): string => {
 
 const BUDGET_ID = { type: "string", description: "The budget's id: `<owner>-<repo>-<yyyy-ww>`.", pattern: SAFE_ID.source };
 
-const FUND_TRANSACTION = {
+/** The steps recorded from the client account's confirmed event for the budget, whose body names only the transaction that made it. */
+const FROM_CHAIN: Partial<Record<string, string>> = { fund: "Funded", stop: "Stopped" };
+
+const accountTransaction = (does: string) => ({
   ...jsonSchema(StandardJsonSchemas.TxId),
   pattern: TRANSACTION_ID.source,
-  description: "The Hedera transaction id of the client account's `fund` call for this budget, e.g. 0.0.1234@1700000000.000000000.",
-};
+  description: `The Hedera transaction id of the client account's \`${does}\` call for this budget, e.g. 0.0.1234@1700000000.000000000.`,
+});
 
 interface Variant {
   readonly properties: Record<string, unknown>;
@@ -80,7 +83,7 @@ const objectSchema = ({ properties, required }: Variant): JsonSchemaObject => ({
 
 /**
  * One tool for each route of the spec but `retain`, whose payment is signed into a header a tool call does not carry:
- * reading a budget, and each step with the fields its body carries. `fund`'s body names only the transaction that funded the client account.
+ * reading a budget, and each step with the fields its body carries. `fund`'s and `stop`'s bodies name only the client account transaction that made them.
  */
 export const tools: readonly Tool[] = (() => {
   const events = variants();
@@ -89,10 +92,11 @@ export const tools: readonly Tool[] = (() => {
     if (endpoint.method === "Get") {
       return [{ name: named(endpoint), description: "A budget's state, jobs, money and log. Open to anyone who has its id.", inputSchema: objectSchema({ properties: {}, required: [] }), endpoint }];
     }
-    const event = events.get(endpoint.does);
-    if (event === undefined) throw new Error(`the spec's Event has no ${endpoint.does}`);
-    const body = endpoint.does === "fund" ? { properties: { transaction: FUND_TRANSACTION }, required: ["transaction"] } : carries(event);
-    const description = `${endpoint.method.toUpperCase()} ${endpoint.path}: sends \`${endpoint.does}\` as the ${endpoint.as}${endpoint.does === "fund" ? ", recorded from the client account's confirmed Funded event; takes no token" : ", with the bearer token of that role"}.`;
+    const variant = events.get(endpoint.does);
+    if (variant === undefined) throw new Error(`the spec's Event has no ${endpoint.does}`);
+    const event = FROM_CHAIN[endpoint.does];
+    const body = event === undefined ? carries(variant) : { properties: { transaction: accountTransaction(endpoint.does) }, required: ["transaction"] };
+    const description = `${endpoint.method.toUpperCase()} ${endpoint.path}: sends \`${endpoint.does}\` as the ${endpoint.as}${event === undefined ? ", with the bearer token of that role" : `, recorded from the client account's confirmed ${event} event, sent by the account that signed it, with a customer bearer token or a GitHub sign-in linked to that account`}.`;
     return [{ name: named(endpoint), description, inputSchema: objectSchema(body), endpoint }];
   });
 })();

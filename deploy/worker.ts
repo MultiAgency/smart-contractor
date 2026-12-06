@@ -1,14 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type JobKind, type JobPost, budgetShown, claimFee, submissionShown, claimed, claimedKind, claimedPost, enabled, grace, instances, jobAt, mergedPosts, previewed } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
+import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
 import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
-import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, hederaClientAccounts, hederaAccountWriter } from "../src/hedera/client-account.vibe";
+import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, hederaClientAccounts, hederaAccountWriter } from "../src/hedera/client-account.vibe";
 import { type AccountAt, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, evmAddress, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, isBudgetOf, legacyBudgetId, parseRepository } from "../src/github/repository.ts";
 import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
@@ -31,6 +32,7 @@ import {
   type Commented,
   type GitHubEnv,
   MAX_WEBHOOK_BYTES,
+  canRead,
   deliveryOf,
   finishSignIn,
   installUrl,
@@ -50,6 +52,61 @@ interface BudgetSnapshot {
   readonly key: string;
   readonly budget: Budget;
   readonly log: readonly Sent[];
+  /** The link to the repository's board, once there is one. */
+  readonly board: string | null;
+}
+
+/**
+ * The repository a budget is for, the App's installation on it, and the link to its board: undefined until the board is
+ * made, null where the repository has none, and when it is asked for again, a day after GitHub last refused it.
+ */
+interface Place {
+  readonly slug: string;
+  readonly repository: number;
+  readonly installation: number;
+  readonly board: string | null | undefined;
+  readonly retryAt: number | undefined;
+}
+
+/** A job's card: the column the board last showed it in. */
+interface Card {
+  readonly job: number;
+  readonly placed: Column | undefined;
+}
+
+/** A card a budget asks its repository's board to show: what its job field holds, the issue it shows and its job's column. */
+interface Wanted {
+  readonly card: string;
+  readonly content: string;
+  readonly column: Column;
+}
+
+/**
+ * What a repository's board keeper answers a budget: the link to the board, or null where GitHub refused it or the
+ * repository has none, with when it is asked for again; and the cards asked for that are settled, each shown in its
+ * column or refused by GitHub on the board as just read. Not ok where anything is to be tried again.
+ */
+type Arranged =
+  | { readonly ok: true; readonly board: string | null; readonly retryAt: number | undefined; readonly settled: readonly string[] }
+  | { readonly ok: false };
+
+/** Where a budget's job stands, as a repository's page shows it. */
+interface Standing {
+  readonly job: number;
+  readonly column: string;
+  readonly status: string;
+  readonly fee: number;
+  /** The agent's account, or null where the caller may not read the job's budget. */
+  readonly agent: string | null;
+  readonly pullRequest: string | null;
+  readonly paid: string | null;
+}
+
+/** A job posted for a budget, the node of the issue it was posted on, and its kind. */
+interface Posted {
+  readonly job: number;
+  readonly content: string;
+  readonly kind: JobKind;
 }
 
 const MAX_BODY_BYTES = 16_384;
@@ -148,15 +205,17 @@ const carried = (read: BodyRead): Effect.Effect<Record<string, unknown>, Unreada
 };
 
 const FUND_BODY = 'the body names only the transaction that funded the budget: { "transaction": "0.0.1234@1700000000.000000000" }';
+const STOP_BODY = 'the body names only the transaction that stopped the budget in the client account: { "transaction": "0.0.1234@1700000000.000000000" }';
+const NOT_ITS_STOP = "the transaction stopped no budget its customer funded in the client account that holds this one";
 const NOT_LINKED = "link the funding account to a GitHub login at /link first";
 const UNCONFIRMED: Answer = {
   status: 503,
   body: { error: "payment_unconfirmed", message: "The payment may still go through. Retry with the same payment: it is never charged twice." },
   headers: {},
 };
-const FUNDING_UNCONFIRMED = "The mirror node does not have the transaction yet. Retry with the same transaction: it is never counted twice.";
+const TRANSACTION_UNCONFIRMED = "The mirror node does not have the transaction yet. Retry with the same transaction: it is never counted twice.";
 
-/** The transaction a request to fund names, when its body names that and nothing else. */
+/** The transaction a request to fund or stop names, when its body names that and nothing else. */
 const accountTransaction = (read: BodyRead): string | undefined => {
   if (!read.ok || !isRecord(read.data) || Object.keys(read.data).length !== 1) return undefined;
   const { transaction } = read.data;
@@ -182,7 +241,15 @@ type BudgetEnv = RetainerEnv &
   ClientAccountConfig &
   OperatorConfig &
   PayerConfig &
-  RetainerVetting & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string; readonly BUDGET_KEY_SECRET: string };
+  RetainerVetting &
+  GitHubReader & {
+    readonly HCS_TOPIC?: string;
+    readonly DAY_LENGTH_MS: string;
+    readonly BEARER_TOKENS: string;
+    readonly BUDGET_KEY_SECRET: string;
+    readonly BOARDS: { getByName(name: string): { arrange(slug: string, repository: number, installation: number, wanted: readonly Wanted[]): Promise<Arranged> } };
+    readonly POSTS: { getByName(name: string): { ofBudget(budget: string): Promise<readonly Posted[]> } };
+  };
 
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 300_000;
@@ -272,6 +339,7 @@ class BudgetStore implements Logs, Outbox {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS hcs_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS fundings (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS stops (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL)");
     if (!storage.sql.exec<{ name: string }>("PRAGMA table_info(escrow_period)").toArray().some(({ name }) => name === "funder")) {
       storage.sql.exec("ALTER TABLE escrow_period ADD COLUMN funder TEXT");
@@ -285,6 +353,49 @@ class BudgetStore implements Logs, Outbox {
     }
     storage.sql.exec("CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), slug TEXT NOT NULL, repository INTEGER NOT NULL, installation INTEGER NOT NULL, url TEXT, retry_ms INTEGER)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS board_cards (job INTEGER PRIMARY KEY, placed TEXT)");
+  }
+
+  /** The repository the budget is for, as first named to it, and its board: none until GitHub may be asked for it again. */
+  place(): Place | undefined {
+    const [row] = this.storage.sql
+      .exec<{ slug: string; repository: number; installation: number; url: string | null; retry_ms: number | null }>("SELECT slug, repository, installation, url, retry_ms FROM board WHERE id = 0")
+      .toArray();
+    if (row === undefined) return undefined;
+    const refused = row.retry_ms !== null && row.retry_ms > Date.now();
+    return { slug: row.slug, repository: row.repository, installation: row.installation, board: row.url ?? (refused ? null : undefined), retryAt: refused ? (row.retry_ms ?? undefined) : undefined };
+  }
+
+  /** The budget is for `slug`, GitHub's repository `repository`, reached through the App's installation `installation`, the latest one GitHub named. */
+  locate({ slug, id, installation }: Retained): void {
+    this.storage.sql.exec(
+      "INSERT INTO board (id, slug, repository, installation) VALUES (0, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, installation = excluded.installation",
+      slug,
+      id,
+      installation,
+    );
+  }
+
+  /** The link to the board, or null where there is none until `retryAt`. */
+  boardMade(board: string | null, retryAt: number | undefined): void {
+    this.storage.sql.exec("UPDATE board SET url = ?, retry_ms = ? WHERE id = 0", board, retryAt ?? null);
+  }
+
+  /** Each posted job's card. */
+  cards(): Card[] {
+    return this.storage.sql
+      .exec<{ job: number; placed: string | null }>("SELECT job, placed FROM board_cards ORDER BY job")
+      .toArray()
+      .map((row) => ({ job: row.job, placed: (row.placed ?? undefined) as Column | undefined }));
+  }
+
+  card(job: number): void {
+    this.storage.sql.exec("INSERT INTO board_cards (job) VALUES (?) ON CONFLICT DO NOTHING", job);
+  }
+
+  carded(job: number, placed: Column): void {
+    this.storage.sql.exec("UPDATE board_cards SET placed = ? WHERE job = ?", placed, job);
   }
 
   /** When the client account's period for the budget ends, in seconds since the epoch, once it is funded. */
@@ -358,18 +469,28 @@ class BudgetStore implements Logs, Outbox {
     return row === undefined ? undefined : (JSON.parse(row.evidence) as MergeEvidence);
   }
 
+  /** The pull request whose merge counted for each job that merged. */
+  pulls(): Map<number, string> {
+    return new Map(
+      this.storage.sql
+        .exec<{ job: number; evidence: string }>("SELECT job, evidence FROM merges")
+        .toArray()
+        .map((row) => [row.job, (JSON.parse(row.evidence) as MergeEvidence).pullRequest]),
+    );
+  }
+
   merged(job: number, evidence: MergeEvidence): void {
     this.storage.sql.exec("INSERT INTO merges (job, evidence) VALUES (?, ?) ON CONFLICT (job) DO UPDATE SET evidence = excluded.evidence", job, JSON.stringify(evidence));
   }
 
-  /** The answer given when the transaction `transaction` funded the budget, if it did. */
-  funding(transaction: string): Answer | undefined {
-    const [row] = this.storage.sql.exec<{ answer: string }>("SELECT answer FROM fundings WHERE transaction_id = ?", transaction).toArray();
+  /** The answer given when the transaction `transaction` funded the budget, or stopped it, if it did. */
+  answered(kind: "fundings" | "stops", transaction: string): Answer | undefined {
+    const [row] = this.storage.sql.exec<{ answer: string }>(`SELECT answer FROM ${kind} WHERE transaction_id = ?`, transaction).toArray();
     return row === undefined ? undefined : (JSON.parse(row.answer) as Answer);
   }
 
-  funded(transaction: string, answer: Answer): Answer {
-    this.storage.sql.exec("INSERT INTO fundings (transaction_id, answer) VALUES (?, ?)", transaction, JSON.stringify(answer));
+  answer(kind: "fundings" | "stops", transaction: string, answer: Answer): Answer {
+    this.storage.sql.exec(`INSERT INTO ${kind} (transaction_id, answer) VALUES (?, ?)`, transaction, JSON.stringify(answer));
     return answer;
   }
 
@@ -489,8 +610,10 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   private scheduled = false;
   private writing: Promise<void> | undefined;
   private paying: Promise<void> | undefined;
+  private arranging: Promise<void> | undefined;
   private readonly writes = new Backoff();
   private readonly payouts = new Backoff();
+  private readonly boards = new Backoff();
 
   constructor(ctx: DurableObjectState, env: BudgetEnv) {
     super(ctx, env);
@@ -514,14 +637,16 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return this.run(Budgets.use((budgets) => budgets.get(OWN)));
   }
 
-  /** Runs `work` with no other request or alarm of the budget in between, then pays what it owes and writes what it accepted, without waiting for either. */
+  /** Runs `work` with no other request or alarm of the budget in between, then pays what it owes, writes what it accepted and arranges its board, without waiting for any. */
   private gated<A>(work: () => Promise<A>): Promise<A> {
     return this.ctx.blockConcurrencyWhile(work).finally(() => this.ctx.waitUntil(this.afterwards()));
   }
 
-  /** Pays each fee owed, then writes what the budget accepted, its releases included, to the topic. */
+  /** Pays each fee owed, then writes what the budget accepted, its releases included, to the topic, then puts each card in its job's column. */
   private afterwards(): Promise<void> {
-    return this.pay().then(() => this.write());
+    return this.pay()
+      .then(() => this.write())
+      .then(() => this.arrange());
   }
 
   private name(): string {
@@ -709,6 +834,30 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return (await this.holder())?.at;
   }
 
+  /**
+   * Whether the client account that holds this budget holds it active no longer, as once its customer stopped it there:
+   * nothing is hired then, as the client account would refuse to commit it. False while that cannot be read. A stop that
+   * lands after this read leaves the hire booked; its commit is refused, and the job expires, so the books return its fee too.
+   */
+  private async inactiveInAccount(): Promise<boolean> {
+    const customer = this.store.accountFunder();
+    const at = await this.account();
+    if (customer === undefined || at === undefined || this.reader === undefined) return false;
+    const held = await Effect.runPromiseExit(this.reader.budget(at, customer, await this.key()));
+    if (Exit.isFailure(held)) {
+      console.error("account", "budget", JSON.stringify(Cause.squash(held.cause)));
+      return false;
+    }
+    return held.value.status !== ACCOUNT_ACTIVE;
+  }
+
+  private async notHiring(id: string): Promise<Answer> {
+    return this.gated(async () => {
+      await this.settle();
+      return { status: 409, body: { ok: false, error: `budget ${id} is stopped, closed or ended in the client account, so it hires nobody`, ...(await this.snapshot(id)) }, headers: {} };
+    });
+  }
+
   /** Refunds what no job holds of the budget in the client account; true once the client account holds the budget active no longer, whoever ended it there. */
   private async refundInAccount(writer: AccountWriter): Promise<boolean | "parked"> {
     const customer = this.store.accountFunder();
@@ -872,6 +1021,58 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return this.writing;
   }
 
+  /** Arranges the board, one run at a time. */
+  private arrange(): Promise<void> {
+    this.arranging ??= this.arrangeBoard().finally(() => {
+      this.arranging = undefined;
+    });
+    return this.arranging;
+  }
+
+  // spec/index.md, "A budget has a board only once its retainer is paid"; spec/index.md, "A job's card is in one column by the job's status: proposed until hired, hired until merged, merged until paid, then paid or expired"
+  /** What the board is owed while the budget is retained: made, if it is not yet, and each card placed or moved to its job's column; undefined when nothing is. */
+  private boardOwed(budget: Budget): { readonly place: Place; readonly moves: readonly (Card & { readonly column: Column })[] } | undefined {
+    const place = this.store.place();
+    if (place === undefined || place.board === null || !boarded(budget) || this.env.GITHUB_APP_PRIVATE_KEY === undefined) return undefined;
+    const moves = this.store
+      .cards()
+      .map((card) => ({ ...card, column: column(jobAt(budget, card.job)) }))
+      .filter((card) => card.placed !== card.column);
+    return place.board === undefined || moves.length > 0 ? { place, moves } : undefined;
+  }
+
+  // spec/index.md, "Story: See where each job stands"
+  /** Asks the repository's board keeper for the board where it is owed, and for each card in its job's column; what failed is tried again. */
+  private async arrangeBoard(): Promise<void> {
+    const owed = this.boardOwed(await this.current());
+    if (owed === undefined || this.boards.waiting()) return;
+    const { place, moves } = owed;
+    const budget = this.name();
+    const ask = async (): Promise<{ readonly arranged: Arranged; readonly wanted: readonly (Wanted & { readonly job: number })[] }> => {
+      const posted = new Map((await this.env.POSTS.getByName("posts").ofBudget(budget)).map((post) => [post.job, post]));
+      const wanted = moves.flatMap((move) => {
+        const post = posted.get(move.job);
+        return post === undefined ? [] : [{ job: move.job, card: cardOf(budget, move.job, post.kind), content: post.content, column: move.column }];
+      });
+      return { arranged: await this.env.BOARDS.getByName(String(place.repository)).arrange(place.slug, place.repository, place.installation, wanted), wanted };
+    };
+    const { arranged, wanted } = await ask().catch((error: unknown) => {
+      console.error("boards", String(error));
+      return { arranged: { ok: false } as const, wanted: [] };
+    });
+    await this.ctx.blockConcurrencyWhile(async () => {
+      if (arranged.ok) {
+        this.store.boardMade(arranged.board, arranged.retryAt);
+        const settled = new Set(arranged.settled);
+        for (const want of wanted) if (settled.has(want.card)) this.store.carded(want.job, want.column);
+        this.boards.succeeded();
+      } else {
+        this.boards.failed();
+      }
+      await this.schedule(await this.current());
+    });
+  }
+
   // spec/index.md, "Story: Trust the money"
   private async drain(): Promise<void> {
     if (this.topic === undefined || !this.store.hasUnwritten() || this.writes.waiting()) return;
@@ -895,6 +1096,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   /** When the outbox is next written, while it holds an event. */
   private writeAt(): number | undefined {
     return this.topic === undefined || !this.store.hasUnwritten() ? undefined : this.writes.next();
+  }
+
+  /** When the board is next arranged: while it is owed anything, or once a board GitHub refused is asked for again. */
+  private boardAt(budget: Budget): number | undefined {
+    if (this.boardOwed(budget) !== undefined) return this.boards.next();
+    return boarded(budget) ? this.store.place()?.retryAt : undefined;
   }
 
   /** When the fees owed are next paid, while any is. */
@@ -932,14 +1139,15 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   private async snapshot(id: string): Promise<BudgetSnapshot> {
     const { budget, log } = await this.run(Budgets.use((budgets) => Effect.all({ budget: budgets.get(OWN), log: budgets.log(OWN) })));
-    const answered: BudgetSnapshot = JSON.parse(JSON.stringify({ id, key: await this.key(), budget, log }));
+    const board = this.store.place()?.board ?? null;
+    const answered: BudgetSnapshot = JSON.parse(JSON.stringify({ id, key: await this.key(), budget, log, board }));
     return answered;
   }
 
-  /** The alarm, at the earliest of the next due day, the next payout and the next write to the topic. */
+  /** The alarm, at the earliest of the next due day, the next payout, the next write to the topic and the next arranging of the board. */
   private async schedule(budget: Budget): Promise<void> {
     if (this.store.origin(budget.now) === undefined) return;
-    const due = [this.clockAt(budget), this.payAt(budget), this.writeAt()].filter((at) => at !== undefined);
+    const due = [this.clockAt(budget), this.payAt(budget), this.writeAt(), this.boardAt(budget)].filter((at) => at !== undefined);
     if (due.length === 0) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(Math.min(...due));
     this.scheduled = true;
@@ -991,8 +1199,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Nobody has to ask for what is not spent"
-  /** The calls anyone may make now for the client account to pay the customer back what it owes them on this budget, none where no configured client account holds it; undefined while it cannot be read. */
-  async refunds(): Promise<{ readonly account?: string; readonly calls: readonly ContractCall[] } | undefined> {
+  /**
+   * The client account holding this budget, whether it holds it active, so its customer may still stop it there, and the
+   * calls anyone may make now for it to pay the customer back what it owes them; no calls where no configured client
+   * account holds it, and undefined while it cannot be read.
+   */
+  async refunds(): Promise<{ readonly account?: string; readonly active?: boolean; readonly calls: readonly ContractCall[] } | undefined> {
     const customer = this.store.accountFunder();
     const { reader } = this;
     if (customer === undefined || reader === undefined) return { calls: [] };
@@ -1020,7 +1232,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       console.error("account", "refunds", JSON.stringify(Cause.squash(found.cause)));
       return undefined;
     }
-    return { account: at.contract, calls: dueRefunds(at.contract, customer, key, found.value.held, found.value.jobs, Math.floor(Date.now() / 1000)) };
+    return { account: at.contract, active: found.value.held.status === ACCOUNT_ACTIVE, calls: dueRefunds(at.contract, customer, key, found.value.held, found.value.jobs, Math.floor(Date.now() / 1000)) };
   }
 
   async read(id: string): Promise<BudgetSnapshot> {
@@ -1030,9 +1242,25 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     });
   }
 
+  // spec/index.md, "Story: See where each job stands"
+  /** Where each of `jobs` stands: its column, status, fee and agent, the pull request whose merge counted for it, and the transaction that paid it. */
+  /** Where each of `jobs` stands, and the budget's customer. */
+  async stands(jobs: readonly number[]): Promise<{ readonly customer: string; readonly standings: Standing[] }> {
+    return this.gated(async () => {
+      const budget = await this.settle();
+      const pulls = this.store.pulls();
+      const standings = jobs.map((job) => {
+        const at = jobAt(budget, job);
+        return { job, column: columns[column(at)], status: at.status, fee: at.fee, agent: at.agent, pullRequest: pulls.get(job) ?? null, paid: at.status === "Paid" && at.tx !== "" ? at.tx : null };
+      });
+      return { customer: budget.customer, standings };
+    });
+  }
+
   async post(id: string, pathname: string, authorization: string | null, read: BodyRead): Promise<Answer> {
     const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
     if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
+    if (pathname === `/api/budgets/${id}/commit` && caller.by === "Contractor" && (await this.inactiveInAccount())) return this.notHiring(id);
     return this.gated(async () => {
       await this.settle();
       const outcome = await this.step(pathname, carried(read), caller);
@@ -1099,7 +1327,10 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const headers = settlement?.success ? settlement.headers : {};
       await this.settle();
       const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
-      if (outcome.status === 200) return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...(await this.snapshot(id)) }, headers });
+      if (outcome.status === 200) {
+        if (repository !== undefined) this.store.locate(repository);
+        return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...(await this.snapshot(id)) }, headers });
+      }
       if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
       return this.paidButRefused(id, held, transaction, outcome.error, headers);
     });
@@ -1144,6 +1375,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     });
   }
 
+  // spec/index.md, "Story: See where each job stands"
+  /** The Contractor posted the job `job`: it is a card on the board once the budget has one. */
+  async posted(job: number): Promise<void> {
+    await this.gated(async () => this.store.card(job));
+  }
+
   // spec/index.md, "Story: Claim a job"
   /** Hires for a claim the Contractor relays, signed in by its bearer token. */
   async claim(id: string, authorization: string | null, hire: Hire): Promise<Answer> {
@@ -1159,7 +1396,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   /** Hires the account `agent` a claimant linked for the job it claimed, on the terms of its kind, if the budget can hire it, as the Contractor relaying the claim. */
-  private hire(id: string, caller: Caller<"Contractor">, { job, asked, agent }: Hire): Promise<Answer> {
+  private async hire(id: string, caller: Caller<"Contractor">, { job, asked, agent }: Hire): Promise<Answer> {
+    if (await this.inactiveInAccount()) return this.notHiring(id);
     return this.gated(async () => {
       const budget = await this.settle();
       const terms = claimed(budget, job, asked, agent, caller.who);
@@ -1196,7 +1434,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   // spec/index.md, "Story: Fund a budget"
   async fund(id: string, pathname: string, funding: Funding, linked: boolean): Promise<Answer> {
     return this.gated(async () => {
-      const seen = this.store.funding(funding.transaction);
+      const seen = this.store.answered("fundings", funding.transaction);
       if (seen !== undefined) return seen;
       if (!linked) return { status: 403, body: { ok: false, error: NOT_LINKED }, headers: {} };
       const budget = await this.settle();
@@ -1209,7 +1447,29 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (origin === undefined) this.store.began(accepted);
       this.store.fundedUntil(funding.periodEnd, funding.funderAddress, funding.account);
       const body = { ok: true, transaction: funding.transaction, ...(await this.shownTo(funder(funding.funder), id)) };
-      return this.store.funded(funding.transaction, { status: 200, body, headers: {} });
+      return this.store.answer("fundings", funding.transaction, { status: 200, body, headers: {} });
+    });
+  }
+
+  // spec/index.md, "Story: Get back what is not spent"
+  /**
+   * Records the stop of the budget that the transaction `stopping.transaction` made in the client account that holds it,
+   * from the account that funded it there; the client account refunded what was uncommitted in the same transaction.
+   * The same transaction answers the same again.
+   */
+  async stop(id: string, pathname: string, stopping: Stopping): Promise<Answer> {
+    const at = await this.account();
+    return this.gated(async () => {
+      const seen = this.store.answered("stops", stopping.transaction);
+      if (seen !== undefined) return seen;
+      const funded = this.store.accountFunder();
+      if (funded !== undefined && (at?.contract !== stopping.account || funded !== stopping.stopperAddress)) return { status: 400, body: { ok: false, error: NOT_ITS_STOP }, headers: {} };
+      await this.settle();
+      const outcome = await this.step(pathname, Effect.succeed({}), funder(stopping.stopper));
+      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.shownTo(funder(stopping.stopper), id)) }, headers: {} };
+      if (outcome.status !== 200) throw new Error(`stop answered ${outcome.status}: ${outcome.error}`);
+      const body = { ok: true, transaction: stopping.transaction, ...(await this.shownTo(funder(stopping.stopper), id)) };
+      return this.store.answer("stops", stopping.transaction, { status: 200, body, headers: {} });
     });
   }
 
@@ -1504,6 +1764,123 @@ const hiredReply = (origin: string, claim: Claim, id: string, { job, kind, fee, 
   return `@${claim.login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. Open a pull request whose description says "Closes #${claim.issue}"; the fee is paid to ${agent} once the customer merges it after a passing check.${submit}`;
 };
 
+/** What keeping a repository's board needs of the Worker's env. */
+type BoardsEnv = GitHubReader & { readonly DAY_LENGTH_MS: string };
+
+// spec/index.md, "Story: See where each job stands"
+/**
+ * One repository's board, kept for every budget of the repository: made once, through the App's installation on the
+ * repository, with each budget's cards placed on it and moved, one budget's asking at a time. Where GitHub refuses the
+ * installation or what it asks, as it would again, there is no board for a day.
+ */
+export class BoardsDO extends DurableObject<BoardsEnv> {
+  private readonly dayMs: number;
+  private turn: Promise<unknown> = Promise.resolve();
+
+  constructor(ctx: DurableObjectState, env: BoardsEnv) {
+    super(ctx, env);
+    if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
+    this.dayMs = Number(env.DAY_LENGTH_MS);
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), board TEXT, refused_ms INTEGER, installation INTEGER NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS cards (card TEXT PRIMARY KEY, item TEXT NOT NULL, placed TEXT NOT NULL)");
+  }
+
+  /** The board as made and the installation it was made through, null where GitHub refused it until a day after, or undefined while it is to be made. */
+  private kept(): { readonly board: Board | null | undefined; readonly retryAt: number | undefined; readonly installation: number | undefined } {
+    const [row] = this.ctx.storage.sql
+      .exec<{ board: string | null; refused_ms: number | null; installation: number }>("SELECT board, refused_ms, installation FROM board WHERE id = 0")
+      .toArray();
+    const retryAt = row?.refused_ms === null || row === undefined ? undefined : row.refused_ms + this.dayMs;
+    if (retryAt !== undefined) return retryAt > Date.now() ? { board: null, retryAt, installation: row?.installation } : { board: undefined, retryAt: undefined, installation: undefined };
+    return { board: row?.board === null || row === undefined ? undefined : (JSON.parse(row.board) as Board), retryAt: undefined, installation: row?.installation };
+  }
+
+  private made(board: Board | null, installation: number): void {
+    this.ctx.storage.sql.exec(
+      "INSERT INTO board (id, board, refused_ms, installation) VALUES (0, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET board = excluded.board, refused_ms = excluded.refused_ms, installation = excluded.installation",
+      board === null ? null : JSON.stringify(board),
+      board === null ? Date.now() : null,
+      installation,
+    );
+  }
+
+  /** Forgets the board, which is read again the next time: a column or card GitHub no longer has is put back then. */
+  private forget(): void {
+    this.ctx.storage.sql.exec("DELETE FROM board WHERE id = 0");
+  }
+
+  /**
+   * The board of `slug`, made through `installation` where it is not yet, with each card `wanted` placed or moved to
+   * its column: a card the customer took off the board is put back, and one GitHub refuses is left off it.
+   */
+  arrange(slug: string, repository: number, installation: number, wanted: readonly Wanted[]): Promise<Arranged> {
+    return this.inTurn(() => this.arrangeNow(slug, repository, installation, wanted));
+  }
+
+  // spec/index.md, "Story: See where each job stands"
+  /** The repository was made private: so is its board, which GitHub is asked again for if it cannot be told now. */
+  privatized(): Promise<void> {
+    return this.inTurn(async () => {
+      const { board, installation } = this.kept();
+      if (board === null || board === undefined || installation === undefined) return;
+      const read = await readGitHub(this.env, installation, makePrivate(board.id));
+      if (!read.ok) this.forget();
+    });
+  }
+
+  /** Runs `work` once every earlier call's work has ended, so one repository's board is read and changed by one call at a time. */
+  private inTurn<A>(work: () => Promise<A>): Promise<A> {
+    const done = this.turn.then(work);
+    this.turn = done.catch(() => undefined);
+    return done;
+  }
+
+  private async arrangeNow(slug: string, repository: number, installation: number, wanted: readonly Wanted[]): Promise<Arranged> {
+    const { sql } = this.ctx.storage;
+    const kept = this.kept();
+    if (kept.board === null) return { ok: true, board: null, retryAt: kept.retryAt, settled: [] };
+    const items = new Map(sql.exec<{ card: string; item: string; placed: string }>("SELECT card, item, placed FROM cards").toArray().map((row) => [row.card, row]));
+    const moves = wanted.filter((want) => items.get(want.card)?.placed !== want.column);
+    const read = await readGitHub(
+      this.env,
+      installation,
+      Effect.gen(function* () {
+        const found = kept.board ?? (yield* Effect.flatMap(repositorySlug(slug), (named) => ensureBoard(named, repository)).pipe(Effect.catchTag("Refused", () => Effect.succeed(undefined))));
+        const board = found ?? null;
+        if (board === null) return { board, placed: [] };
+        const placed = yield* Effect.forEach(moves, (move) => {
+          const item = items.get(move.card)?.item;
+          const place = placeCard(board, move.content, move.card, move.column);
+          const moved = item === undefined ? place : setColumn(board, item, move.column).pipe(Effect.as(item), Effect.catchTag("Refused", () => place));
+          return moved.pipe(
+            Effect.catchTag("Refused", () => Effect.succeed(undefined)),
+            Effect.map((placedItem) => ({ ...move, item: placedItem })),
+          );
+        });
+        return { board, placed };
+      }),
+    );
+    const refused = !read.ok && isRecord(read.answer.body) && read.answer.body.error === "github_token_refused" && (read.answer.body.status === 403 || read.answer.body.status === 404);
+    if (!read.ok && !refused) {
+      this.forget();
+      return { ok: false };
+    }
+    const board = read.ok ? read.value.board : null;
+    if (kept.board === undefined || board === null) this.made(board, installation);
+    if (board === null) return { ok: true, board: null, retryAt: this.kept().retryAt, settled: [] };
+    const placed = read.ok ? read.value.placed : [];
+    for (const { card, item, column: at } of placed) {
+      if (item === undefined) sql.exec("DELETE FROM cards WHERE card = ?", card);
+      else sql.exec("INSERT INTO cards (card, item, placed) VALUES (?, ?, ?) ON CONFLICT (card) DO UPDATE SET item = excluded.item, placed = excluded.placed", card, item, at);
+    }
+    if (kept.board !== undefined && placed.some(({ item }) => item === undefined)) {
+      this.forget();
+      return { ok: false };
+    }
+    return { ok: true, board: board.url, retryAt: undefined, settled: wanted.map((want) => want.card) };
+  }
+}
+
 // spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
 /**
  * Hires the Hedera account a claim's login linked by `claim` for the job the Contractor recorded posting on the claim's
@@ -1547,6 +1924,7 @@ const commented = async (env: SmartContractorEnv, origin: string, comment: Comme
   if (posting !== undefined) {
     const recorded = await env.POSTS.getByName("posts").record(comment.repository.id, posting);
     const { issue, budget, job, kind } = posting;
+    if (recorded) await env.BUDGETS.getByName(budget).posted(job);
     return { status: 200, body: { ok: true, posted: { issue, budget, job, kind }, recorded } };
   }
   const found = claimIn(comment.delivery);
@@ -1561,7 +1939,8 @@ const commented = async (env: SmartContractorEnv, origin: string, comment: Comme
 /**
  * A delivery from the App: refused unless GitHub signed exactly these bytes with the webhook secret. Installation and
  * repository events update which repositories the Contractor may work on; pull request, check suite and status events
- * record merges and passing checks; issue comments hire on claims.
+ * record merges and passing checks; issue comments hire on claims; issues and comments the Contractor posts a job on
+ * are the cards of a board.
  */
 const webhook = async (request: Request, env: SmartContractorEnv): Promise<Handled> => {
   if (env.GITHUB_WEBHOOK_SECRET === undefined) return { status: 503, body: { error: "github_not_configured" } };
@@ -1582,10 +1961,12 @@ const webhook = async (request: Request, env: SmartContractorEnv): Promise<Handl
     return passed.ok ? { status: 200, body: { ok: true, passed: passed.value } } : passed.answer;
   }
   const applied = await env.INSTALLATIONS.getByName("installations").apply(read.bytes, delivery.change);
+  if (delivery.change.kind === "moved" && delivery.change.repository.private) await env.BOARDS.getByName(String(delivery.change.repository.id)).privatized();
   return { status: 200, body: { ok: true, applied } };
 };
 
 const REPOSITORY_PATH = /^\/api\/github\/repos\/([^/]+)\/([^/]+)$/;
+const JOBS_PATH = /^\/api\/github\/repos\/([^/]+)\/([^/]+)\/jobs$/;
 
 /**
  * Whether the App is installed on a public repository, and where to install it. Anyone may ask, so a private
@@ -1596,6 +1977,51 @@ const installation = async (match: RegExpExecArray, env: SmartContractorEnv): Pr
   if (slug === undefined) return jsonResponse({ ok: false, error: "not a repository: /api/github/repos/<owner>/<name>" }, 400);
   const installed = (await env.INSTALLATIONS.getByName("installations").installation(slug))?.private === false;
   return jsonResponse({ repository: slug, installed, install: installUrl(env) });
+};
+
+// spec/index.md, "Story: See where each job stands"; spec/index.md, "A private repository's jobs are shown only to a signed-in GitHub login that can read the repository"
+/**
+ * Every job the Contractor posted on a repository the App is installed on, in any period, and where each stands: shown
+ * to anyone for a public repository, and for a private one only to a signed-in login GitHub says can read it, with each
+ * job's agent account and paying transaction only where its budget is shown too. Anyone else is answered as for a
+ * repository the App is not installed on, asked to sign in until they have, so no guessed private name is confirmed.
+ */
+const repositoryJobs = async (match: RegExpExecArray, request: Request, env: SmartContractorEnv): Promise<Response> => {
+  const slug = slugOf(match[1] ?? "", match[2] ?? "");
+  if (slug === undefined) return jsonResponse({ ok: false, error: "not a repository: /api/github/repos/<owner>/<name>/jobs" }, 400);
+  const installed = await env.INSTALLATIONS.getByName("installations").installation(slug);
+  const user = installed?.private === false ? undefined : await sessionUser(env, request);
+  let readable = false;
+  if (installed?.private === true && user !== undefined) {
+    const minted = await installationToken(env, installed.installation);
+    if (minted.kind !== "token") return jsonResponse({ ok: false, error: "github_unavailable" }, 502);
+    const asked = await canRead(env, minted.token, slug, user.id).catch((error: unknown) => {
+      console.error("github", error);
+      return null;
+    });
+    if (asked === null) return jsonResponse({ ok: false, error: "github_unavailable" }, 502);
+    readable = asked;
+  }
+  const hidden = { "cache-control": "private, no-store" };
+  if (installed === undefined || !jobsShown(installed.private, user !== undefined, readable)) {
+    return user === undefined
+      ? jsonResponse({ ok: false, error: "sign in with GitHub to see a private repository's jobs", signIn: `/api/github/login?return=${encodeURIComponent(`/r/${slug}`)}` }, 401, hidden)
+      : jsonResponse({ ok: false, error: "not found" }, 404, hidden);
+  }
+  const { contractor, speaksFor } = await callerOf(request, env, user);
+  const posts = await env.POSTS.getByName("posts").ofRepository(installed.id);
+  const budgets = [...new Set(posts.map(({ budget }) => budget))];
+  const standings = new Map(
+    await Promise.all(
+      budgets.map(async (budget) => {
+        const { customer, standings: stood } = await env.BUDGETS.getByName(budget).stands(posts.filter((post) => post.budget === budget).map(({ job }) => job));
+        const linked = jobLinksShown(installed.private, contractor, speaksFor("Customer", customer));
+        return [budget, new Map(stood.map((standing) => [standing.job, linked ? standing : { ...standing, agent: null, paid: null }]))] as const;
+      }),
+    ),
+  );
+  const jobs = posts.map(({ budget, job, issue, kind }) => ({ ...standings.get(budget)?.get(job), budget, job, kind, issue: `https://github.com/${slug}/issues/${issue}` }));
+  return jsonResponse({ ok: true, repository: slug, private: installed.private, jobs }, 200, installed.private ? hidden : {});
 };
 
 // spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
@@ -1623,6 +2049,24 @@ export class PostsDO extends DurableObject {
   /** The user `user` was not given `reason` on the issue `issue` of the repository `repository` after all: the reply could not be posted. */
   forget(repository: number, issue: number, user: string, reason: string): void {
     this.ctx.storage.sql.exec("DELETE FROM answers WHERE repository = ? AND issue = ? AND user_id = ? AND reason = ?", repository, issue, user, reason);
+  }
+
+  // spec/index.md, "Story: See where each job stands"
+  /** The jobs posted for the budget `budget`, each with the node of the issue it was posted on. */
+  ofBudget(budget: string): Posted[] {
+    return this.ctx.storage.sql
+      .exec<{ job: number; content: string; kind: string }>("SELECT job, content, kind FROM posts WHERE budget = ? ORDER BY job", budget)
+      .toArray()
+      .map(({ job, content, kind }) => ({ job, content, kind: kind === "Write" ? "Write" : "Build" }));
+  }
+
+  // spec/index.md, "Story: See where each job stands"
+  /** Every job posted on the repository `repository`, in the order they were posted. */
+  ofRepository(repository: number): JobPost[] {
+    return this.ctx.storage.sql
+      .exec<{ budget: string; job: number; issue: number; kind: string }>("SELECT budget, job, issue, kind FROM posts WHERE repository = ? ORDER BY rowid", repository)
+      .toArray()
+      .map(({ budget, job, issue, kind }) => ({ budget, job, issue, kind: kind === "Write" ? "Write" : "Build" }));
   }
 
   /** The jobs posted on the issues `issues` of the repository `repository`, in the order they were posted. */
@@ -1888,6 +2332,7 @@ type RetainerVetting = Pick<SmartContractorEnv, "LINKS" | "GITHUB_APP_ID" | "GIT
 
 interface Retained {
   readonly slug: string;
+  readonly id: number;
   readonly installation: number;
 }
 
@@ -1911,13 +2356,10 @@ const shownBudget = async (request: Request, env: SmartContractorEnv, id: string
     return named !== undefined && isBudgetOf(named, id);
   });
   const snapshot = await env.BUDGETS.getByName(id).read(id);
-  const caller = await Effect.runPromise(bearer(env.BEARER_TOKENS, request.headers.get("authorization")));
   const user = await sessionUser(env, request);
-  const linked = user === undefined ? undefined : await env.LINKS.getByName("links").account(user.id);
-  const speaksFor = (role: "Customer" | "Agent", account: string) => account !== "" && ((caller?.by === role && caller.who === account) || linked === account);
+  const { contractor, speaksFor } = await callerOf(request, env, user);
   const open = repository !== undefined && !repository.private;
   const customer = speaksFor("Customer", snapshot.budget.customer);
-  const contractor = caller?.by === "Contractor";
   const shown = job === undefined ? budgetShown(open, contractor, customer) : submissionShown(open, contractor, customer, speaksFor("Agent", jobAt(snapshot.budget, job).agent));
   if (shown) return { snapshot, headers: open ? {} : UNSHARED };
   if (user === undefined) return jsonResponse({ ok: false, error: "sign in with GitHub", signIn: `/api/github/login?return=${encodeURIComponent(`/r?id=${id}`)}` }, 401, UNSHARED);
@@ -1925,6 +2367,16 @@ const shownBudget = async (request: Request, env: SmartContractorEnv, id: string
 };
 
 const UNSHARED = { "cache-control": "private, no-store" };
+
+/** Whether the caller is the Contractor, by its bearer token, and whether they speak for an account as `role`: by that role's bearer token for it, or by a GitHub sign-in linked to it. */
+const callerOf = async (request: Request, env: SmartContractorEnv, user: { readonly id: string } | undefined) => {
+  const caller = await Effect.runPromise(bearer(env.BEARER_TOKENS, request.headers.get("authorization")));
+  const linked = user === undefined ? undefined : await env.LINKS.getByName("links").account(user.id);
+  return {
+    contractor: caller?.by === "Contractor",
+    speaksFor: (role: "Customer" | "Agent", account: string) => account !== "" && ((caller?.by === role && caller.who === account) || linked === account),
+  };
+};
 
 /** The account a request speaks for, the person a customer's bearer token signs in or the account a GitHub sign-in linked at /link; or why it speaks for none. */
 const accountOf = async (request: Request, env: SmartContractorEnv): Promise<string | Response> => {
@@ -2067,7 +2519,7 @@ const preview = async (request: Request, match: RegExpExecArray, env: SmartContr
   if (slug === undefined) return { status: 400, body: { ok: false, error: "not a repository: /api/github/repos/<owner>/<name>/preview" } };
   const user = await sessionUser(env, request);
   const found = user === undefined ? undefined : await env.INSTALLATIONS.getByName("installations").installation(slug);
-  const repository = found && { slug, installation: found.installation };
+  const repository = found && { slug, id: found.id, installation: found.installation };
   const kept = repository && env.PREVIEWS.getByName(`${repository.installation}/${slug}`);
   const known = user !== undefined && kept !== undefined && (await kept.admin(user.id));
   const admin = known || (user !== undefined && (await anAdmin(env, repository, [user.id])));
@@ -2104,6 +2556,11 @@ const worker = {
       if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
       const { status, body } = await preview(request, previewing, env);
       return jsonResponse(body, status);
+    }
+    const listed = JOBS_PATH.exec(url.pathname);
+    if (listed !== null) {
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      return repositoryJobs(listed, request, env);
     }
     const repository = REPOSITORY_PATH.exec(url.pathname);
     if (repository !== null) {
@@ -2161,7 +2618,7 @@ const worker = {
         accounts.funding(await env.BUDGETS.getByName(id).key(), transaction).pipe(
           Effect.map((funding) => ({ kind: "funded" as const, funding })),
           Effect.catchTags({
-            Unconfirmed: () => Effect.succeed({ kind: "answer" as const, status: 503, body: { error: "funding_unconfirmed", message: FUNDING_UNCONFIRMED } }),
+            Unconfirmed: () => Effect.succeed({ kind: "answer" as const, status: 503, body: { error: "funding_unconfirmed", message: TRANSACTION_UNCONFIRMED } }),
             NotFunding: ({ reason, ofBudget }) => Effect.succeed({ kind: "answer" as const, status: 400, body: { ok: false, error: reason }, ofBudget }),
             Unreachable: ({ reason }) =>
               Effect.as(
@@ -2178,6 +2635,32 @@ const worker = {
       if (found.funding.funder !== account) return jsonResponse({ ok: false, error: NO_FUNDED_EVENT }, 400);
       const linked = await env.LINKS.getByName("links").linked(found.funding.funder);
       const { status, body } = await stub.fund(id, url.pathname, found.funding, linked);
+      return jsonResponse(body, status);
+    }
+    if (endpoint.does === "stop") {
+      const accounts = hederaClientAccounts(env);
+      if (accounts === undefined) return jsonResponse({ error: "client_account_not_configured" }, 503);
+      const transaction = accountTransaction(read);
+      if (transaction === undefined) return jsonResponse({ ok: false, error: STOP_BODY }, 400);
+      const account = await accountOf(request, env);
+      if (account instanceof Response) return account;
+      const found = await Effect.runPromise(
+        accounts.stopping(await stub.key(), transaction).pipe(
+          Effect.map((stopping) => ({ kind: "stopped" as const, stopping })),
+          Effect.catchTags({
+            Unconfirmed: () => Effect.succeed({ kind: "answer" as const, status: 503, body: { error: "stop_unconfirmed", message: TRANSACTION_UNCONFIRMED } }),
+            NotStopping: ({ reason }) => Effect.succeed({ kind: "answer" as const, status: 400, body: { ok: false, error: reason } }),
+            Unreachable: ({ reason }) =>
+              Effect.as(
+                Effect.sync(() => console.error("mirror", reason)),
+                { kind: "answer" as const, status: 502, body: { error: "mirror_unavailable" } },
+              ),
+          }),
+        ),
+      );
+      if (found.kind === "answer") return jsonResponse(found.body, found.status);
+      if (found.stopping.stopper !== account) return jsonResponse({ ok: false, error: NOT_ITS_STOP }, 400);
+      const { status, body } = await stub.stop(id, url.pathname, found.stopping);
       return jsonResponse(body, status);
     }
     const { status, body } = await stub.post(id, url.pathname, request.headers.get("authorization"), read);

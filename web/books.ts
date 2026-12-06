@@ -36,7 +36,7 @@ export interface Sent {
 export type Books =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly id: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly updating: boolean }
+  | { readonly kind: "found"; readonly id: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly board: string | null; readonly updating: boolean }
   | Hidden
   | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
 
@@ -77,6 +77,8 @@ export const patience = 8000;
 interface Page {
   readonly budget: Budget;
   readonly log: readonly Sent[];
+  /** The link to the repository's board, once the Contractor made one. */
+  readonly board: string | null;
 }
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
@@ -97,7 +99,7 @@ async function readPage(id: string): Promise<Page | Hidden> {
   }
   if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
   const body = (await answer.json()) as Page;
-  return { budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick") };
+  return { budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick"), board: typeof body.board === "string" && body.board.startsWith("https://github.com/") ? body.board : null };
 }
 
 type Found = Extract<Books, { kind: "found" }>;
@@ -113,7 +115,7 @@ function lookUp(key: string, source: { readonly repository?: Repository; readonl
   const known = asking.get(key);
   if (known !== undefined) return known;
   const asked = (source.id !== undefined ? readPage(source.id).then((page) => ({ id: source.id!, page })) : currentBudget(source.repository!, new Date(), readPage).then(({ id, body }) => ({ id, page: body! })))
-    .then(({ id, page }): Found | Hidden => ("kind" in page ? page : { kind: "found", id, budget: page.budget, log: page.log, updating: false }))
+    .then(({ id, page }): Found | Hidden => ("kind" in page ? page : { kind: "found", id, budget: page.budget, log: page.log, board: page.board, updating: false }))
     .finally(() => asking.delete(key));
   asking.set(key, asked);
   asked.then((read) => read.kind === "found" && keep(`books:${key}`, read)).catch(() => undefined);
@@ -158,4 +160,33 @@ export function budgetPage(id: string | null, now: Date): string {
   if (id === null) return "/r";
   const repository = repositoryOfBudget(id);
   return repository !== undefined && id === budgetId(repository, now) && legacyBudgetId(repository, now) === undefined ? `/r/${repository.owner}/${repository.name}` : `/r?id=${encodeURIComponent(id)}`;
+}
+
+/** A job the Contractor posted on a repository, where it stands, as the repository's page shows it. */
+export interface ShownJob {
+  readonly budget: string;
+  readonly job: number;
+  readonly kind: string;
+  readonly column: string;
+  readonly status: string;
+  readonly fee: number;
+  readonly agent: string | null;
+  readonly issue: string;
+  readonly pullRequest: string | null;
+  readonly paid: string | null;
+}
+
+/** A repository's jobs: shown, or to be signed in for, or not shown to whoever is signed in. */
+export type RepositoryJobs = { readonly kind: "shown"; readonly jobs: readonly ShownJob[] } | { readonly kind: "sign in"; readonly signIn: string } | { readonly kind: "hidden" };
+
+// spec/index.md, "Story: See where each job stands"
+export async function repositoryJobs(repository: Repository): Promise<RepositoryJobs> {
+  const answer = await fetch(`/api/github/repos/${repository.owner}/${repository.name}/jobs`, { credentials: "same-origin", signal: AbortSignal.timeout(patience) }).catch(() => {
+    throw new Error("Couldn't reach the Contractor");
+  });
+  if (answer.status === 404) return { kind: "hidden" };
+  const body = (await answer.json()) as { readonly jobs?: readonly ShownJob[]; readonly signIn?: string };
+  if (answer.status === 401 && typeof body.signIn === "string" && body.signIn.startsWith("/api/github/login")) return { kind: "sign in", signIn: body.signIn };
+  if (!answer.ok || body.jobs === undefined) throw new Error(`The Contractor answered ${answer.status}`);
+  return { kind: "shown", jobs: body.jobs };
 }

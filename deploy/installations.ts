@@ -6,9 +6,10 @@ const RECONCILE_MS = 86_400_000;
 const sha256 = async (bytes: Uint8Array<ArrayBuffer>): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-/** An installation the Contractor may work on a repository through, and whether that repository is private. */
+/** An installation the Contractor may work on a repository through, the repository's GitHub id, and whether it is private. */
 export interface Installed {
   readonly installation: number;
+  readonly id: number;
   readonly private: boolean;
 }
 
@@ -125,21 +126,21 @@ export class InstallationsDO extends DurableObject<GitHubEnv> {
   /** The installation the Contractor may work on `slug` through, one that granted it and is not suspended, and whether `slug` is private. */
   async installation(slug: string): Promise<Installed | undefined> {
     const [row] = this.ctx.storage.sql
-      .exec<{ installation: number; private: number }>(
-        "SELECT r.installation AS installation, r.private AS private FROM repositories r JOIN installations i ON i.id = r.installation WHERE r.full_name = ? AND i.suspended = 0",
+      .exec<{ installation: number; id: number; private: number }>(
+        "SELECT r.installation AS installation, r.id AS id, r.private AS private FROM repositories r JOIN installations i ON i.id = r.installation WHERE r.full_name = ? AND i.suspended = 0",
         slug,
       )
       .toArray();
-    return row && { installation: row.installation, private: row.private !== 0 };
+    return row && { installation: row.installation, id: row.id, private: row.private !== 0 };
   }
 
-  /** Every repository the Contractor may work on, as `owner/name`, with the installation it may work on it through. */
-  async installed(): Promise<{ readonly slug: string; readonly installation: number; readonly private: boolean }[]> {
+  /** Every repository the Contractor may work on, as `owner/name` and by its GitHub id, with the installation it may work on it through. */
+  async installed(): Promise<{ readonly slug: string; readonly id: number; readonly installation: number; readonly private: boolean }[]> {
     return this.ctx.storage.sql
-      .exec<{ slug: string; installation: number; private: number }>(
-        "SELECT r.full_name AS slug, r.installation AS installation, r.private AS private FROM repositories r JOIN installations i ON i.id = r.installation WHERE i.suspended = 0",
+      .exec<{ slug: string; id: number; installation: number; private: number }>(
+        "SELECT r.full_name AS slug, r.id AS id, r.installation AS installation, r.private AS private FROM repositories r JOIN installations i ON i.id = r.installation WHERE i.suspended = 0",
       )
       .toArray()
-      .map((row) => ({ slug: row.slug, installation: row.installation, private: row.private === 1 }));
+      .map((row) => ({ slug: row.slug, id: row.id, installation: row.installation, private: row.private === 1 }));
   }
 }
