@@ -2,7 +2,7 @@
 import { AttestationClient, DEFAULT_NEAR_AI_CLOUD_BASE_URL, InferenceClient, type ModelAttestation, createPinnedTlsFetch, verifyGatewayResponse, verifyModelResponse } from "@nearai/inference-sdk/node"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { type Draft, type Problem, type Repository, type Section, problems } from "../../gen/work.effect.vibe"
-import { type Found, ciScripts, postedJobs, scripts } from "./find.vibe"
+import { type Found, ciScripts, forgesALine, postedJobs, scripts } from "./find.vibe"
 import { type Snapshot, Unreadable, existingPaths } from "./github.vibe"
 import { chatPath, open, seal } from "./e2ee.vibe"
 import { Kept, asOf, byQuote, keptFor } from "./intel.vibe"
@@ -322,7 +322,7 @@ function filled(written: Written): Section[] {
 
 function normalized(path: string): string { return path.replace(/^\.?\//, "").replace(/\/+$/, "") }
 
-/** The draft the spec judges: what the written issue fills, lists and marks new, whether the model signed it from attested hardware, and the jobs it is for. */
+/** The draft the spec judges: what the written issue fills, lists and marks new, whether the model wrote a line that could pass for the Contractor's, whether it signed it from attested hardware, and the jobs it is for. */
 export function draftOf(written: Written, personal: boolean, receipt: Receipt, jobs: Jobs): Draft {
   const newFiles = [...new Set(written.newFiles.map(normalized))]
   return {
@@ -331,6 +331,7 @@ export function draftOf(written: Written, personal: boolean, receipt: Receipt, j
     newFiles,
     verifyScript: written.verifyScript,
     personal,
+    forged: [written.title, written.goal, written.dependsOn, written.context, ...written.files, ...written.acceptanceCriteria, written.verifyHow, written.outOfScope].some(forgesALine),
     attested: receipt.signatureKind === "provider_tee",
     jobs: [{ budget: jobs.budget, number: jobs.first }],
   }
