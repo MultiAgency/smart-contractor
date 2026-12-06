@@ -30,9 +30,8 @@ const base64url = (bytes: Uint8Array): string => Buffer.from(bytes).toString("ba
 const hmacKey = (secret: string, usage: "sign" | "verify"): Promise<CryptoKey> =>
   crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 
-/** A call to GitHub's REST API, as `token` (a user's, or the App's JWT). */
-const api = (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, method: "GET" | "POST" = "GET"): Promise<Response> =>
-  fetch(`${env.GITHUB_API ?? API}${path}`, {
+const request = (url: string, token: string, method: "GET" | "POST" = "GET"): Promise<Response> =>
+  fetch(url, {
     method,
     headers: {
       accept: "application/vnd.github+json",
@@ -41,6 +40,28 @@ const api = (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, me
       "x-github-api-version": "2022-11-28",
     },
   });
+
+/** A call to GitHub's REST API, as `token` (a user's, the App's JWT, or an installation's). */
+const api = (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, method: "GET" | "POST" = "GET"): Promise<Response> =>
+  request(`${env.GITHUB_API ?? API}${path}`, token, method);
+
+const NEXT = /<([^>]+)>;\s*rel="next"/;
+
+/** Every entry of a listing GitHub pages, following its `Link` header only to GitHub's own API, or undefined when a page is refused or malformed. */
+const listing = async (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, key?: string): Promise<unknown[] | undefined> => {
+  const root = env.GITHUB_API ?? API;
+  const entries: unknown[] = [];
+  for (let next: string | undefined = `${root}${path}`; next !== undefined; ) {
+    const response = await request(next, token);
+    const body: unknown = await response.json().catch(() => undefined);
+    const page = key === undefined ? body : isRecord(body) ? body[key] : undefined;
+    if (!response.ok || !Array.isArray(page)) return undefined;
+    entries.push(...page);
+    next = NEXT.exec(response.headers.get("link") ?? "")?.[1];
+    if (next !== undefined && !next.startsWith(`${root}/`)) return undefined;
+  }
+  return entries;
+};
 
 export const MAX_WEBHOOK_BYTES = 4_194_304;
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/;
@@ -264,6 +285,33 @@ export const installationToken = async (
     return { kind: "refused", status: response.status };
   }
   return { kind: "token", token: body.token, expiresAt: body.expires_at };
+};
+
+/** An installation of the App as GitHub lists it now: the repositories it grants, undefined where GitHub would not list them. */
+export interface Listed {
+  readonly installation: number;
+  readonly account: string;
+  readonly suspended: boolean;
+  readonly repositories: readonly Repository[] | undefined;
+}
+
+/** Every installation of the App and the repositories each grants, as GitHub says now; a suspended one is not asked, since it grants nothing. */
+export const installationsOf = async (
+  env: Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API">,
+): Promise<Listed[] | undefined> => {
+  if (env.GITHUB_APP_PRIVATE_KEY === undefined) return undefined;
+  const entries = await listing(env, "/app/installations?per_page=100", await appJwt(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY));
+  if (entries === undefined) return undefined;
+  const listed: Listed[] = [];
+  for (const entry of entries) {
+    const found = installationIn({ installation: entry });
+    if (found === undefined || !isRecord(entry)) continue;
+    const suspended = entry.suspended_at !== null && entry.suspended_at !== undefined;
+    const minted = suspended ? undefined : await installationToken(env, found.id);
+    const page = minted?.kind === "token" ? await listing(env, "/installation/repositories?per_page=100", minted.token, "repositories") : undefined;
+    listed.push({ installation: found.id, account: found.account, suspended, repositories: page && repositoriesIn(page) });
+  }
+  return listed;
 };
 
 export const installUrl = (env: Pick<GitHubEnv, "GITHUB_APP_SLUG">): string => `${WEB}/apps/${env.GITHUB_APP_SLUG}/installations/new`;
