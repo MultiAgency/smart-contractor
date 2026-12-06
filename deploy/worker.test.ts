@@ -307,6 +307,7 @@ const github = createServer((request, response) => {
     }
     const permission = /^\/repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(request.url ?? "");
     if (installed && permission) {
+      if (gitHubFailing.has(permission[1] ?? "")) return reply(502, { message: "Server Error" });
       const id = githubIds.get(permission[2] ?? "");
       if (id === undefined) return reply(404, { message: "Not Found" });
       const admin = repositoryAdmins.get(permission[1] ?? "")?.includes(permission[2] ?? "") === true;
@@ -499,6 +500,8 @@ test(
     expect(id).toBe(uninstalled);
     const other = yield* installRepository(base, `acme/tool-${stamp}`);
     const locked = yield* installRepository(base, `acme/locked-${stamp}`, ["acme-admin-4001"]);
+    const flaky = yield* installRepository(base, `acme/flaky-${stamp}`);
+    gitHubFailing.add(`acme/flaky-${stamp}`);
     yield* linkCustomer(base);
     for (const [account, key] of ADMINS) yield* linkAs(base, `acme-admin-${account.slice(4)}`, account, key);
     const retain = `${base}/api/budgets/${id}/retain`;
@@ -518,13 +521,17 @@ test(
     const customer = CUSTOMER;
     const refusal = (budget: string, payer: string) =>
       Effect.gen(function* () {
-        const { status, body } = yield* retainAt(budget, { "payment-signature": yield* Effect.promise(() => pay(requirements, payer)) });
-        return { status, body };
+        const signature = yield* Effect.promise(() => pay(requirements, payer));
+        const sent = Date.now();
+        const { status, body } = yield* retainAt(budget, { "payment-signature": signature });
+        return { answer: { status, body }, after: Date.now() - sent };
       });
-    const notAdminAnywhere = yield* refusal(nowhere, customer);
+    const refusals = yield* Effect.all([refusal(nowhere, customer), refusal(locked, customer), refusal(flaky, customer), refusal(id, "0.0.9999999")], { concurrency: "unbounded" });
+    gitHubFailing.delete(`acme/flaky-${stamp}`);
+    const [notAdminAnywhere] = refusals.map(({ answer }) => answer);
     expect(notAdminAnywhere).toMatchObject({ status: 403, body: { ok: false } });
-    expect(yield* refusal(locked, customer)).toEqual(notAdminAnywhere);
-    expect(yield* refusal(id, "0.0.9999999")).toEqual(notAdminAnywhere);
+    expect(refusals.map(({ answer }) => answer)).toEqual(refusals.map(() => notAdminAnywhere));
+    expect(refusals.every(({ after }) => after >= 2_000)).toBe(true);
     expect(settlements).toHaveLength(0);
 
     const payment = yield* Effect.promise(() => pay(requirements, customer));
