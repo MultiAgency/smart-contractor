@@ -182,7 +182,10 @@ covers every open job, since the client account is each job's evaluator; the rev
 **Contract versions:** the Worker reads every client account it has funded budgets on: the current one,
 `CLIENT_ACCOUNT_CONTRACT`, where new budgets fund, and the retired ones listed in `RETIRED_CLIENT_ACCOUNTS`, whose
 budgets still settle and refund where they were funded. A retired account is listed only while it holds budgets and
-shares the current interface. The first version, the escrow
+shares the current interface. On testnet the client account is
+[`0.0.11768001`](https://hashscan.io/testnet/contract/0.0.11768001) (`0xb32d35e1a0dec34c89d30e8594d56622301a2021`) on
+the ERC-8183 kernel [`0.0.11767999`](https://hashscan.io/testnet/contract/0.0.11767999)
+(`0x7ceb9b050193a6c6fc2ca70f2aa8e816d78cd72c`), with the operator as Contractor. The first version, the escrow
 [`0.0.11763645`](https://hashscan.io/testnet/contract/0.0.11763645) on the ERC-8183 kernel
 [`0.0.11763259`](https://hashscan.io/testnet/contract/0.0.11763259), numbered jobs to 255; it was emptied before the
 switch and is not listed.
