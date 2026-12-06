@@ -9,7 +9,7 @@ import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
 import { type Escrow, type EscrowCall, type EscrowConfig, type EscrowWriter, type Funding, type SignedCall, hederaEscrow, hederaEscrowWriter } from "../src/hedera/escrow.vibe";
-import { COMMIT_GAS, COMPLETE_GAS, type MergeEvidence, SETTLE_GAS, SUBMIT_GAS, commitData, completeData, evidenceOf, evmAddress, fundingCalls, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
+import { COMMIT_GAS, COMPLETE_GAS, EXPIRY_MARGIN_MS, type MergeEvidence, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, evidenceOf, evmAddress, fundingCalls, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, legacyBudgetId, parseRepository } from "../src/github/repository.ts";
 import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
 import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } from "@x402/hedera";
@@ -590,11 +590,17 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return budget.hired.filter((job) => jobAt(budget, job).kind === "Build" && this.store.escrowCall(job, "commit")?.state === "done" && this.escrowDue(job, "settle"));
   }
 
-  /** When the escrow can settle a committed build job: once its fee is released, or once its ERC-8183 job expires, three days after its deadline, so its fee returns to the customer. */
-  private settleAt(budget: Budget, job: number): number | undefined {
-    if (this.store.escrowCall(job, "release")?.state === "done") return 0;
+  /** When a build job's ERC-8183 job expires, in milliseconds: three days after its deadline. */
+  private escrowExpiry(budget: Budget, job: number): number | undefined {
     const deadline = this.escrowDeadline(budget, job);
     return deadline === undefined ? undefined : deadline * 1000 + GRACE_MS;
+  }
+
+  /** When the escrow can settle a committed build job: once its fee is released, or once its ERC-8183 job has surely expired, so its fee returns to the customer. */
+  private settleAt(budget: Budget, job: number): number | undefined {
+    if (this.store.escrowCall(job, "release")?.state === "done") return 0;
+    const expiry = this.escrowExpiry(budget, job);
+    return expiry === undefined ? undefined : expiry + EXPIRY_MARGIN_MS;
   }
 
   // spec/index.md, "Story: Get back what is not spent"
@@ -603,7 +609,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return this.unsettled(budget).filter((job) => (this.settleAt(budget, job) ?? Infinity) <= Date.now());
   }
 
-  /** When the next committed build job's ERC-8183 job expires, while one has yet to. */
+  /** When the next committed build job's ERC-8183 job can be settled after it expires, while one has yet to. */
   private nextExpiry(budget: Budget): number | undefined {
     const ahead = this.unsettled(budget)
       .map((job) => this.settleAt(budget, job))
@@ -654,7 +660,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
         console.error("escrow", "commit", job, `no commit for agent ${agent}, deadline ${until}, funder ${customer}`);
         return undefined;
       }
-      const data = commitData(customer, await sha256(this.name()), job, to, BigInt(fee) * UNITS_PER_CENT, until, `Smart Contractor budget ${this.name()} job ${job}`);
+      const hash = await sha256(this.name());
+      const data = commitData(customer, hash, job, to, BigInt(fee) * UNITS_PER_CENT, until, `Smart Contractor budget ${hash} job ${job}`);
       return { label: `Smart Contractor commit job ${job}`, data, gas: COMMIT_GAS };
     });
     return committed === "parked" ? committed : committed !== undefined;
@@ -670,6 +677,11 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const merge = this.store.merge(job);
       const jobId = await this.escrowJob(job);
       if (merge === undefined || jobId === undefined || this.env.COMMERCE_CONTRACT === undefined) return undefined;
+      const expiry = this.escrowExpiry(await this.current(), job);
+      if (expiry === undefined || !completable(Date.now(), expiry)) {
+        console.error("escrow", "release", job, `too close to the ERC-8183 job's expiry at ${expiry} to complete it`);
+        return undefined;
+      }
       const status = await Effect.runPromiseExit(this.reader!.jobStatus(jobId));
       if (Exit.isFailure(status)) {
         console.error("escrow", "status", job, JSON.stringify(Cause.squash(status.cause)));
