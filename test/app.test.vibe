@@ -6,9 +6,9 @@ import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
 import { checker, merger, signedIn } from "../src/sign-in.auth.vibe"
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe"
-import { type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
+import { type WriteOptions, findWorkReport, found, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
 import { isPosted, postedJobs, postedLinks } from "../src/github/find.vibe"
-import { GitHubAccess, NpmRegistry, RateLimited } from "../src/github/github.vibe"
+import { GitHubAccess, NpmRegistry, RateLimited, slugOf } from "../src/github/github.vibe"
 import { Model, ModelFromEnv, NoModel, receiptLink } from "../src/github/write.vibe"
 import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
 import { ed25519, x25519 } from "@noble/curves/ed25519.js"
@@ -199,9 +199,57 @@ function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}
   return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor, NodeServices.layer), asked: client.asked }
 }
 
+/** An advisory as GitHub's global advisory database answers it, for the package and other packages named. */
+function advisory(id: string, severity: string, withdrawn: boolean, vulnerabilities: [string, string, string | null][]) {
+  return {
+    ghsa_id: id,
+    severity,
+    withdrawn_at: withdrawn ? "2025-10-01T00:00:00Z" : null,
+    vulnerabilities: vulnerabilities.map(([name, range, patched]) => ({ package: { ecosystem: "npm", name }, vulnerable_version_range: range, first_patched_version: patched, vulnerable_functions: [] })),
+  }
+}
+
+const advisories = (name: string) => `GET https://api.github.com/advisories?ecosystem=npm&affects=${name}&per_page=100`
+
+/**
+ * The advisories of acme/widgets' dependencies: left-pad's patched in a release every dependency accepts, zod's over two
+ * pages and patched past its latest major, one withdrawn and one with no patch, react-dom's patched only in releases
+ * react blocks, react-select's not reaching its installed release over more pages than are read, and vitest's, which an
+ * open posted issue links.
+ */
+const advisoryReplies: Record<string, Reply[]> = {
+  [advisories("left-pad")]: [{ body: [advisory("GHSA-lp00-0000-0001", "high", false, [["left-pad", "< 1.3.0", "1.3.0"]])] }],
+  "GET https://registry.npmjs.org/left-pad": [{ body: { versions: { "1.2.0": { version: "1.2.0" }, "1.3.0": { version: "1.3.0" } } } }],
+  [advisories("zod")]: [{
+    headers: { link: `<https://api.github.com/advisories?ecosystem=npm&affects=zod&per_page=100&after=Y3Vyc29y>; rel="next"` },
+    body: [
+      advisory("GHSA-zd00-0000-0001", "high", false, [["zod", ">= 3.22.0, < 4.0.0", "4.0.0"], ["zod-extra", "< 1.0.0", "1.0.0"]]),
+      advisory("GHSA-zd00-0000-0002", "medium", false, [["zod", "<= 3.25.76", "3.25.77"]]),
+    ],
+  }],
+  "GET https://api.github.com/advisories?ecosystem=npm&affects=zod&per_page=100&after=Y3Vyc29y": [{
+    body: [
+      advisory("GHSA-zd00-0000-0003", "critical", true, [["zod", "< 4.0.0", "4.0.0"]]),
+      advisory("GHSA-zd00-0000-0004", "critical", false, [["zod", "< 5.0.0", null]]),
+    ],
+  }],
+  [advisories("react-dom")]: [{ body: [advisory("GHSA-rd00-0000-0001", "high", false, [["react-dom", "< 19.0.1", "19.0.1"]])] }],
+  "GET https://registry.npmjs.org/react-dom": [{
+    body: {
+      versions: {
+        "18.3.1": { version: "18.3.1", peerDependencies: { react: "^18.3.1" } },
+        "19.0.1": { version: "19.0.1", peerDependencies: { react: "^19.0.1" } },
+        "19.2.0": { version: "19.2.0", peerDependencies: { react: "^19.2.0" } },
+      },
+    },
+  }],
+  [advisories("react-select")]: [{ headers: { link: `<${advisories("react-select").slice(4)}>; rel="next"` }, body: [advisory("GHSA-rs00-0000-0001", "medium", false, [["react-select", "< 5.9.0", "5.9.0"]])] }],
+  [advisories("vitest")]: [{ body: [advisory("GHSA-vt00-0000-0001", "low", false, [["vitest", ">= 2.0.0, < 2.1.10", "2.1.10"]])] }],
+}
+
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
 it.effect("Find work: one candidate per signal of acme/widgets, none already posted, no upgrade another dependency blocks, and nothing written", () => effect {
-  const { layer, asked } = widgetsRecorded("test-token")
+  const { layer, asked } = widgetsRecorded("test-token", advisoryReplies)
   const limited = try effect {
     provide widgetsRecorded().layer {
       const failed = findWorkReport("acme/busy", []) catch (error) => match (error) {
@@ -214,10 +262,13 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
   provide layer {
     const all = try findWorkReport("acme/widgets", [])
     const docs = try findWorkReport("acme/widgets", ["docs"])
+    const zod = (try found(try slugOf("acme/widgets"), [])).candidates.find((candidate) => candidate.link === "https://www.npmjs.com/package/zod")
     const refused = findWorkReport("acme/../widgets", []) catch (error) => error._tag
     try Effect.try(() => assert.deepStrictEqual(
       [
         all,
+        zod?.detail,
+        asked.some((request) => request.url === "https://registry.npmjs.org/react-select"),
         docs.candidates.map((candidate) => candidate.link),
         refused,
         limited,
@@ -232,18 +283,22 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
             { source: "FailingRun", link: "https://github.com/acme/widgets/actions/workflows/ci.yml", title: "Fix the failing CI workflow on main" },
             { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/1", title: "Crash on an empty config" },
             { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/5", title: "Document the config file" },
-            { source: "OutdatedDependency", link: "https://www.npmjs.com/package/zod", title: "Upgrade zod to 4.1.12" },
+            { source: "Advisory", link: "https://www.npmjs.com/package/left-pad", title: "Patch left-pad: high advisory" },
+            { source: "Advisory", link: "https://www.npmjs.com/package/zod", title: "Patch zod: high advisory" },
           ],
           warnings: [
             "GitHub truncated the file tree: a listed file missing from it is looked up on its own.",
+            "Read the first 500 advisories of react-select only: an advisory past them is not checked.",
             "Not proposing react 19.2.0: react-dom 18.3.1 asks for react ^18.3.1 as a peer; react-select 5.10.0 asks for react ^16.8.0 || ^17.0.0 || ^18.0.0 as a peer.",
-            "Not proposing react-dom 19.2.0: it asks for react ^19.2.0 as a peer, and react 18.3.1 is installed; react-select 5.10.0 asks for react-dom ^16.8.0 || ^17.0.0 || ^18.0.0 as a peer.",
+            "Not proposing react-dom 19.0.1: it asks for react ^19.0.1 as a peer, and react 18.3.1 is installed; react-select 5.10.0 asks for react-dom ^16.8.0 || ^17.0.0 || ^18.0.0 as a peer.",
           ],
         },
-        ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
+        "https://github.com/acme/widgets/blob/main/package.json pins zod at ^3.22.0, which installs 3.25.76, within the vulnerable range of GHSA-zd00-0000-0001 (high, vulnerable >= 3.22.0, < 4.0.0, first patched in 4.0.0); GHSA-zd00-0000-0002 (medium, vulnerable <= 3.25.76, first patched in 3.25.77). The lowest release outside every advisory of zod that every other dependency accepts is 4.0.0.",
+        false,
+        ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/left-pad", "https://www.npmjs.com/package/zod"],
         "NotASlug",
         ["https://api.github.com/repos/acme/busy", "2025-12-06T05:46:40.000Z", false],
-        3,
+        4,
         [],
       ],
     ))

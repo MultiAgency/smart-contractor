@@ -6,6 +6,36 @@
       }
     }
   ],
+  "GET https://api.github.com/advisories?ecosystem=npm&affects=left-pad&per_page=100": [
+    {
+      "body": []
+    }
+  ],
+  "GET https://api.github.com/advisories?ecosystem=npm&affects=zod&per_page=100": [
+    {
+      "body": []
+    }
+  ],
+  "GET https://api.github.com/advisories?ecosystem=npm&affects=react&per_page=100": [
+    {
+      "body": []
+    }
+  ],
+  "GET https://api.github.com/advisories?ecosystem=npm&affects=react-dom&per_page=100": [
+    {
+      "body": []
+    }
+  ],
+  "GET https://api.github.com/advisories?ecosystem=npm&affects=react-select&per_page=100": [
+    {
+      "body": []
+    }
+  ],
+  "GET https://api.github.com/advisories?ecosystem=npm&affects=vitest&per_page=100": [
+    {
+      "body": []
+    }
+  ],
   "GET https://api.github.com/repos/acme/widgets": [
     {
       "body": {
@@ -163,7 +193,7 @@
   ],
   "GET https://api.github.com/repos/acme/widgets/contents/package.json?ref=main": [
     {
-      "body": "{\n  \"name\": \"widgets\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"lint\": \"eslint .\",\n    \"build\": \"tsc\"\n  },\n  \"dependencies\": {\n    \"left-pad\": \"^1.0.0\",\n    \"zod\": \"^3.22.0\",\n    \"react\": \"^18.2.0\",\n    \"react-dom\": \"18.3.1\",\n    \"react-select\": \"^5.8.0\"\n  },\n  \"devDependencies\": {\n    \"vitest\": \"^2.0.0\",\n    \"local-thing\": \"workspace:*\",\n    \"constructor\": \"^1.0.0\"\n  }\n}"
+      "body": "{\n  \"name\": \"widgets\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"lint\": \"eslint .\",\n    \"build\": \"tsc\"\n  },\n  \"dependencies\": {\n    \"left-pad\": \"1.2.0\",\n    \"zod\": \"^3.22.0\",\n    \"react\": \"^18.2.0\",\n    \"react-dom\": \"18.3.1\",\n    \"react-select\": \"^5.8.0\"\n  },\n  \"devDependencies\": {\n    \"vitest\": \"^2.0.0\",\n    \"local-thing\": \"workspace:*\",\n    \"constructor\": \"^1.0.0\"\n  }\n}"
     }
   ],
   "GET https://api.github.com/repos/acme/widgets/contents/.github/workflows/ci.yml?ref=main": [
@@ -176,6 +206,14 @@
       "body": {
         "name": "left-pad",
         "version": "1.3.0"
+      }
+    }
+  ],
+  "GET https://registry.npmjs.org/left-pad/1.2.0": [
+    {
+      "body": {
+        "name": "left-pad",
+        "version": "1.2.0"
       }
     }
   ],
@@ -201,6 +239,9 @@
           },
           "3.25.76": {
             "version": "3.25.76"
+          },
+          "4.0.0": {
+            "version": "4.0.0"
           },
           "4.1.12": {
             "version": "4.1.12"
@@ -280,6 +321,20 @@
       "body": {
         "name": "vitest",
         "version": "3.2.0"
+      }
+    }
+  ],
+  "GET https://registry.npmjs.org/vitest": [
+    {
+      "body": {
+        "versions": {
+          "2.1.9": {
+            "version": "2.1.9"
+          },
+          "3.2.0": {
+            "version": "3.2.0"
+          }
+        }
       }
     }
   ],

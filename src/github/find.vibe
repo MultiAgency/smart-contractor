@@ -1,7 +1,7 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "An open issue someone is assigned to is not found"
 import { type Candidate, type Job, isNew, unassigned } from "../../gen/work.effect.vibe"
 import semver from "semver"
-import type { Issue, Published, Release, Snapshot } from "./github.vibe"
+import { type Advised, type Advisory, type Issue, type Published, type Release, type Snapshot, within } from "./github.vibe"
 
 /** A piece of work the repository shows: its source and link, and what a writer needs to know of it. */
 export interface Found extends Candidate {
@@ -151,14 +151,29 @@ function blockedWarning(name: string, version: string, found: readonly Blocker[]
 /** Which of the repository's open issues to consider: all, or only those with one of these labels. */
 export interface Steer { readonly labels: readonly string[] }
 
+const severities = ["critical", "high", "medium", "low"]
+
+function highestSeverity(advisories: readonly Advisory[]): string {
+  return severities.find((severity) => advisories.some((advisory) => advisory.severity === severity)) ?? "unknown"
+}
+
+/** The releases of a package above `installed` and outside the vulnerable range of every one of its advisories, lowest first; prereleases are left out. */
+function patchedReleases(installed: string, advised: Advised): Release[] {
+  return advised.releases
+    .filter((release) => semver.valid(release.version) !== null && semver.prerelease(release.version) === null && semver.gt(release.version, installed))
+    .filter((release) => !advised.advisories.some((advisory) => within(release.version, advisory.range)))
+    .sort((a, b) => semver.compare(a.version, b.version))
+}
+
 /**
- * One candidate per signal: each latest run that failed on the default branch, each open issue not posted already and
- * each outdated dependency whose latest version every other dependency's installed release accepts, leaving out an
- * issue any posted issue links, and a workflow or package an open posted issue links. A candidate links the work, not
- * one occurrence of it: the failing workflow, not its run, and the package, not its version. An upgrade another
- * dependency blocks is a warning naming what blocks it. Nothing is written.
+ * One candidate per signal: each latest run that failed on the default branch, each open issue not posted already, each
+ * dependency whose installed release an advisory is within and that a patched release every other dependency accepts
+ * fixes, and each other outdated dependency whose latest version every other dependency's installed release accepts,
+ * leaving out an issue any posted issue links, and a workflow or package an open posted issue links. A candidate links
+ * the work, not one occurrence of it: the failing workflow, not its run, and the package, not its version or advisory.
+ * An upgrade another dependency blocks is a warning naming what blocks it. Nothing is written.
  */
-export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Published>, steer: Steer): { candidates: Found[]; warnings: string[] } {
+export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Published>, advised: ReadonlyMap<string, Advised>, steer: Steer): { candidates: Found[]; warnings: string[] } {
   const repo = `https://github.com/${snapshot.slug}`
   const failing: Found[] = snapshot.runs.filter((run) => run.failed).map((run) => ({
     source: "FailingRun",
@@ -170,11 +185,30 @@ export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Publ
     .filter((issue) => issue.open && !isPosted(issue) && unassigned([...issue.assignees]))
     .filter((issue) => steer.labels.length === 0 || issue.labels.some((label) => steer.labels.includes(label)))
     .map((issue) => ({ source: "OpenIssue", link: issue.link, title: issue.title, detail: issue.body }))
+  const patches = dependencies(snapshot).flatMap((dependency) => {
+    const installed = published.get(dependency.name)?.installed
+    const known = advised.get(dependency.name)
+    if (installed === undefined || known === undefined) return []
+    const advisories = known.advisories.filter((advisory) => within(installed.version, advisory.range))
+    if (advisories.length === 0) return []
+    const patched = patchedReleases(installed.version, known)
+    return [{ ...dependency, installed: installed.version, advisories, lowest: patched[0], target: patched.find((release) => blockers(dependency.name, release, published).length === 0) }]
+  })
+  const vulnerable = new Set(patches.map((patch) => patch.name))
   const upgrades = dependencies(snapshot).flatMap((dependency) => {
     const release = published.get(dependency.name)?.latest
-    return release !== undefined && isOutdated(dependency.range, release.version) ? [{ ...dependency, latest: release.version, blockedBy: blockers(dependency.name, release, published) }] : []
+    return release !== undefined && !vulnerable.has(dependency.name) && isOutdated(dependency.range, release.version) ? [{ ...dependency, latest: release.version, blockedBy: blockers(dependency.name, release, published) }] : []
   })
-  const warnings = upgrades.filter((upgrade) => upgrade.blockedBy.length > 0).map((upgrade) => blockedWarning(upgrade.name, upgrade.latest, upgrade.blockedBy))
+  const warnings = [
+    ...upgrades.filter((upgrade) => upgrade.blockedBy.length > 0).map((upgrade) => blockedWarning(upgrade.name, upgrade.latest, upgrade.blockedBy)),
+    ...patches.flatMap((patch) => patch.target === undefined && patch.lowest !== undefined ? [blockedWarning(patch.name, patch.lowest.version, blockers(patch.name, patch.lowest, published))] : []),
+  ]
+  const fixes: Found[] = patches.flatMap((patch) => patch.target === undefined ? [] : [{
+    source: "Advisory",
+    link: `https://www.npmjs.com/package/${patch.name}`,
+    title: `Patch ${patch.name}: ${highestSeverity(patch.advisories)} advisory`,
+    detail: `${repo}/blob/${snapshot.branch}/package.json pins ${patch.name} at ${patch.range}, which installs ${patch.installed}, within the vulnerable range of ${patch.advisories.map((advisory) => `${advisory.id} (${advisory.severity}, vulnerable ${advisory.range}, first patched in ${advisory.patched})`).join("; ")}. The lowest release outside every advisory of ${patch.name} that every other dependency accepts is ${patch.target.version}.`,
+  }])
   const outdated: Found[] = upgrades
     .filter((upgrade) => upgrade.blockedBy.length === 0)
     .map((upgrade) => ({
@@ -188,6 +222,7 @@ export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Publ
   const candidates = [
     ...failing.filter((found) => isNew(found, stillPosted)),
     ...issues.filter((found) => isNew(found, everPosted)),
+    ...fixes.filter((found) => isNew(found, stillPosted)),
     ...outdated.filter((found) => isNew(found, stillPosted)),
   ]
   return { candidates, warnings }

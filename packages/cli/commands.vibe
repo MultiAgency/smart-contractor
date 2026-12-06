@@ -1,7 +1,7 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
 import { postCount } from "../../gen/work.effect.vibe"
 import { type Found, dependencies, findWork, postedJobs } from "../../src/github/find.vibe"
-import { type Slug, publishedVersions, readIssue, readRepository, slugOf } from "../../src/github/github.vibe"
+import { type Slug, advisoriesOf, publishedVersions, readIssue, readRepository, slugOf } from "../../src/github/github.vibe"
 import { postIssues, readyToPost } from "../../src/github/post.vibe"
 import { prove } from "../../src/github/prove.vibe"
 import { Bundle, type Issue, writeIssues } from "../../src/github/write.vibe"
@@ -9,8 +9,10 @@ import { Bundle, type Issue, writeIssues } from "../../src/github/write.vibe"
 /** The repository's signals, read on its default branch, as candidates not already posted. */
 export effect function found(slug: Slug, labels: readonly string[]) {
   const snapshot = try readRepository(slug)
-  const work = findWork(snapshot, try publishedVersions(dependencies(snapshot)), { labels })
-  return { snapshot, candidates: work.candidates, warnings: [...snapshot.warnings, ...work.warnings] }
+  const published = try publishedVersions(dependencies(snapshot))
+  const advisories = try advisoriesOf(published)
+  const work = findWork(snapshot, published, advisories.advised, { labels })
+  return { snapshot, candidates: work.candidates, warnings: [...snapshot.warnings, ...advisories.warnings, ...work.warnings] }
 }
 
 function brief(candidate: Found) {
