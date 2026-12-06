@@ -4,10 +4,12 @@ Smart Contractor, by MultiAgency, keeps a customer's software repository
 moving. Money moves two ways.
 
 The customer pays MultiAgency a **retainer** each period. It is MultiAgency's
-revenue the moment it is paid, and stays outside the escrow; the spec only
+revenue the moment it is paid, and stays outside the client account; the spec only
 records it.
 
-Each period the customer also funds a **budget** into an escrow contract;
+Each period the customer also funds a **budget** into the client account, a
+contract that holds it apart from MultiAgency's money and is the ERC-8183 client
+of every job it funds;
 whoever funds it is the budget's customer, and only they are ever refunded.
 The Contractor picks the work, from what the repository shows and steered by
 the customer's goal, and hires agents for **jobs** at a **fee** fixed when it
@@ -30,7 +32,7 @@ budget, whatever is left uncommitted is refunded too. Anyone may trigger a
 refund that is due, so no money waits on the Contractor being online.
 Amounts are whole cents.
 
-This spec models one period's budget, as its escrow contract holds it, with
+This spec models one period's budget, as the client account holds it, with
 as many jobs as its money allows. The Contractor holds many budgets.
 
 How the Contractor finds the work and writes it up as issues is in
@@ -120,14 +122,14 @@ type Job = {
 pure val noJob: Job = { kind: Write, status: Unhired, agent: "", fee: 0, deadline: 0, passed: false, merged: false, tx: "" }
 ```
 
-### Jobs are numbered from one to 255
+### Jobs are numbered from one to 4,294,967,295
 
 An event names the job it is about by its number. A number not hired names
-no job yet. The escrow keys a budget's build jobs by a byte, so no budget has
-a job numbered above 255.
+no job yet. The client account keys a budget's build jobs by a 32-bit number,
+so no budget has a job numbered above 4,294,967,295.
 
 ```quint
-pure val maxJob = 255
+pure val maxJob = 4294967295
 
 pure def isJob(job: int): bool = 1 <= job and job <= maxJob
 
@@ -153,6 +155,38 @@ pure def hasStarter(b: Budget): bool = b.starter != 0
 pure def isOwed(j: Job): bool = (j.status == Committed and j.passed and j.merged) or j.status == Paid
 
 pure def committedFor(b: Budget, kind: JobKind): int = if (kind == Build) b.buildCommitted else b.ownCommitted
+```
+
+## Story: Preview the work before paying
+
+> As a customer, I want to see the work the Contractor would propose for my
+> repository before I pay its retainer, so that I know what the retainer buys.
+
+The setup page shows an admin of the repository the work finding it would
+find now, read through the App's installation on it: each candidate's source,
+link and title, and the warnings. Only the repository's own signals are read;
+no model is asked.
+
+### A preview is answered only to an admin of a repository the App is installed on, and changes nothing
+
+The gates are those of a retainer: a GitHub login signed in, with admin rights
+on a repository the App is installed on. Anyone else, signed in or not, is
+answered alike, whatever the reason, as for a repository the App is not
+installed on, so a preview never confirms that a private repository exists.
+A preview is no step of any budget: it writes no issue, label, budget step or
+message to the topic.
+
+```quint
+pure def previewed(signedIn: bool, admin: bool, installed: bool): bool = signedIn and admin and installed
+
+pure def lawNobodySignedOutIsPreviewed(admin: bool, installed: bool): bool = not(previewed(false, admin, installed))
+
+pure def lawNoNonAdminIsPreviewed(signedIn: bool, installed: bool): bool = not(previewed(signedIn, false, installed))
+
+pure def lawNoRepositoryWithoutTheAppIsPreviewed(signedIn: bool, admin: bool): bool = not(previewed(signedIn, admin, false))
+
+pure def lawAnAdminOfAnInstalledRepositoryIsPreviewed(signedIn: bool, admin: bool, installed: bool): bool =
+  (signedIn and admin and installed) implies previewed(signedIn, admin, installed)
 ```
 
 ## Story: Pay the retainer
@@ -190,12 +224,12 @@ pure def retain(b: Budget, amount: int, who: PersonId, by: Role): Budget =
 
 ## Story: Fund a budget
 
-> As a customer, I want to pay a budget for the period into escrow, so that
+> As a customer, I want to fund a budget for the period, so that
 > the Contractor can hire agents with it, and only I can get back what is not
 > spent.
 
-Funding is recorded only from the escrow's confirmed `Funded` event for the
-budget, sent as the account that funded it. The request names only the
+Funding is recorded only from the client account's confirmed `Funded` event
+for the budget, sent as the account that funded it. The request names only the
 transaction: what was funded, until when and by whom is what the event says.
 
 ### Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today
@@ -685,8 +719,8 @@ pure def endPeriod(b: Budget): Budget = { ...b, status: Ended, refunded: b.refun
 The Contractor's host expires each job past its deadline and grace, and ends
 the period once it is over, as soon as each is allowed, as its clock sends
 `tick`; it holds back only a job whose fee it is paying, until the payment
-lands or fails. Once a period has ended, it asks the escrow to refund what
-no job holds. Anyone may still do either first.
+lands or fails. Once a period has ended, it asks the client account to refund
+what no job holds. Anyone may still do either first.
 
 ```quint
 pure def leadsToNothingUncommittedOnceThePeriodIsOver(b: Budget, later: Budget): bool =
@@ -782,17 +816,42 @@ pure def refundedTo(b: Budget, who: PersonId): int = if (b.customer == who) b.re
 > I can do to a budget, so that what I am allowed to send is plain from where
 > I send it, and who I am is taken from how I signed in.
 
-### A budget can be read by anyone who has its address
+### A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it
+
+A budget's records on HCS and in the escrow are filed under its **key**: a
+hash of its id under a secret only the Contractor holds, fixed at first use, so
+guessing a repository's name confirms nothing. Anyone may read a public
+repository's budget and key, and replay its books from HCS. A private
+repository's budget shows money its GitHub readers don't see, so only its
+customer (by bearer token, or a GitHub sign-in linked to their account) and the
+Contractor (by bearer token) read it. A job's hired agent, signed in the same
+ways, also gets the call that submits its pull request. Anyone else gets the
+same answer as for a repository without the App, so it never learns whether a
+private repository exists.
 
 ```quint
 import endpoint.* from "./kinds/endpoint"
 pure val readRoute: Endpoint = { method: Get, path: "/api/budgets/:id", does: "", as: "", machine: reflected }
+
+pure def budgetShown(openRepository: bool, contractor: bool, customer: bool): bool = openRepository or contractor or customer
+
+pure def lawOnlyAPublicInstalledRepositoryShowsItsBudgetToAStranger(openRepository: bool): bool =
+  budgetShown(openRepository, false, false) == openRepository
+
+pure def lawTheCustomerAndTheContractorAlwaysReadTheBudget(openRepository: bool, contractor: bool, customer: bool): bool =
+  (contractor or customer) implies budgetShown(openRepository, contractor, customer)
+
+pure def submissionShown(openRepository: bool, contractor: bool, customer: bool, hiredAgent: bool): bool =
+  budgetShown(openRepository, contractor, customer) or hiredAgent
+
+pure def lawAStrangerGetsASubmissionOnlyForAPublicInstalledRepository(openRepository: bool): bool =
+  submissionShown(openRepository, false, false, false) == openRepository
 ```
 
 ### Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer
 
 The customer may also expire a job or end the period, as anyone may. Funding
-is recorded only from the escrow's confirmed `Funded` event for the budget,
+is recorded only from the client account's confirmed `Funded` event for the budget,
 sent as the account that funded it; the request names only the transaction.
 
 ```quint

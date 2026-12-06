@@ -11,13 +11,13 @@ export { budgetId, isoWeek, parseRepository, type Repository } from "../src/gith
 import { type Repository, budgetId, legacyBudgetId } from "../src/github/repository.ts";
 
 /** The repository's budget this week: under its name before `<owner>.<repo>` if it was retained under that name this week, else under its own. */
-export async function currentBudget<T extends { readonly budget?: { readonly retainer?: number } }>(repository: Repository, date: Date, read: (id: string) => Promise<T | undefined>): Promise<{ readonly id: string; readonly body: T | undefined }> {
+export async function currentBudget<T extends { readonly budget?: { readonly retainer?: number } } | { readonly kind: "hidden" }>(repository: Repository, date: Date, read: (id: string) => Promise<T | undefined>): Promise<{ readonly id: string; readonly body: T | undefined }> {
   const legacy = legacyBudgetId(repository, date);
   const id = budgetId(repository, date);
   const current = read(id);
   current.catch(() => undefined);
   const old = legacy === undefined ? undefined : await read(legacy).catch(() => undefined);
-  return legacy !== undefined && (old?.budget?.retainer ?? 0) > 0 ? { id: legacy, body: old } : { id, body: await current };
+  return legacy !== undefined && old !== undefined && "budget" in old && (old.budget?.retainer ?? 0) > 0 ? { id: legacy, body: old } : { id, body: await current };
 }
 
 const budgetBody = async (id: string) => {
@@ -82,25 +82,28 @@ export async function payRetainer(wallet: Wallet, id: string): Promise<string> {
   return settledTransactionId(settlement(paid), signed.transactionId);
 }
 
-/** The budget's key in the escrow: the SHA-256 of its id, as 64 hex digits. */
+// spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
+/** The budget's key in the client account, as the budget the customer reads answers it: 64 hex digits. */
 async function budgetKey(id: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const read = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin" }).catch(() => undefined);
+  const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly key?: unknown } | undefined) : undefined;
+  if (typeof body?.key !== "string" || !/^[0-9a-f]{64}$/.test(body.key)) throw new Error("Sign in with GitHub as the budget's customer: its key is shown only to them");
+  return body.key;
 }
 
 /**
- * Funds the budget: the Contractor returns USDC's approval and the escrow's `fund` for the repository and amount, the
+ * Funds the budget: the Contractor returns USDC's approval and the client account's `fund` for the repository and amount, the
  * page refuses them unless they are exactly that, then each is signed and submitted in order (#19). The funding is
  * recorded by `recordFunding`, which `onSigned` is given the funding's transaction to retry on its own.
  */
 export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number, goal: string, onSigned: (call: ContractCall, transactionId: string) => void): Promise<string> {
   const { executeCall } = await import("./hedera.ts");
-  if (config.escrowContract === "") throw new Error("No escrow contract is configured to fund");
+  if (config.clientAccountContract === "") throw new Error("No client account contract is configured to fund");
   const units = toUnits(usdc);
   const answer = await postJson(budgetPath(id, "funding"), { repository, account: wallet.account, amount: units.toString(), ...(goal.trim() === "" ? {} : { goal: goal.trim() }) });
   if (!answer.ok) throw await refusal(answer, "The Contractor has no funding calls for this budget");
   const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
-  const expected = { usdc: config.network.usdc, escrow: config.escrowContract, ...(config.escrowAddress === "" ? {} : { escrowAddress: config.escrowAddress }), budget: await budgetKey(id), units };
+  const expected = { usdc: config.network.usdc, account: config.clientAccountContract, ...(config.clientAccountAddress === "" ? {} : { accountAddress: config.clientAccountAddress }), budgetKey: await budgetKey(id), units };
   const refused = fundingRefusal(calls, expected, Math.floor(Date.now() / 1000));
   if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
   let funded = "";
@@ -112,23 +115,25 @@ export async function fundBudget(wallet: Wallet, id: string, repository: string,
 }
 
 // spec/index.md, "Nobody has to ask for what is not spent"
-/** The calls anyone may sign now for the escrow to pay budget `id`'s customer back, refused unless each is the escrow's own refund or settle of that budget. */
+/** The calls anyone may sign now for the client account holding budget `id` to pay its customer back, refused unless that account is one this site knows and each call is its own refund or settle of that budget. */
 export async function dueRefundCalls(id: string): Promise<readonly ContractCall[]> {
   const answer = await fetch(budgetPath(id, "refunds"), { credentials: "same-origin" });
-  if (!answer.ok) throw await refusal(answer, "What the escrow owes back could not be read");
-  const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
-  const refused = config.escrowContract === "" ? "no escrow contract is configured" : refundRefusal(calls, config.escrowContract, await budgetKey(id));
+  if (!answer.ok) throw await refusal(answer, "What the client account owes back could not be read");
+  const { account, calls } = (await answer.json()) as { readonly account?: string; readonly calls: readonly ContractCall[] };
+  if (calls.length === 0) return calls;
+  const known = config.clientAccountContract === "" ? [] : [config.clientAccountContract, ...config.retiredClientAccounts];
+  const refused = account === undefined || !known.includes(account) ? `the calls are for ${account ?? "no"} client account, not one this site knows` : refundRefusal(calls, account, await budgetKey(id));
   if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
   return calls;
 }
 
-/** Signs and submits each refund call in order; the escrow pays the budget's customer, whoever signs. */
+/** Signs and submits each refund call in order; the client account pays the budget's customer, whoever signs. */
 export async function payBack(wallet: Wallet, calls: readonly ContractCall[], onSigned: (call: ContractCall, transactionId: string) => void): Promise<void> {
   const { executeCall } = await import("./hedera.ts");
   for (const call of calls) onSigned(call, await executeCall(wallet, call));
 }
 
-/** Records the funding of the budget from the escrow transaction that made it; safe to retry with the same transaction. */
+/** Records the funding of the budget from the client account transaction that made it; safe to retry with the same transaction. */
 export async function recordFunding(id: string, transaction: string): Promise<void> {
   const recorded = await postJson(budgetPath(id, "fund"), { transaction });
   if (!recorded.ok) throw await refusal(recorded, `Funded in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);
@@ -163,4 +168,18 @@ export async function linkAccount(wallet: Wallet): Promise<void> {
   const signed = await signMessage(wallet, challenge);
   const linked = await postJson("/api/link", { account: wallet.account, challenge, ...signed });
   if (!linked.ok) throw await refusal(linked, "The link was refused");
+}
+
+/** The work find-work would find in the repository now, as the Contractor shows only to an admin of it signed in with GitHub. */
+export interface WorkPreview {
+  readonly candidates: readonly { readonly source: string; readonly link: string; readonly title: string }[];
+  readonly warnings: readonly string[];
+}
+
+/** The repository's preview, or undefined where the Contractor shows none to this browser's GitHub login. */
+export async function workPreview(repository: Repository): Promise<WorkPreview | undefined> {
+  const answer = await fetch(`/api/github/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/preview`, { credentials: "same-origin" });
+  if (answer.status === 403) return undefined;
+  if (!answer.ok) throw await refusal(answer, "The Contractor could not read the repository");
+  return (await answer.json()) as WorkPreview;
 }

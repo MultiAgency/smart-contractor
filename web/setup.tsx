@@ -2,11 +2,14 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, Coin, Icon, type IconName } from "./alive.tsx";
 import { PageTitle, useAccount } from "./app.tsx";
 import { config, hashscan } from "./config.ts";
-import { budgetId, checkoutSignIn, currentBudgetId, fundBudget, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance } from "./contractor.ts";
+import { type Repository, type WorkPreview, budgetId, checkoutSignIn, currentBudgetId, fundBudget, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
-import { openJobIssues, stage } from "./github.ts";
+import { openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
 import { Money, type StepState, type Transaction, errorText } from "./ui.tsx";
+
+// spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
+const VISIBILITY = "A public repository's work and money are public, like its code, and anyone can replay its books. A private repository is never shown to be a customer, and its budget is read only by you and the Contractor. Amounts still move on a public ledger: what is hidden is whose they are, not how much.";
 
 const ready: StepState = { kind: "ready" };
 const waiting: StepState = { kind: "waiting" };
@@ -70,6 +73,37 @@ function PaySheet({ open, onClose, onPay, busy, repository }: { readonly open: b
         </div>
       </div>
     </dialog>
+  );
+}
+
+const sourceName: Record<string, string> = { FailingRun: "Failing CI", OpenIssue: "Open issue", OutdatedDependency: "Outdated dependency" };
+
+function Preview({ repo }: { readonly repo: Repository }) {
+  const read = useRead<WorkPreview | undefined>(() => workPreview(repo), `preview:${repo.owner}/${repo.name}`);
+  if (read === undefined || (read.kind === "found" && read.value === undefined)) return null;
+  return (
+    <li className="flex flex-col gap-3 px-5 py-4" aria-labelledby="preview-title" data-proto-id="setup-preview">
+      <h3 id="preview-title" className="flex items-center gap-2 font-medium"><Icon name="issues" className="size-4 text-muted-foreground" />What the Contractor would propose</h3>
+      {read.kind === "loading" && <p className="text-sm text-muted-foreground" role="status">Reading {repo.owner}/{repo.name}…</p>}
+      {read.kind === "failed" && <p className="text-sm text-destructive" role="alert">{read.error} <button type="button" className="underline underline-offset-4" onClick={read.retry}>Try again</button></p>}
+      {read.kind === "found" && read.value !== undefined && (
+        <>
+          {read.value.candidates.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing found yet.</p>
+          ) : (
+            <ul className="flex flex-col gap-2 text-sm">
+              {read.value.candidates.map((candidate) => (
+                <li key={candidate.link} className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-micro text-muted-foreground">{sourceName[candidate.source] ?? candidate.source}</span>
+                  <a className="min-w-0 break-words underline underline-offset-4" href={candidate.link} target="_blank" rel="noreferrer">{candidate.title}</a>
+                </li>
+              ))}
+            </ul>
+          )}
+          {read.value.warnings.map((warning) => <p key={warning} className="text-sm text-muted-foreground">{warning}</p>)}
+        </>
+      )}
+    </li>
   );
 }
 
@@ -203,7 +237,7 @@ export function Setup() {
 
   return (
     <>
-      <PageTitle title="Setup" hint="One retainer a week per repository; the work budget is held at cost in escrow." action={<span className="text-sm text-muted-foreground tabular-nums">{done} of {steps.length} done</span>} />
+      <PageTitle title="Setup" hint="One retainer a week per repository; the work budget is held at cost in a smart contract." action={<span className="text-sm text-muted-foreground tabular-nums">{done} of {steps.length} done</span>} />
       <div className="h-1.5 overflow-clip rounded-full bg-muted" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}>
         <div className="fill-bar h-full rounded-full bg-foreground" style={{ width: `${Math.max(4, (done / steps.length) * 100)}%` }} />
       </div>
@@ -226,7 +260,7 @@ export function Setup() {
               <dd className="flex items-center gap-2">{retaining.kind === "done" ? <>{retainerTx !== undefined && <a className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" href={hashscan.transaction(retainerTx)} target="_blank" rel="noreferrer">HashScan</a>}<Done>Paid</Done></> : <span className="font-mono"><Money usdc={config.retainer.usdc} /></span>}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-muted-foreground">Work budget, in escrow, refunded if unspent</dt>
+              <dt className="text-muted-foreground">Work budget, in a smart contract, refunded if unspent</dt>
               <dd>{funding.kind === "done" ? <Done>Funded</Done> : <span className="font-mono"><Money usdc={amountValid ? amount : 0} /></span>}</dd>
             </div>
             <div className="flex justify-between gap-4 border-t border-border pt-2 font-medium">
@@ -234,6 +268,7 @@ export function Setup() {
               <dd className="font-mono"><Money usdc={retainerDue + fundingDue} /> USDC</dd>
             </div>
           </dl>
+          <p className="text-sm text-muted-foreground">{VISIBILITY}</p>
           {short !== undefined && wallet !== undefined && <p className="text-sm text-destructive" role="alert">Your wallet is <Money usdc={short} /> USDC short of what's due now.</p>}
         </section>
         <ol className="flex flex-col divide-y divide-border rounded-2xl border border-border bg-card" aria-label="Setup checklist">
@@ -261,6 +296,7 @@ export function Setup() {
               </span>
             )}
           />
+          {repo !== undefined && github !== undefined && retaining.kind !== "done" && (github === null ? <li className="px-5 py-4 text-sm text-muted-foreground"><a className="underline underline-offset-4" href={checkoutSignIn}>Sign in with GitHub</a> as an admin of {repo.owner}/{repo.name} to see the work the Contractor would propose before you pay.</li> : <Preview key={`${repo.owner}/${repo.name}`} repo={repo} />)}
           <Row
             n={3}
             icon="coin"
@@ -289,12 +325,12 @@ export function Setup() {
             n={5}
             icon="budget"
             title="Fund budget"
-            hint="Two signatures: one lets the escrow take this amount of USDC, the other moves it in."
+            hint="Two signatures: one approves this amount of USDC for the budget, the other moves it in."
             state={fundState}
             current={current === 3}
             after="After step 4"
             action={<button type="button" className="action px-4 py-2" onClick={fund} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Fund" : "Record"}</button>}
-            outcome="Funded and held in escrow."
+            outcome="Funded and held in a smart contract."
           >
             <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
               Budget, USDC
@@ -324,7 +360,7 @@ export function Setup() {
           <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm text-muted-foreground">
             <li>The Contractor reads the repository and writes agent-ready issues in it.</li>
             <li>Agents claim them by comment and open pull requests.</li>
-            <li>A fee leaves the escrow only when its pull request merges with the check passing.</li>
+            <li>A build fee leaves the budget only when its pull request merges with the check passing.</li>
             <li>Whatever isn't spent by the end of the {config.retainer.per} comes back to your wallet.</li>
           </ol>
           <div className="flex flex-wrap gap-2">

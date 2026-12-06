@@ -47,6 +47,9 @@ schema TreeEntry { path: string; type: string }
 schema TreeReply { tree: TreeEntry[]; truncated?: boolean }
 schema ReleaseReply { version: string; dependencies?: Schema.Unknown; peerDependencies?: Schema.Unknown }
 schema PackumentReply { versions?: Record<string, Schema.Unknown> }
+schema AdvisoryPackage { ecosystem: string; name: string | null }
+schema VulnerabilityReply { package: AdvisoryPackage | null; vulnerable_version_range: string | null; first_patched_version: string | null }
+schema AdvisoryReply { ghsa_id: string; severity: string; withdrawn_at: string | null; vulnerabilities: VulnerabilityReply[] | null }
 schema PostedReply { number: number; html_url: string }
 schema CommentedReply { html_url: string }
 
@@ -208,14 +211,19 @@ effect function notesBy(base: string, contractor: string | undefined) {
   return { notes, complete: comments.complete }
 }
 
+/** The account the token reads and writes as, by GitHub's `/user`; none without a token. */
+export effect function tokenAccount() {
+  const access = try GitHubAccess
+  return access.token === undefined ? undefined : (try getJson(`${access.api}/user`, UserReply)).login
+}
+
 /**
- * Reads what the Contractor needs of a repository, on its default branch, and what its own account, the token's, wrote
- * on the repository's issues; without a token that account is unknown, and nothing counts as its own. Nothing is written.
+ * Reads what the Contractor needs of a repository, on its default branch, and what its own account, `contractor`,
+ * wrote on the repository's issues; where that account is unknown, nothing counts as its own. Nothing is written.
  */
-export effect function readRepository(slug: Slug) {
+export effect function readRepository(slug: Slug, contractor: string | undefined) {
   const access = try GitHubAccess
   const base = `${access.api}/repos/${slug}`
-  const contractor = access.token === undefined ? undefined : (try getJson(`${access.api}/user`, UserReply)).login
   const repo = try getJson(base, RepoReply)
   const branch = encodeURIComponent(repo.default_branch)
   const [runs, issues, comments, tree] = try.all [
@@ -375,6 +383,55 @@ export effect function publishedVersions(dependencies: readonly { name: string; 
     const entry = found[index]
     return entry === undefined ? [] : [[name, entry] as const]
   }))
+}
+
+/** A security advisory of a package, as GitHub's global advisory database publishes it: its GHSA id, severity, vulnerable range and first patched version. */
+export interface Advisory { readonly id: string; readonly severity: string; readonly range: string; readonly patched: string }
+
+/** Of a package with an advisory its installed release is within: its advisories, and every release the registry lists of it. */
+export interface Advised { readonly advisories: readonly Advisory[]; readonly releases: readonly Release[] }
+
+/** Whether `version` is within a vulnerable range as GitHub writes it, its comparators joined by commas; a range semver cannot read holds none. */
+export function within(version: string, range: string): boolean {
+  const comparators = range.split(",").map((part) => part.trim()).join(" ")
+  return semver.validRange(comparators) !== null && semver.satisfies(version, comparators, { includePrerelease: true })
+}
+
+const advisoryPages = 5
+
+effect function advisedOf(name: string, installed: Release) {
+  const access = try GitHubAccess
+  const registry = try Registry
+  const pages = try getPages(`${access.api}/advisories?ecosystem=npm&affects=${encodeURIComponent(name)}&per_page=100`, Schema.Array(AdvisoryReply), advisoryPages)
+  const advisories: Advisory[] = pages.values.flat().filter((advisory) => advisory.withdrawn_at === null).flatMap((advisory) => (advisory.vulnerabilities ?? []).flatMap((each) =>
+    each.package?.ecosystem === "npm" && each.package.name === name && each.vulnerable_version_range !== null && each.first_patched_version !== null
+      ? [{ id: advisory.ghsa_id, severity: advisory.severity, range: each.vulnerable_version_range, patched: each.first_patched_version }]
+      : []))
+  const warning = pages.complete ? [] : [`Read the first ${advisoryPages * 100} advisories of ${name} only: an advisory past them is not checked.`]
+  if (!advisories.some((advisory) => within(installed.version, advisory.range))) return { advised: undefined, warning }
+  const packument = try registryJson(`${registry.url}/${name}`, PackumentReply, "application/vnd.npm.install-v1+json")
+  const releases = Object.values(packument?.versions ?? {}).flatMap((version) => {
+    const reply = Option.getOrUndefined(Schema.decodeUnknownOption(ReleaseReply)(version))
+    return reply === undefined ? [] : [releaseOf(reply)]
+  })
+  const advised: Advised = { advisories, releases }
+  return { advised, warning }
+}
+
+/**
+ * The advisories GitHub's global advisory database publishes of each package whose installed release one is within, not
+ * withdrawn and with a first patched version, by name, each package looked up on its own, and the warnings of a read cut short.
+ */
+export effect function advisoriesOf(published: ReadonlyMap<string, Published>) {
+  const installed = [...published].flatMap(([name, { installed }]) => installed === undefined ? [] : [{ name, installed }])
+  const found = try Effect.forEach(installed, ({ name, installed }) => advisedOf(name, installed))
+  return {
+    advised: new Map(installed.flatMap(({ name }, index) => {
+      const entry = found[index]?.advised
+      return entry === undefined ? [] : [[name, entry] as const]
+    })),
+    warnings: found.flatMap((each) => each.warning),
+  }
 }
 
 /** A label of the repository, made with this color and description where the repository has none of that name. */

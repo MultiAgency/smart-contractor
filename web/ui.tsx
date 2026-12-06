@@ -49,7 +49,7 @@ const footerColumns = (): readonly (readonly [string, readonly (readonly [string
       ["Budgets", "/r"],
       ...(config.hcsTopic === "" ? [] : [["Event log on HCS", hashscan.topic(config.hcsTopic)] as const]),
       ...(config.multiAgencyAccount === "" ? [] : [["MultiAgency's account", hashscan.account(config.multiAgencyAccount)] as const]),
-      ...(config.escrowContract === "" ? [] : [["Escrow contract", hashscan.contract(config.escrowContract)] as const]),
+      ...(config.clientAccountContract === "" ? [] : [["Client account contract", hashscan.contract(config.clientAccountContract)] as const]),
     ],
   ],
 ];

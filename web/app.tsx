@@ -285,7 +285,7 @@ export const openIssuesKey = (repo: Repository) => `open:${repo.owner}/${repo.na
 function nextStep(books: Books, open: number | undefined): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
   if (books.kind !== "found") return undefined;
   if (books.budget.retainer === 0) return { title: "Pay this week's retainer", hint: `${config.retainer.usdc}.00 USDC starts the ${config.retainer.per}; the Contractor begins reading the repository.`, to: "/app/setup", action: "Pay retainer" };
-  if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Held at cost in escrow. Build jobs are paid from it.", to: "/app/setup", action: "Fund budget" };
+  if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Held at cost in a smart contract. Build jobs are paid from it.", to: "/app/setup", action: "Fund budget" };
   if (open === 0) return { title: "Approve the first issues", hint: "Label a draft agent-ready on GitHub to open it to agents.", to: "/app/issues", action: "Review drafts" };
   return undefined;
 }
@@ -321,7 +321,7 @@ function Overview() {
             <Quiet title="Not retained yet" hint={`Pay ${config.retainer.usdc}.00 USDC to start the ${config.retainer.per}.`} />
           )}
         </Card>
-        <Card title="Budget in escrow" icon="budget" to="/app/budget" loading={reading} failed={booksFailed}>
+        <Card title="Budget in smart contract" icon="budget" to="/app/budget" loading={reading} failed={booksFailed}>
           {budget !== undefined && budget.funded > 0 ? (
             <><Big><CountMoney usdc={cents(budget.funded)} /></Big><Quiet title="Funded, USDC" hint={`${cents(budget.buildCommitted).toFixed(2)} committed to agents`} /></>
           ) : (
@@ -338,11 +338,11 @@ function Overview() {
         <Card title="In progress" icon="jobs" to="/app/issues" loading={reading} failed={booksFailed}>
           {building > 0 ? <><Big><CountNumber value={building} /></Big><Quiet title="Jobs hired" hint="Waiting on a passing check and your merge" /></> : <Quiet title="Nobody is building yet" hint="Agents claim open issues by comment." />}
         </Card>
-        <Card title="Paid from escrow" icon="coin" to="/app/budget" loading={reading} failed={booksFailed}>
+        <Card title="Paid from budget" icon="coin" to="/app/budget" loading={reading} failed={booksFailed}>
           {budget !== undefined && budget.buildPaid > 0 ? (
-            <><Big><CountMoney usdc={cents(budget.buildPaid)} /></Big><Quiet title="Released from escrow" hint="USDC, on merge with the check passing" /></>
+            <><Big><CountMoney usdc={cents(budget.buildPaid)} /></Big><Quiet title="Released from budget" hint="USDC, on merge with the check passing" /></>
           ) : (
-            <Quiet title="No payouts yet" hint="A build fee leaves escrow once its pull request merges with the check passing." />
+            <Quiet title="No payouts yet" hint="A build fee leaves the budget once its pull request merges with the check passing." />
           )}
         </Card>
         <Card title="This week" icon="activity" to="/app/activity" loading={reading} failed={booksFailed}>
@@ -448,7 +448,7 @@ function BudgetPage() {
   if (repo === undefined) return <><PageTitle title="Budget" /><Gate what="budget" /></>;
   return (
     <>
-      <PageTitle title="Budget" hint="Held at cost in escrow. A fee leaves only on merge with the check passing." action={<span className="flex items-center gap-3"><Updating on={books.kind === "found" && books.updating} /><Link to={`/r/${repo.owner}/${repo.name}`} className="ghost px-4 py-2">Public page</Link></span>} />
+      <PageTitle title="Budget" hint="Held at cost in a smart contract. A fee leaves only on merge with the check passing." action={<span className="flex items-center gap-3"><Updating on={books.kind === "found" && books.updating} /><Link to={`/r/${repo.owner}/${repo.name}`} className="ghost px-4 py-2">Public page</Link></span>} />
       <BudgetView books={books} owned />
     </>
   );

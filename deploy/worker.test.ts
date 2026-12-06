@@ -109,48 +109,51 @@ const consensusNode = createServer((request, response) => {
       const submitted = Transaction.fromBytes(Buffer.concat(chunks).subarray(5));
       if (!(submitted instanceof ContractExecuteTransaction)) throw new Error(`not a contract call: ${submitted.constructor.name}`);
       const transaction = String(submitted.transactionId);
-      if (escrow.refuseNext !== undefined && submitted.transactionMemo.includes(escrow.refuseNext)) {
-        escrow.refuseNext = undefined;
+      if (clientAccount.refuseNext !== undefined && submitted.transactionMemo.includes(clientAccount.refuseNext)) {
+        clientAccount.refuseNext = undefined;
         return response.end(precheck(proto.ResponseCodeEnum.INSUFFICIENT_PAYER_BALANCE));
       }
-      if (escrowCalls.has(mirrorId(transaction))) return response.end(precheck(proto.ResponseCodeEnum.DUPLICATE_TRANSACTION));
+      if (accountCalls.has(mirrorId(transaction))) return response.end(precheck(proto.ResponseCodeEnum.DUPLICATE_TRANSACTION));
       const decoded = decodeCall(`0x${Buffer.from(submitted.functionParameters ?? []).toString("hex")}`);
       const contract = String(submitted.contractId);
-      if (decoded === undefined || !(((decoded.fn === "commit" || decoded.fn === "settle" || decoded.fn === "refundUncommitted") && contract === ESCROW) || (decoded.fn === "complete" && contract === COMMERCE))) {
-        throw new Error("the Contractor calls only the escrow's commit, settle and refundUncommitted and the kernel's complete");
+      if (decoded === undefined || !(["commit", "complete", "settle", "refundUncommitted"] as const).some((fn) => fn === decoded.fn) || contract !== CLIENT_ACCOUNT) {
+        throw new Error("the Contractor calls only the client account's commit, complete, settle and refundUncommitted");
       }
       let budget: string, job: number, ran: boolean;
       if (decoded.fn === "refundUncommitted") {
         [budget, job] = [decoded.words[1], 0];
         const key = `${decoded.words[0].slice(24)}/${budget}`;
-        const periodEnd = escrow.periods.get(key);
-        ran = periodEnd !== undefined && Date.now() / 1000 > periodEnd && !escrow.ended.has(key);
-        if (ran) escrow.ended.add(key);
+        const periodEnd = clientAccount.periods.get(key);
+        ran = periodEnd !== undefined && Date.now() / 1000 > periodEnd && !clientAccount.ended.has(key);
+        if (ran) clientAccount.ended.add(key);
       } else if (decoded.fn === "settle") {
         [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
-        const jobId = escrow.jobs.get(`${decoded.words[0].slice(24)}/${budget}/${job}`);
-        const found = jobId === undefined ? undefined : escrow.kernel.get(jobId);
-        if (found !== undefined && escrow.settleFirst) escrow.settled.add(jobId!);
-        ran = found !== undefined && !escrow.settled.has(jobId!) && ([ACP.Completed, ACP.Rejected, ACP.Expired] as readonly number[]).includes(found.status);
-        if (ran) escrow.settled.add(jobId!);
+        const jobId = clientAccount.jobs.get(`${decoded.words[0].slice(24)}/${budget}/${job}`);
+        const found = jobId === undefined ? undefined : clientAccount.kernel.get(jobId);
+        ran = found !== undefined && !clientAccount.settled.has(jobId!) && ([ACP.Completed, ACP.Rejected, ACP.Expired] as readonly number[]).includes(found.status);
+        if (ran) clientAccount.settled.add(jobId!);
       } else if (decoded.fn === "commit") {
         [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
         const key = `${decoded.words[0].slice(24)}/${budget}/${job}`;
-        ran = !escrow.jobs.has(key);
+        ran = !clientAccount.jobs.has(key);
         if (ran) {
-          const jobId = BigInt(escrow.kernel.size + 1);
-          escrow.jobs.set(key, jobId);
-          escrow.kernel.set(jobId, { status: ACP.Funded, budget, job, expiredAt: BigInt(`0x${decoded.words[5]}`) + KERNEL_GRACE });
+          const jobId = BigInt(clientAccount.kernel.size + 1);
+          clientAccount.jobs.set(key, jobId);
+          clientAccount.kernel.set(jobId, { status: ACP.Funded, budget, job, expiredAt: BigInt(`0x${decoded.words[5]}`) + KERNEL_GRACE });
         }
       } else {
-        const found = escrow.kernel.get(BigInt(`0x${decoded.words[0]}`));
-        if (found === undefined) throw new Error("complete names no job the escrow opened");
-        [budget, job] = [found.budget, found.job];
-        ran = found.status === ACP.Submitted;
-        if (ran) found.status = ACP.Completed;
+        [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
+        const jobId = clientAccount.jobs.get(`${decoded.words[0].slice(24)}/${budget}/${job}`);
+        const found = jobId === undefined ? undefined : clientAccount.kernel.get(jobId);
+        if (found === undefined) throw new Error("complete names no job the client account opened");
+        ran = found.status === ACP.Submitted && BigInt(Math.floor(Date.now() / 1000)) < found.expiredAt && !clientAccount.settled.has(jobId!);
+        if (ran) {
+          found.status = ACP.Completed;
+          clientAccount.settled.add(jobId!);
+        }
       }
-      escrow.calls.push({ fn: decoded.fn, budget, job, words: decoded.words, transaction, payer: String(submitted.transactionId?.accountId), contract, ran });
-      escrowCalls.set(mirrorId(transaction), { contract_id: String(submitted.contractId), result: ran ? "SUCCESS" : "CONTRACT_REVERT_EXECUTED", logs: [] });
+      clientAccount.calls.push({ fn: decoded.fn, budget, job, words: decoded.words, transaction, payer: String(submitted.transactionId?.accountId), contract, ran });
+      accountCalls.set(mirrorId(transaction), { contract_id: String(submitted.contractId), result: ran ? "SUCCESS" : "CONTRACT_REVERT_EXECUTED", logs: [] });
       reachedConsensus.set(transaction, Date.now());
       return response.end(precheck(proto.ResponseCodeEnum.BUSY));
     }
@@ -189,8 +192,8 @@ process.env.CUSTOMER_ACCOUNT = CUSTOMER;
 const CUSTOMER_EVM = `0x${"c1".repeat(20)}`;
 const UNLINKED = "0.0.11716643";
 const UNLINKED_EVM = `0x${"c2".repeat(20)}`;
-const ESCROW = "0.0.6006";
-process.env.ESCROW_CONTRACT = ESCROW;
+const CLIENT_ACCOUNT = "0.0.6006";
+process.env.CLIENT_ACCOUNT_CONTRACT = CLIENT_ACCOUNT;
 const COMMERCE = "0.0.6007";
 process.env.COMMERCE_CONTRACT = COMMERCE;
 const ACP = { Open: 0, Funded: 1, Submitted: 2, Completed: 3, Rejected: 4, Expired: 5 } as const;
@@ -224,8 +227,10 @@ const gitHubRuns = new Map<string, { name: string; status: string; conclusion: s
 const gitHubFailing = new Set<string>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
 const gitHubComments: { path: string; body: string; token: string | undefined }[] = [];
-const githubIds = new Map([["ana-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107]]);
+const githubIds = new Map([["em-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107], ["lu-agent", 108]]);
 const repositoryAdmins = new Map<string, readonly string[]>();
+const gitHubReads = new Map<string, unknown>();
+const gitHubRequests: string[] = [];
 const backfilled = `backfilled-${Date.now()}`;
 const installedOnGitHub = new Map<number, string>();
 const reconciling = Promise.withResolvers<void>();
@@ -251,6 +256,7 @@ const github = createServer((request, response) => {
   request.on("data", (chunk) => (raw += chunk));
   request.on("end", () => {
     const reply = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    gitHubRequests.push(`${request.method} ${request.url}`);
     if (request.method === "POST" && request.url === "/login/oauth/access_token") {
       const { client_id, client_secret, code } = JSON.parse(raw) as { client_id: string; client_secret: string; code: string };
       const known = client_id === "Iv1.test" && client_secret === "github-client-secret" && code.startsWith("code-");
@@ -300,6 +306,10 @@ const github = createServer((request, response) => {
       return reply(200, request.url?.includes("/rules/") ? [] : { name: "main" });
     }
     const installed = request.method === "GET" && request.headers.authorization === "Bearer ghs_installation";
+    if (installed && gitHubReads.has(request.url ?? "")) {
+      const read = gitHubReads.get(request.url ?? "");
+      return typeof read === "string" ? response.writeHead(200, { "content-type": "text/plain" }).end(read) : reply(200, read);
+    }
     const byId = /^\/user\/(\d+)$/.exec(request.url ?? "");
     if (installed && byId) {
       const login = [...githubIds].find(([, id]) => String(id) === byId[1])?.[0];
@@ -307,6 +317,7 @@ const github = createServer((request, response) => {
     }
     const permission = /^\/repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(request.url ?? "");
     if (installed && permission) {
+      if (gitHubFailing.has(request.url ?? "")) return reply(502, { message: "Server Error" });
       if (gitHubFailing.has(permission[1] ?? "")) return reply(502, { message: "Server Error" });
       const id = githubIds.get(permission[2] ?? "");
       if (id === undefined) return reply(404, { message: "Not Found" });
@@ -322,54 +333,60 @@ await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
 process.env.GITHUB_WEB = `http://127.0.0.1:${(github.address() as AddressInfo).port}`;
 process.env.GITHUB_API = process.env.GITHUB_WEB;
 
-const escrowCalls = new Map<string, unknown>();
-/** How long after its deadline the escrow has an ERC-8183 job expire, in seconds: the contract's `GRACE`. */
+const accountCalls = new Map<string, unknown>();
+/** How long after its deadline the client account has an ERC-8183 job expire, in seconds: the contract's `GRACE`. */
 const KERNEL_GRACE = 3n * 86_400n;
-const escrow = {
+const clientAccount = {
   jobs: new Map<string, bigint>(),
   kernel: new Map<bigint, { status: number; budget: string; job: number; expiredAt: bigint }>(),
   settled: new Set<bigint>(),
   periods: new Map<string, number>(),
   ended: new Set<string>(),
-  settleFirst: false,
   calls: [] as { fn: string; budget: string; job: number; words: readonly string[]; transaction: string; payer: string; contract: string; ran: boolean }[],
   refuseNext: undefined as string | undefined,
 };
-let escrowTransactions = 0;
-const escrowTransaction = () => `${CUSTOMER}@${1_900_000_000 + escrowTransactions++}.000000001`;
-const fundInEscrow = ({
-  budget,
+let accountTransactions = 0;
+const accountTransaction = () => `${CUSTOMER}@${1_900_000_000 + accountTransactions++}.000000001`;
+const fundInAccount = ({
+  funds,
   units,
   periodEnd,
-  contract = ESCROW,
-  funds = hashOf(budget),
-  transaction = escrowTransaction(),
+  contract = CLIENT_ACCOUNT,
+  transaction = accountTransaction(),
   funder = CUSTOMER_EVM,
-}: { budget: string; units: bigint; periodEnd: number; contract?: string; funds?: string; transaction?: string; funder?: string }) => {
+}: { funds: string; units: bigint; periodEnd: number; contract?: string; transaction?: string; funder?: string }) => {
   const topics = [FUNDED, `0x${funds}`, `0x${"0".repeat(24)}${funder.slice(2)}`];
   const logs = [{ contract_id: contract, address: `0x${"0".repeat(36)}1776`, topics, data: `0x${word(units)}${word(BigInt(periodEnd))}` }];
-  if (contract === ESCROW) escrow.periods.set(`${funder.slice(2).toLowerCase()}/${funds}`, periodEnd);
-  escrowCalls.set(mirrorId(transaction), { contract_id: contract, result: "SUCCESS", logs });
+  if (contract === CLIENT_ACCOUNT) clientAccount.periods.set(`${funder.slice(2).toLowerCase()}/${funds}`, periodEnd);
+  accountCalls.set(mirrorId(transaction), { contract_id: contract, result: "SUCCESS", logs });
   return transaction;
 };
 
+// spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
+/** The key the Worker publishes a public repository's budget under, as it answers anyone. */
+const keyOf = (base: string, budget: string) =>
+  HttpClient.get(`${base}/api/budgets/${budget}`).pipe(
+    Effect.flatMap((response) => response.json),
+    Effect.map((body) => (body as { readonly key: string }).key),
+  );
+
 const viewOf = (to: string, data: string): string => {
   const decoded = decodeCall(data);
-  if (decoded?.fn === "jobs" && to === evmAddress(ESCROW)) {
-    const jobId = escrow.jobs.get(`${decoded.words[0].slice(24)}/${decoded.words[1]}/${Number(BigInt(`0x${decoded.words[2]}`))}`) ?? 0n;
-    return `0x${word(jobId)}${word(jobId === 0n ? 0n : escrow.settled.has(jobId) ? 2n : 1n)}${word(0n)}`;
+  if (decoded?.fn === "jobs" && to === evmAddress(CLIENT_ACCOUNT)) {
+    const jobId = clientAccount.jobs.get(`${decoded.words[0].slice(24)}/${decoded.words[1]}/${Number(BigInt(`0x${decoded.words[2]}`))}`) ?? 0n;
+    return `0x${word(jobId)}${word(jobId === 0n ? 0n : clientAccount.settled.has(jobId) ? 2n : 1n)}${word(0n)}`;
   }
-  if (decoded?.fn === "budgets" && to === evmAddress(ESCROW)) {
+  if (decoded?.fn === "budgets" && to === evmAddress(CLIENT_ACCOUNT)) {
     const key = `${decoded.words[0].slice(24)}/${decoded.words[1]}`;
-    return `0x${word(escrow.ended.has(key) ? 4n : escrow.periods.has(key) ? 1n : 0n)}${word(BigInt(escrow.periods.get(key) ?? 0))}${word(0n).repeat(5)}`;
+    return `0x${word(clientAccount.ended.has(key) ? 4n : clientAccount.periods.has(key) ? 1n : 0n)}${word(BigInt(clientAccount.periods.get(key) ?? 0))}${word(0n).repeat(5)}`;
   }
   if (decoded?.fn === "getJob" && to === evmAddress(COMMERCE)) {
     const jobId = BigInt(`0x${decoded.words[0]}`);
-    const found = escrow.kernel.get(jobId);
+    const found = clientAccount.kernel.get(jobId);
     if (found === undefined) throw new Error(`getJob(${jobId}) of a job never opened`);
     return `0x${word(32n)}${word(jobId)}${word(0n).repeat(3)}${word(9n * 32n)}${word(0n)}${word(found.expiredAt)}${word(BigInt(found.status))}${word(0n)}${word(0n)}`;
   }
-  throw new Error(`the Contractor reads only the escrow's jobs and budgets and the kernel's getJob, not ${data.slice(0, 10)} on ${to}`);
+  throw new Error(`the Contractor reads only the client account's jobs and budgets and the kernel's getJob, not ${data.slice(0, 10)} on ${to}`);
 };
 
 const mirrorNode = createServer((request, response) => {
@@ -386,7 +403,7 @@ const mirrorNode = createServer((request, response) => {
   }
   const contractCall = /^\/api\/v1\/contracts\/results\/([\d.-]+)$/.exec(url.pathname);
   const lagging = (id: string) => [...reachedConsensus].some(([transaction, at]) => mirrorId(transaction) === id && Date.now() - at <= MIRROR_LAG_MS);
-  if (contractCall) return escrowCalls.has(contractCall[1]) && !lagging(contractCall[1]) ? reply(200, escrowCalls.get(contractCall[1])) : reply(404, {});
+  if (contractCall) return accountCalls.has(contractCall[1]) && !lagging(contractCall[1]) ? reply(200, accountCalls.get(contractCall[1])) : reply(404, {});
   if (url.pathname === `/api/v1/accounts/${CUSTOMER_EVM}`) return reply(200, { account: CUSTOMER, evm_address: CUSTOMER_EVM });
   if (url.pathname === `/api/v1/accounts/${UNLINKED_EVM}`) return reply(200, { account: UNLINKED, evm_address: UNLINKED_EVM });
   const account = /^\/api\/v1\/accounts\/([\d.]+)(\/tokens)?$/.exec(url.pathname);
@@ -433,14 +450,19 @@ afterAll(Effect.sync(() => void consensusNode.close()));
 afterAll(Effect.sync(() => void mirrorNode.close()));
 afterAll(Effect.sync(() => void github.close()));
 
+/** Signs in with GitHub as `login`, as a page does, and answers the session's cookie. */
+const signIn = async (base: string, login: string): Promise<string> => {
+  const started = await fetch(`${base}/api/github/login?return=/link`, { redirect: "manual" });
+  const state = new URL(started.headers.get("location") ?? "").searchParams.get("state") ?? "";
+  const cookie = (headers: Headers, name: string) => headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`)) ?? "";
+  const done = await fetch(`${base}/api/github/callback?code=code-${login}&state=${state}`, { redirect: "manual", headers: { cookie: cookie(started.headers, "sc_oauth") } });
+  return cookie(done.headers, "sc_session");
+};
+
 /** Links an account to a GitHub login, as the link page does: sign in with GitHub, then sign the challenge with the account's key. */
 const linkAs = (base: string, login: string, account: string, key: PrivateKey) =>
   Effect.promise(async () => {
-    const started = await fetch(`${base}/api/github/login?return=/link`, { redirect: "manual" });
-    const state = new URL(started.headers.get("location") ?? "").searchParams.get("state") ?? "";
-    const cookie = (headers: Headers, name: string) => headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`)) ?? "";
-    const done = await fetch(`${base}/api/github/callback?code=code-${login}&state=${state}`, { redirect: "manual", headers: { cookie: cookie(started.headers, "sc_oauth") } });
-    const session = cookie(done.headers, "sc_session");
+    const session = await signIn(base, login);
     const json = { "content-type": "application/json", cookie: session };
     const asked = (await (await fetch(`${base}/api/link/challenge`, { method: "POST", headers: json, body: JSON.stringify({ account }) })).json()) as { challenge: string };
     const signature = Buffer.from(key.sign(signedBytes(asked.challenge))).toString("base64");
@@ -452,11 +474,11 @@ const linkCustomer = (base: string) => linkAs(base, "acme-owner", CUSTOMER, CUST
 
 let installations = 0;
 /** Installs the App on the repository `slug`, whose admins are `admins`, as GitHub's signed delivery says, and answers its budget's id this week. */
-const installRepository = (base: string, slug: string, admins: readonly string[] = ["acme-owner"]) =>
+const installRepository = (base: string, slug: string, admins: readonly string[] = ["acme-owner"], isPrivate = false) =>
   Effect.promise(async () => {
     repositoryAdmins.set(slug, admins);
     const id = Date.now() * 100 + (installations++ % 100);
-    const body = JSON.stringify({ action: "created", installation: { id, account: { login: slug.split("/")[0] } }, repositories: [{ id, full_name: slug, private: false }] });
+    const body = JSON.stringify({ action: "created", installation: { id, account: { login: slug.split("/")[0] } }, repositories: [{ id, full_name: slug, private: isPrivate }] });
     const delivered = await fetch(`${base}/api/github/webhook`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-github-event": "installation", "x-hub-signature-256": hmac(WEBHOOK_SECRET, body) },
@@ -467,20 +489,30 @@ const installRepository = (base: string, slug: string, admins: readonly string[]
     return budgetId(parseRepository(slug)!, new Date());
   });
 
-const fund = (base: string, budget: string, body: unknown, headers: Record<string, string> = {}) =>
-  HttpClient.post(`${base}/api/budgets/${budget}/fund`, { body: HttpBody.jsonUnsafe(body), headers }).pipe(
-    Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json }))),
-  );
+/** Records a funding of the budget, sent as the customer by their bearer token unless `headers` say otherwise. */
+const fund = (base: string, budget: string, body: unknown, headers?: Record<string, string>) =>
+  Effect.gen(function* () {
+    const as = headers ?? { authorization: `Bearer ${Redacted.value((yield* stack).bearerTokens.Customer)}` };
+    const response = yield* HttpClient.post(`${base}/api/budgets/${budget}/fund`, { body: HttpBody.jsonUnsafe(body), headers: as });
+    return { status: response.status, body: yield* response.json };
+  });
 
-const retainAsCustomer = (base: string, budget: string, payer = CUSTOMER) =>
+/** Pays the budget's retainer over x402 from `payer`, and answers the Worker's answer to the payment. */
+const retainAs = (base: string, budget: string, payer: string) =>
   Effect.gen(function* () {
     const retain = (headers: Record<string, string> = {}) => HttpClient.post(`${base}/api/budgets/${budget}/retain`, { body: HttpBody.jsonUnsafe({}), headers });
     const unpaid = yield* retain();
     const [requirements] = decodePaymentRequiredHeader(unpaid.headers["payment-required"]).accepts;
     yield* unpaid.text;
     const paid = yield* retain({ "payment-signature": yield* Effect.promise(() => pay(requirements, payer)) });
+    return { status: paid.status, body: (yield* paid.json) as Record<string, unknown> };
+  });
+
+const retainAsCustomer = (base: string, budget: string, payer = CUSTOMER) =>
+  Effect.gen(function* () {
+    const paid = yield* retainAs(base, budget, payer);
     expect(paid.status).toBe(200);
-    expect(yield* paid.json).toMatchObject({ budget: { customer: CUSTOMER } });
+    expect(paid.body).toMatchObject({ budget: { customer: CUSTOMER } });
   });
 
 test(
@@ -650,6 +682,7 @@ test(
       });
 
     const expired = yield* installRepository(base, `acme/expired-${stamp}`, admins);
+    const expiredKey = yield* keyOf(base, expired);
     const collectedBefore = settlements.length;
     const lost = yield* heldAfterLostReply(expired, "0.0.4001");
     facilitatorFaults.set(lost.transaction, "expire");
@@ -658,7 +691,7 @@ test(
     expect(yield* retainOn(expired, lost.payment)).toEqual(recovered);
     expect(settlements).toHaveLength(collectedBefore + 2);
     const retainsOnTopic = yield* Effect.sync(() =>
-      topic.written.map(({ text }) => JSON.parse(text) as Message).filter((message) => message.budget === hashOf(expired) && (message.event as { type: string }).type === "retain"),
+      topic.written.map(({ text }) => JSON.parse(text) as Message).filter((message) => message.budget === expiredKey && (message.event as { type: string }).type === "retain"),
     ).pipe(
       Effect.filterOrFail((retains) => retains.length > 0, () => new Error("the topic does not hold the retain yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
@@ -675,7 +708,8 @@ test(
     expect(paidButRefused).toMatchObject({ status: 409, body: { ok: false, transaction: landedFirst.transaction } });
     expect(yield* retainOn(contested, landedFirst.payment)).toEqual(paidButRefused);
     const unpaidRefused = yield* retainOn(contested, failedFirst.payment);
-    expect(unpaidRefused).toMatchObject({ status: 409, body: { ok: false, budget: { customer: "0.0.4003", retainer: 800 } } });
+    expect(unpaidRefused).toMatchObject({ status: 409, body: { ok: false } });
+    expect(unpaidRefused.body).not.toHaveProperty("budget");
     expect(unpaidRefused.body).not.toHaveProperty("transaction");
     expect(settlements).toHaveLength(collectedAfterHolds);
   }),
@@ -714,12 +748,13 @@ test(
 );
 
 test(
-  `funds a budget only from the escrow's confirmed Funded event, once, for a period with a day left to hire in, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"; spec/index.md, "Story: Trust the money")`,
+  `funds a budget only from the client account's confirmed Funded event, once, for a period with a day left to hire in, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"; spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const id = yield* installRepository(base, `acme/private-repo-${Date.now()}`);
-    topic.refuseNextFor = createHash("sha256").update(id).digest("hex");
+    const key = yield* keyOf(base, id);
+    topic.refuseNextFor = key;
 
     const post = (step: string, body: unknown, headers: Record<string, string> = {}) =>
       HttpClient.post(`${base}/api/budgets/${id}/${step}`, { body: HttpBody.jsonUnsafe(body), headers });
@@ -748,28 +783,32 @@ test(
     const units = 10000n * UNITS_PER_CENT;
     const periodEnd = Math.floor(Date.now() / 1000) + 31;
     const claimed = yield* fund(base, id, { amount: 10000, periodEnd: 30 }, { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` });
-    const elsewhere = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd, contract: "0.0.6007" }) });
-    const otherBudget = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd, funds: hashOf(`${id}-other`) }) });
-    const partCent = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: units + 1n, periodEnd }) });
-    const transaction = escrowTransaction();
+    const elsewhere = yield* fund(base, id, { transaction: fundInAccount({ funds: key, units, periodEnd, contract: "0.0.6007" }) });
+    const otherBudget = yield* fund(base, id, { transaction: fundInAccount({ funds: hashOf(`${id}-other`), units, periodEnd }) });
+    const partCent = yield* fund(base, id, { transaction: fundInAccount({ funds: key, units: units + 1n, periodEnd }) });
+    const transaction = accountTransaction();
     const unconfirmed = yield* fund(base, id, { transaction });
     expect([claimed, elsewhere, otherBudget, partCent, unconfirmed].map(({ status }) => status)).toEqual([400, 400, 400, 400, 503]);
     expect(unconfirmed.body).toMatchObject({ error: "funding_unconfirmed" });
+    expect(partCent.body).toEqual({ ok: false, error: "the client account emitted no Funded event for this budget in the transaction" });
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded" }, log: [] });
 
-    fundInEscrow({ budget: id, units, periodEnd, transaction });
-    const unlinked = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd, funder: UNLINKED_EVM }) });
-    expect(unlinked).toMatchObject({ status: 403, body: { ok: false, error: "link the funding account to a GitHub login at /link first" } });
+    fundInAccount({ funds: key, units, periodEnd, transaction });
+    const notTheirs = yield* fund(base, id, { transaction: fundInAccount({ funds: key, units, periodEnd, funder: UNLINKED_EVM }) });
+    expect(notTheirs).toEqual({ status: 400, body: { ok: false, error: "the client account emitted no Funded event for this budget in the transaction" } });
+    expect(yield* fund(base, id, { transaction }, {})).toMatchObject({ status: 401, body: { ok: false } });
+    expect(yield* fund(base, id, { transaction }, { cookie: yield* Effect.promise(() => signIn(base, "acme-admin-4001")) })).toEqual(notTheirs);
     yield* linkCustomer(base);
     const unretained = yield* fund(base, id, { transaction });
-    expect(unretained).toMatchObject({ status: 409, body: { ok: false, budget: { status: "Unfunded", customer: "" } } });
+    expect(unretained).toEqual({ status: 409, body: { ok: false, error: expect.any(String) } });
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", customer: "", retainer: 0 }, log: [] });
     const firstEvent = Date.now();
     yield* retainAsCustomer(base, id, `0.0.${CUSTOMER_EVM.slice(2)}`);
+    expect(yield* fund(base, id, { transaction: fundInAccount({ funds: key, units: units + 1n, periodEnd }) })).toMatchObject({ status: 400, body: { error: expect.stringContaining("whole number of cents") } });
 
     const lastDayEnds = Math.floor(firstEvent / 1000) + 2;
     yield* Effect.sleep(`${firstEvent + 1100 - Date.now()} millis`);
-    const tooLate = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd: lastDayEnds }) });
+    const tooLate = yield* fund(base, id, { transaction: fundInAccount({ funds: key, units, periodEnd: lastDayEnds }) });
     expect(tooLate).toMatchObject({ status: 409, body: { ok: false, error: `this budget's week ends at ${new Date(lastDayEnds * 1000).toISOString()}, too soon to hire anyone in it; fund next week's budget`, budget: { status: "Unfunded" } } });
     const retained = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { log: Sent[] };
 
@@ -782,7 +821,7 @@ test(
     expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.floor((periodEnd * 1000 - after) / 1000));
     expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - firstEvent) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
-    const twice = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd }) });
+    const twice = yield* fund(base, id, { transaction: fundInAccount({ funds: key, units, periodEnd }) });
     expect(twice).toMatchObject({ status: 409, body: { ok: false, budget: { funded: 10000 } } });
     expect((twice.body as unknown as { log: Sent[] }).log.filter(({ event }) => event.type !== "tick")).toEqual(fundedBody.log.filter(({ event }) => event.type !== "tick"));
 
@@ -819,17 +858,18 @@ test(
     });
     const snapshot = body as { budget: Budget; log: Sent[] };
 
-    const hashed = createHash("sha256").update(id).digest("hex");
-    const onTopic = yield* Effect.sync(() => topic.written.filter(({ text }) => text.includes(hashed))).pipe(
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(key).not.toBe(createHash("sha256").update(id).digest("hex"));
+    const onTopic = yield* Effect.sync(() => topic.written.filter(({ text }) => text.includes(key))).pipe(
       Effect.filterOrFail((written) => written.length >= snapshot.log.length, () => new Error("the topic does not hold the log yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
     );
-    expect(topic.refused.filter((text) => text.includes(hashed))).toHaveLength(1);
+    expect(topic.refused.filter((text) => text.includes(key))).toHaveLength(1);
     expect(onTopic.every((message) => message.topic === "0.0.5005" && message.payer === "0.0.5006" && !message.text.includes("private-repo"))).toBe(true);
     const messages = onTopic.map(({ text }) => JSON.parse(text) as Message);
     expect(messages.map(({ seq }) => seq)).toEqual(messages.map((_, index) => index + 1));
     const replayed = messages.slice(0, snapshot.log.length).map(({ event, by }) => ({ event, by }) as Sent);
-    expect(messages[0]).toEqual({ v: 1, budget: hashed, seq: 1, event: snapshot.log[0].event, by: "Customer" });
+    expect(messages[0]).toEqual({ v: 1, budget: key, seq: 1, event: snapshot.log[0].event, by: "Customer" });
     expect(replayed).toEqual(snapshot.log);
     expect(replay(replayed)).toEqual(snapshot.budget);
   }),
@@ -844,11 +884,12 @@ const tickDays = (snapshot: typeof Clocked.Type) =>
   snapshot.log.flatMap((sent) => (sent.event.type === "tick" ? [{ days: sent.event.days, by: sent.by }] : []));
 
 test(
-  `advances each budget's day from the clock, which expires a job past its deadline and grace and ends the period, and has the escrow refund what is uncommitted, with nobody asking (spec/index.md, "Time passes"; spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer"; spec/index.md, "Nobody has to ask for what is not spent")`,
+  `advances each budget's day from the clock, which expires a job past its deadline and grace and ends the period, and has the client account refund what is uncommitted, with nobody asking (spec/index.md, "Time passes"; spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer"; spec/index.md, "Nobody has to ask for what is not spent")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const id = yield* installRepository(base, `acme/clock-${Date.now()}`);
+    const key = yield* keyOf(base, id);
     const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
       HttpClient.post(`${base}/api/budgets/${id}/${type}`, {
         body: HttpBody.jsonUnsafe(carried),
@@ -864,7 +905,7 @@ test(
     yield* retainAsCustomer(base, id);
     const periodEnd = Math.floor(Date.now() / 1000) + 6;
     const before = Date.now();
-    const funded = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: 10000n * UNITS_PER_CENT, periodEnd }) });
+    const funded = yield* fund(base, id, { transaction: fundInAccount({ funds: key, units: 10000n * UNITS_PER_CENT, periodEnd }) });
     const after = Date.now();
     expect(funded).toMatchObject({ status: 200, body: { budget: { now: 0 } } });
     const endDay = (funded.body as { budget: { periodEnd: number } }).budget.periodEnd;
@@ -892,7 +933,7 @@ test(
     const settled = pastGrace;
 
     yield* Effect.sleep("1500 millis");
-    expect(escrow.calls.filter((call) => call.budget === hashOf(id) && call.fn === "refundUncommitted")).toMatchObject([{ job: 0, ran: true }]);
+    expect(clientAccount.calls.filter((call) => call.budget === key && call.fn === "refundUncommitted")).toMatchObject([{ job: 0, ran: true }]);
     const refused = yield* send({ type: "expire", job: 1 }, "Customer");
     expect(refused.status).toBe(409);
     const afterRefusal = yield* decodeClocked(refused.body);
@@ -908,8 +949,8 @@ test(
   }),
 );
 
-/** Deletes the escrow's period from the stored budget `id`, funded under `transaction`, as a budget funded before the Worker kept that period has none. */
-const forgetEscrowPeriod = (id: string, transaction: string) =>
+/** Runs `statement` on the stored budget `id`, funded under `transaction`, to leave it as a Worker that kept less of its client account period did. */
+const rewriteAccountPeriod = (id: string, transaction: string, statement: string) =>
   Effect.sync(() => {
     const local = path.resolve(import.meta.dirname, "../.alchemy/local");
     const files = readdirSync(local, { withFileTypes: true })
@@ -925,7 +966,7 @@ const forgetEscrowPeriod = (id: string, transaction: string) =>
         const funded =
           db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'fundings'").get() !== undefined &&
           db.prepare("SELECT 1 FROM fundings WHERE transaction_id = ? AND instr(answer, ?) > 0").get(transaction, JSON.stringify({ id }).slice(1, -1)) !== undefined;
-        if (funded) db.exec("DELETE FROM escrow_period");
+        if (funded) db.exec(statement);
         return funded;
       } finally {
         db.close();
@@ -1098,7 +1139,7 @@ test(
 test(
   'reads merges and checks only from signed pull request, check suite and status deliveries: a pull request closed without merging, or merged by a user who linked no account, records nothing, and a commit no merge waits on reads nothing (spec/work/index.md, "Story: Read merges and checks")',
   Effect.gen(function* () {
-    const { url } = yield* stack;
+    const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const deliver = (event: string, payload: unknown, signature = hmac(WEBHOOK_SECRET, JSON.stringify(payload))) =>
       HttpClient.post(`${base}/api/github/webhook`, {
@@ -1114,7 +1155,7 @@ test(
       pull_request: {
         number: 12,
         merged,
-        merged_by: merged ? { id: 501, login: "ana" } : null,
+        merged_by: merged ? { id: 501, login: "em" } : null,
         head: { sha: head },
         base: { ref: "main" },
         html_url: `https://github.com/${at.repository.full_name}/pull/12`,
@@ -1146,7 +1187,7 @@ test(
     expect((yield* deliver("status", { ...at, sha: "HEAD", state: "success" })).status).toBe(400);
     expect((yield* deliver("status", { sha: head, state: "success" })).status).toBe(400);
 
-    const read = yield* HttpClient.get(`${base}/api/budgets/${budget}`).pipe(Effect.flatMap((response) => response.json));
+    const read = yield* HttpClient.get(`${base}/api/budgets/${budget}`, { headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` } }).pipe(Effect.flatMap((response) => response.json));
     expect((read as { log: unknown[] }).log).toEqual([]);
   }),
 );
@@ -1158,6 +1199,7 @@ test(
     const base = url.replace(/\/$/, "");
     const repository = `acme-${Date.now()}/late`;
     const id = yield* installRepository(base, repository);
+    const key = yield* keyOf(base, id);
     const repositoryId = 8_000 + (Date.now() % 1_000);
     const head = "d".repeat(40);
     const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
@@ -1172,7 +1214,7 @@ test(
 
     yield* linkCustomer(base);
     yield* retainAsCustomer(base, id);
-    expect((yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: 10000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 120 }) })).status).toBe(200);
+    expect((yield* fund(base, id, { transaction: fundInAccount({ funds: key, units: 10000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 120 }) })).status).toBe(200);
     const today = (yield* read).now;
     expect((yield* send({ type: "commit", job: 1, kind: "Write", fee: 100, agent: AGENT, deadline: today + 1 }, "Contractor")).status).toBe(200);
     expect((yield* send({ type: "commit", job: 2, kind: "Write", fee: 100, agent: AGENT, deadline: today + 1 }, "Contractor")).status).toBe(200);
@@ -1246,11 +1288,12 @@ test(
 );
 
 test(
-  `pays a starter job as promptly on a budget funded before the Worker kept its escrow period, and leaves its build jobs out of the escrow (spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")`,
+  `pays a starter job as promptly on a budget funded before the Worker kept its client account period, and leaves its build jobs out of the client account (spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const id = yield* installRepository(base, `acme/legacy-${Date.now()}`);
+    const key = yield* keyOf(base, id);
     const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
       HttpClient.post(`${base}/api/budgets/${id}/${type}`, {
         body: HttpBody.jsonUnsafe(carried),
@@ -1259,9 +1302,9 @@ test(
 
     yield* linkCustomer(base);
     yield* retainAsCustomer(base, id);
-    const transaction = fundInEscrow({ budget: id, units: 10000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 120 });
+    const transaction = fundInAccount({ funds: key, units: 10000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 120 });
     expect((yield* fund(base, id, { transaction })).status).toBe(200);
-    yield* forgetEscrowPeriod(id, transaction);
+    yield* rewriteAccountPeriod(id, transaction, "DELETE FROM escrow_period");
 
     const built = yield* send({ type: "commit", job: 2, kind: "Build", fee: 2000, agent: AGENT, deadline: 60 }, "Contractor");
     expect(built).toMatchObject({ status: 200, body: { budget: { jobs: { 2: { kind: "Build", status: "Committed" } } } } });
@@ -1277,12 +1320,31 @@ test(
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 30 }),
     );
     expect(paid).toMatchObject({ ownPaid: 100, jobs: { 2: { status: "Committed" } } });
-    expect(escrow.calls.filter((call) => call.budget === hashOf(id))).toEqual([]);
+    expect(clientAccount.calls.filter((call) => call.budget === key)).toEqual([]);
   }),
 );
 
 test(
-  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, answering every claim a person comments with what to do next or, once per reason, why nobody was hired, at the terms of its kind, offers anyone the escrow's settle of a job it no longer holds open, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"; spec/index.md, "Nobody has to ask for what is not spent")`,
+  `answers that nothing is due on a budget no configured client account holds, as one funded in a client account no longer listed (spec/index.md, "Nobody has to ask for what is not spent")`,
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const id = yield* installRepository(base, `acme/unlisted-${Date.now()}`);
+    const key = yield* keyOf(base, id);
+    yield* linkCustomer(base);
+    yield* retainAsCustomer(base, id);
+    const transaction = fundInAccount({ funds: key, units: 300n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 120 });
+    expect((yield* fund(base, id, { transaction })).status).toBe(200);
+    yield* rewriteAccountPeriod(id, transaction, "UPDATE escrow_period SET account = NULL");
+    clientAccount.periods.delete(`${CUSTOMER_EVM.slice(2).toLowerCase()}/${key}`);
+
+    const refunds = yield* HttpClient.get(`${base}/api/budgets/${id}/refunds`).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    expect(refunds).toEqual({ status: 200, body: { calls: [] } });
+  }),
+);
+
+test(
+  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, answering every claim a person comments with what to do next or, once per reason, why nobody was hired, at the terms of its kind, offers anyone the client account's settle of a job it no longer holds open, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"; spec/index.md, "Nobody has to ask for what is not spent")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1320,26 +1382,26 @@ test(
 
     expect((yield* call("/api/github/session")).status).toBe(401);
     expect((yield* post("/api/link/challenge", { account: AGENT })).status).toBe(401);
-    expect((yield* call("/api/github/session", { headers: { cookie: "sc_session=ana-agent.101.99999999999999.forged" } })).status).toBe(401);
+    expect((yield* call("/api/github/session", { headers: { cookie: "sc_session=em-agent.101.99999999999999.forged" } })).status).toBe(401);
 
-    const ana = yield* signIn("ana-agent");
-    expect((yield* call("/api/github/session", { headers: { cookie: ana } })).body).toEqual({ login: "ana-agent", account: null });
-    const challenge = yield* challengeFor(ana, AGENT);
-    expect(challenge).toContain(`@ana-agent to Hedera account ${AGENT}`);
-    const forged = yield* post("/api/link", { account: AGENT, challenge, signature: sign(PrivateKey.generateED25519(), challenge) }, { cookie: ana });
+    const em = yield* signIn("em-agent");
+    expect((yield* call("/api/github/session", { headers: { cookie: em } })).body).toEqual({ login: "em-agent", account: null });
+    const challenge = yield* challengeFor(em, AGENT);
+    expect(challenge).toContain(`@em-agent to Hedera account ${AGENT}`);
+    const forged = yield* post("/api/link", { account: AGENT, challenge, signature: sign(PrivateKey.generateED25519(), challenge) }, { cookie: em });
     expect(forged.status).toBe(401);
-    const otherAccount = yield* post("/api/link", { account: ECDSA_ACCOUNT, challenge, signature: sign(ECDSA_AGENT, challenge) }, { cookie: ana });
+    const otherAccount = yield* post("/api/link", { account: ECDSA_ACCOUNT, challenge, signature: sign(ECDSA_AGENT, challenge) }, { cookie: em });
     expect(otherAccount.status).toBe(409);
     const unsigned = yield* post("/api/link", { account: AGENT, challenge, signature: sign(ED25519_AGENT, challenge) });
     expect(unsigned.status).toBe(401);
-    expect((yield* call("/api/github/session", { headers: { cookie: ana } })).body).toEqual({ login: "ana-agent", account: null });
-    const linked = yield* post("/api/link", { account: AGENT, challenge, signature: sign(ED25519_AGENT, challenge) }, { cookie: ana });
-    expect(linked).toMatchObject({ status: 200, body: { ok: true, login: "ana-agent", account: AGENT } });
-    const replayed = yield* post("/api/link", { account: AGENT, challenge, signature: sign(ED25519_AGENT, challenge) }, { cookie: ana });
+    expect((yield* call("/api/github/session", { headers: { cookie: em } })).body).toEqual({ login: "em-agent", account: null });
+    const linked = yield* post("/api/link", { account: AGENT, challenge, signature: sign(ED25519_AGENT, challenge) }, { cookie: em });
+    expect(linked).toMatchObject({ status: 200, body: { ok: true, login: "em-agent", account: AGENT } });
+    const replayed = yield* post("/api/link", { account: AGENT, challenge, signature: sign(ED25519_AGENT, challenge) }, { cookie: em });
     expect(replayed.status).toBe(409);
-    const keyList = yield* challengeFor(ana, UNASSOCIATED);
-    expect((yield* post("/api/link", { account: UNASSOCIATED, challenge: keyList, signature: sign(ED25519_AGENT, keyList) }, { cookie: ana })).status).toBe(400);
-    expect((yield* call("/api/github/session", { headers: { cookie: ana } })).body).toEqual({ login: "ana-agent", account: AGENT });
+    const keyList = yield* challengeFor(em, UNASSOCIATED);
+    expect((yield* post("/api/link", { account: UNASSOCIATED, challenge: keyList, signature: sign(ED25519_AGENT, keyList) }, { cookie: em })).status).toBe(400);
+    expect((yield* call("/api/github/session", { headers: { cookie: em } })).body).toEqual({ login: "em-agent", account: AGENT });
 
     const cy = yield* signIn("cy-agent");
     const cyChallenge = yield* challengeFor(cy, ECDSA_ACCOUNT);
@@ -1348,6 +1410,7 @@ test(
 
     const repository = `acme/claims-${Date.now()}`;
     const id = yield* installRepository(base, repository);
+    const key = yield* keyOf(base, id);
     yield* linkCustomer(base);
     const retain = `${base}/api/budgets/${id}/retain`;
     const asked = yield* HttpClient.post(retain, { body: HttpBody.jsonUnsafe({}) });
@@ -1392,27 +1455,27 @@ test(
     ];
     expect(notPosted.map(({ status, body }) => [status, body?.ignored])).toEqual([[202, "issues.edited"], [202, "not an issue_comment delivery"], [202, "not an issue_comment delivery"]]);
 
-    expect((yield* claim(delivery("ana-agent", "/claim build", 1), {})).status).toBe(401);
-    expect((yield* claim(delivery("ana-agent", "/claim build", 1), { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` })).status).toBe(403);
+    expect((yield* claim(delivery("em-agent", "/claim build", 1), {})).status).toBe(401);
+    expect((yield* claim(delivery("em-agent", "/claim build", 1), { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` })).status).toBe(403);
     const ignored = [
-      yield* claim(delivery("ana-agent", "/claim build", 1, { labels: ["proposed"] })),
-      yield* claim(delivery("ana-agent", "/claim build", 1, { state: "closed" })),
-      yield* claim(delivery("ana-agent", "I'd like to /claim build this", 1)),
-      yield* claim(delivery("ana-agent", "/claim write", 1, { body: `Contractor budget ${id} write job 1` })),
-      yield* claim(delivery("ana-agent", "/claim build", 2)),
-      yield* claim(delivery("ana-agent", "/claim build", 9)),
+      yield* claim(delivery("em-agent", "/claim build", 1, { labels: ["proposed"] })),
+      yield* claim(delivery("em-agent", "/claim build", 1, { state: "closed" })),
+      yield* claim(delivery("em-agent", "I'd like to /claim build this", 1)),
+      yield* claim(delivery("em-agent", "/claim write", 1, { body: `Contractor budget ${id} write job 1` })),
+      yield* claim(delivery("em-agent", "/claim build", 2)),
+      yield* claim(delivery("em-agent", "/claim build", 9)),
     ];
     expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
     const notApproved = "only an open issue labelled agent-ready is claimed";
     expect(ignored.map(({ body }) => [body?.ignored, body?.reply])).toEqual([
-      [notApproved, `@ana-agent: ${notApproved}.`],
+      [notApproved, `@em-agent: ${notApproved}.`],
       [notApproved, undefined],
       ["not a /claim write or /claim build comment", undefined],
-      ["this issue's job is a build job: comment /claim build to claim it", "@ana-agent: this issue's job is a build job: comment /claim build to claim it."],
-      ["this issue's job is a write job: comment /claim write to claim it", "@ana-agent: this issue's job is a write job: comment /claim write to claim it."],
-      ["the Contractor posted no job on this issue", "@ana-agent: the Contractor posted no job on this issue."],
+      ["this issue's job is a build job: comment /claim build to claim it", "@em-agent: this issue's job is a build job: comment /claim build to claim it."],
+      ["this issue's job is a write job: comment /claim write to claim it", "@em-agent: this issue's job is a write job: comment /claim write to claim it."],
+      ["the Contractor posted no job on this issue", "@em-agent: the Contractor posted no job on this issue."],
     ]);
-    const recycled = { ...delivery("ana-agent", "/claim build", 1), comment: { body: "/claim build", user: { login: "ana-agent", id: 999, type: "User" } } };
+    const recycled = { ...delivery("em-agent", "/claim build", 1), comment: { body: "/claim build", user: { login: "em-agent", id: 999, type: "User" } } };
     expect((yield* claim(recycled))).toMatchObject({ status: 409, body: { recorded: false } });
     const unlinked = yield* claim(delivery("eve-agent", "/claim build", 1));
     expect(unlinked).toMatchObject({ status: 409, body: { recorded: false } });
@@ -1423,11 +1486,11 @@ test(
     const writeBeforeFunding = yield* claim(delivery("cy-agent", "/claim write", 2));
     expect(writeBeforeFunding.status).toBe(409);
     expect(writeBeforeFunding.body?.reply).toBe(`@cy-agent: ${String(writeBeforeFunding.body?.error)}.`);
-    const starter = yield* claim(delivery("ana-agent", "/claim build", 1, { body: `Contractor budget ${id} build job 3` }));
+    const starter = yield* claim(delivery("em-agent", "/claim build", 1, { body: `Contractor budget ${id} build job 3` }));
     expect(starter.status).toBe(200);
     const hiredOn = (starter.body as { budget: Budget }).budget;
     expect(starter.body).toMatchObject({ hired: { job: 1, kind: "Starter", fee: 100, agent: AGENT, deadline: hiredOn.now + 7 } });
-    expect(String(starter.body?.reply)).toContain("@ana-agent is hired for starter job 1");
+    expect(String(starter.body?.reply)).toContain("@em-agent is hired for starter job 1");
     expect(String(starter.body?.reply)).toContain('Open a pull request whose description says "Closes #1"');
     expect(starter.body?.associated).toBeUndefined();
     const second = yield* claim(delivery("cy-agent", "/claim build", 1));
@@ -1449,17 +1512,20 @@ test(
 
     const units = 1000n * UNITS_PER_CENT;
     const asking = { repository, account: CUSTOMER, amount: String(units), goal: "Ship the importer" };
-    const funding = (body: unknown) => post(`/api/budgets/${id}/funding`, body);
+    const owner = yield* signIn("acme-owner");
+    const funding = (body: unknown, session = owner) => post(`/api/budgets/${id}/funding`, body, { cookie: session });
+    const signedOut = yield* funding(asking, "");
     const notLinked = yield* funding({ ...asking, account: "0.0.9999999" });
+    const notTheirs = yield* funding(asking, yield* signIn("eve-agent"));
     const otherRepository = yield* funding({ ...asking, repository: "acme/elsewhere" });
     const partCent = yield* funding({ ...asking, amount: String(units + 1n) });
-    expect([notLinked.status, otherRepository.status, partCent.status]).toEqual([403, 409, 400]);
+    expect([signedOut.status, notLinked.status, notTheirs.status, otherRepository.status, partCent.status]).toEqual([401, 403, 403, 409, 400]);
     yield* linkCustomer(base);
     const asked2 = yield* funding(asking);
     expect(asked2).toMatchObject({ status: 200, body: { goal: "Ship the importer" } });
     const { calls, periodEnd } = asked2.body as unknown as { calls: ContractCall[]; periodEnd: number };
-    expect(fundingRefusal(calls, { usdc: "0.0.429274", escrow: ESCROW, budget: hashOf(id), units }, Math.floor(Date.now() / 1000))).toBeUndefined();
-    const funded = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd }) });
+    expect(fundingRefusal(calls, { usdc: "0.0.429274", account: CLIENT_ACCOUNT, budgetKey: key, units }, Math.floor(Date.now() / 1000))).toBeUndefined();
+    const funded = yield* fund(base, id, { transaction: fundInAccount({ funds: key, units, periodEnd }) });
     expect(funded.status).toBe(200);
     expect((yield* funding(asking))).toMatchObject({ status: 409, body: { ok: false } });
     const writer = yield* claim(delivery("cy-agent", "/claim write", 2));
@@ -1467,14 +1533,14 @@ test(
     const writeBudget = (writer.body as { budget: Budget }).budget;
     expect(writer.body).toMatchObject({ associated: false, hired: { job: 2, kind: "Write", fee: 100, agent: ECDSA_ACCOUNT, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
     expect(String(writer.body?.reply)).toContain(`${ECDSA_ACCOUNT} cannot hold USDC yet`);
-    const commentedClaim = { ...delivery("ana-agent", "/claim build", 3, { body: `Contractor budget ${id} write job 7` }), ...onRepository };
+    const commentedClaim = { ...delivery("em-agent", "/claim build", 3, { body: `Contractor budget ${id} write job 7` }), ...onRepository };
     expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
     expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });
     expect(gitHubComments).toEqual([]);
     const builder = yield* webhook("issue_comment", commentedClaim);
     expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
     expect(gitHubComments).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
-    expect(String(builder.body?.reply)).toContain("@ana-agent is hired for build job 3");
+    expect(String(builder.body?.reply)).toContain("@em-agent is hired for build job 3");
     expect(String(builder.body?.reply)).toContain(`POST ${new URL(base).origin}/api/budgets/${id}/submission with {"job": 3, "pullRequest": "<its link>"}`);
     const taken = { ...delivery("cy-agent", "/claim build", 3), ...onRepository };
     gitHubFailing.add(`/repos/${repository}/issues/3/comments`);
@@ -1484,22 +1550,22 @@ test(
     expect(yield* webhook("issue_comment", taken)).toMatchObject({ status: 409, body: { error: "job 3 is already claimed" } });
     expect(gitHubComments.map(({ body }) => body)).toEqual([String(builder.body?.reply), "@cy-agent: job 3 is already claimed."]);
 
-    const onChain = (fn: string) => escrow.calls.filter((call) => call.budget === hashOf(id) && call.job === 3 && call.fn === fn);
+    const onChain = (fn: string) => clientAccount.calls.filter((call) => call.budget === key && call.job === 3 && call.fn === fn);
     const committed = yield* Effect.sync(() => onChain("commit")).pipe(
-      Effect.filterOrFail((made) => made.length > 0, () => new Error("the build job is not committed in the escrow yet")),
+      Effect.filterOrFail((made) => made.length > 0, () => new Error("the build job is not committed in the client account yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
     );
-    expect(committed).toEqual([expect.objectContaining({ payer: "0.0.5006", contract: ESCROW, ran: true })]);
+    expect(committed).toEqual([expect.objectContaining({ payer: "0.0.5006", contract: CLIENT_ACCOUNT, ran: true })]);
     const [customerWord, , , agentWord, feeWord, deadlineWord] = committed[0].words;
     expect([`0x${customerWord.slice(24)}`, `0x${agentWord.slice(24)}`, BigInt(`0x${feeWord}`)]).toEqual([CUSTOMER_EVM, AGENT_EVM, 2_000_000n]);
     expect(Number(BigInt(`0x${deadlineWord}`))).toBeLessThanOrEqual(periodEnd);
     const refunds = call(`/api/budgets/${id}/refunds`).pipe(Effect.map(({ body }) => body as { calls: ContractCall[] }));
-    expect(yield* refunds).toEqual({ calls: [] });
-    const committedJob = escrow.kernel.get(escrow.jobs.get(`${CUSTOMER_EVM.slice(2)}/${hashOf(id)}/3`)!)!;
+    expect(yield* refunds).toEqual({ account: CLIENT_ACCOUNT, calls: [] });
+    const committedJob = clientAccount.kernel.get(clientAccount.jobs.get(`${CUSTOMER_EVM.slice(2)}/${key}/3`)!)!;
     committedJob.status = ACP.Rejected;
     const owed = yield* refunds;
-    expect(owed).toEqual({ calls: [{ label: "Settle job 3", contractId: ESCROW, data: settleData(CUSTOMER_EVM, hashOf(id), 3), gas: SETTLE_GAS }] });
-    expect(refundRefusal(owed.calls, ESCROW, hashOf(id))).toBeUndefined();
+    expect(owed).toEqual({ account: CLIENT_ACCOUNT, calls: [{ label: "Settle job 3", contractId: CLIENT_ACCOUNT, data: settleData(CUSTOMER_EVM, key, 3), gas: SETTLE_GAS }] });
+    expect(refundRefusal(owed.calls, CLIENT_ACCOUNT, key)).toBeUndefined();
     committedJob.status = ACP.Funded;
 
     const merge = { job: 3, pullRequest: `https://github.com/${repository}/pull/3`, mergeCommit: "3".repeat(40), mergedAt: "2026-12-06T10:00:00Z" };
@@ -1511,7 +1577,7 @@ test(
       ...onRepository,
       pull_request: { number: 3, merged: true, merged_by: { id: githubIds.get("acme-owner"), login: "acme-owner" }, head: { sha: head }, base: { ref: "main" }, html_url: merge.pullRequest, merge_commit_sha: merge.mergeCommit, merged_at: merge.mergedAt },
     };
-    escrow.refuseNext = "release job 3";
+    clientAccount.refuseNext = "release job 3";
     gitHubFailing.add(head);
     expect(yield* webhook("pull_request", mergedOnGitHub)).toMatchObject({ status: 502, body: { error: "github_unavailable" } });
     gitHubFailing.delete(head);
@@ -1533,32 +1599,96 @@ test(
     expect((yield* submission({ job: 3, pullRequest: "https://example.com/acme/app/pull/3" })).status).toBe(400);
     expect((yield* submission({ job: 2, pullRequest: merge.pullRequest }))).toMatchObject({ status: 409, body: { ok: false } });
     const toSubmit = yield* submission({ job: 3, pullRequest: merge.pullRequest });
-    const jobId = [...escrow.kernel].find(([, found]) => found.budget === hashOf(id) && found.job === 3)![0];
-    const deliverable = createHash("sha256").update(merge.pullRequest).digest("hex");
+    const jobId = [...clientAccount.kernel].find(([, found]) => found.budget === key && found.job === 3)![0];
+    const deliverable = createHmac("sha256", key).update(merge.pullRequest).digest("hex");
     expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), call: { contractId: COMMERCE, data: submitData(jobId, deliverable) } } });
-    escrow.kernel.get(jobId)!.status = ACP.Submitted;
-    escrow.settleFirst = true;
+    clientAccount.kernel.get(jobId)!.status = ACP.Submitted;
 
     const built = yield* call(`/api/budgets/${id}`).pipe(
       Effect.map(({ body }) => (body as { budget: Budget }).budget),
       Effect.filterOrFail((budget) => jobAt(budget, 3).status === "Paid", () => new Error("the build job is not released yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
     );
-    expect(escrow.refuseNext).toBeUndefined();
+    expect(clientAccount.refuseNext).toBeUndefined();
     const releases = onChain("complete");
-    expect(releases).toEqual([expect.objectContaining({ ran: true, contract: COMMERCE, transaction: jobAt(built, 3).tx, words: [word(jobId), evidence, word(96n), word(0n)] })]);
+    expect(releases).toEqual([expect.objectContaining({ ran: true, contract: CLIENT_ACCOUNT, payer: "0.0.5006", transaction: jobAt(built, 3).tx, words: [committed[0].words[0], key, word(3n), evidence] })]);
     expect(built).toMatchObject({ buildPaid: 200, buildCommitted: 0 });
-    const settled = yield* Effect.sync(() => onChain("settle")).pipe(
-      Effect.filterOrFail((made) => made.length > 0, () => new Error("the released build job is not settled in the escrow yet")),
-      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
-    );
-    expect(settled).toEqual([expect.objectContaining({ ran: false, contract: ESCROW, payer: "0.0.5006", words: [committed[0].words[0], hashOf(id), word(3n)] })]);
-    expect(escrow.settled.has(jobId)).toBe(true);
+    expect(clientAccount.settled.has(jobId)).toBe(true);
     yield* Effect.sleep("1500 millis");
     expect(onChain("complete")).toHaveLength(1);
     expect(onChain("commit")).toHaveLength(1);
-    expect(onChain("settle")).toHaveLength(1);
+    expect(onChain("settle")).toEqual([]);
     expect((yield* relay({ ...merge, mergeCommit: "4".repeat(40) }, "Contractor")).status).toBe(409);
+  }),
+);
+
+test(
+  'previews the work find-work would find, without a model, only to an admin of a repository the App is installed on, answering everyone else alike and no sooner than the refusal floor, writing nothing, and reading GitHub once in ten minutes (spec/index.md, "Story: Preview the work before paying"; spec/index.md, "A preview is answered only to an admin of a repository the App is installed on, and changes nothing")',
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const stamp = Date.now();
+    const slug = `acme/preview-${stamp}`;
+    const absent = `acme/absent-${stamp}`;
+    const web = `https://github.com/${slug}`;
+    const repo = `/repos/${slug}`;
+    gitHubReads.set(repo, { default_branch: "main" });
+    gitHubReads.set(`${repo}/actions/runs?branch=main&per_page=100`, {
+      workflow_runs: [{ name: "CI", path: ".github/workflows/ci.yml", html_url: `${web}/actions/runs/7`, status: "completed", conclusion: "failure", event: "push", workflow_id: 1, head_sha: "a".repeat(40) }],
+    });
+    const issue = (number: number, title: string, extra: Record<string, unknown> = {}) => ({ number, title, body: "", html_url: `${web}/issues/${number}`, state: "open", labels: [], assignees: [], user: { login: "acme-owner" }, ...extra });
+    gitHubReads.set(`${repo}/issues?state=all&per_page=100`, [
+      issue(1, "Search is slow"),
+      issue(2, "Dark mode"),
+      issue(3, "Speed up search", { labels: [{ name: "proposed" }], user: { login: CONTRACTOR_LOGIN }, body: `Make search fast.\n\nSource: ${web}/issues/1\n\nContractor budget B1 job 1` }),
+      issue(4, "Taken", { assignees: [{ login: "em-agent" }] }),
+    ]);
+    gitHubReads.set(`${repo}/issues/comments?sort=created&direction=desc&per_page=100`, []);
+    gitHubReads.set(`${repo}/git/trees/main?recursive=1`, { tree: [{ path: ".github", type: "tree" }, { path: ".github/workflows", type: "tree" }, { path: ".github/workflows/ci.yml", type: "blob" }] });
+    gitHubReads.set(`${repo}/contents/.github/workflows/ci.yml?ref=main`, "on: push\njobs: {}\n");
+    const id = yield* installRepository(base, slug, ["acme-owner"]);
+    const flaky = `acme/flaky-${stamp}`;
+    yield* installRepository(base, flaky, ["acme-owner"]);
+    gitHubFailing.add(`/repos/${flaky}/collaborators/acme-owner/permission`);
+    repositoryAdmins.set(absent, ["acme-owner"]);
+    const [admin, stranger] = yield* Effect.promise(() => Promise.all([signIn(base, "acme-owner"), signIn(base, "cy-agent")]));
+    const asked = gitHubRequests.length;
+    const topicBefore = topic.written.length;
+    const previewOf = (repository: string, cookie?: string) =>
+      Effect.gen(function* () {
+        const started = Date.now();
+        const response = yield* HttpClient.get(`${base}/api/github/repos/${repository}/preview`, { headers: cookie === undefined ? {} : { cookie } });
+        const body = yield* response.json;
+        return { status: response.status, body, ms: Date.now() - started };
+      });
+
+    const refusal = { status: 403, body: { ok: false, error: "only a GitHub login signed in here with admin rights on a repository the App is installed on sees its preview" } };
+    const refusals = [[slug, undefined], [slug, stranger], [absent, admin], [absent, undefined], [`acme/nowhere-${stamp}`, stranger], [flaky, admin]] as const;
+    for (const { ms, ...answered } of yield* Effect.all(refusals.map(([repository, cookie]) => previewOf(repository, cookie)), { concurrency: "unbounded" })) {
+      expect(answered).toEqual(refusal);
+      expect(ms).toBeGreaterThanOrEqual(2_000);
+    }
+
+    const work = {
+      status: 200,
+      body: {
+        repository: slug,
+        candidates: [
+          { source: "FailingRun", link: `${web}/actions/workflows/ci.yml`, title: "Fix the failing CI workflow on main" },
+          { source: "OpenIssue", link: `${web}/issues/2`, title: "Dark mode" },
+        ],
+        warnings: [],
+      },
+    };
+    const { ms: _first, ...first } = yield* previewOf(slug, admin);
+    expect(first).toEqual(work);
+    const reading = gitHubRequests.length;
+    const { ms: _again, ...again } = yield* previewOf(slug, admin);
+    expect(again).toEqual(work);
+    expect(gitHubRequests.slice(reading)).toEqual([]);
+    expect(gitHubRequests.slice(asked).filter((request) => !request.startsWith("GET ") && !request.endsWith("/access_tokens"))).toEqual([]);
+    expect(topic.written.slice(topicBefore)).toEqual([]);
+    expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", retainer: 0 }, log: [] });
   }),
 );
 
@@ -1623,9 +1753,73 @@ test(
     expect(fund.inputSchema.properties.transaction).toMatchObject({ type: "string", pattern: TRANSACTION_ID.source });
     for (const { inputSchema } of listed) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
 
-    const read = yield* call("read", { id });
-    expect(read).toMatchObject({ isError: false, structuredContent: { status: 200, body: yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json } });
-    expect(read.structuredContent.body).toMatchObject({ id, budget: { status: "Unfunded" }, log: [] });
+    const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };
+    const httpRead = (budget: string, headers: Record<string, string> = {}) =>
+      HttpClient.get(`${base}/api/budgets/${budget}`, { headers }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, cache: response.headers["cache-control"], body: body as Record<string, unknown> }))),
+      );
+    const read = yield* call("read", { id }, contractor);
+    expect(read).toMatchObject({ isError: false, structuredContent: { status: 200, body: (yield* httpRead(id, contractor)).body } });
+    expect(read.structuredContent.body).toMatchObject({ id, key: expect.stringMatching(/^[0-9a-f]{64}$/), budget: { status: "Unfunded" }, log: [] });
+    expect(yield* call("read", { id })).toMatchObject({ structuredContent: { status: 401, body: (yield* httpRead(id)).body } });
+
+    // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
+    const stamp = Date.now();
+    const open = yield* installRepository(base, `acme/open-${stamp}`);
+    expect(yield* httpRead(open)).toMatchObject({ status: 200, cache: "no-store", body: { id: open, key: expect.stringMatching(/^[0-9a-f]{64}$/) } });
+    const hidden = yield* installRepository(base, `acme/hidden-${stamp}`, ["acme-owner", "acme-admin-4001"], true);
+    const nowhere = budgetId(parseRepository(`acme/nowhere-${stamp}`)!, new Date());
+    const eve = { cookie: yield* Effect.promise(() => signIn(base, "eve-agent")) };
+    const anonymized = (budget: string) => ({ status, cache, body }: { readonly status: number; readonly cache: string | undefined; readonly body: unknown }) =>
+      ({ status, cache, body: JSON.stringify(body).replaceAll(encodeURIComponent(budget), "<id>").replaceAll(budget, "<id>").replaceAll(budget.split("-")[0]!.split(".")[1]!, "<repo>") });
+    const asStranger = (budget: string, headers: Record<string, string> = {}, path = "") => httpRead(`${budget}${path}`, headers).pipe(Effect.map(anonymized(budget)));
+    const postAs = (budget: string, path: string, body: unknown, headers: Record<string, string> = {}) =>
+      HttpClient.post(`${base}/api/budgets/${budget}${path}`, { body: HttpBody.jsonUnsafe(body), headers }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, cache: response.headers["cache-control"], body: json }))),
+        Effect.map(anonymized(budget)),
+      );
+    const repositoryOf = (budget: string) => `acme/${budget.split("-")[0]!.split(".")[1]}-${stamp}`;
+    const postsAlike = (headers: Record<string, string>) =>
+      Effect.gen(function* () {
+        for (const [path, body] of [
+          ["/submission", (budget: string) => ({ job: 1, pullRequest: `https://github.com/${repositoryOf(budget)}/pull/1` })],
+          ["/funding", (budget: string) => ({ repository: repositoryOf(budget), account: CUSTOMER, amount: String(1000n * UNITS_PER_CENT) })],
+          ["/fund", () => ({ transaction: accountTransaction() })],
+        ] as const) {
+          expect(yield* postAs(hidden, path, body(hidden), headers)).toEqual(yield* postAs(nowhere, path, body(nowhere), headers));
+        }
+      });
+    const strangers = Effect.gen(function* () {
+      expect(yield* asStranger(hidden)).toEqual(yield* asStranger(nowhere));
+      expect(yield* asStranger(hidden, eve)).toEqual(yield* asStranger(nowhere, eve));
+      expect(yield* asStranger(hidden, {}, "/refunds")).toEqual(yield* asStranger(nowhere, {}, "/refunds"));
+      expect(yield* asStranger(hidden, eve, "/refunds")).toEqual(yield* asStranger(nowhere, eve, "/refunds"));
+      expect([(yield* asStranger(hidden)).status, (yield* asStranger(hidden, eve)).status]).toEqual([401, 404]);
+      yield* postsAlike({});
+      yield* postsAlike(eve);
+    });
+    yield* strangers;
+    expect(yield* asStranger(hidden, customer)).toEqual(yield* asStranger(nowhere, customer));
+    yield* linkCustomer(base);
+    yield* retainAsCustomer(base, hidden);
+    yield* strangers;
+    const anotherAdmin = yield* retainAs(base, hidden, "0.0.4001");
+    expect(anotherAdmin.status).toBe(409);
+    expect(JSON.stringify(anotherAdmin.body)).not.toMatch(/"key"|"customer"|"log"/);
+    const owner = { cookie: yield* Effect.promise(() => signIn(base, "acme-owner")) };
+    for (const headers of [customer, owner, contractor]) {
+      expect(yield* httpRead(hidden, headers)).toMatchObject({ status: 200, cache: "private, no-store", body: { id: hidden, key: expect.stringMatching(/^[0-9a-f]{64}$/), budget: { customer: CUSTOMER, retainer: 800 } } });
+      expect(yield* httpRead(`${hidden}/refunds`, headers)).toMatchObject({ status: 200, cache: "private, no-store", body: { calls: [] } });
+    }
+    const today = ((yield* httpRead(hidden, contractor)).body.budget as { readonly now: number }).now;
+    expect((yield* postAs(hidden, "/commit", { job: 1, kind: "Starter", fee: 100, agent: AGENT, deadline: today + 7 }, contractor)).status).toBe(200);
+    yield* strangers;
+    yield* linkAs(base, "lu-agent", AGENT, ED25519_AGENT);
+    const hiredAgent = { cookie: yield* Effect.promise(() => signIn(base, "lu-agent")) };
+    const submitJob = { job: 1, pullRequest: `https://github.com/${repositoryOf(hidden)}/pull/1` };
+    expect(yield* postAs(hidden, "/submission", submitJob, hiredAgent)).toMatchObject({ status: 409, cache: "private, no-store", body: expect.stringContaining("has no ERC-8183 job in the client account yet") });
+    const anotherAgent = { authorization: `Bearer ${Redacted.value(bearerTokens.Agent)}` };
+    expect(yield* postAs(hidden, "/submission", submitJob, anotherAgent)).toEqual(yield* postAs(hidden, "/submission", submitJob));
 
     for (const [args, headers] of [[{ job: 1 }, {}], [{ job: 1 }, { authorization: "Bearer forged" }], [{ job: 1 }, customer], [{ job: "one" }, customer]] as const) {
       const answered = yield* call("merge", { id, ...args }, headers);

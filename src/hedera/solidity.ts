@@ -1,7 +1,7 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Story: Trust the money"
 import solc from "solc";
 
-export const testnetEscrow = {
+export const testnetClientAccount = {
   usdc: "0x0000000000000000000000000000000000068cda",
   rpc: "https://testnet.hashio.io/api",
   chainId: 296,
