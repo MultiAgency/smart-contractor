@@ -28,8 +28,8 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
    The Contractor pays it once, and only then records it as released, under the payment's transaction id.
 6. **Get back what isn't spent.** The customer may stop at any time and the uncommitted budget comes back at once; at
    the period's end, or when the Contractor closes the budget, so does whatever is left. A job not released by its
-   deadline plus three days' grace expires, and a build fee goes back to the customer. The Worker's clock makes a
-   refund due; the customer takes it by sending `expire` or `endPeriod`.
+   deadline plus three days' grace expires, and a build fee goes back to the customer. The Worker's clock expires each
+   such job and ends the period once it is over, and has the escrow return what no job holds; nobody has to ask.
 
 ## How Hedera fits
 

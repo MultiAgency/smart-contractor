@@ -39,6 +39,8 @@ export const SELECTORS = {
   complete: selector("complete(uint256,bytes32,bytes)"),
   submit: selector("submit(uint256,bytes32,bytes)"),
   settle: selector("settle(address,bytes32,uint8)"),
+  refundUncommitted: selector("refundUncommitted(address,bytes32)"),
+  budgets: selector("budgets(address,bytes32)"),
   jobs: selector("jobs(address,bytes32,uint8)"),
   getJob: selector("getJob(uint256)"),
 } as const;
@@ -50,6 +52,7 @@ export const COMMIT_GAS = 600_000;
 export const COMPLETE_GAS = 100_000;
 export const SUBMIT_GAS = 60_000;
 export const SETTLE_GAS = 200_000;
+export const REFUND_GAS = 200_000;
 
 /** How far from an ERC-8183 job's expiry the Contractor keeps clear: longer than a signed call stays valid, 180 seconds, and than any clock skew. */
 export const EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -98,6 +101,18 @@ export const submitData = (jobId: bigint, deliverable: string): string => `0x${S
 
 /** The escrow's `settle` of a job on the customer's budget, booking its paid fee as released or returning its refunded fee to the customer. */
 export const settleData = (customer: string, budget: BudgetKey, job: number): string => `0x${SELECTORS.settle}${addressWord(customer)}${budget}${word(BigInt(job))}`;
+
+/** The escrow's `refundUncommitted` of the customer's budget whose period is over, returning what no job holds to the customer. */
+export const refundUncommittedData = (customer: string, budget: BudgetKey): string => `0x${SELECTORS.refundUncommitted}${addressWord(customer)}${budget}`;
+
+/** The escrow's `budgets` view of the customer's budget, whose first word is its status. */
+export const budgetsData = (customer: string, budget: BudgetKey): string => `0x${SELECTORS.budgets}${addressWord(customer)}${budget}`;
+
+/** Whether the escrow still holds the budget active, from its `budgets` answer: its status, the first word, is 1 Active. */
+export const escrowActiveOf = (answer: string): boolean | undefined => {
+  const words = answer.replace(/^0x/, "").match(/.{64}/g) ?? [];
+  return words.length < 7 ? undefined : BigInt(`0x${words[0]}`) === 1n;
+};
 
 /** Whether the escrow has settled a job, from its `jobs` answer: its own status, the second word, is 2 Released or 3 Refunded. */
 export const escrowSettledOf = (answer: string): boolean | undefined => {
