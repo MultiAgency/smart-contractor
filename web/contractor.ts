@@ -114,7 +114,7 @@ export async function recordFunding(id: string, transaction: string): Promise<vo
 
 export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/link")}`;
 
-export const checkoutSignIn = `/api/github/login?return=${encodeURIComponent("/#start")}`;
+export const checkoutSignIn = `/api/github/login?return=${encodeURIComponent("/app/setup")}`;
 
 /** The signed-in GitHub login and the Hedera account it is linked to, or undefined when signed out. */
 export async function githubLink(): Promise<{ readonly login: string; readonly account: string | undefined } | undefined> {

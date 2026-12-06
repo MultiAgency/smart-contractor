@@ -49,7 +49,7 @@ const SmartContractor = (
     main: "./deploy/dist/deploy/worker.js",
     ...(production ? PRODUCTION : {}),
     workersDev: true,
-    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"] },
+    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"], notFoundHandling: "single-page-application" },
     env: {
       NETWORK: network,
       CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",

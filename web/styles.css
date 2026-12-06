@@ -45,6 +45,8 @@
   --color-ink-title: #eeeeee;
   --color-faint: #b5b5b5;
   --color-accent: #2775ca;
+  --color-amber-soft: #fdf0cf;
+  --color-amber-ink: #6e4600;
 
   --ease-spring: linear(0, 0.16 6%, 0.58 18%, 0.96 32%, 1.08 42%, 1.04 55%, 0.99 70%, 1);
 }

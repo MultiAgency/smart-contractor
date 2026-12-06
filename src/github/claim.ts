@@ -18,7 +18,7 @@ export interface NotAClaim {
 }
 
 const COMMAND = /^\s*\/claim\s+(write|build)\s*$/im;
-const JOB_LINE = /^Contractor budget (\S+) (?:(write|build) )?job (\d{1,9})\s*$/m;
+export const JOB_LINE = /^Contractor budget (\S+) (?:(write|build) )?job (\d{1,9})\s*$/m;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");

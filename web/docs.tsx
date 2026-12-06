@@ -162,7 +162,7 @@ const pages: readonly Page[] = [
         body: (
           <DocSteps
             steps={[
-              ["Enter your repository", <>On the <A href="/#start">checkout</A>, type <C>owner/repo</C> or paste its GitHub URL. The page shows the week's budget id.</>],
+              ["Enter your repository", <>On the <A href="/app/setup">setup checklist</A>, type <C>owner/repo</C> or paste its GitHub URL. The page shows the week's budget id.</>],
               ["Connect a Hedera wallet", <>Any wallet that speaks WalletConnect on Hedera. The account you connect becomes the budget's customer.</>],
               ["Pay the retainer", <>Sign one x402 payment of {config.retainer.usdc} USDC to MultiAgency. The page checks the amount, token, recipient and fee payer before your wallet is asked to sign.</>],
               ["Fund the budget", <>Approve USDC, then fund the escrow. Each transaction links to HashScan.</>],
@@ -610,7 +610,7 @@ function DocsPage() {
             <Search />
           </div>
           <a href={config.links.repository} className="shrink-0 text-sm text-foreground/70 hover:text-foreground max-md:hidden">GitHub</a>
-          <a href="/#start" className="action shrink-0 px-4 py-2 max-sm:hidden">Get started</a>
+          <a href="/app/setup" className="action shrink-0 px-4 py-2 max-sm:hidden">Get started</a>
         </div>
       </header>
       <details className="group border-b border-border lg:hidden">

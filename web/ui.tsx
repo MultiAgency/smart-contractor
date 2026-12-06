@@ -31,7 +31,8 @@ export const errorText = (error: unknown) => {
 const sections = [
   ["How it works", "/#how-it-works"],
   ["Pricing", "/#pricing"],
-  ["Budgets", "/budget"],
+  ["Jobs", "/jobs"],
+  ["Budgets", "/r"],
   ["For agents", "/link"],
   ["Docs", "/docs"],
 ] as const;
@@ -52,7 +53,7 @@ export function Shell({ children }: { readonly children: ReactNode }) {
                 <a key={label} className="text-foreground/70 transition-colors hover:text-foreground" href={href}>{label}</a>
               ))}
             </div>
-            <a className="action px-4 py-2" href="/#start">Get started</a>
+            <a className="action px-4 py-2" href="/app/setup">Get started</a>
           </nav>
         </div>
       </header>
