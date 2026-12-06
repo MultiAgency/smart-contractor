@@ -119,8 +119,10 @@ event, as JSON:
   and would name a private repository, and a plain hash of a guess such as `acme-backend-2026-49` would confirm it.
   Only MultiAgency can compute a key, and only the budget's customer is given it: in the answer to the retainer they
   paid, which the same payment gets again, and from `GET /api/budgets/:id` sent with a bearer token that signs them in.
-  Until a customer who pays over x402 can sign in (#24), keep the key from the retainer's answer. Anyone else gets the
-  budget without its key. The same key, as a `0x`-prefixed bytes32, is the budget's `budget` in the escrow. A budget
+  Until a customer who pays over x402 can sign in (#24), keep the key from the retainer's answer. The budget itself, its
+  log included, is shown only to its customer and to the Contractor: its log is the topic's messages in order, so it
+  would give the key away. Anyone else signed in is told only the id, the same for a budget that exists as for one that
+  does not, and a read that signs nobody in answers 401. The same key, as a `0x`-prefixed bytes32, is the budget's `budget` in the escrow. A budget
   that had messages on the topic before keys were introduced keeps the SHA-256 of its id, so its books stay under one
   key.
 - `seq` is the event's position in the budget's log, from 1. Order a budget's messages by `seq` and keep the first of
@@ -132,7 +134,7 @@ event, as JSON:
 To check a budget, read the topic from a mirror node
 (`https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11733451/messages`), base64-decode each message, keep those
 whose `budget` is the budget's key, and replay `{ event, by }` in `seq` order with `replay` in `src/ledger.ts`: the
-result is the budget `GET /api/budgets/:id` answers.
+result is the budget `GET /api/budgets/:id` answers its customer.
 
 Each event is kept in the budget's Durable Object, in the same SQLite write that accepts it, until the network confirms
 its message; the answer to the request never waits for the write. A write that fails is retried from the Durable

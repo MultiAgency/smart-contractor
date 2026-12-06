@@ -360,7 +360,7 @@ const pages: readonly Page[] = [
             head={["Route", "Who"]}
             rows={[
               [<C>GET /api/health</C>, "Anyone"],
-              [<C>GET /api/budgets/:id</C>, "Anyone with the id"],
+              [<C>GET /api/budgets/:id</C>, "The budget's customer and the Contractor; anyone else signed in sees only its id"],
               [<C>POST …/retain, fund, merge, stop, expire, endPeriod</C>, "The budget's customer"],
               [<C>POST …/commit, passCheck, release, close</C>, "The Contractor"],
             ]}

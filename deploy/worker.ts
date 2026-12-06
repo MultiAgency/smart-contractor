@@ -25,6 +25,10 @@ interface BudgetSnapshot {
   readonly key?: string;
 }
 
+type BudgetView = BudgetSnapshot | { readonly id: string };
+
+const SIGN_IN: Answer = { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
+
 const MAX_BODY_BYTES = 16_384;
 const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 
@@ -350,9 +354,10 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return this.store.fixTopicKey(this.store.hasWritten() ? await sha256(id) : await hmacSha256(this.env.BUDGET_HASH_KEY, id));
   }
 
-  private async forCaller(snapshot: BudgetSnapshot, caller: Caller | undefined): Promise<BudgetSnapshot> {
-    const customer = caller?.by === "Customer" && caller.who === snapshot.budget.customer;
-    return customer ? { ...snapshot, key: await this.topicKey() } : snapshot;
+  private async view(snapshot: BudgetSnapshot, caller: Caller): Promise<BudgetView> {
+    if (caller.by === "Contractor") return snapshot;
+    if (caller.by === "Customer" && caller.who === snapshot.budget.customer) return { ...snapshot, key: await this.topicKey() };
+    return { id: snapshot.id };
   }
 
   /** Pays the fees owed, one run at a time. */
@@ -492,23 +497,24 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     );
   }
 
-  async read(id: string, authorization: string | null): Promise<BudgetSnapshot> {
+  async read(id: string, authorization: string | null): Promise<Answer> {
     const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
+    if (caller === undefined) return SIGN_IN;
     return this.gated(async () => {
       await this.settle();
-      return this.forCaller(await this.snapshot(id), caller);
+      return { status: 200, body: await this.view(await this.snapshot(id), caller), headers: {} };
     });
   }
 
   async post(id: string, pathname: string, authorization: string | null, read: BodyRead): Promise<Answer> {
     const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
-    if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
+    if (caller === undefined) return SIGN_IN;
     return this.gated(async () => {
       await this.settle();
       const outcome = await this.step(pathname, carried(read), caller);
       if (outcome.status === 404) return { status: 404, body: { error: outcome.error }, headers: {} };
-      if (outcome.status === 200) return { status: 200, body: { ok: true, ...(await this.snapshot(id)) }, headers: {} };
-      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
+      if (outcome.status === 200) return { status: 200, body: { ok: true, ...(await this.view(await this.snapshot(id), caller)) }, headers: {} };
+      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.view(await this.snapshot(id), caller)) }, headers: {} };
       return { status: outcome.status, body: { ok: false, error: outcome.error }, headers: {} };
     });
   }
@@ -529,10 +535,11 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const seen = this.store.payment(held.identity);
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
       const budget = await this.settle();
+      const caller = payer(held.payer);
       if (seen === undefined) {
         if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
-          const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
-          return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
+          const error = `retain is not allowed for this budget from ${held.payer}`;
+          return { status: 409, body: { ok: false, error, ...(await this.view(await this.snapshot(id), caller)) }, headers: {} };
         }
         this.store.hold(held.identity);
       }
@@ -558,12 +565,9 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       }
       const headers = settlement?.success ? settlement.headers : {};
       await this.settle();
-      const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
-      const snapshot = await this.snapshot(id);
-      if (outcome.status === 200) {
-        const body = { ok: true, transaction, ...(await this.forCaller(snapshot, payer(held.payer))) };
-        return this.store.settled(held.identity, { status: 200, body, headers });
-      }
+      const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), caller);
+      const snapshot = await this.view(await this.snapshot(id), caller);
+      if (outcome.status === 200) return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...snapshot }, headers });
       if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
       console.error("retain paid but refused", id, transaction);
       return this.store.settled(held.identity, { status: 409, body: { ok: false, error: outcome.error, snapshot, transaction }, headers });
@@ -635,7 +639,8 @@ export default {
     const { id, endpoint } = route;
     const stub = env.BUDGETS.getByName(id);
     if (endpoint.method === "Get") {
-      return jsonResponse(await stub.read(id, request.headers.get("authorization")));
+      const { status, body } = await stub.read(id, request.headers.get("authorization"));
+      return jsonResponse(body, status);
     }
     if (endpoint.does === "retain") {
       const held = await hold(request, env);

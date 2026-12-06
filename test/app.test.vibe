@@ -188,7 +188,8 @@ function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}
   const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token })
   const model = Layer.provide(recordedModel(), client.layer)
   const contractor = Layer.succeed(ContractorApi, { url: "https://contractor.test" })
-  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor, NodeServices.layer), asked: client.asked }
+  const signedIn = ConfigProvider.layer(ConfigProvider.fromEnvRecord({ CONTRACTOR_TOKEN: "contractor-token" }))
+  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor, signedIn, NodeServices.layer), asked: client.asked }
 }
 
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
@@ -482,6 +483,7 @@ effect function posting(token: string | undefined, overrides: Record<string, Rep
     report: typeof report === "string" ? undefined : report,
     failed: typeof report === "string" ? report : undefined,
     asked: asked.map((request) => `${request.method} ${request.url}`),
+    contractor: asked.filter((request) => request.url.startsWith("https://contractor.test/")).map((request) => request.authorization),
     sent: sent.map((request) => `${request.method} ${request.url}`),
     bodies: sent.map((request) => request.body),
   }
@@ -526,7 +528,7 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
   try Effect.try(() => assert.deepStrictEqual(
     [
       [noToken.failed, noToken.asked],
-      [unpaid.failed, unpaid.asked],
+      [unpaid.failed, unpaid.asked, unpaid.contractor],
       first.report?.posted,
       first.report?.reported.map((reported) => reported.candidate.link),
       first.sent,
@@ -542,7 +544,7 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
     ],
     [
       ["NoToken", []],
-      ["NotRetained", ["GET https://contractor.test/api/budgets/B8"]],
+      ["NotRetained", ["GET https://contractor.test/api/budgets/B8"], ["Bearer contractor-token"]],
       [
         { number: 8, link: "https://github.com/acme/widgets/issues/8", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/actions/workflows/ci.yml" },
         { number: 1, link: "https://github.com/acme/widgets/issues/1#issuecomment-101", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/issues/1" },

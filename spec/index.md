@@ -596,7 +596,10 @@ pure def refundedTo(b: Budget, who: PersonId): int = if (b.customer == who) b.re
 > I can do to a budget, so that what I am allowed to send is plain from where
 > I send it, and who I am is taken from how I signed in.
 
-### A budget can be read by anyone who has its address
+### A budget is read in full only by its customer and the Contractor
+
+Anyone else who signs in is told only the budget's id, alike for a budget that exists and one that does not: a
+budget's log is its messages on the topic in order, so showing it would give away the keyed hash it is published under.
 
 ```quint
 import endpoint.* from "./kinds/endpoint"
