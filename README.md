@@ -104,16 +104,19 @@ it answers a repository the App is not installed on, so nobody can confirm a gue
 deploy, and installation tokens are minted from the key.
 
 Merges and checks come from the same webhook. When a pull request merges, the Worker reads its closing references and
-records `merge` for each job the Contractor wrote on a posted issue of the same repository that it closes, sent as the
+records `merge` for each job the Contractor recorded posting on an issue of the same repository that it closes, sent as the
 customer in the name of the Hedera account the user in `merged_by` linked at `/link`; the budget takes it only from its
 own customer, by the job's deadline, so a merge by anyone else records nothing. For a build job it also records the pull
 request's link, merge commit and merge time, whose hash the Contractor completes the ERC-8183 job with. It then reads
 that pull request's head commit, and again on each `check_suite` and `status` delivery for it, and records `passCheck`
 once every check run and status there succeeded and every check the base branch requires, by protection or ruleset, is
-among them. Text on an issue counts as the Contractor's when the App (`general-contractor[bot]`) or `CONTRACTOR_LOGIN`,
-the account issues are posted with, wrote it.
+among them. Which jobs a merge counts for is what the Contractor recorded as it posted them: each `issues.opened` and
+`issue_comment.created` delivery the App (`general-contractor[bot]`) or `CONTRACTOR_LOGIN`, the account issues are posted
+with, wrote, ending in a job line for a budget of the issue's own repository, records that job on that issue, once. An
+issue's text is never read again for it, so an edit cannot move a job.
 
-Claims come from the same webhook. A new `/claim write` or `/claim build` comment is hired on in the App's name, as
+Claims come from the same webhook. A new `/claim write` or `/claim build` comment is hired on in the App's name, for
+the job recorded on its issue, as
 `POST /api/claims` hires on one the Contractor relays by hand, and the reply is commented on the issue with the
 installation's token.
 
