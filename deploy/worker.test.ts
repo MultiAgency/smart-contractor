@@ -384,6 +384,9 @@ const github = createServer((request, response) => {
       if (ci[2] === "status") return reply(200, { state: "pending", total_count: 0, statuses: [] });
       return reply(200, request.url?.includes("/rules/") ? [] : { name: "main" });
     }
+    if (request.method === "GET" && request.url?.startsWith("/search/issues?") && request.headers.authorization?.startsWith("Bearer ghs_installation")) {
+      return reply(200, gitHubReads.get(request.url) ?? { total_count: 0, items: [] });
+    }
     const installed = request.method === "GET" && request.headers.authorization === "Bearer ghs_installation";
     if (installed && gitHubReads.has(request.url ?? "")) {
       const read = gitHubReads.get(request.url ?? "");
@@ -1964,6 +1967,83 @@ test(
     expect(gitHubRequests.slice(asked).filter((request) => !request.startsWith("GET ") && !request.endsWith("/access_tokens"))).toEqual([]);
     expect(topic.written.slice(topicBefore)).toEqual([]);
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", retainer: 0 }, log: [] });
+  }),
+);
+
+test(
+  `reads a public repository's issues, one issue and the open jobs the Contractor posted through the App's installation for the public pages, asking GitHub nothing again within ten minutes, and answers a private repository exactly as one without the App, asking GitHub nothing for it (spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App")`,
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const stamp = Date.now();
+    const slug = `acme/board-${stamp}`;
+    const hidden = `acme/secret-${stamp}`;
+    const absent = `acme/missing-${stamp}`;
+    const raw = (repository: string, number: number, title: string, extra: Record<string, unknown> = {}) => ({
+      number,
+      title,
+      body: "",
+      html_url: `https://github.com/${repository}/issues/${number}`,
+      repository_url: `${process.env.GITHUB_API}/repos/${repository}`,
+      state: "open",
+      labels: [],
+      user: { login: "acme-owner" },
+      updated_at: `2026-12-0${number}T00:00:00Z`,
+      comments: 0,
+      ...extra,
+    });
+    const posted = { labels: [{ name: "agent-ready" }], user: { login: CONTRACTOR_LOGIN }, body: "Contractor budget B1 job 1" };
+    const job = raw(slug, 3, "Speed up search", posted);
+    const hiddenJob = raw(hidden, 1, "Secret job", posted);
+    for (const [repository, recent, open] of [[slug, [raw(slug, 1, "Search is slow", { state: "closed" }), raw(slug, 2, "A pull request", { pull_request: {} }), job], [job, raw(slug, 4, "Older job", posted)]], [hidden, [hiddenJob], [hiddenJob]]] as const) {
+      gitHubReads.set(`/repos/${repository}/issues?state=all&sort=updated&per_page=100`, recent);
+      gitHubReads.set(`/repos/${repository}/issues?state=open&labels=agent-ready&per_page=100`, open);
+    }
+    gitHubReads.set(`/repos/${slug}/issues/3`, job);
+    gitHubReads.set(`/repos/${hidden}/issues/1`, hiddenJob);
+    const search = `/search/issues?q=${encodeURIComponent(`label:agent-ready is:issue is:open author:${CONTRACTOR_LOGIN} "Contractor budget"`)}&sort=updated&per_page=100`;
+    gitHubReads.set(search, { total_count: 3, items: [job, hiddenJob, raw("someone/else", 9, "Elsewhere", posted)] });
+    yield* installRepository(base, slug);
+    yield* installRepository(base, hidden, ["acme-owner"], true);
+    const read = (path: string) =>
+      HttpClient.get(`${base}${path}`).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    const shown = {
+      owner: "acme",
+      repo: `board-${stamp}`,
+      number: 3,
+      author: CONTRACTOR_LOGIN,
+      title: "Speed up search",
+      url: `https://github.com/${slug}/issues/3`,
+      body: "Contractor budget B1 job 1",
+      labels: ["agent-ready"],
+      state: "open",
+      updated: "2026-12-03T00:00:00Z",
+      comments: 0,
+    };
+    const pages = Effect.gen(function* () {
+      const all = yield* read(`/api/github/repos/${slug}/issues`);
+      expect(all.status).toBe(200);
+      const { issues } = all.body as { readonly issues: readonly { readonly number: number; readonly state: string }[] };
+      expect(issues.map(({ number, state }) => [number, state])).toEqual([[4, "open"], [3, "open"], [1, "closed"]]);
+      expect(issues[1]).toEqual(shown);
+      expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: shown });
+      expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [shown] } });
+    });
+    const asked = gitHubRequests.length;
+    yield* pages;
+    expect(gitHubRequests.slice(asked).filter((request) => !request.endsWith("/access_tokens")).sort()).toEqual(
+      [`GET /repos/${slug}/issues?state=all&sort=updated&per_page=100`, `GET /repos/${slug}/issues?state=open&labels=agent-ready&per_page=100`, `GET /repos/${slug}/issues/3`, `GET ${search}`].sort(),
+    );
+    const reloaded = gitHubRequests.length;
+    yield* pages;
+    expect(gitHubRequests.slice(reloaded)).toEqual([]);
+
+    const noApp = { status: 404, body: { ok: false, error: "the App is installed on no public repository by this name" } };
+    for (const path of ["/issues", "/issues/1"]) {
+      expect(yield* read(`/api/github/repos/${hidden}${path}`)).toEqual(noApp);
+      expect(yield* read(`/api/github/repos/${absent}${path}`)).toEqual(noApp);
+    }
+    expect(gitHubRequests.slice(reloaded)).toEqual([]);
   }),
 );
 

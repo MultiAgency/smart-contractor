@@ -935,6 +935,28 @@ pure def lawAStrangerGetsASubmissionOnlyForAPublicInstalledRepository(openReposi
   submissionShown(openRepository, false, false, false) == openRepository
 ```
 
+### The public pages read a repository's issues through the Contractor, only for a public repository with the App
+
+The jobs board, a job's page and a repository's pages never ask GitHub from
+the visitor's browser: the Contractor reads what they show with the App's
+installation token, and keeps each read for ten minutes, a repository's
+issues, one issue or the open jobs it posted, so a reload within that time
+asks GitHub nothing. Anyone may ask, so a repository's issues are shown as its
+budget is to a stranger: only for a public repository the App is installed
+on. A private repository is answered exactly as one without the App, before
+GitHub is asked anything, so neither the answer nor its time tells that it
+exists. The jobs board lists only the jobs of such repositories.
+
+```quint
+pure def issuesShown(installed: bool, privateRepository: bool): bool = budgetShown(installed and not(privateRepository), false, false)
+
+pure def lawAPrivateRepositoryShowsNoIssues(installed: bool): bool = not(issuesShown(installed, true))
+
+pure def lawARepositoryWithoutTheAppShowsNoIssues(privateRepository: bool): bool = not(issuesShown(false, privateRepository))
+
+pure def lawAPublicRepositoryWithTheAppShowsItsIssues(installed: bool): bool = installed implies issuesShown(installed, false)
+```
+
 ### Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer
 
 The customer may also expire a job or end the period, as anyone may. Funding
