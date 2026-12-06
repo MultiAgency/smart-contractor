@@ -37,24 +37,27 @@ that section.
 Comments, effect hooks, timers, secrets, test citations and libraries outside
 the stack are checked by the lint and `pnpm check`; under Claude Code and
 Factory Droid a hook also guards what the tools own, new Markdown, deleted
-tests and recorded traces. Their messages say what to do.
+tests and recorded traces, unless the clone ran
+`vibestack worktrees hook uninstall`. Their messages say what to do.
 
 ## The stack
 
 The default scaffold uses Node 26 and pnpm, the spec and the code `gen/`
 derives from it, VibeLang on Effect 4 for effects, React with Vite for the
 interface, Tailwind CSS v4 on the project's design tokens, Alchemy v2 on
-Cloudflare, and Vitest. The lint refuses other state, UI and test libraries.
-`pnpm exec vibestack doctor` detects other package managers, task runners,
-deploy tools, and older Tailwind or Alchemy.
+Cloudflare, and Vitest. The lint refuses other state and UI libraries, Jest,
+Mocha, AVA and `node:test`. `pnpm exec vibestack doctor` detects other package
+managers, task runners, deploy tools, and older Tailwind or Alchemy, and fails
+on them unless a `typescript` or `specs-only` project brings its own.
 
 An owner that declares a different language or runtime in `vibestack.json`
 uses that target's toolchain. TypeScript owners use the generated Effect
-adapter or plain store. Rust owners use Cargo, split strict Clippy, and
-nextest or Cargo tests. Python owners use uv, strict Pyright and Ruff, and
-pytest. Solidity uses Foundry. Solana uses Codama and checks IDL parity.
-Native shells use Capacitor, Tauri, or UniFFI. The same spec defines the
-machine and rules for each target. See [SPEC.md](SPEC.md#one-spec-tree) for
+adapter or plain store. Rust owners use Cargo, single-pass strict Clippy (with
+`cargo fmt --check`), and nextest or Cargo tests. Python owners use uv,
+Pyright (`basedpyright`/`ty`/`mypy`), Ruff lint/format, and pytest. Solidity
+uses Foundry. Solana uses Codama and checks IDL parity. Native shells use
+Capacitor, Tauri, or UniFFI (Swift/Kotlin). The same spec defines the machine
+and rules for each target. See [SPEC.md](SPEC.md#one-spec-tree) for
 configuration and the reference projects under
 [examples/](README.md#repository).
 
@@ -63,6 +66,9 @@ configuration and the reference projects under
 - Reuse and extend what exists before adding. One path: no flags or
   settings for a change. Compact.
 - No comments but spec citations and tool directives.
+- No effect hooks, timers or `console`: shared state lives in the spec-backed
+  Machine. An `eslint-disable` names its rules and says why after `--`, never
+  for `code/*`, `barrel/*`, `machine/*` or `no-console`.
 
 ## Tests
 

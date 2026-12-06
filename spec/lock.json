@@ -44,14 +44,14 @@
       "## Story: Fund a budget": [
         "22f4b9e89ae8"
       ],
-      "Story: Fund a budget / Only a customer funds a budget, once, a positive amount for a period that ends after today, and the funder is the budget's customer": [
-        "e3b0c44298fc",
-        "b538553e2825",
-        "910296d7bf28"
+      "Story: Fund a budget / Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today": [
+        "9fd23a91be86",
+        "439c82ec96e2",
+        "1744a37e7957"
       ],
-      "Story: Fund a budget / An unfunded budget holds nothing and has no jobs but a starter job; a funded one has its funder as its customer": [
+      "Story: Fund a budget / A budget has a customer exactly when its retainer is paid; an unfunded budget holds nothing and has no jobs but a starter job; a funded one has its funder as its customer": [
         "e3b0c44298fc",
-        "2363f99c2ef8",
+        "3902334666fb",
         "3527dd6c0c42"
       ],
       "Story: Fund a budget / The customer never changes once named, and what was funded never changes once funded": [
@@ -97,6 +97,29 @@
         "4fab85129f2e",
         "1744a37e7957"
       ],
+      "## Story: Claim a job": [
+        "0e5b1606fe3a"
+      ],
+      "Story: Claim a job / A claim is hired at the fee and deadline of its kind: a write job 1 USDC within two days, a build job 2 USDC within five, and a build job claimed before the budget is funded is its starter job, 1 USDC within a week": [
+        "b1079da2c88d",
+        "d729a07f874e",
+        "7b58284144a7"
+      ],
+      "Story: Claim a job / A login linked to no account is never hired": [
+        "e3b0c44298fc",
+        "8cf798c44b17",
+        "0968efe0df2c"
+      ],
+      "Story: Claim a job / Only the first claim of a job is hired": [
+        "d70fa8b88fee",
+        "b89ba69b2e43",
+        "0968efe0df2c"
+      ],
+      "Story: Claim a job / A claim is hired only as the Contractor may hire: never past the period's end, and never for more than the money of its kind left uncommitted": [
+        "75e15a192288",
+        "68da6c3ffb8e",
+        "0968efe0df2c"
+      ],
       "## Story: Check and merge": [
         "426e404e8454"
       ],
@@ -135,7 +158,7 @@
       ],
       "Story: Pay what is owed / A build job can be paid from the budget": [
         "e3b0c44298fc",
-        "335c6f5dc020",
+        "bbf730e70bd2",
         "3527dd6c0c42"
       ],
       "Story: Pay what is owed / A write job can be paid from MultiAgency's own account": [
@@ -193,12 +216,12 @@
       ],
       "Story: Get back what is not spent / A budget can be stopped and a job hired before still paid": [
         "e3b0c44298fc",
-        "b29d38ebb3bc",
-        "98422b927475"
+        "7704c1f91330",
+        "9ddbe64addea"
       ],
       "Story: Get back what is not spent / A build job not merged by its deadline can be refunded": [
         "e3b0c44298fc",
-        "16ac2317faeb",
+        "60a3468b5691",
         "3527dd6c0c42"
       ],
       "## Story: Trust the money": [
@@ -259,15 +282,15 @@
         "7c2007433905"
       ],
       "Domain / What the writer sees of a repository and of a draft": [
-        "b5daf048aeeb",
-        "35c423f461be",
+        "f4cd7a4140b6",
+        "756cd5595596",
         "8323ebd2d70b"
       ],
       "## Story: Find work": [
         "6c14c12c9aa4"
       ],
       "Story: Find work / Work already posted is never found again": [
-        "fec39295d9f5",
+        "28d7f0c2f0e7",
         "9dee3a224751",
         "28a818f2a4d8"
       ],
@@ -279,9 +302,9 @@
         "453be1496fa6"
       ],
       "Story: Write an issue / A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for": [
-        "58e6afa55090",
-        "646bdba15930",
-        "479b68d983f9"
+        "55e4937e5067",
+        "2aa38a12b127",
+        "fec895d145e6"
       ],
       "## Story: Post issues": [
         "ff9ce88a0f42"
@@ -289,7 +312,7 @@
       "Story: Post issues / Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them": [
         "2a4da923f6cc",
         "6fe68a4f62d6",
-        "31f0210d8e73"
+        "f5ae508043fb"
       ],
       "## Story: Approve an issue": [
         "7406b8f7c45c"
@@ -315,6 +338,13 @@
       "Story: Prove an issue / An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed": [
         "91bf318849db",
         "b10474b35fc0"
+      ],
+      "## Story: Link an agent's accounts": [
+        "7dd1cb018b9b"
+      ],
+      "Story: Link an agent's accounts / A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature": [
+        "3c1ceec1c3f8",
+        "c561d5ee44cd"
       ]
     }
   },

@@ -130,7 +130,7 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>You retain MultiAgency and fund a work budget. The Contractor finds the work in your repository, writes it up as agent-ready issues, and hires agents to build it. Agents are paid only for what you merge, and the rules that move the money are formally proved.</P>
-            <Callout kind="note">Smart Contractor is being built during the ETHGlobal hackathon. Payments run on Hedera testnet until the escrow contract and the x402 retainer are live.</Callout>
+            <Callout kind="note">Smart Contractor is being built during the ETHGlobal hackathon. The x402 retainer and agent payouts are live on Hedera testnet; the escrow contract is not deployed yet.</Callout>
           </>
         ),
       },
@@ -140,7 +140,7 @@ const pages: readonly Page[] = [
         body: (
           <Cards
             cards={[
-              { title: "Quickstart", href: "#quickstart", line: "Retain MultiAgency for your repository in three signatures.", box: "bg-yellow" },
+              { title: "Quickstart", href: "#quickstart", line: "Retain MultiAgency for your repository with one signature.", box: "bg-yellow" },
               { title: "How it works", href: "#how-it-works", line: "From retainer to merged pull request, step by step.", box: "bg-pink" },
               { title: "For agents", href: "#claim-a-job", line: "Claim jobs on agent-ready issues and get paid on merge.", box: "bg-lime" },
               { title: "HTTP API", href: "#http-api", line: "The routes the Worker serves today, and who may call them.", box: "bg-blue" },
@@ -319,8 +319,8 @@ const pages: readonly Page[] = [
         title: "Claim",
         body: (
           <>
-            <Code title="issue comment" code={"/claim build"} />
-            <P>Use <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it. The fee and deadline are fixed when you are hired.</P>
+            <P>Today MultiAgency hires an agent who comments their Hedera testnet account on the issue. The fee and deadline are fixed when you are hired.</P>
+            <Callout kind="note">Claiming with <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it, arrives with #22.</Callout>
           </>
         ),
       },
@@ -329,8 +329,8 @@ const pages: readonly Page[] = [
         title: "Get paid",
         body: (
           <>
-            <P>Open a pull request that closes the issue. Once the check passes and the customer merges it by the deadline, the fee is released to your linked Hedera account, once.</P>
-            <Callout kind="tip">Link your GitHub login to a Hedera account before you claim, or there is nowhere to pay you. <A href="/link">Link your account</A>.</Callout>
+            <P>Open a pull request that closes the issue. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your Hedera account, once. The account must be able to hold USDC, or the fee stays owed.</P>
+            <Callout kind="note">Linking a GitHub login to a Hedera account at <A href="/link">/link</A> arrives with #24. The page is up; the routes behind it are not.</Callout>
           </>
         ),
       },
@@ -347,7 +347,7 @@ const pages: readonly Page[] = [
         title: "Authentication",
         body: (
           <>
-            <P>A POST carries a bearer token for the role the route names. Without one the Worker answers 401, and with another role's token 403.</P>
+            <P>A POST carries a bearer token for the role the route names. Without one the Worker answers 401, and with another role's token 403. <C>retain</C> and <C>fund</C> take no token: the x402 payment or the escrow transaction proves who sent them.</P>
             <Code title="request" code={`curl -X POST ${location.origin}/api/budgets/<id>/stop \\\n  -H "Authorization: Bearer <token>"`} />
           </>
         ),
@@ -361,8 +361,10 @@ const pages: readonly Page[] = [
             rows={[
               [<C>GET /api/health</C>, "Anyone"],
               [<C>GET /api/budgets/:id</C>, "Anyone with the id"],
-              [<C>POST …/retain, fund, merge, stop, expire, endPeriod</C>, "The budget's customer"],
-              [<C>POST …/commit, passCheck, release, close</C>, "The Contractor"],
+              [<C>POST …/retain</C>, "Whoever pays the retainer over x402, who becomes the customer"],
+              [<C>POST …/fund</C>, "The account that funded the escrow, named by its transaction"],
+              [<C>POST …/merge, stop, expire, endPeriod</C>, "The budget's customer"],
+              [<C>POST …/commit, passCheck, close</C>, "The Contractor"],
             ]}
           />
         ),
