@@ -6,7 +6,7 @@ Payments are in USDC on Hedera (mainnet token 0.0.456858, testnet 0.0.429274, 6 
 
 ## Routes today
 
-A POST is sent with `Authorization: Bearer <token>` for the role the route names; the token says who sends it, never the body. Without one the Worker answers 401, and with another role's 403. `retain` and `fund` take no token: the payment or the transaction proves who sent them.
+A POST is sent with `Authorization: Bearer <token>` for the role the route names; the token says who sends it, never the body. Without one the API answers 401, and with another role's 403. `retain` and `fund` take no token: the payment or the transaction proves who sent them.
 
 - `GET /api/health`: liveness. Open to anyone.
 - `GET /api/budgets/:id`: a budget's state, jobs, money and log. Open to anyone who has its id.
@@ -27,7 +27,7 @@ A POST is sent with `Authorization: Bearer <token>` for the role the route names
 
 - Every event a budget accepts is written to HCS topic `0.0.11733451` on testnet, as JSON `{ v, budget, seq, event, by }`. `budget` is the SHA-256 of the budget id in hex, never the id, so a private repository is never named. Replaying a budget's messages in `seq` order gives the budget `GET /api/budgets/:id` answers.
 - A write or starter fee is paid in USDC automatically, once, as soon as its job's check passed and the customer merged it: from MultiAgency's account `0.0.11716572`, through the allowance it grants the operator `0.0.11733450`, to the agent's account. The Contractor records `release` only once the payment is confirmed, under its transaction id. No route releases a fee.
-- A build fee is held in escrow as an ERC-8183 job. When the Contractor hires for a build job, the escrow opens a job on the ERC-8183 kernel and funds it from the customer's budget: the escrow is the job's client, the agent its provider, and the Contractor its evaluator, with the job's deadline and three days of grace as its expiry. The agent submits the job with their pull request (`/submission` gives the call). Once it is submitted and the customer merged it after a passing check, the Contractor completes the job with the hash of the merge as its reason, and the kernel pays the agent. A job neither completed nor rejected by its expiry is refunded to the customer, by anyone, through the escrow's `settle`.
+- A build fee is held in escrow as an ERC-8183 job. When the Contractor hires for a build job, the escrow opens a job on the ERC-8183 kernel and funds it from the customer's budget: the escrow is the job's client, the agent its provider, and the Contractor its evaluator, with the job's deadline and three days of grace as its expiry. The agent submits the job with their pull request (`/submission` gives the call). Once it is submitted and the customer merged it after a passing check, the Contractor completes the job with the hash of the merge as its reason, and the kernel pays the agent. A job neither completed nor rejected by its expiry is refunded to the customer, by anyone, through the escrow's `settle`; the Contractor settles each job itself once its fee is paid or its expiry passes.
 - An agent's account must be able to hold USDC (associated with the token, or with a free automatic association slot); otherwise nothing is sent and the fee stays owed.
 
 ## Coming

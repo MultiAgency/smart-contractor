@@ -17,14 +17,14 @@ export effect function deployEscrow(contractor: string) {
   const { usdc, rpc, chainId, maxFeePerJob, maxCommitPerDay } = testnetEscrow
   const compiled = try Effect.try({ try: () => compile(sources), catch: (error) => new NotDeployed({ reason: String(error) }) })
   const wallet = try Effect.try({ try: () => new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId)), catch: () => new NotDeployed({ reason: "ESCROW_DEPLOYER_KEY is not a hex ECDSA private key" }) })
-  const deploy = (name: "AgenticCommerce" | "Escrow", args: readonly unknown[]) => tryPromise({
+  const deploy = (name: "AgenticCommerce" | "Escrow", args: readonly unknown[], associateGas: number) => tryPromise({
     try: async () => {
       const { abi, bytecode } = compiled[name]
       const deploying = await new ContractFactory(abi as never, bytecode, wallet).deploy(...args)
       await deploying.waitForDeployment()
       const address = await deploying.getAddress()
       try {
-        const sent = await new Contract(address, abi as never, wallet).getFunction("associate")({ gasLimit: 800_000 })
+        const sent = await new Contract(address, abi as never, wallet).getFunction("associate")({ gasLimit: associateGas })
         await sent.wait()
       } catch (error) {
         throw new Error(`${name} deployed at ${address}, but associating it with USDC failed; call associate() on it rather than deploying again: ${String(error)}`)
@@ -33,8 +33,8 @@ export effect function deployEscrow(contractor: string) {
     },
     catch: (error) => new NotDeployed({ reason: String(error) }),
   })
-  const commerce = try deploy("AgenticCommerce", [usdc])
-  const escrow = try deploy("Escrow", [usdc, contractor, commerce.address, maxFeePerJob, maxCommitPerDay])
+  const commerce = try deploy("AgenticCommerce", [usdc], 1_000_000)
+  const escrow = try deploy("Escrow", [usdc, contractor, commerce.address, maxFeePerJob, maxCommitPerDay], 1_900_000)
   return {
     commerce: commerce.address,
     escrow: escrow.address,

@@ -38,6 +38,7 @@ export const SELECTORS = {
   commit: selector("commit(address,bytes32,uint8,address,uint64,uint64,string)"),
   complete: selector("complete(uint256,bytes32,bytes)"),
   submit: selector("submit(uint256,bytes32,bytes)"),
+  settle: selector("settle(address,bytes32,uint8)"),
   jobs: selector("jobs(address,bytes32,uint8)"),
   getJob: selector("getJob(uint256)"),
 } as const;
@@ -45,9 +46,10 @@ export const SELECTORS = {
 type Fn = keyof typeof SELECTORS;
 
 const FUNDING_GAS = { approve: 800_000, fund: 300_000 } as const;
-export const COMMIT_GAS = 1_500_000;
+export const COMMIT_GAS = 500_000;
 export const COMPLETE_GAS = 100_000;
 export const SUBMIT_GAS = 60_000;
+export const SETTLE_GAS = 150_000;
 
 /** A budget's key in the escrow, its hash, as 64 hex digits with no prefix. */
 export type BudgetKey = string;
@@ -87,6 +89,9 @@ export const completeData = (jobId: bigint, evidence: string): string => `0x${SE
 
 /** The ERC-8183 kernel's `submit` of a job by its agent, its deliverable the hash of the pull request. */
 export const submitData = (jobId: bigint, deliverable: string): string => `0x${SELECTORS.submit}${word(jobId)}${deliverable}${word(3n * 32n)}${word(0n)}`;
+
+/** The escrow's `settle` of a job on the customer's budget, booking its paid fee as released or returning its refunded fee to the customer. */
+export const settleData = (customer: string, budget: BudgetKey, job: number): string => `0x${SELECTORS.settle}${addressWord(customer)}${budget}${word(BigInt(job))}`;
 
 /** The escrow's `jobs` view of a job on the customer's budget, whose first word is its ERC-8183 job id. */
 export const jobsData = (customer: string, budget: BudgetKey, job: number): string => `0x${SELECTORS.jobs}${addressWord(customer)}${budget}${word(BigInt(job))}`;

@@ -3,7 +3,7 @@ import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hiero-l
 import { createHash } from "node:crypto";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
-import { commitData, completeData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, submitData, weekEnd } from "../src/hedera/calls.ts";
+import { commitData, completeData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { legacyBudgetId } from "../src/github/repository.ts";
 
@@ -73,6 +73,7 @@ describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a bud
     "function fund(bytes32 budget, uint64 amount, uint64 periodEnd)",
     "function commit(address customer, bytes32 budget, uint8 job, address agent, uint64 fee, uint64 deadline, string description)",
     "function complete(uint256 jobId, bytes32 reason, bytes optParams)",
+    "function settle(address customer, bytes32 budget, uint8 job)",
     "function submit(uint256 jobId, bytes32 deliverable, bytes optParams)",
     "function jobs(address customer, bytes32 budget, uint8 job)",
     "function getJob(uint256 jobId) view returns ((uint256 id, address client, address provider, address evaluator, string description, uint256 budget, uint256 expiredAt, uint8 status, address hook))",
@@ -92,6 +93,7 @@ describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a bud
     }
     expect(completeData(7n, "cd".repeat(32))).toBe(escrowAbi.encodeFunctionData("complete", [7n, `0x${"cd".repeat(32)}`, "0x"]));
     expect(submitData(7n, "ef".repeat(32))).toBe(escrowAbi.encodeFunctionData("submit", [7n, `0x${"ef".repeat(32)}`, "0x"]));
+    expect(settleData(customer, BUDGET_KEY, 3)).toBe(escrowAbi.encodeFunctionData("settle", [customer, `0x${BUDGET_KEY}`, 3]));
     expect(jobsData(customer, BUDGET_KEY, 3)).toBe(escrowAbi.encodeFunctionData("jobs", [customer, `0x${BUDGET_KEY}`, 3]));
     expect(getJobData(7n)).toBe(escrowAbi.encodeFunctionData("getJob", [7n]));
     const answered = escrowAbi.encodeFunctionResult("getJob", [[7n, customer, agent, customer, "a job", 2_000_000n, NOW, 2, `0x${"00".repeat(20)}`]]);

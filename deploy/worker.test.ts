@@ -115,11 +115,17 @@ const consensusNode = createServer((request, response) => {
       if (escrowCalls.has(mirrorId(transaction))) return response.end(precheck(proto.ResponseCodeEnum.DUPLICATE_TRANSACTION));
       const decoded = decodeCall(`0x${Buffer.from(submitted.functionParameters ?? []).toString("hex")}`);
       const contract = String(submitted.contractId);
-      if (decoded === undefined || !((decoded.fn === "commit" && contract === ESCROW) || (decoded.fn === "complete" && contract === COMMERCE))) {
-        throw new Error("the Contractor calls only the escrow's commit and the kernel's complete");
+      if (decoded === undefined || !(((decoded.fn === "commit" || decoded.fn === "settle") && contract === ESCROW) || (decoded.fn === "complete" && contract === COMMERCE))) {
+        throw new Error("the Contractor calls only the escrow's commit and settle and the kernel's complete");
       }
       let budget: string, job: number, ran: boolean;
-      if (decoded.fn === "commit") {
+      if (decoded.fn === "settle") {
+        [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
+        const jobId = escrow.jobs.get(`${decoded.words[0].slice(24)}/${budget}/${job}`);
+        const found = jobId === undefined ? undefined : escrow.kernel.get(jobId);
+        ran = found !== undefined && !escrow.settled.has(jobId!) && ([ACP.Completed, ACP.Rejected, ACP.Expired] as readonly number[]).includes(found.status);
+        if (ran) escrow.settled.add(jobId!);
+      } else if (decoded.fn === "commit") {
         [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
         const key = `${decoded.words[0].slice(24)}/${budget}/${job}`;
         ran = !escrow.jobs.has(key);
@@ -177,7 +183,7 @@ const ESCROW = "0.0.6006";
 process.env.ESCROW_CONTRACT = ESCROW;
 const COMMERCE = "0.0.6007";
 process.env.COMMERCE_CONTRACT = COMMERCE;
-const ACP = { Open: 0, Funded: 1, Submitted: 2, Completed: 3 } as const;
+const ACP = { Open: 0, Funded: 1, Submitted: 2, Completed: 3, Rejected: 4, Expired: 5 } as const;
 const FUNDED = topicOf("Funded(bytes32,address,uint64,uint64)");
 const UNITS_PER_CENT = 10_000n;
 
@@ -238,6 +244,7 @@ const escrowCalls = new Map<string, unknown>();
 const escrow = {
   jobs: new Map<string, bigint>(),
   kernel: new Map<bigint, { status: number; budget: string; job: number }>(),
+  settled: new Set<bigint>(),
   calls: [] as { fn: string; budget: string; job: number; words: readonly string[]; transaction: string; payer: string; contract: string; ran: boolean }[],
   refuseNext: undefined as string | undefined,
 };
@@ -1098,9 +1105,15 @@ test(
     const releases = onChain("complete");
     expect(releases).toEqual([expect.objectContaining({ ran: true, contract: COMMERCE, transaction: jobAt(built, 3).tx, words: [word(jobId), evidence, word(96n), word(0n)] })]);
     expect(built).toMatchObject({ buildPaid: 200, buildCommitted: 0 });
+    const settled = yield* Effect.sync(() => onChain("settle")).pipe(
+      Effect.filterOrFail((made) => made.length > 0, () => new Error("the released build job is not settled in the escrow yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect(settled).toEqual([expect.objectContaining({ ran: true, contract: ESCROW, payer: "0.0.5006", words: [committed[0].words[0], hashOf(id), word(3n)] })]);
     yield* Effect.sleep("1500 millis");
     expect(onChain("complete")).toHaveLength(1);
     expect(onChain("commit")).toHaveLength(1);
+    expect(onChain("settle")).toHaveLength(1);
     expect((yield* relay({ ...merge, mergeCommit: "4".repeat(40) }, "Contractor")).status).toBe(409);
   }),
 );

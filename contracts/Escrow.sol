@@ -101,6 +101,7 @@ contract Escrow is IEscrow {
     function associate() external {
         int64 code = int64(int256(IHRC719(usdc).associate()));
         if (code != HTS_SUCCESS) revert AssociateFailed(code);
+        _call(abi.encodeCall(IERC20.approve, (address(commerce), uint256(uint64(type(int64).max)))));
     }
 
     function fund(bytes32 budget, uint64 amount, uint64 periodEnd) external {
@@ -138,7 +139,6 @@ contract Escrow is IEscrow {
         j.jobId = jobId;
         emit Committed(budget, customer, job, jobId, agent, fee, deadline);
         commerce.setBudget(jobId, fee, "");
-        _call(abi.encodeCall(IERC20.approve, (address(commerce), fee)));
         commerce.fund(jobId, fee, "");
     }
 

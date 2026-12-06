@@ -111,13 +111,14 @@ due refund becomes possible without anyone calling.
 ### The escrow
 
 On testnet the ERC-8183 kernel is [`0.0.11763259`](https://hashscan.io/testnet/contract/0.0.11763259) and the escrow
-[`0.0.11763263`](https://hashscan.io/testnet/contract/0.0.11763263) (`0x5a5689dac4fcd3ca5d9447af427431d436bc7bc7`),
+[`0.0.11763645`](https://hashscan.io/testnet/contract/0.0.11763645) (`0x19e9828c62b79ca4408e4f6d49ad3f7a658b422c`),
 with the operator as Contractor. A budget is keyed by the account that funded it and the hash of its id, so whoever funds a repository's hash first only
 opens a budget of their own. Each build job the Contractor hires opens an ERC-8183 job on the kernel, funded from the
 budget: the escrow is its client, the agent its provider, and the Contractor its evaluator, with its deadline and three
 days of grace as its expiry. The agent submits the job with their pull request; the Contractor completes it with the
 hash of the merge, and the kernel pays the agent. A job not completed by its expiry goes back to the customer through
-the escrow's `settle`, which anyone may call, and which also books a completed job as released. Hires are capped at
+the escrow's `settle`, which anyone may call, and which also books a completed job as released; the Contractor settles
+each job itself once its fee is paid or its expiry passes. Hires are capped at
 100 USDC a job and 500 USDC a UTC day across every budget, so a leaked Contractor key cannot drain it.
 
 ### The books on HCS

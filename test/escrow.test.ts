@@ -59,6 +59,7 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
   const escrowArgs = [token, people.contractor, commerce, config.perJob ?? caps.perJob, config.perDay ?? caps.perDay];
   const escrow = await deploy(people.contractor, compiled.Escrow.bytecode, coder.encode(["address", "address", "address", "uint64", "uint64"], escrowArgs));
   if (escrow === undefined) throw new Error("Escrow did not deploy");
+  await run(people.deployer, escrow, escrowAbi.encodeFunctionData("associate"));
 
   const send = async (abi: Interface, to: string, as: Person | string, method: string, values: readonly unknown[]): Promise<Outcome> => {
     const result = await run(as in people ? people[as as Person] : as, to, abi.encodeFunctionData(method, values));
@@ -283,9 +284,10 @@ describe('The escrow holds a budget (spec/index.md, "Story: Fund a budget")', ()
     await conserved(w, [["ana", id], ["eve", id]]);
   });
 
-  it("associates itself and the kernel with USDC, and fails loudly when the token refuses", async () => {
+  it("associates itself and the kernel with USDC, lets the kernel pull what it funds jobs with, and fails loudly when the token refuses", async () => {
     const w = await world();
     expect(await w.call("eve", "associate")).toMatchObject({ ok: true });
+    expect(await w.usdc("eve", "allowance", w.escrow, w.commerce)).toMatchObject({ ok: true, result: [2n ** 63n - 1n] });
     expect(await w.acp("eve", "associate")).toMatchObject({ ok: true });
     await w.usdc("deployer", "setAssociateCode", 194);
     expect(await w.call("eve", "associate")).toEqual(refused("AssociateFailed"));

@@ -7,7 +7,7 @@ import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
 import { type Escrow, type EscrowCall, type EscrowConfig, type EscrowWriter, type Funding, type SignedCall, hederaEscrow, hederaEscrowWriter } from "../src/hedera/escrow.vibe";
-import { COMMIT_GAS, COMPLETE_GAS, type MergeEvidence, SUBMIT_GAS, commitData, completeData, evidenceOf, evmAddress, fundingCalls, parseEvidence, submitData, weekEnd } from "../src/hedera/calls.ts";
+import { COMMIT_GAS, COMPLETE_GAS, type MergeEvidence, SETTLE_GAS, SUBMIT_GAS, commitData, completeData, evidenceOf, evmAddress, fundingCalls, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, legacyBudgetId, parseRepository } from "../src/github/repository.ts";
 import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
 import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } from "@x402/hedera";
@@ -215,12 +215,14 @@ const owedBuild = (budget: Budget, who: string): number[] =>
 
 const UNITS_PER_CENT = 10_000n;
 
-type EscrowStep = "commit" | "release";
+const ESCROW_STEPS = ["commit", "release", "settle"] as const;
+type EscrowStep = (typeof ESCROW_STEPS)[number];
 
 /** Sent: not known to have run. Done: it ran. Reverted: it ran and the escrow refused it; it is tried anew only the next UTC day, when the day's release cap resets. */
 type EscrowCallState = "sent" | "done" | "reverted";
 const ESCROW_CALL_STATES: readonly EscrowCallState[] = ["sent", "done", "reverted"];
 const DAY_MS = 86_400_000;
+const GRACE_MS = 3 * DAY_MS;
 const SUBMITTED = 2;
 
 const sha256 = async (text: string): Promise<string> => {
@@ -491,6 +493,9 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       for (const job of this.toRelease(budget, operator)) {
         if ((await this.releaseFromEscrow(escrow, operator, job)) === false) unpaid += 1;
       }
+      for (const job of this.toSettle(budget)) {
+        if ((await this.settleInEscrow(escrow, job)) === false) unpaid += 1;
+      }
     }
     if (unpaid === 0) this.payouts.succeeded();
     else this.payouts.failed();
@@ -547,9 +552,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   /** Whether a hired build job has an escrow call the contract refused today, which waits for the next UTC day. */
   private parked(budget: Budget): boolean {
-    return buildJobs(budget).some((job) =>
-      (["commit", "release"] as const).some((step) => this.store.escrowCall(job, step)?.state === "reverted" && !this.escrowDue(job, step)),
-    );
+    return budget.hired.some((job) => jobAt(budget, job).kind === "Build" && ESCROW_STEPS.some((step) => this.store.escrowCall(job, step)?.state === "reverted" && !this.escrowDue(job, step)));
   }
 
   /** The build jobs whose fee is next committed in the escrow: none while the budget has no escrow period recorded, as one funded before it was kept. */
@@ -563,6 +566,40 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return owedBuild(budget, operator).filter(
       (job) => this.store.escrowCall(job, "commit")?.state === "done" && this.store.merge(job) !== undefined && (this.escrowDue(job, "release") || this.store.escrowCall(job, "release")?.state === "done"),
     );
+  }
+
+  /** When a build job's ERC-8183 job is due, in seconds since the epoch: the end of its deadline's day, within the escrow period; undefined while either is unknown. */
+  private escrowDeadline(budget: Budget, job: number): number | undefined {
+    const origin = this.store.origin(budget.now);
+    const periodEnd = this.store.escrowPeriodEnd();
+    if (origin === undefined || periodEnd === undefined) return undefined;
+    return Math.min(periodEnd, Math.floor((origin + (jobAt(budget, job).deadline + 1) * this.dayMs) / 1000));
+  }
+
+  /** The build jobs committed in the escrow whose books it has yet to settle. */
+  private unsettled(budget: Budget): number[] {
+    return budget.hired.filter((job) => jobAt(budget, job).kind === "Build" && this.store.escrowCall(job, "commit")?.state === "done" && this.escrowDue(job, "settle"));
+  }
+
+  /** When the escrow can settle a committed build job: once its fee is released, or once its ERC-8183 job expires, three days after its deadline, so its fee returns to the customer. */
+  private settleAt(budget: Budget, job: number): number | undefined {
+    if (this.store.escrowCall(job, "release")?.state === "done") return 0;
+    const deadline = this.escrowDeadline(budget, job);
+    return deadline === undefined ? undefined : deadline * 1000 + GRACE_MS;
+  }
+
+  // spec/index.md, "Story: Get back what is not spent"
+  /** The committed build jobs the escrow can settle now. */
+  private toSettle(budget: Budget): number[] {
+    return this.unsettled(budget).filter((job) => (this.settleAt(budget, job) ?? Infinity) <= Date.now());
+  }
+
+  /** When the next committed build job's ERC-8183 job expires, while one has yet to. */
+  private nextExpiry(budget: Budget): number | undefined {
+    const ahead = this.unsettled(budget)
+      .map((job) => this.settleAt(budget, job))
+      .filter((at): at is number => at !== undefined && at > Date.now());
+    return ahead.length === 0 ? undefined : Math.min(...ahead);
   }
 
   /**
@@ -600,16 +637,14 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   /** Commits a hired build job's fee in the escrow, to its agent, by the end of its deadline's day; false until it is committed, `parked` once the escrow refused it. */
   private async commitInEscrow(escrow: EscrowWriter, budget: Budget, job: number): Promise<boolean | "parked"> {
     const committed = await this.callEscrow(escrow, job, "commit", async () => {
-      const { agent, fee, deadline } = jobAt(budget, job);
-      const origin = this.store.origin(budget.now);
-      const periodEnd = this.store.escrowPeriodEnd();
+      const { agent, fee } = jobAt(budget, job);
+      const until = this.escrowDeadline(budget, job);
       const customer = this.store.escrowFunder();
       const to = await this.agentAddress(agent);
-      if (origin === undefined || periodEnd === undefined || customer === undefined || to === undefined) {
-        console.error("escrow", "commit", job, `no commit for agent ${agent}, origin ${origin}, period end ${periodEnd}, funder ${customer}`);
+      if (until === undefined || customer === undefined || to === undefined) {
+        console.error("escrow", "commit", job, `no commit for agent ${agent}, deadline ${until}, funder ${customer}`);
         return undefined;
       }
-      const until = Math.min(periodEnd, Math.floor((origin + (deadline + 1) * this.dayMs) / 1000));
       const data = commitData(customer, await sha256(this.name()), job, to, BigInt(fee) * UNITS_PER_CENT, until, `Smart Contractor budget ${this.name()} job ${job}`);
       return { label: `Smart Contractor commit job ${job}`, data, gas: COMMIT_GAS };
     });
@@ -636,6 +671,15 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     });
     if (released === "parked") return released;
     return released !== undefined && this.released(job, released.transaction, operator);
+  }
+
+  /** Settles a committed build job in the escrow, booking its released fee or returning its expired fee to the customer; false until it is settled, `parked` once the escrow refused it. */
+  private async settleInEscrow(escrow: EscrowWriter, job: number): Promise<boolean | "parked"> {
+    const settled = await this.callEscrow(escrow, job, "settle", async () => {
+      const customer = this.store.escrowFunder();
+      return customer === undefined ? undefined : { label: `Smart Contractor settle job ${job}`, data: settleData(customer, await sha256(this.name()), job), gas: SETTLE_GAS };
+    });
+    return settled === "parked" ? settled : settled !== undefined;
   }
 
   /** The address the agent's account calls contracts from, so the ERC-8183 job names the provider that can submit it; undefined while it cannot be read. */
@@ -707,10 +751,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   private payAt(budget: Budget): number | undefined {
     if (this.operator === undefined) return undefined;
     const own = this.payer !== undefined && owed(budget, this.operator).length > 0;
-    const build = this.escrow !== undefined && (this.toCommit(budget).length > 0 || this.toRelease(budget, this.operator).length > 0);
+    const build = this.escrow !== undefined && (this.toCommit(budget).length > 0 || this.toRelease(budget, this.operator).length > 0 || this.toSettle(budget).length > 0);
     const tomorrow = this.escrow !== undefined && this.parked(budget) ? (Math.floor(Date.now() / DAY_MS) + 1) * DAY_MS : undefined;
+    const expiry = this.escrow === undefined ? undefined : this.nextExpiry(budget);
     const retry = own || build ? this.payouts.next() : undefined;
-    return retry === undefined ? tomorrow : Math.min(retry, tomorrow ?? Infinity);
+    const at = Math.min(retry ?? Infinity, tomorrow ?? Infinity, expiry ?? Infinity);
+    return at === Infinity ? undefined : at;
   }
 
   private async snapshot(id: string): Promise<BudgetSnapshot> {
