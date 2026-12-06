@@ -119,7 +119,8 @@ days of grace as its expiry. The agent submits the job with their pull request; 
 hash of the merge, and the kernel pays the agent. A job not completed by its expiry goes back to the customer through
 the escrow's `settle`, which anyone may call, and which also books a completed job as released; the Contractor settles
 each job itself once its fee is paid or its expiry passes. Hires are capped at
-100 USDC a job and 500 USDC a UTC day across every budget, so a leaked Contractor key cannot drain it.
+100 USDC a job and 500 USDC a UTC day across every budget, so a leaked Contractor key can take at most 500 USDC a day.
+A job's description on the kernel names its budget by the SHA-256 of its id, as HCS does, never the id.
 
 ### The books on HCS
 

@@ -645,7 +645,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
         console.error("escrow", "commit", job, `no commit for agent ${agent}, deadline ${until}, funder ${customer}`);
         return undefined;
       }
-      const data = commitData(customer, await sha256(this.name()), job, to, BigInt(fee) * UNITS_PER_CENT, until, `Smart Contractor budget ${this.name()} job ${job}`);
+      const hash = await sha256(this.name());
+      const data = commitData(customer, hash, job, to, BigInt(fee) * UNITS_PER_CENT, until, `Smart Contractor budget ${hash} job ${job}`);
       return { label: `Smart Contractor commit job ${job}`, data, gas: COMMIT_GAS };
     });
     return committed === "parked" ? committed : committed !== undefined;
