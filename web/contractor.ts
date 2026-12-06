@@ -11,20 +11,25 @@ export { budgetId, isoWeek, parseRepository, type Repository } from "../src/gith
 import { type Repository, budgetId, legacyBudgetId } from "../src/github/repository.ts";
 
 /** The repository's budget this week: under its name before `<owner>.<repo>` if it was retained under that name this week, else under its own. */
-export async function currentBudgetId(repository: Repository, date: Date): Promise<string> {
+export async function currentBudget<T extends { readonly budget?: { readonly retainer?: number } }>(repository: Repository, date: Date, read: (id: string) => Promise<T | undefined>): Promise<{ readonly id: string; readonly body: T | undefined }> {
   const legacy = legacyBudgetId(repository, date);
-  if (legacy !== undefined) {
-    const read = await fetch(`/api/budgets/${encodeURIComponent(legacy)}`, { credentials: "same-origin" }).catch(() => undefined);
-    const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly budget?: { readonly retainer?: number } } | undefined) : undefined;
-    if ((body?.budget?.retainer ?? 0) > 0) return legacy;
-  }
-  return budgetId(repository, date);
+  const id = budgetId(repository, date);
+  const current = read(id);
+  current.catch(() => undefined);
+  const old = legacy === undefined ? undefined : await read(legacy).catch(() => undefined);
+  return legacy !== undefined && (old?.budget?.retainer ?? 0) > 0 ? { id: legacy, body: old } : { id, body: await current };
 }
+
+const budgetBody = async (id: string) => {
+  const read = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin" }).catch(() => undefined);
+  return read?.ok ? ((await read.json().catch(() => undefined)) as { readonly budget?: { readonly retainer?: number; readonly funded?: number } } | undefined) : undefined;
+};
+
+export const currentBudgetId = async (repository: Repository, date: Date): Promise<string> => (await currentBudget(repository, date, budgetBody)).id;
 
 /** What the Contractor holds for the budget so far, in USDC (the books keep cents): the retainer paid and the amount funded; zero for a budget it has never seen. */
 export async function budgetStanding(id: string): Promise<{ readonly retainer: number; readonly funded: number }> {
-  const read = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin" }).catch(() => undefined);
-  const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly budget?: { readonly retainer?: number; readonly funded?: number } } | undefined) : undefined;
+  const body = await budgetBody(id);
   return { retainer: (body?.budget?.retainer ?? 0) / 100, funded: (body?.budget?.funded ?? 0) / 100 };
 }
 
@@ -114,7 +119,7 @@ export async function recordFunding(id: string, transaction: string): Promise<vo
 
 export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/link")}`;
 
-export const checkoutSignIn = `/api/github/login?return=${encodeURIComponent("/#start")}`;
+export const checkoutSignIn = `/api/github/login?return=${encodeURIComponent("/app/setup")}`;
 
 /** The signed-in GitHub login and the Hedera account it is linked to, or undefined when signed out. */
 export async function githubLink(): Promise<{ readonly login: string; readonly account: string | undefined } | undefined> {

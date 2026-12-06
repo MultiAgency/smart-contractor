@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactNode, StrictMode, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { config } from "./config.ts";
-import { Mark } from "./ui.tsx";
+import { Logo } from "./ui.tsx";
 import "./styles.css";
 
 interface Section {
@@ -162,7 +162,7 @@ const pages: readonly Page[] = [
         body: (
           <DocSteps
             steps={[
-              ["Enter your repository", <>On the <A href="/#start">checkout</A>, type <C>owner/repo</C> or paste its GitHub URL. The page shows the week's budget id.</>],
+              ["Enter your repository", <>On the <A href="/app/setup">setup checklist</A>, type <C>owner/repo</C> or paste its GitHub URL. The page shows the week's budget id.</>],
               ["Connect a Hedera wallet", <>Any wallet that speaks WalletConnect on Hedera. The account you connect becomes the budget's customer.</>],
               ["Pay the retainer", <>Sign one x402 payment of {config.retainer.usdc} USDC to MultiAgency. The page checks the amount, token, recipient and fee payer before your wallet is asked to sign.</>],
               ["Fund the budget", <>Approve USDC, then fund the escrow. Each transaction links to HashScan.</>],
@@ -602,9 +602,9 @@ function DocsPage() {
     <div className="min-h-dvh">
       <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-5">
-          <a href="/" className="flex shrink-0 items-center gap-2 font-medium tracking-tight">
-            <Mark />
-            <span className="max-sm:hidden">Smart Contractor</span>
+          <a href="/" className="flex shrink-0 items-center">
+            <img src="/icon.svg" alt="Smart Contractor" className="size-7 sm:hidden" />
+            <Logo className="h-[22px] max-sm:hidden" />
           </a>
           <span aria-hidden="true" className="h-5 w-px bg-border max-sm:hidden" />
           <a href="#introduction" onClick={go} className="shrink-0 text-sm font-medium text-muted-foreground hover:text-foreground">Docs</a>
@@ -612,7 +612,7 @@ function DocsPage() {
             <Search />
           </div>
           <a href={config.links.repository} className="shrink-0 text-sm text-foreground/70 hover:text-foreground max-md:hidden">GitHub</a>
-          <a href="/#start" className="action shrink-0 px-4 py-2 max-sm:hidden">Get started</a>
+          <a href="/app/setup" className="action shrink-0 px-4 py-2 max-sm:hidden">Get started</a>
         </div>
       </header>
       <details className="group border-b border-border lg:hidden">

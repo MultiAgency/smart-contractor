@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
 import { EXPIRY_MARGIN_MS, commitData, completable, completeData, escrowSettledOf, evidenceOf, evmAddress, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
+import { budgetPage, repositoryOfBudget } from "../web/books.ts";
+import { currentBudget } from "../web/contractor.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { legacyBudgetId } from "../src/github/repository.ts";
 
@@ -43,6 +45,31 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
   it("keeps a budget named <owner>-<repo> only in the last week budgets were named so", () => {
     expect(legacyBudgetId(repository("acme/app"), new Date("2026-12-04T12:00:00Z"))).toBe("acme-app-2026-49");
     expect(legacyBudgetId(repository("acme/app"), new Date("2026-12-11T12:00:00Z"))).toBeUndefined();
+  });
+
+  it("sends an old /budget link to the repository's page only when that page shows the same budget", () => {
+    const nextWeek = new Date("2026-12-11T12:00:00Z");
+    expect(budgetPage(null, nextWeek)).toBe("/r");
+    expect(budgetPage("acme.widgets-2026-50", nextWeek)).toBe("/r/acme/widgets");
+    expect(budgetPage("acme.widgets-2026-49", nextWeek)).toBe("/r?id=acme.widgets-2026-49");
+    expect(budgetPage("acme.widgets-2026-49", new Date("2026-12-04T12:00:00Z"))).toBe("/r?id=acme.widgets-2026-49");
+    expect(budgetPage("acme-widgets-2026-49", nextWeek)).toBe("/r?id=acme-widgets-2026-49");
+    expect(repositoryOfBudget("acme.my.widgets-2026-50")).toEqual(repository("acme/my.widgets"));
+    expect(repositoryOfBudget("acme-widgets-2026-49")).toBeUndefined();
+  });
+
+  it("pays into the budget under its old name only when that one holds this week's retainer, reading both names at once", async () => {
+    const week49 = new Date("2026-12-04T12:00:00Z");
+    const asked: string[] = [];
+    const reader = (retainers: Record<string, number>) => async (id: string) => {
+      asked.push(id);
+      return { budget: { retainer: retainers[id] ?? 0 } };
+    };
+    expect((await currentBudget(repository("acme/app"), week49, reader({ "acme-app-2026-49": 800 }))).id).toBe("acme-app-2026-49");
+    expect((await currentBudget(repository("acme/app"), week49, reader({}))).id).toBe("acme.app-2026-49");
+    expect((await currentBudget(repository("acme/app"), week49, async (id) => (id === "acme-app-2026-49" ? { budget: { retainer: 800 } } : Promise.reject(new Error("down"))))).id).toBe("acme-app-2026-49");
+    expect(asked).toEqual(["acme.app-2026-49", "acme-app-2026-49", "acme.app-2026-49", "acme-app-2026-49"]);
+    expect((await currentBudget(repository("acme/app"), new Date("2026-12-11T12:00:00Z"), reader({}))).id).toBe("acme.app-2026-50");
   });
 
   it("has the wallet sign exactly the bytes the Hedera SDK submits", () => {
