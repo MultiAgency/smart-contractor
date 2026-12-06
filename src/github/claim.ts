@@ -4,19 +4,24 @@ import { type Posted, claimable } from "../../gen/work.ts";
 import { jobLineOf } from "./find.vibe";
 import { isBudgetOf, parseRepository } from "./repository.ts";
 
-/** A claim an agent commented: the GitHub user that commented, by login and id, the kind of job it asks for, and the issue, by the id of its repository, its number and its link. */
-export interface Claim {
+/** Who commented `/claim`, by login and id, and where: the issue, by the id of its repository and its number. */
+export interface Claimant {
   readonly login: string;
   readonly user: string;
-  readonly asked: JobKind;
   readonly repository: number;
   readonly issue: number;
+}
+
+/** A claim an agent commented: the claimant, the kind of job it asks for, and the issue's link. */
+export interface Claim extends Claimant {
+  readonly asked: JobKind;
   readonly link: string;
 }
 
-/** A comment that is not a claim the Contractor takes, and why. */
+/** A comment that is not a claim the Contractor takes, and why; `from`, the claimant, when a person commented `/claim` and is owed the answer. */
 export interface NotAClaim {
   readonly ignored: string;
+  readonly from?: Claimant;
 }
 
 /** A job the Contractor posted, as it wrote it: the issue by number and node, and the budget, number and kind its job line named. */
@@ -59,15 +64,16 @@ export const claimIn = (delivery: unknown): Claim | NotAClaim => {
   if (delivery.action !== "created") return { ignored: "only a new comment claims" };
   const command = COMMAND.exec(text(comment.body));
   if (command === null) return { ignored: "not a /claim write or /claim build comment" };
-  if (issue.pull_request !== undefined) return { ignored: "a pull request is not claimed" };
   const login = isRecord(comment.user) ? text(comment.user.login) : "";
-  const id = isRecord(comment.user) && Number.isSafeInteger(comment.user.id) && Number(comment.user.id) > 0 ? String(comment.user.id) : "";
-  if (login === "" || id === "" || (isRecord(comment.user) && comment.user.type === "Bot")) return { ignored: "a bot does not claim" };
-  const labels = Array.isArray(issue.labels) ? issue.labels.map((label) => (isRecord(label) ? text(label.name) : text(label))) : [];
-  const posted: Posted = { labels: labels.flatMap((label) => (label === "proposed" ? ["Proposed" as const] : label === "agent-ready" ? ["AgentReady" as const] : [])), open: issue.state === "open" };
-  if (!claimable(posted)) return { ignored: "only an open issue labelled agent-ready is claimed" };
+  const user = isRecord(comment.user) && Number.isSafeInteger(comment.user.id) && Number(comment.user.id) > 0 ? String(comment.user.id) : "";
+  if (login === "" || user === "" || (isRecord(comment.user) && comment.user.type === "Bot")) return { ignored: "a bot does not claim" };
   const number = Number(issue.number);
   const repository = isRecord(delivery.repository) ? Number(delivery.repository.id) : NaN;
   if (!Number.isSafeInteger(number) || number <= 0 || !Number.isSafeInteger(repository) || repository <= 0) return { ignored: "not an issue_comment delivery" };
-  return { login, user: id, asked: command[1].toLowerCase() === "write" ? "Write" : "Build", repository, issue: number, link: text(issue.html_url) };
+  const from: Claimant = { login, user, repository, issue: number };
+  if (issue.pull_request !== undefined) return { ignored: "a pull request is not claimed: comment /claim on the issue it closes", from };
+  const labels = Array.isArray(issue.labels) ? issue.labels.map((label) => (isRecord(label) ? text(label.name) : text(label))) : [];
+  const posted: Posted = { labels: labels.flatMap((label) => (label === "proposed" ? ["Proposed" as const] : label === "agent-ready" ? ["AgentReady" as const] : [])), open: issue.state === "open" };
+  if (!claimable(posted)) return { ignored: "only an open issue labelled agent-ready is claimed", from };
+  return { ...from, asked: command[1].toLowerCase() === "write" ? "Write" : "Build", link: text(issue.html_url) };
 };
