@@ -8,7 +8,7 @@ import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
-import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, hederaClientAccounts, hederaAccountWriter } from "../src/hedera/client-account.vibe";
+import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, hederaClientAccounts, hederaAccountWriter } from "../src/hedera/client-account.vibe";
 import { type AccountAt, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, evmAddress, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, isBudgetOf, legacyBudgetId, parseRepository } from "../src/github/repository.ts";
 import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
@@ -148,15 +148,17 @@ const carried = (read: BodyRead): Effect.Effect<Record<string, unknown>, Unreada
 };
 
 const FUND_BODY = 'the body names only the transaction that funded the budget: { "transaction": "0.0.1234@1700000000.000000000" }';
+const STOP_BODY = 'the body names only the transaction that stopped the budget in the client account: { "transaction": "0.0.1234@1700000000.000000000" }';
+const NOT_ITS_STOP = "the transaction stopped no budget its customer funded in the client account that holds this one";
 const NOT_LINKED = "link the funding account to a GitHub login at /link first";
 const UNCONFIRMED: Answer = {
   status: 503,
   body: { error: "payment_unconfirmed", message: "The payment may still go through. Retry with the same payment: it is never charged twice." },
   headers: {},
 };
-const FUNDING_UNCONFIRMED = "The mirror node does not have the transaction yet. Retry with the same transaction: it is never counted twice.";
+const TRANSACTION_UNCONFIRMED = "The mirror node does not have the transaction yet. Retry with the same transaction: it is never counted twice.";
 
-/** The transaction a request to fund names, when its body names that and nothing else. */
+/** The transaction a request to fund or stop names, when its body names that and nothing else. */
 const accountTransaction = (read: BodyRead): string | undefined => {
   if (!read.ok || !isRecord(read.data) || Object.keys(read.data).length !== 1) return undefined;
   const { transaction } = read.data;
@@ -272,6 +274,7 @@ class BudgetStore implements Logs, Outbox {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS hcs_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS fundings (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS stops (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL)");
     if (!storage.sql.exec<{ name: string }>("PRAGMA table_info(escrow_period)").toArray().some(({ name }) => name === "funder")) {
       storage.sql.exec("ALTER TABLE escrow_period ADD COLUMN funder TEXT");
@@ -362,14 +365,14 @@ class BudgetStore implements Logs, Outbox {
     this.storage.sql.exec("INSERT INTO merges (job, evidence) VALUES (?, ?) ON CONFLICT (job) DO UPDATE SET evidence = excluded.evidence", job, JSON.stringify(evidence));
   }
 
-  /** The answer given when the transaction `transaction` funded the budget, if it did. */
-  funding(transaction: string): Answer | undefined {
-    const [row] = this.storage.sql.exec<{ answer: string }>("SELECT answer FROM fundings WHERE transaction_id = ?", transaction).toArray();
+  /** The answer given when the transaction `transaction` funded the budget, or stopped it, if it did. */
+  answered(kind: "fundings" | "stops", transaction: string): Answer | undefined {
+    const [row] = this.storage.sql.exec<{ answer: string }>(`SELECT answer FROM ${kind} WHERE transaction_id = ?`, transaction).toArray();
     return row === undefined ? undefined : (JSON.parse(row.answer) as Answer);
   }
 
-  funded(transaction: string, answer: Answer): Answer {
-    this.storage.sql.exec("INSERT INTO fundings (transaction_id, answer) VALUES (?, ?)", transaction, JSON.stringify(answer));
+  answer(kind: "fundings" | "stops", transaction: string, answer: Answer): Answer {
+    this.storage.sql.exec(`INSERT INTO ${kind} (transaction_id, answer) VALUES (?, ?)`, transaction, JSON.stringify(answer));
     return answer;
   }
 
@@ -709,6 +712,30 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return (await this.holder())?.at;
   }
 
+  /**
+   * Whether the client account that holds this budget holds it active no longer, as once its customer stopped it there:
+   * nothing is hired then, as the client account would refuse to commit it. False while that cannot be read. A stop that
+   * lands after this read leaves the hire booked; its commit is refused, and the job expires, so the books return its fee too.
+   */
+  private async inactiveInAccount(): Promise<boolean> {
+    const customer = this.store.accountFunder();
+    const at = await this.account();
+    if (customer === undefined || at === undefined || this.reader === undefined) return false;
+    const held = await Effect.runPromiseExit(this.reader.budget(at, customer, await this.key()));
+    if (Exit.isFailure(held)) {
+      console.error("account", "budget", JSON.stringify(Cause.squash(held.cause)));
+      return false;
+    }
+    return held.value.status !== ACCOUNT_ACTIVE;
+  }
+
+  private async notHiring(id: string): Promise<Answer> {
+    return this.gated(async () => {
+      await this.settle();
+      return { status: 409, body: { ok: false, error: `budget ${id} is stopped, closed or ended in the client account, so it hires nobody`, ...(await this.snapshot(id)) }, headers: {} };
+    });
+  }
+
   /** Refunds what no job holds of the budget in the client account; true once the client account holds the budget active no longer, whoever ended it there. */
   private async refundInAccount(writer: AccountWriter): Promise<boolean | "parked"> {
     const customer = this.store.accountFunder();
@@ -991,8 +1018,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Nobody has to ask for what is not spent"
-  /** The calls anyone may make now for the client account to pay the customer back what it owes them on this budget, none where no configured client account holds it; undefined while it cannot be read. */
-  async refunds(): Promise<{ readonly account?: string; readonly calls: readonly ContractCall[] } | undefined> {
+  /**
+   * The client account holding this budget, whether it holds it active, so its customer may still stop it there, and the
+   * calls anyone may make now for it to pay the customer back what it owes them; no calls where no configured client
+   * account holds it, and undefined while it cannot be read.
+   */
+  async refunds(): Promise<{ readonly account?: string; readonly active?: boolean; readonly calls: readonly ContractCall[] } | undefined> {
     const customer = this.store.accountFunder();
     const { reader } = this;
     if (customer === undefined || reader === undefined) return { calls: [] };
@@ -1020,7 +1051,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       console.error("account", "refunds", JSON.stringify(Cause.squash(found.cause)));
       return undefined;
     }
-    return { account: at.contract, calls: dueRefunds(at.contract, customer, key, found.value.held, found.value.jobs, Math.floor(Date.now() / 1000)) };
+    return { account: at.contract, active: found.value.held.status === ACCOUNT_ACTIVE, calls: dueRefunds(at.contract, customer, key, found.value.held, found.value.jobs, Math.floor(Date.now() / 1000)) };
   }
 
   async read(id: string): Promise<BudgetSnapshot> {
@@ -1033,6 +1064,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   async post(id: string, pathname: string, authorization: string | null, read: BodyRead): Promise<Answer> {
     const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
     if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
+    if (pathname === `/api/budgets/${id}/commit` && caller.by === "Contractor" && (await this.inactiveInAccount())) return this.notHiring(id);
     return this.gated(async () => {
       await this.settle();
       const outcome = await this.step(pathname, carried(read), caller);
@@ -1159,7 +1191,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   /** Hires the account `agent` a claimant linked for the job it claimed, on the terms of its kind, if the budget can hire it, as the Contractor relaying the claim. */
-  private hire(id: string, caller: Caller<"Contractor">, { job, asked, agent }: Hire): Promise<Answer> {
+  private async hire(id: string, caller: Caller<"Contractor">, { job, asked, agent }: Hire): Promise<Answer> {
+    if (await this.inactiveInAccount()) return this.notHiring(id);
     return this.gated(async () => {
       const budget = await this.settle();
       const terms = claimed(budget, job, asked, agent, caller.who);
@@ -1196,7 +1229,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   // spec/index.md, "Story: Fund a budget"
   async fund(id: string, pathname: string, funding: Funding, linked: boolean): Promise<Answer> {
     return this.gated(async () => {
-      const seen = this.store.funding(funding.transaction);
+      const seen = this.store.answered("fundings", funding.transaction);
       if (seen !== undefined) return seen;
       if (!linked) return { status: 403, body: { ok: false, error: NOT_LINKED }, headers: {} };
       const budget = await this.settle();
@@ -1209,7 +1242,29 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (origin === undefined) this.store.began(accepted);
       this.store.fundedUntil(funding.periodEnd, funding.funderAddress, funding.account);
       const body = { ok: true, transaction: funding.transaction, ...(await this.shownTo(funder(funding.funder), id)) };
-      return this.store.funded(funding.transaction, { status: 200, body, headers: {} });
+      return this.store.answer("fundings", funding.transaction, { status: 200, body, headers: {} });
+    });
+  }
+
+  // spec/index.md, "Story: Get back what is not spent"
+  /**
+   * Records the stop of the budget that the transaction `stopping.transaction` made in the client account that holds it,
+   * from the account that funded it there; the client account refunded what was uncommitted in the same transaction.
+   * The same transaction answers the same again.
+   */
+  async stop(id: string, pathname: string, stopping: Stopping): Promise<Answer> {
+    const at = await this.account();
+    return this.gated(async () => {
+      const seen = this.store.answered("stops", stopping.transaction);
+      if (seen !== undefined) return seen;
+      const funded = this.store.accountFunder();
+      if (funded !== undefined && (at?.contract !== stopping.account || funded !== stopping.stopperAddress)) return { status: 400, body: { ok: false, error: NOT_ITS_STOP }, headers: {} };
+      await this.settle();
+      const outcome = await this.step(pathname, Effect.succeed({}), funder(stopping.stopper));
+      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.shownTo(funder(stopping.stopper), id)) }, headers: {} };
+      if (outcome.status !== 200) throw new Error(`stop answered ${outcome.status}: ${outcome.error}`);
+      const body = { ok: true, transaction: stopping.transaction, ...(await this.shownTo(funder(stopping.stopper), id)) };
+      return this.store.answer("stops", stopping.transaction, { status: 200, body, headers: {} });
     });
   }
 
@@ -2161,7 +2216,7 @@ const worker = {
         accounts.funding(await env.BUDGETS.getByName(id).key(), transaction).pipe(
           Effect.map((funding) => ({ kind: "funded" as const, funding })),
           Effect.catchTags({
-            Unconfirmed: () => Effect.succeed({ kind: "answer" as const, status: 503, body: { error: "funding_unconfirmed", message: FUNDING_UNCONFIRMED } }),
+            Unconfirmed: () => Effect.succeed({ kind: "answer" as const, status: 503, body: { error: "funding_unconfirmed", message: TRANSACTION_UNCONFIRMED } }),
             NotFunding: ({ reason, ofBudget }) => Effect.succeed({ kind: "answer" as const, status: 400, body: { ok: false, error: reason }, ofBudget }),
             Unreachable: ({ reason }) =>
               Effect.as(
@@ -2178,6 +2233,32 @@ const worker = {
       if (found.funding.funder !== account) return jsonResponse({ ok: false, error: NO_FUNDED_EVENT }, 400);
       const linked = await env.LINKS.getByName("links").linked(found.funding.funder);
       const { status, body } = await stub.fund(id, url.pathname, found.funding, linked);
+      return jsonResponse(body, status);
+    }
+    if (endpoint.does === "stop") {
+      const accounts = hederaClientAccounts(env);
+      if (accounts === undefined) return jsonResponse({ error: "client_account_not_configured" }, 503);
+      const transaction = accountTransaction(read);
+      if (transaction === undefined) return jsonResponse({ ok: false, error: STOP_BODY }, 400);
+      const account = await accountOf(request, env);
+      if (account instanceof Response) return account;
+      const found = await Effect.runPromise(
+        accounts.stopping(await stub.key(), transaction).pipe(
+          Effect.map((stopping) => ({ kind: "stopped" as const, stopping })),
+          Effect.catchTags({
+            Unconfirmed: () => Effect.succeed({ kind: "answer" as const, status: 503, body: { error: "stop_unconfirmed", message: TRANSACTION_UNCONFIRMED } }),
+            NotStopping: ({ reason }) => Effect.succeed({ kind: "answer" as const, status: 400, body: { ok: false, error: reason } }),
+            Unreachable: ({ reason }) =>
+              Effect.as(
+                Effect.sync(() => console.error("mirror", reason)),
+                { kind: "answer" as const, status: 502, body: { error: "mirror_unavailable" } },
+              ),
+          }),
+        ),
+      );
+      if (found.kind === "answer") return jsonResponse(found.body, found.status);
+      if (found.stopping.stopper !== account) return jsonResponse({ ok: false, error: NOT_ITS_STOP }, 400);
+      const { status, body } = await stub.stop(id, url.pathname, found.stopping);
       return jsonResponse(body, status);
     }
     const { status, body } = await stub.post(id, url.pathname, request.headers.get("authorization"), read);
