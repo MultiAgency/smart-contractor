@@ -61,18 +61,16 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
   return (
     <>
       {budget.funded === 0 ? (
-        <Empty scene="budget" title="No budget funded yet" hint="The retainer is paid. Fund the work budget so the Contractor can hire agents; it's held at cost in escrow." action={owned ? <Link className="action px-4 py-2" to="/app/setup">Fund budget</Link> : undefined} />
+        <Empty scene="budget" title="No budget funded yet" hint="The retainer is paid. Fund the work budget so the Contractor can hire agents for build jobs; it's held at cost in escrow." action={owned ? <Link className="action px-4 py-2" to="/app/setup">Fund budget</Link> : undefined} />
       ) : (
-        <>
-          <dl className="stagger grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Stat label="Funded, in escrow" usdc={cents(budget.funded)} />
-            <Stat label="Committed to agents" usdc={cents(budget.buildCommitted)} />
-            <Stat label="Paid to agents" usdc={cents(budget.buildPaid)} />
-            <Stat label="Refunded" usdc={cents(budget.refunded)} />
-          </dl>
-          <Jobs budget={budget} />
-        </>
+        <dl className="stagger grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Stat label="Funded, in escrow" usdc={cents(budget.funded)} />
+          <Stat label="Committed from escrow" usdc={cents(budget.buildCommitted)} />
+          <Stat label="Paid from escrow" usdc={cents(budget.buildPaid)} />
+          <Stat label="Refunded" usdc={cents(budget.refunded)} />
+        </dl>
       )}
+      {Object.keys(budget.jobs).length > 0 && <Jobs budget={budget} />}
       <section className="flex flex-col gap-3" aria-labelledby="activity">
         <div className="flex items-center justify-between gap-3">
           <h2 id="activity" className="font-medium">Activity</h2>

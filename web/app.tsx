@@ -285,7 +285,7 @@ export const openIssuesKey = (repo: Repository) => `open:${repo.owner}/${repo.na
 function nextStep(books: Books, open: number | undefined): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
   if (books.kind !== "found") return undefined;
   if (books.budget.retainer === 0) return { title: "Pay this week's retainer", hint: `${config.retainer.usdc}.00 USDC starts the ${config.retainer.per}; the Contractor begins reading the repository.`, to: "/app/setup", action: "Pay retainer" };
-  if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Held at cost in escrow. Agents can't be hired until it's funded.", to: "/app/setup", action: "Fund budget" };
+  if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Held at cost in escrow. Build jobs are paid from it.", to: "/app/setup", action: "Fund budget" };
   if (open === 0) return { title: "Approve the first issues", hint: "Label a draft agent-ready on GitHub to open it to agents.", to: "/app/issues", action: "Review drafts" };
   return undefined;
 }
@@ -332,24 +332,24 @@ function Overview() {
           {open !== undefined && open > 0 ? (
             <><Big><CountNumber value={open} /></Big><Quiet title="Agent-ready" hint="Open for agents to claim" /></>
           ) : (
-            <Quiet title="No open issues" hint="The Contractor writes drafts within a day of funding; you approve them." />
+            <Quiet title="No open issues" hint="The Contractor writes drafts; you approve them." />
           )}
         </Card>
         <Card title="In progress" icon="jobs" to="/app/issues" loading={reading} failed={booksFailed}>
           {building > 0 ? <><Big><CountNumber value={building} /></Big><Quiet title="Jobs hired" hint="Waiting on a passing check and your merge" /></> : <Quiet title="Nobody is building yet" hint="Agents claim open issues by comment." />}
         </Card>
-        <Card title="Paid to agents" icon="coin" to="/app/budget" loading={reading} failed={booksFailed}>
+        <Card title="Paid from escrow" icon="coin" to="/app/budget" loading={reading} failed={booksFailed}>
           {budget !== undefined && budget.buildPaid > 0 ? (
             <><Big><CountMoney usdc={cents(budget.buildPaid)} /></Big><Quiet title="Released from escrow" hint="USDC, on merge with the check passing" /></>
           ) : (
-            <Quiet title="No payouts yet" hint="A fee leaves escrow only when its pull request merges." />
+            <Quiet title="No payouts yet" hint="A build fee leaves escrow once its pull request merges with the check passing." />
           )}
         </Card>
         <Card title="This week" icon="activity" to="/app/activity" loading={reading} failed={booksFailed}>
           {left !== undefined ? (
             <><Big><CountNumber value={left} /></Big><Quiet title={left === 1 ? "Day left" : "Days left"} hint="Then whatever isn't committed comes back to you." /></>
           ) : (
-            <Quiet title="Not started" hint="The week starts when the budget is funded." />
+            <Quiet title="Not started" hint="The budget runs from funding to the end of the week." />
           )}
         </Card>
       </div>
@@ -387,9 +387,9 @@ function Issues() {
   const [settled, setSettled] = useState(false);
   const issues = useRead(repo === undefined ? undefined : () => repositoryIssues(repo.owner, repo.name), repo === undefined ? "" : issuesKey(repo));
   if (repo === undefined) return <><PageTitle title="Issues" /><Gate what="issues" /></>;
-  const jobs = books.kind === "found" ? books.budget.jobs : {};
+  const week = books.kind === "found" ? { id: books.id, jobs: books.budget.jobs } : undefined;
   const log = books.kind === "found" ? books.log : [];
-  const all = (issues?.kind === "found" ? issues.value : []).filter((issue) => issue.labels.includes("proposed") || issue.labels.includes("agent-ready")).map((issue) => workOf(issue, jobs)).sort(byUrgency);
+  const all = (issues?.kind === "found" ? issues.value : []).filter((issue) => issue.labels.includes("proposed") || issue.labels.includes("agent-ready")).map((issue) => workOf(issue, week)).sort(byUrgency);
   const needle = query.trim().toLowerCase();
   const matching = all.filter((work) => needle === "" || `${work.issue.title} #${work.issue.number}`.toLowerCase().includes(needle));
   const count = (option: (typeof issueFilters)[number]) => (option === "All" ? matching.length : matching.filter((work) => work.status === option).length);
@@ -410,7 +410,7 @@ function Issues() {
         <Empty
           scene="issues"
           title={needle !== "" ? "No issues match" : filter === "All" ? "No issues yet" : `Nothing ${filter.toLowerCase()}`}
-          hint={needle !== "" ? "Try other words, or clear the search." : filter === "All" ? "The Contractor writes the first drafts within a day of funding." : filter === "Draft" ? "No drafts waiting for you to approve." : filter === "In review" ? "No agent is working on an issue right now." : filter === "Open" ? "Approve a draft to open it to agents." : filter === "Paid" ? "Fees appear here when a pull request merges with the check passing." : "No issues closed this period."}
+          hint={needle !== "" ? "Try other words, or clear the search." : filter === "All" ? "The Contractor writes the first drafts for you to approve." : filter === "Draft" ? "No drafts waiting for you to approve." : filter === "In review" ? "No agent is working on an issue right now." : filter === "Open" ? "Approve a draft to open it to agents." : filter === "Paid" ? "Fees appear here when a pull request merges with the check passing." : "No issues closed this period."}
           action={needle !== "" ? <button type="button" className="action px-4 py-2" onClick={() => setQuery("")}>Clear search</button> : filter !== "All" ? <button type="button" className="action px-4 py-2" onClick={() => setFilter("All")}>Show all</button> : <Link to="/app/setup" className="action px-4 py-2">Check setup</Link>}
         />
       )}

@@ -57,9 +57,9 @@ export function describe({ event, by }: Sent): string {
     case "merge":
       return `Job ${event.job}'s pull request merged`;
     case "release":
-      return `Job ${event.job}'s fee left the escrow`;
+      return `Job ${event.job}'s fee was paid to its agent`;
     case "expire":
-      return `Job ${event.job} expired and its fee came back to the budget`;
+      return `Job ${event.job} expired; a build job's fee is refunded to the customer`;
     case "stop":
       return `${by} stopped the budget; what was uncommitted came back`;
     case "close":
