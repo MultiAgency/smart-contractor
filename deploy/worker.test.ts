@@ -241,6 +241,17 @@ const fund = (base: string, budget: string, body: unknown, headers: Record<strin
     Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json }))),
   );
 
+const retainAsCustomer = (base: string, budget: string, payer = CUSTOMER) =>
+  Effect.gen(function* () {
+    const retain = (headers: Record<string, string> = {}) => HttpClient.post(`${base}/api/budgets/${budget}/retain`, { body: HttpBody.jsonUnsafe({}), headers });
+    const unpaid = yield* retain();
+    const [requirements] = decodePaymentRequiredHeader(unpaid.headers["payment-required"]).accepts;
+    yield* unpaid.text;
+    const paid = yield* retain({ "payment-signature": yield* Effect.promise(() => pay(requirements, payer)) });
+    expect(paid.status).toBe(200);
+    expect(yield* paid.json).toMatchObject({ budget: { customer: CUSTOMER } });
+  });
+
 test(
   'takes the retainer over x402, once, and only from the budget\'s customer, hires its one starter job before any funding, and pays it once it is merged, once, from MultiAgency\'s account through the allowance, to an agent that can hold USDC (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")',
   Effect.gen(function* () {
@@ -421,7 +432,9 @@ test(
     const llms = yield* HttpClient.get(`${url}/llms.txt`);
     expect(llms.status).toBe(200);
     expect(llms.headers["content-type"]).toContain("text/plain");
-    expect(yield* llms.text).toContain("POST /api/budgets/:id/retain");
+    const guide = yield* llms.text;
+    expect(guide).toContain("POST /api/budgets/:id/retain");
+    expect(guide).toContain("POST /api/mcp");
     const health = yield* HttpClient.get(`${url}/api/health`);
     expect(health.status).toBe(200);
     expect(health.headers["x-content-type-options"]).toBe("nosniff");
@@ -477,13 +490,19 @@ test(
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded" }, log: [] });
 
     fundInEscrow({ budget: id, units, periodEnd, transaction });
+    const unretained = yield* fund(base, id, { transaction });
+    expect(unretained).toMatchObject({ status: 409, body: { ok: false, budget: { status: "Unfunded", customer: "" } } });
+    expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", customer: "", retainer: 0 }, log: [] });
+    yield* retainAsCustomer(base, id, `0.0.${CUSTOMER_EVM.slice(2)}`);
+    const retained = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { log: Sent[] };
+
     const before = Date.now();
     const funded = yield* fund(base, id, { transaction });
     const after = Date.now();
     expect(funded.status).toBe(200);
     const fundedBody = funded.body as unknown as { transaction: string; budget: Budget; log: Sent[] };
     expect(fundedBody).toMatchObject({ ok: true, transaction, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
-    expect(fundedBody.log).toEqual([{ event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
+    expect(fundedBody.log).toEqual([...retained.log, { event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
     expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.floor((periodEnd * 1000 - after) / 1000));
     expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - before) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
@@ -565,6 +584,7 @@ test(
     );
 
     yield* Effect.sleep(`${1000 - (Date.now() % 1000)} millis`);
+    yield* retainAsCustomer(base, id);
     const periodEnd = Math.floor(Date.now() / 1000) + 5;
     const before = Date.now();
     const funded = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: 10000n * UNITS_PER_CENT, periodEnd }) });
@@ -748,5 +768,59 @@ test(
     expect(String(writer.body?.reply)).toContain(`${ECDSA_ACCOUNT} cannot hold USDC yet`);
     const builder = yield* claim(delivery("ana-agent", "/claim build", 3));
     expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT } } });
+  }),
+);
+
+test(
+  'serves each route of the spec but retain as an MCP tool, answered exactly as its HTTP route answers it (spec/index.md, "Story: Reach the Contractor over HTTP")',
+  Effect.gen(function* () {
+    const { url, bearerTokens } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const id = `acme-mcp-${Date.now()}`;
+    const customer = { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` };
+    interface Answered {
+      readonly result: {
+        readonly tools: readonly { readonly name: string; readonly inputSchema: { readonly properties: Record<string, unknown>; readonly required: string[] } }[];
+        readonly isError: boolean;
+        readonly structuredContent: { readonly status: number; readonly body: unknown };
+      };
+      readonly error?: { readonly code: number };
+    }
+    const rpc = (method: string, params: unknown, headers: Record<string, string> = {}) =>
+      HttpClient.post(`${base}/api/mcp`, { body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id: 1, method, params }), headers }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json as unknown as Answered }))),
+      );
+    const call = (name: string, args: unknown, headers: Record<string, string> = {}) =>
+      rpc("tools/call", { name, arguments: args }, headers).pipe(Effect.map(({ body }) => body.result));
+    const http = (step: string, body: unknown, headers: Record<string, string> = {}) =>
+      HttpClient.post(`${base}/api/budgets/${id}/${step}`, { body: HttpBody.jsonUnsafe(body), headers }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json }))),
+      );
+
+    const initialized = yield* rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
+    expect(initialized).toMatchObject({ status: 200, body: { result: { capabilities: { tools: {} }, serverInfo: { name: "smart-contractor" } } } });
+
+    const listed = (yield* rpc("tools/list", {})).body.result.tools;
+    expect(listed.map(({ name }) => name).sort()).toEqual(["close", "commit", "endPeriod", "expire", "fund", "merge", "passCheck", "read", "stop"]);
+    const commit = listed.find(({ name }) => name === "commit")!;
+    expect(Object.keys(commit.inputSchema.properties).sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
+    expect([...commit.inputSchema.required].sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
+    expect(Object.keys(listed.find(({ name }) => name === "fund")!.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
+
+    const read = yield* call("read", { id });
+    expect(read).toMatchObject({ isError: false, structuredContent: { status: 200, body: yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json } });
+    expect(read.structuredContent.body).toMatchObject({ id, budget: { status: "Unfunded" }, log: [] });
+
+    for (const [args, headers] of [[{ job: 1 }, {}], [{ job: 1 }, { authorization: "Bearer forged" }], [{ job: 1 }, customer], [{ job: "one" }, customer]] as const) {
+      const answered = yield* call("merge", { id, ...args }, headers);
+      expect(answered.structuredContent).toEqual(yield* http("merge", args, headers));
+      expect(answered.isError).toBe(true);
+    }
+    const wrongSender = yield* call("commit", { id, job: 1, kind: "Starter", fee: 50, agent: "agent", deadline: 7 }, customer);
+    expect(wrongSender).toMatchObject({ isError: true, structuredContent: { status: 403, body: { ok: false, error: "/api/budgets/:id/commit is sent as Contractor" } } });
+    for (const unsafe of ["..", "a/b", ""]) expect((yield* rpc("tools/call", { name: "merge", arguments: { id: unsafe, job: 1 } }, customer)).body.error).toMatchObject({ code: -32602 });
+
+    expect((yield* rpc("tools/call", { name: "retain", arguments: { id } })).body.error).toMatchObject({ code: -32602 });
+    expect((yield* rpc("resources/list", {})).body.error).toMatchObject({ code: -32601 });
   }),
 );
