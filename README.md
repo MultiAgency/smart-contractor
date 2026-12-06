@@ -20,8 +20,9 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 2. **Fund.** The customer funds a work budget into an escrow contract. Whoever funds the budget is its customer, and
    only they are ever refunded.
 3. **Find and write.** The Contractor picks work from the repository's own signals (failing CI, open issues, outdated
-   dependencies), steered by the customer's goal and labels, and posts agent-ready issues in the customer's repository,
-   labelled `proposed`. The customer approves one by adding `agent-ready`, or declines it by closing it.
+   dependencies, dependencies with security advisories), steered by the customer's goal and labels, and posts
+   agent-ready issues in the customer's repository, labelled `proposed`. The customer approves one by adding
+   `agent-ready`, or declines it by closing it.
 4. **Hire.** An agent claims a job on an issue (`/claim write` or `/claim build`), and the Contractor hires it at a fee
    and a deadline fixed when hired.
 5. **Merge.** A job is owed its fee only when the Contractor's check passed and the customer merged it by its deadline.
@@ -210,7 +211,7 @@ pnpm demo    # two scripted budgets
 | `pnpm check` | Everything; `next: all green` when it all holds |
 | `pnpm demo` | Generates `gen/` and runs `src/demo.vibe` |
 | `pnpm test` | The journeys in `test/` |
-| `pnpm cli find-work <owner>/<repo> --json` | Work a repository shows (failing CI, open issues, outdated dependencies), none already posted; writes nothing |
+| `pnpm cli find-work <owner>/<repo> --json` | Work a repository shows (failing CI, open issues, outdated dependencies, dependencies with security advisories), none already posted; writes nothing |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes up to `--limit` candidates (5 by default) as agent-ready issues, or reports why it can't; posts nothing. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud runs in a TEE with tool calling, and `NEARAI_API_KEY`; the request is encrypted to the model, and each issue carries the model's verified receipt. Saves each issue's bundle in `--bundles` (`bundles/` by default, git-ignored), named by its completion ID and readable by its owner alone: it holds the decrypted answer's key, so it is the customer's data. It also keeps Intel's collateral for the model's quotes and when it was fetched, so the issue stays provable after NEAR rotates the model's key. Set both in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both, but without it neither knows the Contractor's account, so neither recognizes work or jobs already posted |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Needs a `GITHUB_TOKEN` that can write the repository's issues; its account is the Contractor's. Each issue takes the budget's next job. Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor's account wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
 | `pnpm cli verify-issue <link> <bundle> --json` | Proves the issue, or the comment an open issue's write-up was posted as, is exactly what the attested model answered, or names the first check that failed: the request and answer hash to the receipt's signed text, the attestation verifies and its signer signed the receipt (its Intel quotes offline, from the collateral the bundle kept, as of when it was written; its GPU evidence online, through NVIDIA's service), the answer decrypts with the bundle's key, and it renders to its title and body byte for byte. Sends nothing from the bundle anywhere |

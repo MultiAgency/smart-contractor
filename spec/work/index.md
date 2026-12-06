@@ -9,11 +9,12 @@ customer to approve.
 
 ### A piece of work comes from one signal of the repository
 
-A signal is a failing CI run on the default branch, an open issue, or an
-outdated dependency. Each candidate names its source and links to it.
+A signal is a failing CI run on the default branch, an open issue, an
+outdated dependency, or a dependency with a security advisory. Each candidate
+names its source and links to it.
 
 ```quint
-type Source = FailingRun | OpenIssue | OutdatedDependency
+type Source = FailingRun | OpenIssue | OutdatedDependency | Advisory
 type Candidate = { source: Source, link: str }
 ```
 
@@ -67,9 +68,9 @@ pure val dValues: Set[Draft] = Set(
 ## Story: Find work
 
 > As the Contractor, I want to find the work a customer's repository needs,
-> from its own failing CI, open issues and outdated dependencies, so that I
-> hire agents only for work the repository shows and never for work I already
-> posted.
+> from its own failing CI, open issues, outdated dependencies and dependencies
+> with security advisories, so that I hire agents only for work the repository
+> shows and never for work I already posted.
 
 An outdated dependency is work only when the repository can take its latest
 version: every other dependency that asks for it, as a dependency or a peer,
@@ -77,6 +78,16 @@ accepts that version in the release its own range installs, and every peer
 that latest version asks for is met by the release installed of it, as the
 npm registry publishes them. An upgrade another dependency blocks is reported
 as a warning naming what blocks it, never as a candidate.
+
+A dependency has a security advisory when the release its range installs is
+within the vulnerable range of an advisory GitHub's global advisory database
+publishes for it, one not withdrawn and with a first patched version. It is
+one piece of work however many advisories it has, titled by the highest
+severity among them, and its upgrade goes to the lowest release outside the
+vulnerable range of every such advisory of the package that the repository can
+take, as for an outdated dependency; when it can take none, the lowest is
+reported as a warning naming what blocks it. A dependency that is both
+outdated and has an advisory is the advisory's work alone.
 
 ### Work already posted is never found again
 
@@ -91,12 +102,13 @@ counts only as its last line that is not blank, where the Contractor writes it,
 and a link only on a line that starts with `Source: `, which names the work the
 issue was written from; a link or a job line anywhere else, such as one the
 model quoted from the work, counts for nothing. An open issue counts as posted once
-any posted issue links it, open or closed. A failing workflow or an outdated
-package counts only while an open posted issue links it, since either can
-fail or fall behind again once that issue is closed. A candidate's link names
-the work, not one occurrence of it: the workflow that fails, not its run, and
-the package to upgrade, not its version, so a new failing run or a new release
-of work already posted is not new.
+any posted issue links it, open or closed. A failing workflow, an outdated
+package or a package with an advisory counts only while an open posted issue
+links it, since each can fail, fall behind or be found vulnerable again once
+that issue is closed. A candidate's link names the work, not one occurrence of
+it: the workflow that fails, not its run, and the package to upgrade, not its
+version or advisory, so a new failing run, a new release or a new advisory of
+work already posted is not new.
 
 ```quint
 pure def isNew(c: Candidate, postedLinks: Set[str]): bool = not(postedLinks.contains(c.link))
@@ -104,7 +116,7 @@ pure def isNew(c: Candidate, postedLinks: Set[str]): bool = not(postedLinks.cont
 pure def lawPostedWorkIsNotNew(c: Candidate, postedLinks: Set[str]): bool =
   postedLinks.contains(c.link) implies not(isNew(c, postedLinks))
 
-pure val cValues = Set({ source: FailingRun, link: "a" }, { source: OpenIssue, link: "b" }, { source: OutdatedDependency, link: "c" })
+pure val cValues = Set({ source: FailingRun, link: "a" }, { source: OpenIssue, link: "b" }, { source: OutdatedDependency, link: "c" }, { source: Advisory, link: "c" })
 pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"), Set("a", "b", "c"))
 ```
 

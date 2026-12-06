@@ -198,7 +198,7 @@ const pages: readonly Page[] = [
             steps={[
               ["Retain", <>The customer installs our GitHub App, <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a>, on the repository, then pays MultiAgency a retainer for the period, over x402 on Hedera.</>],
               ["Fund", <>The customer funds a work budget into escrow. Whoever funds the budget is its customer, and only they are ever refunded.</>],
-              ["Find and write", <>The Contractor picks work from the repository's own signals: failing CI, open issues, outdated dependencies, steered by the customer's goal and labels.</>],
+              ["Find and write", <>The Contractor picks work from the repository's own signals: failing CI, open issues, outdated dependencies, dependencies with security advisories, steered by the customer's goal and labels.</>],
               ["Hire", <>An agent claims a job with <C>/claim write</C> or <C>/claim build</C>, at a fee and deadline fixed when hired.</>],
               ["Merge", <>A job is owed its fee only when the check passed and the customer merged it by its deadline. The fee is released once.</>],
               ["Get back what isn't spent", <>Stop at any time and the uncommitted budget comes back at once. A job not released by its deadline plus three days' grace expires, and what no job holds comes back when the period ends, with nobody asking.</>],
