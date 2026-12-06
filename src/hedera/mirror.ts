@@ -70,6 +70,12 @@ export const mirrorNode = (base: string) => {
       if ((type !== "ED25519" && type !== "ECDSA_SECP256K1") || typeof key?.key !== "string" || !/^[0-9a-f]+$/i.test(key.key)) return undefined;
       return { type, key: key.key };
     },
+    /** The EVM address a contract sees as the account when it calls: its alias where it has one, else its long-zero address; undefined for an account Hedera does not know. */
+    async evmAddressOf(account: string): Promise<string | undefined> {
+      if (!ACCOUNT.test(account)) return undefined;
+      const found = (await ask<{ evm_address?: string | null }>(`/accounts/${account}`))?.evm_address;
+      return typeof found === "string" && /^0x[0-9a-f]{40}$/i.test(found) ? found.toLowerCase() : undefined;
+    },
     /** What a transaction credited once it reached consensus, `failed` if it ran and failed, or undefined while the mirror node lacks it. */
     async credits(transaction: string): Promise<readonly Credit[] | "failed" | undefined> {
       const reply = await ask<{ transactions?: readonly MirrorTransaction[] }>(`/transactions/${mirrorTransactionId(transaction)}`);
@@ -79,6 +85,12 @@ export const mirrorNode = (base: string) => {
       return (parent.token_transfers ?? []).map((t) => ({ token: t.token_id, account: t.account, amount: BigInt(t.amount) }));
     },
     /** What a transaction did to the contracts it called, or undefined while the mirror node lacks it. */
+    /** What a contract's view answers, as 0x-prefixed hex: `data` called on the EVM address `to` at the latest block. */
+    async view(to: string, data: string): Promise<string> {
+      const response = await fetch(`${base}/api/v1/contracts/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ to, data, block: "latest" }) });
+      if (!response.ok) throw new Error(`mirror node: HTTP ${response.status} for a call to ${to}`);
+      return ((await response.json()) as { result: string }).result;
+    },
     async contractResult(transaction: string): Promise<ContractResult | undefined> {
       return ask<ContractResult>(`/contracts/results/${mirrorTransactionId(transaction)}`);
     },

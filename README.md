@@ -69,7 +69,8 @@ Built with [Vibestack](https://vibestack.fun):
 | `src/routes.vibe` | One route per step of a budget, each sent as the role the spec names |
 | `web/` | The landing page, account-linking page, docs and `llms.txt`: React with Vite and Tailwind, served by the Worker |
 | `src/github/` | Reads a repository's signals from GitHub and npm, finds work not already posted, writes it up with a model, and posts it for a budget whose retainer is paid |
-| `contracts/Escrow.sol` | The escrow (#2): `fund`, `commit`, `release`, `stop`, `close`, `refundJob`, `refundUncommitted`, with release capped per call and per day; tested on an in-process EVM in `test/escrow.test.ts` |
+| `contracts/AgenticCommerce.sol` | An [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183) job kernel, with no hooks or fees: `createJob`, `setProvider`, `setBudget`, `fund`, `submit`, `complete`, `reject`, `claimRefund`, `getJob`; tested on an in-process EVM in `test/escrow.test.ts` |
+| `contracts/Escrow.sol` | The escrow (#2): each customer's budget, keyed by funder and hash, and the client of the ERC-8183 job each hire opens: `fund`, `commit`, `settle`, `stop`, `close`, `refundUncommitted`, with hires capped per job and per day; tested on an in-process EVM in `test/escrow.test.ts` |
 | `packages/cli` | `pnpm cli find-work`, `pnpm cli write-issues`, `pnpm cli verify-issue` and `pnpm cli deploy-escrow` |
 | `src/demo.vibe` | Scripted budgets: jobs released, a stop, an expired job and a period's end |
 | `test/app.test.vibe` | Journeys through the shell |
@@ -99,9 +100,15 @@ due refund becomes possible without anyone calling.
 
 ### The escrow
 
-Testnet address: TODO, once `pnpm cli deploy-escrow --contractor <operator's EVM address>` has run. Release is capped
-at 100 USDC a call and 500 USDC a UTC day across every budget, so a leaked Contractor key cannot drain it. A job stays
-releasable until anyone refunds it, three days after its deadline.
+On testnet the ERC-8183 kernel is [`0.0.11763259`](https://hashscan.io/testnet/contract/0.0.11763259) and the escrow
+[`0.0.11763263`](https://hashscan.io/testnet/contract/0.0.11763263) (`0x5a5689dac4fcd3ca5d9447af427431d436bc7bc7`),
+with the operator as Contractor. A budget is keyed by the account that funded it and the hash of its id, so whoever funds a repository's hash first only
+opens a budget of their own. Each build job the Contractor hires opens an ERC-8183 job on the kernel, funded from the
+budget: the escrow is its client, the agent its provider, and the Contractor its evaluator, with its deadline and three
+days of grace as its expiry. The agent submits the job with their pull request; the Contractor completes it with the
+hash of the merge, and the kernel pays the agent. A job not completed by its expiry goes back to the customer through
+the escrow's `settle`, which anyone may call, and which also books a completed job as released. Hires are capped at
+100 USDC a job and 500 USDC a UTC day across every budget, so a leaked Contractor key cannot drain it.
 
 ### The books on HCS
 
@@ -179,7 +186,7 @@ pnpm demo    # two scripted budgets
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Needs a `GITHUB_TOKEN` that can write the repository's issues; its account is the Contractor's. Each issue takes the budget's next job. Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor's account wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
 | `pnpm cli verify-issue <link> <bundle> --json` | Proves the issue, or the comment an open issue's write-up was posted as, is exactly what the attested model answered, or names the first check that failed: the request and answer hash to the receipt's signed text, the attestation verifies and its signer signed the receipt (its Intel quotes offline, from the collateral the bundle kept, as of when it was written; its GPU evidence online, through NVIDIA's service), the answer decrypts with the bundle's key, and it renders to its title and body byte for byte. Sends nothing from the bundle anywhere |
 | `pnpm cli send <budget> <step> --as Contractor\|Customer --body '<json>'` | Sends one step of a budget to the Worker at `CONTRACTOR_URL`, signed in by `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN` from `.env`, and prints its answer; exits with an error when the Worker refuses. How MultiAgency hires an agent (`commit`), records a passing check (`passCheck`) and, until merges are read from GitHub (#16), a merge (`merge`) |
-| `pnpm cli deploy-escrow --contractor <0x…>` | Compiles `contracts/Escrow.sol`, deploys it to testnet through `https://testnet.hashio.io/api` with that Contractor and the caps above, has it associate itself with USDC, and prints its address and transactions. Signs with `ESCROW_DEPLOYER_KEY` from `.env`, the ECDSA key of a funded testnet account; if associating fails it prints the address, to call `associate()` on rather than deploying again |
+| `pnpm cli deploy-escrow --contractor <0x…>` | Compiles `contracts/AgenticCommerce.sol` and `contracts/Escrow.sol`, deploys the kernel and then the escrow to testnet through `https://testnet.hashio.io/api` with that Contractor and the caps above, has each associate itself with USDC, and prints their addresses and transactions. Signs with `ESCROW_DEPLOYER_KEY` from `.env`, the ECDSA key of a funded testnet account; if associating fails it prints the address, to call `associate()` on rather than deploying again |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
 | `pnpm run deploy --stage production` | Deploys production, served at https://multiagency.services |
@@ -193,7 +200,7 @@ signs in as (`customer` unless set), so that until merges are read from GitHub (
 budget that account retained. `ESCROW_CONTRACT` is the escrow's contract id (`0.0.x`): `POST /api/budgets/:id/fund`
 takes `{ "transaction": "<transaction id>" }` and records the funding only from that contract's confirmed `Funded`
 event for the budget, read from the mirror node, as the account that funded it. Without it, `fund` answers 503
-`escrow_not_configured`.
+`escrow_not_configured`. `COMMERCE_CONTRACT` is the ERC-8183 kernel's contract id: without both, build fees wait.
 
 ## Contributing
 

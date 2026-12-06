@@ -60,6 +60,7 @@ const SmartContractor = (
       ...(process.env.MIRROR_NODE ? { MIRROR_NODE: process.env.MIRROR_NODE } : {}),
       ...(process.env.ESCROW_CONTRACT ? { ESCROW_CONTRACT: process.env.ESCROW_CONTRACT } : {}),
       ...(process.env.ESCROW_ADDRESS ? { ESCROW_ADDRESS: process.env.ESCROW_ADDRESS } : {}),
+      ...(process.env.COMMERCE_CONTRACT ? { COMMERCE_CONTRACT: process.env.COMMERCE_CONTRACT } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       ...(process.env.GITHUB_CLIENT_ID ? { GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID } : {}),
       ...(Option.isSome(githubClientSecret) ? { GITHUB_CLIENT_SECRET: githubClientSecret.value } : {}),
@@ -192,7 +193,7 @@ export default Alchemy.Stack(
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       readOnly: stageTarget.kind === "production",
-      escrow: Boolean(process.env.ESCROW_CONTRACT),
+      escrow: Boolean(process.env.ESCROW_CONTRACT && process.env.COMMERCE_CONTRACT),
       customer: bearerTokens.Customer,
     });
     return {

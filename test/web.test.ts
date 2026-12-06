@@ -3,7 +3,7 @@ import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hiero-l
 import { createHash } from "node:crypto";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
-import { commitData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, parseEvidence, releaseData, weekEnd } from "../src/hedera/calls.ts";
+import { commitData, completeData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { legacyBudgetId } from "../src/github/repository.ts";
 
@@ -71,20 +71,32 @@ const expected = { usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 
 describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a budget")', () => {
   const escrowAbi = new Interface([
     "function fund(bytes32 budget, uint64 amount, uint64 periodEnd)",
-    "function commit(bytes32 budget, uint8 job, address agent, uint64 fee, uint64 deadline)",
-    "function release(bytes32 budget, uint8 job, bytes32 evidence)",
+    "function commit(address customer, bytes32 budget, uint8 job, address agent, uint64 fee, uint64 deadline, string description)",
+    "function complete(uint256 jobId, bytes32 reason, bytes optParams)",
+    "function submit(uint256 jobId, bytes32 deliverable, bytes optParams)",
+    "function jobs(address customer, bytes32 budget, uint8 job)",
+    "function getJob(uint256 jobId) view returns ((uint256 id, address client, address provider, address evaluator, string description, uint256 budget, uint256 expiredAt, uint8 status, address hook))",
     "function approve(address spender, uint256 amount)",
   ]);
 
-  it("encodes the approval, the funding, the commit and the release as the escrow's ABI does", () => {
+  it("encodes the approval, the funding, the commit, the ERC-8183 submit and complete, and the job views as the contracts' ABIs do", () => {
     const [approve, fund] = signable();
     const escrow = `0x${"0".repeat(36)}1776`;
     expect(evmAddress(ESCROW_ID)).toBe(escrow);
     expect(approve).toMatchObject({ contractId: USDC_ID, data: escrowAbi.encodeFunctionData("approve", [escrow, 5_000_000n]) });
     expect(fund).toMatchObject({ contractId: ESCROW_ID, data: escrowAbi.encodeFunctionData("fund", [`0x${BUDGET_KEY}`, 5_000_000n, NOW + 86_400]) });
     const agent = evmAddress("0.0.7777")!;
-    expect(commitData(BUDGET_KEY, 3, agent, 2_000_000n, NOW)).toBe(escrowAbi.encodeFunctionData("commit", [`0x${BUDGET_KEY}`, 3, agent, 2_000_000n, NOW]));
-    expect(releaseData(BUDGET_KEY, 3, "cd".repeat(32))).toBe(escrowAbi.encodeFunctionData("release", [`0x${BUDGET_KEY}`, 3, `0x${"cd".repeat(32)}`]));
+    const customer = `0x${"c1".repeat(20)}`;
+    for (const description of ["", "Smart Contractor budget acme-app-2026-49 job 3", "x".repeat(32), "é".repeat(40)]) {
+      expect(commitData(customer, BUDGET_KEY, 3, agent, 2_000_000n, NOW, description)).toBe(escrowAbi.encodeFunctionData("commit", [customer, `0x${BUDGET_KEY}`, 3, agent, 2_000_000n, NOW, description]));
+    }
+    expect(completeData(7n, "cd".repeat(32))).toBe(escrowAbi.encodeFunctionData("complete", [7n, `0x${"cd".repeat(32)}`, "0x"]));
+    expect(submitData(7n, "ef".repeat(32))).toBe(escrowAbi.encodeFunctionData("submit", [7n, `0x${"ef".repeat(32)}`, "0x"]));
+    expect(jobsData(customer, BUDGET_KEY, 3)).toBe(escrowAbi.encodeFunctionData("jobs", [customer, `0x${BUDGET_KEY}`, 3]));
+    expect(getJobData(7n)).toBe(escrowAbi.encodeFunctionData("getJob", [7n]));
+    const answered = escrowAbi.encodeFunctionResult("getJob", [[7n, customer, agent, customer, "a job", 2_000_000n, NOW, 2, `0x${"00".repeat(20)}`]]);
+    expect(jobStatusOf(answered)).toBe(2);
+    expect(jobStatusOf("0x")).toBeUndefined();
   });
 
   it("signs the approval and the funding exactly as the customer entered them", () => {

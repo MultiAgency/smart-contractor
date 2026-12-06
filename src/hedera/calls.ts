@@ -35,15 +35,19 @@ const addressWord = (address: string) => address.slice(2).toLowerCase().padStart
 export const SELECTORS = {
   approve: selector("approve(address,uint256)"),
   fund: selector("fund(bytes32,uint64,uint64)"),
-  commit: selector("commit(bytes32,uint8,address,uint64,uint64)"),
-  release: selector("release(bytes32,uint8,bytes32)"),
+  commit: selector("commit(address,bytes32,uint8,address,uint64,uint64,string)"),
+  complete: selector("complete(uint256,bytes32,bytes)"),
+  submit: selector("submit(uint256,bytes32,bytes)"),
+  jobs: selector("jobs(address,bytes32,uint8)"),
+  getJob: selector("getJob(uint256)"),
 } as const;
 
 type Fn = keyof typeof SELECTORS;
 
 const FUNDING_GAS = { approve: 800_000, fund: 300_000 } as const;
-export const COMMIT_GAS = 200_000;
-export const RELEASE_GAS = 300_000;
+export const COMMIT_GAS = 1_500_000;
+export const COMPLETE_GAS = 100_000;
+export const SUBMIT_GAS = 60_000;
 
 /** A budget's key in the escrow, its hash, as 64 hex digits with no prefix. */
 export type BudgetKey = string;
@@ -69,12 +73,32 @@ export const fundingCalls = ({ usdc, escrow, escrowAddress, budget, units, perio
   ];
 };
 
-/** The escrow's `commit` of a job: its agent's EVM address, its fee in USDC units and its deadline, in seconds since the epoch. */
-export const commitData = (budget: BudgetKey, job: number, agent: string, units: bigint, deadline: number): string =>
-  `0x${SELECTORS.commit}${budget}${word(BigInt(job))}${addressWord(agent)}${word(units)}${word(BigInt(deadline))}`;
+const text = (value: string): string => {
+  const bytes = hex(new TextEncoder().encode(value));
+  return `${word(BigInt(bytes.length / 2))}${bytes.padEnd(Math.ceil(bytes.length / 64) * 64, "0")}`;
+};
 
-/** The escrow's `release` of a job's fee, with the hash of the evidence that it merged. */
-export const releaseData = (budget: BudgetKey, job: number, evidence: string): string => `0x${SELECTORS.release}${budget}${word(BigInt(job))}${evidence}`;
+/** The escrow's `commit` of a job on the customer's budget, opening its ERC-8183 job: the customer's and the agent's EVM addresses, the fee in USDC units, the deadline in seconds since the epoch, and the job's description. */
+export const commitData = (customer: string, budget: BudgetKey, job: number, agent: string, units: bigint, deadline: number, description: string): string =>
+  `0x${SELECTORS.commit}${addressWord(customer)}${budget}${word(BigInt(job))}${addressWord(agent)}${word(units)}${word(BigInt(deadline))}${word(7n * 32n)}${text(description)}`;
+
+/** The ERC-8183 kernel's `complete` of a job, its reason the hash of the evidence that it merged. */
+export const completeData = (jobId: bigint, evidence: string): string => `0x${SELECTORS.complete}${word(jobId)}${evidence}${word(3n * 32n)}${word(0n)}`;
+
+/** The ERC-8183 kernel's `submit` of a job by its agent, its deliverable the hash of the pull request. */
+export const submitData = (jobId: bigint, deliverable: string): string => `0x${SELECTORS.submit}${word(jobId)}${deliverable}${word(3n * 32n)}${word(0n)}`;
+
+/** The escrow's `jobs` view of a job on the customer's budget, whose first word is its ERC-8183 job id. */
+export const jobsData = (customer: string, budget: BudgetKey, job: number): string => `0x${SELECTORS.jobs}${addressWord(customer)}${budget}${word(BigInt(job))}`;
+
+/** The ERC-8183 kernel's `getJob` view. */
+export const getJobData = (jobId: bigint): string => `0x${SELECTORS.getJob}${word(jobId)}`;
+
+/** The ERC-8183 status `getJob` answered, from the struct's eighth field: 0 Open, 1 Funded, 2 Submitted, 3 Completed, 4 Rejected, 5 Expired. */
+export const jobStatusOf = (answer: string): number | undefined => {
+  const words = answer.replace(/^0x/, "").match(/.{64}/g) ?? [];
+  return words.length < 9 ? undefined : Number(BigInt(`0x${words[8]}`));
+};
 
 /** A call's function and its 32-byte arguments, as hex words, when its selector is one the Contractor makes and its data is whole words. */
 export const decodeCall = (data: string): { readonly fn: Fn; readonly words: readonly string[] } | undefined => {
@@ -85,7 +109,7 @@ export const decodeCall = (data: string): { readonly fn: Fn; readonly words: rea
   return { fn, words: rest.match(/.{64}/g) ?? [] };
 };
 
-const ARITY: Record<Fn, number> = { approve: 2, fund: 3, commit: 5, release: 3 };
+const ARITY: Partial<Record<Fn, number>> = { approve: 2, fund: 3 };
 
 /**
  * Why the page must not have the wallet sign the calls it was handed to fund a budget, or undefined when they are

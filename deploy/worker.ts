@@ -6,8 +6,8 @@ import { claimIn } from "../src/github/claim.ts";
 import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
-import { type EscrowCall, type EscrowConfig, type EscrowWriter, type Funding, type SignedCall, hederaEscrow, hederaEscrowWriter } from "../src/hedera/escrow.vibe";
-import { COMMIT_GAS, type MergeEvidence, RELEASE_GAS, commitData, evidenceOf, evmAddress, fundingCalls, parseEvidence, releaseData, weekEnd } from "../src/hedera/calls.ts";
+import { type Escrow, type EscrowCall, type EscrowConfig, type EscrowWriter, type Funding, type SignedCall, hederaEscrow, hederaEscrowWriter } from "../src/hedera/escrow.vibe";
+import { COMMIT_GAS, COMPLETE_GAS, type MergeEvidence, SUBMIT_GAS, commitData, completeData, evidenceOf, evmAddress, fundingCalls, parseEvidence, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, legacyBudgetId, parseRepository } from "../src/github/repository.ts";
 import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
 import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } from "@x402/hedera";
@@ -195,6 +195,7 @@ type EscrowStep = "commit" | "release";
 type EscrowCallState = "sent" | "done" | "reverted";
 const ESCROW_CALL_STATES: readonly EscrowCallState[] = ["sent", "done", "reverted"];
 const DAY_MS = 86_400_000;
+const SUBMITTED = 2;
 
 const sha256 = async (text: string): Promise<string> => {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -217,6 +218,9 @@ class BudgetStore implements Logs, Outbox {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS fundings (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL)");
+    if (!storage.sql.exec<{ name: string }>("PRAGMA table_info(escrow_period)").toArray().some(({ name }) => name === "funder")) {
+      storage.sql.exec("ALTER TABLE escrow_period ADD COLUMN funder TEXT");
+    }
     storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, settled_ms INTEGER, PRIMARY KEY (job, step))");
     if (!storage.sql.exec<{ name: string }>("PRAGMA table_info(escrow_calls)").toArray().some(({ name }) => name === "settled_ms")) {
       storage.sql.exec("ALTER TABLE escrow_calls ADD COLUMN settled_ms INTEGER");
@@ -230,8 +234,14 @@ class BudgetStore implements Logs, Outbox {
     return row?.period_end;
   }
 
-  fundedUntil(periodEnd: number): void {
-    this.storage.sql.exec("INSERT INTO escrow_period (id, period_end) VALUES (0, ?) ON CONFLICT DO NOTHING", periodEnd);
+  /** The EVM address that funded the budget in the escrow, which keys it there. */
+  escrowFunder(): string | undefined {
+    const [row] = this.storage.sql.exec<{ funder: string | null }>("SELECT funder FROM escrow_period WHERE id = 0").toArray();
+    return row?.funder ?? undefined;
+  }
+
+  fundedUntil(periodEnd: number, funder: string): void {
+    this.storage.sql.exec("INSERT INTO escrow_period (id, period_end, funder) VALUES (0, ?, ?) ON CONFLICT DO NOTHING", periodEnd, funder);
   }
 
   /** The escrow call `step` signed for a job, kept from before it was first sent until the network says it never ran, and what became of it. */
@@ -383,6 +393,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   private readonly topic: Topic | undefined;
   private readonly payer: Payer | undefined;
   private readonly escrow: EscrowWriter | undefined;
+  private readonly reader: Escrow | undefined;
   private readonly operator: string | undefined;
   private scheduled = false;
   private writing: Promise<void> | undefined;
@@ -400,6 +411,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     this.topic = hederaTopic(env.HCS_TOPIC, operator);
     this.payer = hederaPayer(env, operator);
     this.escrow = hederaEscrowWriter(env, operator);
+    this.reader = hederaEscrow(env);
     this.operator = operator?.account;
   }
 
@@ -565,30 +577,71 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const { agent, fee, deadline } = jobAt(budget, job);
       const origin = this.store.origin(budget.now);
       const periodEnd = this.store.escrowPeriodEnd();
-      const to = evmAddress(agent);
-      if (origin === undefined || periodEnd === undefined || to === undefined) {
-        console.error("escrow", "commit", job, `no commit for agent ${agent}, origin ${origin}, period end ${periodEnd}`);
+      const customer = this.store.escrowFunder();
+      const to = await this.agentAddress(agent);
+      if (origin === undefined || periodEnd === undefined || customer === undefined || to === undefined) {
+        console.error("escrow", "commit", job, `no commit for agent ${agent}, origin ${origin}, period end ${periodEnd}, funder ${customer}`);
         return undefined;
       }
       const until = Math.min(periodEnd, Math.floor((origin + (deadline + 1) * this.dayMs) / 1000));
-      const data = commitData(await sha256(this.name()), job, to, BigInt(fee) * UNITS_PER_CENT, until);
+      const data = commitData(customer, await sha256(this.name()), job, to, BigInt(fee) * UNITS_PER_CENT, until, `Smart Contractor budget ${this.name()} job ${job}`);
       return { label: `Smart Contractor commit job ${job}`, data, gas: COMMIT_GAS };
     });
     return committed === "parked" ? committed : committed !== undefined;
   }
 
   /**
-   * Releases an owed build job's fee from the escrow, once its commit ran and its merge's evidence is recorded, then
-   * records the release under the escrow call's transaction id; false while it is not known to be released.
+   * Releases an owed build job's fee by completing its ERC-8183 job as evaluator, once its commit ran, its merge's
+   * evidence is recorded and its agent submitted it, then records the release under the call's transaction id; false
+   * while it is not known to be released.
    */
   private async releaseFromEscrow(escrow: EscrowWriter, operator: string, job: number): Promise<boolean | "parked"> {
     const released = await this.callEscrow(escrow, job, "release", async () => {
       const merge = this.store.merge(job);
-      if (merge === undefined) return undefined;
-      return { label: `Smart Contractor release job ${job}`, data: releaseData(await sha256(this.name()), job, await evidenceOf(merge)), gas: RELEASE_GAS };
+      const jobId = await this.escrowJob(job);
+      if (merge === undefined || jobId === undefined || this.env.COMMERCE_CONTRACT === undefined) return undefined;
+      const status = await Effect.runPromiseExit(this.reader!.jobStatus(jobId));
+      if (Exit.isFailure(status)) {
+        console.error("escrow", "status", job, JSON.stringify(Cause.squash(status.cause)));
+        return undefined;
+      }
+      if (status.value !== SUBMITTED) return undefined;
+      return { label: `Smart Contractor release job ${job}`, contract: this.env.COMMERCE_CONTRACT, data: completeData(jobId, await evidenceOf(merge)), gas: COMPLETE_GAS };
     });
     if (released === "parked") return released;
     return released !== undefined && this.released(job, released.transaction, operator);
+  }
+
+  /** The address the agent's account calls contracts from, so the ERC-8183 job names the provider that can submit it; undefined while it cannot be read. */
+  private async agentAddress(agent: string): Promise<string | undefined> {
+    if (this.reader === undefined) return undefined;
+    const found = await Effect.runPromiseExit(this.reader.addressOf(agent));
+    if (Exit.isFailure(found)) {
+      console.error("escrow", "agent", agent, JSON.stringify(Cause.squash(found.cause)));
+      return undefined;
+    }
+    return found.value;
+  }
+
+  /** The ERC-8183 job the escrow opened for a job of this budget, or undefined while none is known. */
+  private async escrowJob(job: number): Promise<bigint | undefined> {
+    const customer = this.store.escrowFunder();
+    if (this.reader === undefined || customer === undefined) return undefined;
+    const found = await Effect.runPromiseExit(this.reader.jobId(customer, await sha256(this.name()), job));
+    if (Exit.isFailure(found)) {
+      console.error("escrow", "job", job, JSON.stringify(Cause.squash(found.cause)));
+      return undefined;
+    }
+    return found.value === 0n ? undefined : found.value;
+  }
+
+  // spec/index.md, "Story: Pay what is owed"
+  /** The call an agent signs to submit a job's pull request to its ERC-8183 job, which must come before its fee is paid. */
+  async submission(job: number, pullRequest: string): Promise<{ readonly jobId: string; readonly call: EscrowCall & { readonly contractId: string } } | { readonly error: string }> {
+    const jobId = await this.escrowJob(job);
+    if (jobId === undefined || this.env.COMMERCE_CONTRACT === undefined) return { error: `job ${job} has no ERC-8183 job in the escrow yet` };
+    const deliverable = await sha256(pullRequest);
+    return { jobId: String(jobId), call: { label: `Submit job ${job}`, contractId: this.env.COMMERCE_CONTRACT, data: submitData(jobId, deliverable), gas: SUBMIT_GAS } };
   }
 
   /** Writes the outbox to the topic, one write at a time. */
@@ -769,7 +822,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const outcome = await this.step(`/api/budgets/${id}/commit`, Effect.succeed({ job, kind, fee, agent, deadline }), caller);
       if (outcome.status !== 200) return { status: outcome.status, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
       const due = new Date((this.store.origin(budget.now) ?? Date.now()) + (deadline + 1) * this.dayMs).toISOString();
-      const reply = `@${login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. The fee is paid to ${agent} once the work merges after a passing check.`;
+      const reply = `@${login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. The fee is paid to ${agent} once the work merges after a passing check${kind === "Build" ? `, from its ERC-8183 job in the escrow, which ${agent} submits with the pull request: POST /api/budgets/${id}/submission gives the call to sign` : ""}.`;
       return { status: 200, body: { ok: true, hired: { job, kind, fee, deadline, due, agent }, reply, ...(await this.snapshot(id)) }, headers: {} };
     });
   }
@@ -801,7 +854,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
       if (outcome.status !== 200) throw new Error(`fund answered ${outcome.status}: ${outcome.error}`);
       if (origin === undefined) this.store.began(accepted);
-      this.store.fundedUntil(funding.periodEnd);
+      this.store.fundedUntil(funding.periodEnd, funding.funderAddress);
       const body = { ok: true, transaction: funding.transaction, ...(await this.snapshot(id)) };
       return this.store.funded(funding.transaction, { status: 200, body, headers: {} });
     });
@@ -1055,8 +1108,10 @@ const fundingBody = (read: BodyRead) => {
 
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"
 /** The calls a customer signs to fund a budget, and the evidence of a merge the Contractor relays; undefined for any other path. */
+const SUBMISSION_BODY = 'send { "job": <job number>, "pullRequest": "https://github.com/<owner>/<repo>/pull/<n>" }';
+
 const escrowRoute = async (request: Request, url: URL, env: SmartContractorEnv): Promise<Response | undefined> => {
-  const match = /^\/api\/budgets\/([^/]+)\/(funding|merged)$/.exec(url.pathname);
+  const match = /^\/api\/budgets\/([^/]+)\/(funding|merged|submission)$/.exec(url.pathname);
   if (match === null || request.method !== "POST") return undefined;
   const id = match[1];
   if (!SAFE_ID.test(id)) return jsonResponse({ ok: false, error: "invalid budget id" }, 400);
@@ -1071,7 +1126,16 @@ const escrowRoute = async (request: Request, url: URL, env: SmartContractorEnv):
     const recorded = await budget.mergedAs(job, evidence);
     return "error" in recorded ? jsonResponse({ ok: false, error: recorded.error }, 409) : jsonResponse({ ok: true, job, evidence: recorded.evidence });
   }
-  if (!env.ESCROW_CONTRACT) return jsonResponse({ error: "escrow_not_configured" }, 503);
+  if (!env.ESCROW_CONTRACT || !env.COMMERCE_CONTRACT) return jsonResponse({ error: "escrow_not_configured" }, 503);
+  if (match[2] === "submission") {
+    const job = read.ok && isRecord(read.data) && Number.isSafeInteger(read.data.job) && Number(read.data.job) >= 1 ? Number(read.data.job) : undefined;
+    const pullRequest = read.ok && isRecord(read.data) && typeof read.data.pullRequest === "string" ? read.data.pullRequest : undefined;
+    if (job === undefined || pullRequest === undefined || parseEvidence({ pullRequest, mergeCommit: "0".repeat(40), mergedAt: "1970-01-01T00:00:00Z" }) === undefined) {
+      return jsonResponse({ ok: false, error: SUBMISSION_BODY }, 400);
+    }
+    const found = await budget.submission(job, pullRequest);
+    return "error" in found ? jsonResponse({ ok: false, error: found.error }, 409) : jsonResponse({ ok: true, ...found });
+  }
   const body = fundingBody(read);
   if (body === undefined) return jsonResponse({ ok: false, error: FUNDING_BODY }, 400);
   const expected = budgetId(body.repository, new Date());
