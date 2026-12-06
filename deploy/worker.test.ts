@@ -116,11 +116,17 @@ const consensusNode = createServer((request, response) => {
       if (escrowCalls.has(mirrorId(transaction))) return response.end(precheck(proto.ResponseCodeEnum.DUPLICATE_TRANSACTION));
       const decoded = decodeCall(`0x${Buffer.from(submitted.functionParameters ?? []).toString("hex")}`);
       const contract = String(submitted.contractId);
-      if (decoded === undefined || !(((decoded.fn === "commit" || decoded.fn === "settle") && contract === ESCROW) || (decoded.fn === "complete" && contract === COMMERCE))) {
-        throw new Error("the Contractor calls only the escrow's commit and settle and the kernel's complete");
+      if (decoded === undefined || !(((decoded.fn === "commit" || decoded.fn === "settle" || decoded.fn === "refundUncommitted") && contract === ESCROW) || (decoded.fn === "complete" && contract === COMMERCE))) {
+        throw new Error("the Contractor calls only the escrow's commit, settle and refundUncommitted and the kernel's complete");
       }
       let budget: string, job: number, ran: boolean;
-      if (decoded.fn === "settle") {
+      if (decoded.fn === "refundUncommitted") {
+        [budget, job] = [decoded.words[1], 0];
+        const key = `${decoded.words[0].slice(24)}/${budget}`;
+        const periodEnd = escrow.periods.get(key);
+        ran = periodEnd !== undefined && Date.now() / 1000 > periodEnd && !escrow.ended.has(key);
+        if (ran) escrow.ended.add(key);
+      } else if (decoded.fn === "settle") {
         [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
         const jobId = escrow.jobs.get(`${decoded.words[0].slice(24)}/${budget}/${job}`);
         const found = jobId === undefined ? undefined : escrow.kernel.get(jobId);
@@ -320,6 +326,8 @@ const escrow = {
   jobs: new Map<string, bigint>(),
   kernel: new Map<bigint, { status: number; budget: string; job: number }>(),
   settled: new Set<bigint>(),
+  periods: new Map<string, number>(),
+  ended: new Set<string>(),
   settleFirst: false,
   calls: [] as { fn: string; budget: string; job: number; words: readonly string[]; transaction: string; payer: string; contract: string; ran: boolean }[],
   refuseNext: undefined as string | undefined,
@@ -337,6 +345,7 @@ const fundInEscrow = ({
 }: { budget: string; units: bigint; periodEnd: number; contract?: string; funds?: string; transaction?: string; funder?: string }) => {
   const topics = [FUNDED, `0x${funds}`, `0x${"0".repeat(24)}${funder.slice(2)}`];
   const logs = [{ contract_id: contract, address: `0x${"0".repeat(36)}1776`, topics, data: `0x${word(units)}${word(BigInt(periodEnd))}` }];
+  if (contract === ESCROW) escrow.periods.set(`${funder.slice(2).toLowerCase()}/${funds}`, periodEnd);
   escrowCalls.set(mirrorId(transaction), { contract_id: contract, result: "SUCCESS", logs });
   return transaction;
 };
@@ -347,13 +356,17 @@ const viewOf = (to: string, data: string): string => {
     const jobId = escrow.jobs.get(`${decoded.words[0].slice(24)}/${decoded.words[1]}/${Number(BigInt(`0x${decoded.words[2]}`))}`) ?? 0n;
     return `0x${word(jobId)}${word(jobId === 0n ? 0n : escrow.settled.has(jobId) ? 2n : 1n)}${word(0n)}`;
   }
+  if (decoded?.fn === "budgets" && to === evmAddress(ESCROW)) {
+    const key = `${decoded.words[0].slice(24)}/${decoded.words[1]}`;
+    return `0x${word(escrow.ended.has(key) ? 4n : escrow.periods.has(key) ? 1n : 0n)}${word(0n).repeat(6)}`;
+  }
   if (decoded?.fn === "getJob" && to === evmAddress(COMMERCE)) {
     const jobId = BigInt(`0x${decoded.words[0]}`);
     const found = escrow.kernel.get(jobId);
     if (found === undefined) throw new Error(`getJob(${jobId}) of a job never opened`);
     return `0x${word(32n)}${word(jobId)}${word(0n).repeat(3)}${word(9n * 32n)}${word(0n).repeat(2)}${word(BigInt(found.status))}${word(0n)}${word(0n)}`;
   }
-  throw new Error(`the Contractor reads only the escrow's jobs and the kernel's getJob, not ${data.slice(0, 10)} on ${to}`);
+  throw new Error(`the Contractor reads only the escrow's jobs and budgets and the kernel's getJob, not ${data.slice(0, 10)} on ${to}`);
 };
 
 const mirrorNode = createServer((request, response) => {
@@ -817,7 +830,7 @@ const tickDays = (snapshot: typeof Clocked.Type) =>
   snapshot.log.flatMap((sent) => (sent.event.type === "tick" ? [{ days: sent.event.days, by: sent.by }] : []));
 
 test(
-  `advances each budget's day from the clock, so a job past its deadline and grace expires (spec/index.md, "Time passes"; spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer")`,
+  `advances each budget's day from the clock, which expires a job past its deadline and grace and ends the period, and has the escrow refund what is uncommitted, with nobody asking (spec/index.md, "Time passes"; spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer"; spec/index.md, "Nobody has to ask for what is not spent")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -855,13 +868,17 @@ test(
     expect(pastGrace.budget.now).toBeGreaterThanOrEqual(6);
     expect(tickDays(pastGrace).slice(0, 2)).toEqual([{ days: 3, by: "Contractor" }, { days: Math.min(endDay + 1, 6) - 3, by: "Contractor" }]);
 
-    const expired = yield* send({ type: "expire", job: 1 }, "Customer");
-    expect(expired).toMatchObject({ status: 200, body: { ok: true, budget: { jobs: { 1: { status: "Expired" } }, refunded: 4000 } } });
-    const ended = yield* send({ type: "endPeriod" }, "Customer");
-    expect(ended).toMatchObject({ status: 200, body: { ok: true, budget: { status: "Ended", uncommitted: 0, refunded: 10000 } } });
-    const settled = yield* decodeClocked(ended.body);
+    expect(pastGrace.log.filter(({ event }) => event.type === "expire" || event.type === "endPeriod")).toEqual([
+      { event: { type: "expire" }, by: "Contractor" },
+      { event: { type: "endPeriod" }, by: "Contractor" },
+    ]);
+    const books = yield* HttpClient.get(`${base}/api/budgets/${id}`).pipe(Effect.flatMap((response) => response.json));
+    expect(books).toMatchObject({ budget: { status: "Ended", uncommitted: 0, refunded: 10000, jobs: { 1: { status: "Expired" } } } });
+    expect((yield* send({ type: "endPeriod" }, "Customer")).status).toBe(409);
+    const settled = pastGrace;
 
     yield* Effect.sleep("1500 millis");
+    expect(escrow.calls.filter((call) => call.budget === hashOf(id) && call.fn === "refundUncommitted")).toMatchObject([{ job: 0, ran: true }]);
     const refused = yield* send({ type: "expire", job: 1 }, "Customer");
     expect(refused.status).toBe(409);
     const afterRefusal = yield* decodeClocked(refused.body);
