@@ -50,8 +50,9 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     try send("B1", { type: "merge", job: 3 }, "Customer", "ana")
     const starter = try send("B1", { type: "release", job: 3, tx: "t0" }, "Contractor", "op")
     try send("B1", { type: "fund", amount: 10000, periodEnd: 30 }, "Customer", "ana")
-    // spec/index.md, "Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers; a starter job also before the budget is funded, with a deadline within a week"; spec/index.md, "MultiAgency can always pay the write and starter fees it committed: they never exceed the retainer less the write and starter fees it paid"
+    // spec/index.md, "Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers; a starter job also before the budget is funded, with a deadline within a week"; spec/index.md, "MultiAgency can always pay the write and starter fees it committed: they never exceed the retainer less the write and starter fees it paid"; spec/index.md, "Jobs are numbered from one to 255"
     const hiring = [
+      try refusal("B1", { type: "commit", job: 256, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 31 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 2, kind: "Build", fee: 5000, agent: "dee", deadline: 10 }, "Contractor", "op"),
@@ -78,7 +79,7 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
       [starting, [starter.status, jobAt(starter, 3).status], hiring, otherMerges, merged, unchecked, released, releases, settled],
       [
         ["Rejected", "Rejected", "Rejected", "accepted"], ["Unfunded", "Paid"],
-        ["Rejected", "accepted", "Rejected", "Rejected", "Rejected", "accepted"], "Rejected", true, "Rejected", "Paid", ["Rejected", "Rejected", "accepted"],
+        ["Rejected", "Rejected", "accepted", "Rejected", "Rejected", "Rejected", "accepted"], "Rejected", true, "Rejected", "Paid", ["Rejected", "Rejected", "accepted"],
         {
           balances: [
             { retainer: 500, funded: 10000, refunded: 0, owed: 0, paid: 0 },
@@ -477,10 +478,13 @@ const askModel = "POST https://api.model.test/v1/chat/completions"
 const listComments = "GET https://api.github.com/repos/acme/widgets/issues/comments?sort=created&direction=desc&per_page=100"
 const postIssue = "POST https://api.github.com/repos/acme/widgets/issues"
 const toPost: Omit<WriteOptions, "bundles"> = { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: true }
+const budgetB7 = "GET https://contractor.test/api/budgets/B7"
+const fundedB7: Reply = { body: { id: "B7", budget: { status: "Active", customer: "0.0.7", retainer: 800, funded: 10000 } } }
+const stoppedB7: Reply = { body: { id: "B7", budget: { status: "Stopped", customer: "0.0.7", retainer: 800, funded: 10000 } } }
 
 /** `write-issues --post` on acme/widgets as recorded: its report, or what it failed with, every request it asked, and what it sent. */
 effect function posting(token: string | undefined, overrides: Record<string, Reply[]>, options: Partial<WriteOptions>) {
-  const { layer, asked } = widgetsRecorded(token, overrides)
+  const { layer, asked } = widgetsRecorded(token, { [budgetB7]: [fundedB7], ...overrides })
   const run = effect {
     provide layer {
       const bundles = try (try FileSystem.FileSystem).makeTempDirectoryScoped()
@@ -498,12 +502,13 @@ effect function posting(token: string | undefined, overrides: Record<string, Rep
   }
 }
 
-// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
-it.effect("Post issues: nothing without a token or a paid retainer; B7's checkable drafts posted as proposed, its label made, a failing run as a new issue and an open issue in place; only the job line the Contractor's own text ends with takes a job, and only its Source: links hide work; a draft whose model wrote such a line is not posted; a re-run posts no work and no job twice", () => effect {
+// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
+it.effect("Post issues: nothing without a token or a paid retainer, only one issue in all before funding and none once stopped; B7's checkable drafts posted as proposed, its label made, a failing run as a new issue and an open issue in place; only the job line the Contractor's own text ends with takes a job, and only its Source: links hide work; a draft whose model wrote such a line is not posted; a re-run posts no work and no job twice", () => effect {
   const noToken = try posting(undefined, {}, {})
   const unpaid = try posting("test-token", {}, { budget: "B8" })
   const [checkable, , personal, declined] = widgets[askModel]
   const first = try posting("test-token", { [askModel]: [checkable, checkable, personal, declined] }, {})
+  const unfunded = try posting("test-token", { [budgetB7]: widgets[budgetB7], [askModel]: [checkable, checkable, personal, declined] }, {})
   const label: unknown = try Effect.try(() => JSON.parse(first.bodies[0] ?? ""))
   const opened = try Effect.try(() => JSON.parse(first.bodies[1] ?? "") as { title: string; body: string; labels: string[] })
   const commented = try Effect.try(() => JSON.parse(first.bodies[2] ?? "") as { body: string })
@@ -531,6 +536,8 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
   const rerun = try posting("test-token", { ...afterFirst, [askModel]: [personal, declined] }, {})
   const resumed = try posting("test-token", { ...afterFirst, [askModel]: [checkable] }, { limit: 1 })
   const fourth = try posting("test-token", { ...afterFirst, [askModel]: [checkable] }, { limit: 1, firstJob: 4 })
+  const unfundedAgain = try posting("test-token", { ...afterFirst, [budgetB7]: widgets[budgetB7], [askModel]: [checkable] }, { limit: 1 })
+  const stopped = try posting("test-token", { [budgetB7]: [stoppedB7], [askModel]: [checkable, checkable, personal, declined] }, {})
   const quoted = { number: 9, title: nine.title, body: quoting, link: nine.html_url, open: true, labels: ["proposed"], assignees: [], notes: [quoting] }
   const withContext = effect (extra: string) => {
     const call = (checkable.body as { choices: { message: { tool_calls: { function: { arguments: string } }[] } }[] }).choices[0].message.tool_calls[0]
@@ -547,6 +554,9 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
     [
       [noToken.failed, noToken.asked],
       [unpaid.failed, unpaid.asked],
+      [unfunded.report?.posted.map((posted) => posted.number), unfunded.report?.issues.length],
+      [unfundedAgain.report?.posted, unfundedAgain.report?.issues.length, unfundedAgain.sent],
+      [stopped.report?.posted, stopped.report?.issues.length, stopped.sent],
       first.report?.posted,
       first.report?.reported.map((reported) => reported.candidate.link),
       first.sent,
@@ -566,6 +576,9 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
     [
       ["NoToken", []],
       ["NotRetained", ["GET https://contractor.test/api/budgets/B8"]],
+      [[8], 2],
+      [[], 1, []],
+      [[], 2, []],
       [
         { number: 8, link: "https://github.com/acme/widgets/issues/8", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/actions/workflows/ci.yml" },
         { number: 1, link: "https://github.com/acme/widgets/issues/1#issuecomment-101", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/issues/1" },
