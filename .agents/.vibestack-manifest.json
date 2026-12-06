@@ -1,13 +1,13 @@
 {
-  "version": "0.3.5",
+  "version": "0.3.7",
   "files": {
     ".agents/claude-settings.json": "1a4a7c7b595ca0024a6e242ce094003aad79e5081e85f746a2fa0bb86cc448dd",
     ".agents/skills/alchemy/SKILL.md": "b0e806d27d53aa70a5d6fc8ae2695f3a8f7eab29c2f8bdd403db2c05df58eef4",
     ".agents/skills/benchmark-checklist/SKILL.md": "7b6018df84cefc7e65625026a4eee354cd1ba7370c96dc767c6051047837af62",
     ".agents/skills/LICENSE.pstack": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
     ".agents/skills/prove/SKILL.md": "25328bc3a5e19ecbb445008bdf2d4b7e78a2b30e444e704aed29d2ab326a0272",
-    ".agents/skills/remote/SKILL.md": "0d4cb7b87b19cdc563d79037ac7b4299dd56b878e48cc787f71643c54c5d6a47",
-    ".agents/skills/worktrees/SKILL.md": "f474d8e3c3637e0978c8978f97bf6e388474c1c8993e854a4daca59e1ea7ce28",
-    "SPEC.md": "0c8ca62ea5fff2f4892dfe17b73c6133fb4fa9196f956e2455d9e74b82952b32"
+    ".agents/skills/remote/SKILL.md": "6135f494b2104f56fbb7f5de8f1e0b54fa484233779f96df913022a554645727",
+    ".agents/skills/worktrees/SKILL.md": "555a96087381b3b287a2cad0f402cde33579e9fc1b068d6ff1c8941f3b3afb18",
+    "SPEC.md": "1c34144222f9389fa03b4128502721ae8b67cbbc5278b00384c7722bd320d9e4"
   }
 }

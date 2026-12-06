@@ -381,8 +381,12 @@ function Start() {
           </div>
         ) : (
           <Steps>
+            <Step n={1} title={`Install our GitHub App, ${config.githubApp.name}`} state={ready}>
+              <p className="text-sm text-muted-foreground">Install it on the repository before you pay: it is how you grant us the repository, and uninstalling it takes the repository back.</p>
+              <a className="action w-fit px-4 py-2" href={config.githubApp.install} target="_blank" rel="noreferrer">Install {config.githubApp.name}</a>
+            </Step>
             <Step
-              n={1}
+              n={2}
               title="Connect a Hedera wallet"
               state={connecting}
               outcome={wallet && (
@@ -394,12 +398,12 @@ function Start() {
             >
               <Button onClick={connect} disabled={connecting.kind === "busy"}>Connect wallet</Button>
             </Step>
-            <Step n={2} title={`Pay the retainer, ${config.retainer.usdc} USDC`} state={retainState} outcome={retaining.kind === "done" && retaining.transactions.length === 0 && <p className="text-sm text-muted-foreground">Already paid for this {config.retainer.per}.</p>}>
+            <Step n={3} title={`Pay the retainer, ${config.retainer.usdc} USDC`} state={retainState} outcome={retaining.kind === "done" && retaining.transactions.length === 0 && <p className="text-sm text-muted-foreground">Already paid for this {config.retainer.per}.</p>}>
               <Button onClick={retain} disabled={id === undefined || retaining.kind === "busy"}>
                 {id === undefined ? "Enter the repository first" : `Pay ${config.retainer.usdc} USDC`}
               </Button>
             </Step>
-            <Step n={3} title="Link your GitHub to this wallet" state={linkState} outcome={github && <p className="text-sm text-muted-foreground">@{github.login} funds from {github.account}</p>}>
+            <Step n={4} title="Link your GitHub to this wallet" state={linkState} outcome={github && <p className="text-sm text-muted-foreground">@{github.login} funds from {github.account}</p>}>
               <p className="text-sm text-muted-foreground">Funds can only come from a wallet a GitHub login has signed for, so refunds and the books name a real person.</p>
               {github === null || github === undefined ? (
                 <a className="action self-start px-4 py-2" href={checkoutSignIn}>Sign in with GitHub</a>
@@ -407,7 +411,7 @@ function Start() {
                 <Button onClick={link} disabled={linking.kind === "busy"}>Link @{github.login} to {wallet?.account}</Button>
               )}
             </Step>
-            <Step n={4} title="Approve and fund the budget" state={fundState}>
+            <Step n={5} title="Approve and fund the budget" state={fundState}>
               <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
                 Budget, USDC
                 <input className="field" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} aria-invalid={!amountValid} />

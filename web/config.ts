@@ -30,6 +30,7 @@ export const config = {
   escrowAddress: import.meta.env.VITE_ESCROW_ADDRESS ?? "",
   multiAgencyAccount: import.meta.env.VITE_MULTIAGENCY_ACCOUNT ?? "",
   retainer: { usdc: 8, per: "week" },
+  githubApp: { name: "General Contractor", install: "https://github.com/apps/general-contractor/installations/new" },
   usdcDecimals: 6,
   links: {
     repository,
