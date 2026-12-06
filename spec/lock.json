@@ -329,7 +329,7 @@
         "b5cc40e55db4"
       ],
       "Story: Read merges and checks / A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them": [
-        "e71020789984",
+        "9632df07d027",
         "93e4213609d6"
       ],
       "## Story: Prove an issue": [

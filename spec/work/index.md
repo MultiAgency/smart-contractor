@@ -270,11 +270,10 @@ The check is read after the merge, on the head commit of the pull request
 whose merge the budget took: when the merge arrives, again on each
 `check_suite` and `status` webhook for that commit, and again a minute later,
 then twice as long each time up to an hour, so a read that failed is never the
-last; until it passes, the budget refuses the pass, or the job's deadline is
-past. A later commit never rides on an earlier pass, and nothing revokes a
-pass. A run that
-was skipped or ended neutral succeeded, as GitHub counts a required check; one
-that failed, was cancelled, timed out or has not finished did not. Where a
+last; until it passes, the budget refuses the pass, or the job expires. A
+later commit never rides on an earlier pass, and nothing revokes a pass. A run
+that was skipped or ended neutral succeeded, as GitHub counts a required check;
+one that failed, was cancelled, timed out or has not finished did not. Where a
 ruleset or the branch's protection names the app a required check must come
 from, only a check run that app made counts for it, so a same-named check from
 another app never stands in; a status names no app, so it never meets such a

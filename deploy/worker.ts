@@ -906,17 +906,19 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   /** Whether the budget took what `send` sends, as of today; a refusal by its rules is an answer, not a failure. */
   private take(send: Effect.Effect<unknown, Rejected | NotTheCaller, Budgets>): Promise<boolean> {
-    return this.gated(async () => {
-      await this.settle();
-      const taken = await this.run(
-        send.pipe(
-          Effect.as(true),
-          Effect.catchTags({ Rejected: () => Effect.succeed(false), NotTheCaller: ({ who }) => Effect.die(`${who} was sent as another caller`) }),
-        ),
-      );
-      if (taken) await this.schedule(await this.current());
-      return taken;
-    });
+    return this.gated(() => this.taking(send));
+  }
+
+  private async taking(send: Effect.Effect<unknown, Rejected | NotTheCaller, Budgets>): Promise<boolean> {
+    await this.settle();
+    const taken = await this.run(
+      send.pipe(
+        Effect.as(true),
+        Effect.catchTags({ Rejected: () => Effect.succeed(false), NotTheCaller: ({ who }) => Effect.die(`${who} was sent as another caller`) }),
+      ),
+    );
+    if (taken) await this.schedule(await this.current());
+    return taken;
   }
 
   // spec/index.md, "Only the budget's customer merges a hired job's pull request, by the job's deadline"; spec/work/index.md, "A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch"
@@ -924,16 +926,21 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return this.take(Budgets.use((budgets) => budgets.send(OWN, { type: "merge", job, who: account }, merger(account))));
   }
 
-  /** When a hired job's deadline ends, in milliseconds since the epoch: the end of its deadline's day; undefined while the budget has no clock or the job is not hired. */
-  async deadlineAt(job: number): Promise<number | undefined> {
+  /** When a hired job expires, in milliseconds since the epoch: the end of the last day of grace after its deadline; undefined while the budget has no clock or the job is not hired. */
+  async expiresAt(job: number): Promise<number | undefined> {
     const budget = await this.current();
     const origin = this.store.origin(budget.now);
-    return origin === undefined || !budget.hired.includes(job) ? undefined : origin + (jobAt(budget, job).deadline + 1) * this.dayMs;
+    return origin === undefined || !budget.hired.includes(job) ? undefined : origin + (jobAt(budget, job).deadline + grace + 1) * this.dayMs;
   }
 
   // spec/index.md, "Only the Contractor records that its check of a hired job's pull request passed"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"
-  async passCheck(job: number, app: string): Promise<boolean> {
-    return this.take(Budgets.use((budgets) => budgets.send(OWN, { type: "passCheck", job, who: app }, checker(app))));
+  /** Records that the check of a job's merged pull request passed, once the budget took its merge: unmerged until then, so a read whose merge never landed records nothing. */
+  async passMergedCheck(job: number, app: string): Promise<"passed" | "refused" | "unmerged"> {
+    return this.gated(async () => {
+      await this.settle();
+      if (!jobAt(await this.current(), job).merged) return "unmerged";
+      return (await this.taking(Budgets.use((budgets) => budgets.send(OWN, { type: "passCheck", job, who: app }, checker(app))))) ? "passed" : "refused";
+    });
   }
 
   // spec/index.md, "Story: Claim a job"
@@ -1063,7 +1070,7 @@ const readGitHub = async <A, E>(env: SmartContractorEnv, installation: number, r
 /** The accounts whose text on an issue is the Contractor's: the App's own, and the account it posts with. */
 const contractors = (env: SmartContractorEnv): string[] => [`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])];
 
-/** Reads the check of commit `sha` for the jobs whose merges wait on it, and records a pass for each such job once it passes; a job whose budget refuses the pass is settled and never read again. */
+/** Reads the check of commit `sha` for the jobs whose merges wait on it, and records a pass for each such job once it passes and its budget took the merge; a job whose budget refuses the pass is settled and never read again, and one whose merge it has not taken is read again until it expires. */
 const readPasses = async (
   env: SmartContractorEnv,
   { installation, slug, sha }: { readonly installation: number; readonly slug: string; readonly sha: string },
@@ -1076,8 +1083,9 @@ const readPasses = async (
     if (!read.ok) return read;
     if (!read.value) continue;
     for (const { budget, job } of awaiting.filter((waiting) => waiting.base === base)) {
-      if (await env.BUDGETS.getByName(budget).passCheck(job, env.GITHUB_APP_SLUG)) passed.push({ budget, job });
-      await settled(budget, job);
+      const outcome = await env.BUDGETS.getByName(budget).passMergedCheck(job, env.GITHUB_APP_SLUG);
+      if (outcome === "passed") passed.push({ budget, job });
+      if (outcome !== "unmerged") await settled(budget, job);
     }
   }
   return { ok: true, value: passed };
@@ -1107,12 +1115,14 @@ const closedPull = async (env: SmartContractorEnv, pull: Closed): Promise<Handle
   for (const { budget, number: job } of read.value) {
     if (!SAFE_ID.test(budget) || !Number.isSafeInteger(job)) continue;
     const taken = env.BUDGETS.getByName(budget);
-    const deadline = (await taken.deadlineAt(job)) ?? Date.now();
-    const waiting = await merges.merged({ budget, job, installation: pull.installation, repository: pull.repository.id, slug: pull.repository.fullName, sha: pull.head, base: pull.base, deadline });
+    const expires = (await taken.expiresAt(job)) ?? Date.now();
+    const merge = { budget, job, installation: pull.installation, repository: pull.repository.id, slug: pull.repository.fullName, sha: pull.head, base: pull.base, expires };
+    const waiting = await merges.merged(merge);
     if (!(await taken.merge(job, account))) {
       if (waiting) await merges.settled(budget, job);
       continue;
     }
+    await merges.took(merge);
     await taken.mergedAs(job, pull.evidence);
     merged.push({ budget, job });
   }
@@ -1128,19 +1138,19 @@ export interface Awaiting {
   readonly base: string;
 }
 
-/** Where a job's check is read: the installation that may read it, the repository by id and name, the merged pull request's head commit and base branch, and until when. */
+/** Where a job's check is read: the installation that may read it, the repository by id and name, the merged pull request's head commit and base branch, and when the job expires. */
 export interface Merge extends Awaiting {
   readonly installation: number;
   readonly repository: number;
   readonly slug: string;
   readonly sha: string;
-  readonly deadline: number;
+  readonly expires: number;
 }
 
 const RETRY_COLUMNS = [
   ["installation", "INTEGER"],
   ["slug", "TEXT"],
-  ["deadline", "INTEGER"],
+  ["expires", "INTEGER"],
   ["tries", "INTEGER NOT NULL DEFAULT 0"],
   ["retry_at", "INTEGER"],
 ] as const;
@@ -1149,8 +1159,8 @@ const RETRY_COLUMNS = [
  * The merges budgets took from GitHub whose check has not passed yet, by the repository's id and the merged pull
  * request's head commit: the only commit a job's check is read on, so a later commit never rides on an earlier pass.
  * The alarm reads each such check again after a minute of the Worker's day, then twice as long each time up to an
- * hour of it, until it passes, the budget refuses the pass, or the job's deadline is past: a read that failed is never
- * the last one.
+ * hour of it, until it passes, the budget refuses the pass, or the job expires: a read that failed is never the last
+ * one.
  */
 export class MergesDO extends DurableObject<SmartContractorEnv> {
   private readonly firstRetryMs: number;
@@ -1169,9 +1179,9 @@ export class MergesDO extends DurableObject<SmartContractorEnv> {
   }
 
   /** The job's check is read on `sha` from now on: the head commit of the pull request whose merge its budget is taking, which is never another; false when the job already waits. */
-  async merged({ budget, job, installation, repository, slug, sha, base, deadline }: Merge): Promise<boolean> {
+  async merged({ budget, job, installation, repository, slug, sha, base, expires }: Merge): Promise<boolean> {
     const written = this.ctx.storage.sql.exec(
-      "INSERT OR IGNORE INTO awaiting (budget, job, repository, sha, base, installation, slug, deadline, retry_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO awaiting (budget, job, repository, sha, base, installation, slug, expires, retry_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       budget,
       job,
       repository,
@@ -1179,11 +1189,28 @@ export class MergesDO extends DurableObject<SmartContractorEnv> {
       base,
       installation,
       slug,
-      deadline,
+      expires,
       Date.now() + this.firstRetryMs,
     ).rowsWritten;
     await this.schedule();
     return written > 0;
+  }
+
+  /** The job's check is read on the head commit of the pull request whose merge its budget took, in place of any an earlier pull request left whose merge it never took. */
+  async took({ budget, job, installation, repository, slug, sha, base, expires }: Merge): Promise<void> {
+    this.ctx.storage.sql.exec(
+      "UPDATE awaiting SET repository = ?, sha = ?, base = ?, installation = ?, slug = ?, expires = ?, tries = 0, retry_at = ? WHERE budget = ? AND job = ?",
+      repository,
+      sha,
+      base,
+      installation,
+      slug,
+      expires,
+      Date.now() + this.firstRetryMs,
+      budget,
+      job,
+    );
+    await this.schedule();
   }
 
   /** The jobs whose check is read on commit `sha` of the repository. */
@@ -1201,7 +1228,7 @@ export class MergesDO extends DurableObject<SmartContractorEnv> {
 
   override async alarm(): Promise<void> {
     const now = Date.now();
-    this.ctx.storage.sql.exec("DELETE FROM awaiting WHERE deadline <= ?", now);
+    this.ctx.storage.sql.exec("DELETE FROM awaiting WHERE expires <= ?", now);
     const due = this.ctx.storage.sql
       .exec<{ installation: number; repository: number; slug: string; sha: string }>(
         "SELECT DISTINCT installation, repository, slug, sha FROM awaiting WHERE retry_at <= ? ORDER BY repository, sha",

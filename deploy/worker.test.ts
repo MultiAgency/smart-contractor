@@ -1,5 +1,5 @@
 import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -793,6 +793,38 @@ const forgetEscrowPeriod = (id: string, transaction: string) =>
     expect(forgotten).toHaveLength(1);
   });
 
+/** Stores a merge awaiting its check in the merges this run's Worker keeps, as a Worker that stopped before its budget took that merge leaves it. */
+const awaitWithoutMerge = (row: { budget: string; job: number; repository: number; sha: string; installation: number; slug: string }) =>
+  Effect.sync(() => {
+    const local = path.resolve(import.meta.dirname, "../.alchemy/local");
+    const files = readdirSync(local, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.endsWith("-MergesDO") && statSync(path.join(local, entry.name)).birthtimeMs >= performance.timeOrigin)
+      .flatMap((dir) =>
+        readdirSync(path.join(local, dir.name))
+          .filter((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite")
+          .map((name) => path.join(local, dir.name, name)),
+      );
+    const stored = files.filter((file) => {
+      const db = new DatabaseSync(file);
+      try {
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'awaiting'").get() === undefined) return false;
+        db.prepare("INSERT INTO awaiting (budget, job, repository, sha, base, installation, slug, expires, tries, retry_at) VALUES (?, ?, ?, ?, 'main', ?, ?, ?, 0, NULL)").run(
+          row.budget,
+          row.job,
+          row.repository,
+          row.sha,
+          row.installation,
+          row.slug,
+          Date.now() + 60_000,
+        );
+        return true;
+      } finally {
+        db.close();
+      }
+    });
+    expect(stored).toHaveLength(1);
+  });
+
 const hmac = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
 test(
@@ -938,6 +970,114 @@ test(
 
     const read = yield* HttpClient.get(`${base}/api/budgets/${budget}`).pipe(Effect.flatMap((response) => response.json));
     expect((read as { log: unknown[] }).log).toEqual([]);
+  }),
+);
+
+test(
+  `records a check that passes after the deadline day of a job merged by it, until the job expires, read again by the alarm with no delivery repeated (spec/work/index.md, "Story: Read merges and checks"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them")`,
+  Effect.gen(function* () {
+    const { url, bearerTokens } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const id = `acme-late-${Date.now()}`;
+    const repository = `acme-${Date.now()}/late`;
+    const repositoryId = 8_000 + (Date.now() % 1_000);
+    const head = "d".repeat(40);
+    const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
+      HttpClient.post(`${base}/api/budgets/${id}/${type}`, {
+        body: HttpBody.jsonUnsafe(carried),
+        headers: { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` },
+      }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    const read = HttpClient.get(`${base}/api/budgets/${id}`).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.map((json) => (json as unknown as { budget: Budget }).budget),
+    );
+
+    yield* linkCustomer(base);
+    yield* retainAsCustomer(base, id);
+    expect((yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: 10000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 120 }) })).status).toBe(200);
+    const today = (yield* read).now;
+    expect((yield* send({ type: "commit", job: 1, kind: "Write", fee: 100, agent: AGENT, deadline: today + 1 }, "Contractor")).status).toBe(200);
+    expect((yield* send({ type: "commit", job: 2, kind: "Write", fee: 100, agent: AGENT, deadline: today + 1 }, "Contractor")).status).toBe(200);
+
+    gitHubClosing.set(`${repository}#5`, [{
+      number: 5,
+      url: `https://github.com/${repository}/issues/5`,
+      body: `## Goal\nWrite it.\n\nContractor budget ${id} job 1`,
+      repository: { databaseId: repositoryId },
+      author: { __typename: "Bot", login: "general-contractor" },
+      labels: { nodes: [{ name: "proposed" }, { name: "agent-ready" }] },
+      comments: { nodes: [] },
+    }]);
+    gitHubRuns.set(head, [{ name: "ci", status: "completed", conclusion: "success" }]);
+    const unmerged = "e".repeat(40);
+    gitHubRuns.set(unmerged, [{ name: "ci", status: "completed", conclusion: "success" }]);
+    const suite = { action: "completed", installation: { id: 4244 }, repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" }, check_suite: { head_sha: unmerged } };
+    const checkSuite = HttpClient.post(`${base}/api/github/webhook`, {
+      body: HttpBody.text(JSON.stringify(suite), "application/json"),
+      headers: { "x-github-event": "check_suite", "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(suite)) },
+    }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    expect(yield* checkSuite).toEqual({ status: 200, body: { ok: true, passed: [] } });
+    yield* awaitWithoutMerge({ budget: id, job: 2, repository: repositoryId, sha: unmerged, installation: 4244, slug: repository });
+    expect(yield* checkSuite).toEqual({ status: 200, body: { ok: true, passed: [] } });
+    expect(jobAt(yield* read, 2)).toMatchObject({ merged: false, passed: false });
+
+    gitHubFailing.add(head);
+    const merged = {
+      action: "closed",
+      installation: { id: 4244 },
+      repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" },
+      pull_request: { number: 5, merged: true, merged_by: { id: githubIds.get("acme-owner"), login: "acme-owner" }, head: { sha: head }, base: { ref: "main" }, html_url: `https://github.com/${repository}/pull/5`, merge_commit_sha: "5".repeat(40), merged_at: "2026-12-06T10:00:00Z" },
+    };
+    const delivered = yield* HttpClient.post(`${base}/api/github/webhook`, {
+      body: HttpBody.text(JSON.stringify(merged), "application/json"),
+      headers: { "x-github-event": "pull_request", "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(merged)) },
+    }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    expect(delivered).toMatchObject({ status: 502, body: { error: "github_unavailable" } });
+
+    const late = yield* read.pipe(
+      Effect.filterOrFail((budget) => budget.now > today + 1, () => new Error("the job's deadline day has not ended yet")),
+      Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
+    );
+    expect(jobAt(late, 1)).toMatchObject({ merged: true, passed: false });
+    gitHubFailing.delete(head);
+    const checked = yield* read.pipe(
+      Effect.filterOrFail((budget) => jobAt(budget, 1).passed, () => new Error("the check that passed after the deadline day is not recorded yet")),
+      Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 20 }),
+    );
+    expect(jobAt(checked, 1).status).not.toBe("Expired");
+
+    const stale = "f".repeat(40);
+    const taken = "0".repeat(40);
+    gitHubRuns.set(stale, [{ name: "ci", status: "completed", conclusion: "success" }]);
+    gitHubRuns.set(taken, [{ name: "ci", status: "in_progress", conclusion: null }]);
+    expect((yield* send({ type: "commit", job: 3, kind: "Write", fee: 100, agent: AGENT, deadline: checked.now + 5 }, "Contractor")).status).toBe(200);
+    yield* awaitWithoutMerge({ budget: id, job: 3, repository: repositoryId, sha: stale, installation: 4244, slug: repository });
+    gitHubClosing.set(`${repository}#6`, [{
+      number: 6,
+      url: `https://github.com/${repository}/issues/6`,
+      body: `## Goal\nWrite more.\n\nContractor budget ${id} job 3`,
+      repository: { databaseId: repositoryId },
+      author: { __typename: "Bot", login: "general-contractor" },
+      labels: { nodes: [{ name: "proposed" }, { name: "agent-ready" }] },
+      comments: { nodes: [] },
+    }]);
+    const mergedLater = {
+      ...merged,
+      pull_request: { ...merged.pull_request, number: 6, head: { sha: taken }, html_url: `https://github.com/${repository}/pull/6`, merge_commit_sha: "6".repeat(40) },
+    };
+    const deliveredLater = yield* HttpClient.post(`${base}/api/github/webhook`, {
+      body: HttpBody.text(JSON.stringify(mergedLater), "application/json"),
+      headers: { "x-github-event": "pull_request", "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(mergedLater)) },
+    }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    expect(deliveredLater).toEqual({ status: 200, body: { ok: true, merged: [{ budget: id, job: 3 }], passed: [] } });
+    yield* Effect.sleep("500 millis");
+    expect(jobAt(yield* read, 3)).toMatchObject({ merged: true, passed: false });
+    gitHubRuns.set(taken, [{ name: "ci", status: "completed", conclusion: "success" }]);
+    const passedLater = yield* read.pipe(
+      Effect.filterOrFail((budget) => jobAt(budget, 3).passed, () => new Error("the check of the merge the budget took is not recorded yet")),
+      Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 20 }),
+    );
+    expect(jobAt(passedLater, 3).merged).toBe(true);
   }),
 );
 
