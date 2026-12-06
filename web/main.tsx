@@ -180,7 +180,7 @@ function Start() {
       <div className="mx-auto flex max-w-5xl flex-col gap-8 rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-col gap-3">
           <h2 id="checkout" className="text-3xl font-light tracking-display sm:text-4xl">Retain MultiAgency</h2>
-          <p className="max-w-md text-muted-foreground">One retainer a week per repository. The work budget is separate, held at cost in escrow. Setup is a five-item checklist.</p>
+          <p className="max-w-md text-muted-foreground">One retainer a week per repository. The work budget is separate, held at cost in escrow. Setup is a six-item checklist.</p>
         </div>
         <div className="flex flex-col items-start gap-4 md:items-end">
           <p className="flex items-baseline gap-2">

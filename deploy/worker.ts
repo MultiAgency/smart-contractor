@@ -18,8 +18,21 @@ import { idOn } from "../src/kinds/endpoint.vibe";
 import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, clock, funder, payer, paymaster } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
-import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
-import { finishSignIn, sessionUser, signInConfigured, startSignIn } from "./github.ts";
+import { SAFE_ID, answer } from "./mcp.ts";
+import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold, refusedBeforeSubmitting } from "./retainer.ts";
+import {
+  MAX_WEBHOOK_BYTES,
+  deliveryOf,
+  finishSignIn,
+  installUrl,
+  sessionUser,
+  signInConfigured,
+  signedBy as signedByGitHub,
+  slugOf,
+  startSignIn,
+} from "./github.ts";
+
+export { InstallationsDO } from "./installations.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
@@ -28,7 +41,6 @@ interface BudgetSnapshot {
 }
 
 const MAX_BODY_BYTES = 16_384;
-const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 
 const securityHeaders = {
   "x-content-type-options": "nosniff",
@@ -58,7 +70,11 @@ type BodyRead =
   | { readonly ok: true; readonly data: unknown }
   | { readonly ok: false; readonly status: 400 | 413; readonly error: string };
 
-const readJsonBounded = async (request: Request, maxBytes: number): Promise<BodyRead> => {
+type BytesRead =
+  | { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> }
+  | { readonly ok: false; readonly status: 400 | 413; readonly error: string };
+
+const readBounded = async (request: Request, maxBytes: number): Promise<BytesRead> => {
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     const parsedLength = Number(contentLength);
@@ -67,7 +83,7 @@ const readJsonBounded = async (request: Request, maxBytes: number): Promise<Body
     }
   }
   if (!request.body) {
-    return { ok: false, status: 400, error: "invalid JSON body" };
+    return { ok: false, status: 400, error: "no request body" };
   }
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -84,7 +100,7 @@ const readJsonBounded = async (request: Request, maxBytes: number): Promise<Body
       chunks.push(value);
     }
   } catch {
-    return { ok: false, status: 400, error: "invalid JSON body" };
+    return { ok: false, status: 400, error: "unreadable request body" };
   }
   const merged = new Uint8Array(total);
   let offset = 0;
@@ -92,11 +108,21 @@ const readJsonBounded = async (request: Request, maxBytes: number): Promise<Body
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return { ok: true, bytes: merged };
+};
+
+const parseJson = (bytes: Uint8Array<ArrayBuffer>): { readonly ok: true; readonly data: unknown } | undefined => {
   try {
-    return { ok: true, data: JSON.parse(new TextDecoder().decode(merged)) as unknown };
+    return { ok: true, data: JSON.parse(new TextDecoder().decode(bytes)) as unknown };
   } catch {
-    return { ok: false, status: 400, error: "invalid JSON body" };
+    return undefined;
   }
+};
+
+const readJsonBounded = async (request: Request, maxBytes: number): Promise<BodyRead> => {
+  const read = await readBounded(request, maxBytes);
+  if (!read.ok) return read.status === 413 ? read : { ok: false, status: 400, error: "invalid JSON body" };
+  return parseJson(read.bytes) ?? { ok: false, status: 400, error: "invalid JSON body" };
 };
 
 class Unreadable extends Data.TaggedError("Unreadable")<{ readonly status: 400 | 413; readonly error: string }> {}
@@ -111,6 +137,11 @@ const carried = (read: BodyRead): Effect.Effect<Record<string, unknown>, Unreada
 
 const FUND_BODY = 'the body names only the escrow transaction that funded the budget: { "transaction": "0.0.1234@1700000000.000000000" }';
 const NOT_LINKED = "link the funding account to a GitHub login at /link first";
+const UNCONFIRMED: Answer = {
+  status: 503,
+  body: { error: "payment_unconfirmed", message: "The payment may still go through. Retry with the same payment: it is never charged twice." },
+  headers: {},
+};
 const FUNDING_UNCONFIRMED = "The mirror node does not have the transaction yet. Retry with the same transaction: it is never counted twice.";
 
 /** The escrow transaction a request to fund names, when its body names that and nothing else. */
@@ -509,8 +540,9 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     );
   }
 
-  /** The build jobs whose fee is next committed in the escrow. */
+  /** The build jobs whose fee is next committed in the escrow: none while the budget has no escrow period recorded, as one funded before it was kept. */
   private toCommit(budget: Budget): number[] {
+    if (this.store.escrowPeriodEnd() === undefined) return [];
     return buildJobs(budget).filter((job) => this.escrowDue(job, "commit"));
   }
 
@@ -705,25 +737,25 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const seen = this.store.payment(held.identity);
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
       const budget = await this.settle();
-      if (seen === undefined) {
-        if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
-          const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
-          return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
+      if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
+        const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
+        if (seen !== undefined) {
+          const paid = await this.landed(held);
+          if (paid === undefined) return UNCONFIRMED;
+          if (paid) return this.paidButRefused(id, held, held.identity.transaction, error, {});
+          this.store.release(held.identity);
         }
-        this.store.hold(held.identity);
+        return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
       }
+      if (seen === undefined) this.store.hold(held.identity);
       const settlement = await collect(this.env, held).catch((error: unknown) => {
         console.error("settle", error);
         return undefined;
       });
       let transaction = settlement?.success ? settlement.transaction : undefined;
       if (transaction === undefined) {
-        const inDoubt = settlement === undefined || /DUPLICATE_TRANSACTION/.test(settlement.errorMessage ?? "");
-        const paid = inDoubt ? await credited(this.env, held, 6) : false;
-        if (paid === undefined) {
-          const message = "The payment may still go through. Retry with the same payment: it is never charged twice.";
-          return { status: 503, body: { error: "payment_unconfirmed", message }, headers: {} };
-        }
+        const paid = seen === undefined && refusedBeforeSubmitting(settlement) ? false : await this.landed(held);
+        if (paid === undefined) return UNCONFIRMED;
         if (paid) transaction = held.identity.transaction;
       }
       if (transaction === undefined) {
@@ -735,11 +767,9 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const headers = settlement?.success ? settlement.headers : {};
       await this.settle();
       const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
-      const snapshot = await this.snapshot(id);
-      if (outcome.status === 200) return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...snapshot }, headers });
+      if (outcome.status === 200) return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...(await this.snapshot(id)) }, headers });
       if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
-      console.error("retain paid but refused", id, transaction);
-      return this.store.settled(held.identity, { status: 409, body: { ok: false, error: outcome.error, snapshot, transaction }, headers });
+      return this.paidButRefused(id, held, transaction, outcome.error, headers);
     });
   }
 
@@ -768,6 +798,19 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const reply = `@${login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. The fee is paid to ${agent} once the work merges after a passing check.`;
       return { status: 200, body: { ok: true, hired: { job, kind, fee, deadline, due, agent }, reply, ...(await this.snapshot(id)) }, headers: {} };
     });
+  }
+
+  private landed(held: Held): Promise<boolean | undefined> {
+    return credited(this.env, held, 6).catch((error: unknown) => {
+      console.error("mirror", error);
+      return undefined;
+    });
+  }
+
+  private async paidButRefused(id: string, held: Held, transaction: string, error: string, headers: Record<string, string>): Promise<Answer> {
+    console.error("retain paid but refused", id, transaction);
+    const snapshot = await this.snapshot(id);
+    return this.store.settled(held.identity, { status: 409, body: { ok: false, error, snapshot, transaction }, headers });
   }
 
   // spec/index.md, "Story: Fund a budget"
@@ -837,6 +880,36 @@ export class PaymentsDO extends DurableObject {
     return row?.fingerprint === fingerprint ? row.budget : undefined;
   }
 }
+
+/** A delivery from the App: refused unless GitHub signed exactly these bytes with the webhook secret; installation and repository events update which repositories the Contractor may work on. */
+const webhook = async (request: Request, env: SmartContractorEnv): Promise<{ readonly status: number; readonly body: unknown }> => {
+  if (env.GITHUB_WEBHOOK_SECRET === undefined) return { status: 503, body: { error: "github_not_configured" } };
+  const read = await readBounded(request, MAX_WEBHOOK_BYTES);
+  if (!read.ok) return { status: read.status, body: { ok: false, error: read.error } };
+  if (!(await signedByGitHub(env.GITHUB_WEBHOOK_SECRET, read.bytes, request.headers.get("x-hub-signature-256")))) {
+    return { status: 401, body: { ok: false, error: "not signed with the App's webhook secret" } };
+  }
+  const event = request.headers.get("x-github-event") ?? "";
+  const payload = parseJson(read.bytes);
+  const delivery = payload === undefined ? undefined : deliveryOf(event, payload.data);
+  if (delivery === undefined) return { status: 400, body: { ok: false, error: `not what GitHub sends for ${event || "an event"}` } };
+  if (delivery.kind === "ignored") return { status: 202, body: { ok: true, ignored: delivery.event } };
+  const applied = await env.INSTALLATIONS.getByName("installations").apply(read.bytes, delivery.change);
+  return { status: 200, body: { ok: true, applied } };
+};
+
+const REPOSITORY_PATH = /^\/api\/github\/repos\/([^/]+)\/([^/]+)$/;
+
+/**
+ * Whether the App is installed on a public repository, and where to install it. Anyone may ask, so a private
+ * repository answers as one the App is not installed on: the route never confirms that a guessed private name exists.
+ */
+const installation = async (match: RegExpExecArray, env: SmartContractorEnv): Promise<Response> => {
+  const slug = slugOf(match[1] ?? "", match[2] ?? "");
+  if (slug === undefined) return jsonResponse({ ok: false, error: "not a repository: /api/github/repos/<owner>/<name>" }, 400);
+  const installed = (await env.INSTALLATIONS.getByName("installations").installation(slug))?.private === false;
+  return jsonResponse({ repository: slug, installed, install: installUrl(env) });
+};
 
 // spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"
 /** Each GitHub user's link to the Hedera account it is paid at, and the one challenge it may sign next, kept under the user's id: a login can change hands, an id never does. */
@@ -1068,16 +1141,33 @@ const escrowRoute = async (request: Request, url: URL, env: SmartContractorEnv):
   return jsonResponse({ calls, periodEnd, ...(body.goal === undefined ? {} : { goal: body.goal }) });
 };
 
-export default {
-  async fetch(request, env) {
+const worker = {
+  async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true });
+    }
+    if (url.pathname === "/api/github/webhook") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      const { status, body } = await webhook(request, env);
+      return jsonResponse(body, status);
+    }
+    const repository = REPOSITORY_PATH.exec(url.pathname);
+    if (repository !== null) {
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      return installation(repository, env);
     }
     const agents = await agentRoute(request, url, env);
     if (agents !== undefined) return agents;
     const escrowCalls = await escrowRoute(request, url, env);
     if (escrowCalls !== undefined) return escrowCalls;
+    if (url.pathname === "/api/mcp") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405, { allow: "POST" });
+      const read = await readJsonBounded(request, MAX_BODY_BYTES);
+      if (!read.ok) return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: read.error } }, read.status);
+      const answered = await answer(read.data, url.origin, request.headers.get("authorization"), (routed) => worker.fetch(routed, env));
+      return answered === undefined ? new Response(null, { status: 202, headers: securityHeaders }) : jsonResponse(answered);
+    }
     const route = parseBudgetPath(request.method, url.pathname);
     if (route.kind === "invalid") {
       return jsonResponse({ ok: false, error: "invalid budget id" }, 400);
@@ -1135,3 +1225,5 @@ export default {
     return jsonResponse(body, status);
   },
 } satisfies ExportedHandler<SmartContractorEnv>;
+
+export default worker;

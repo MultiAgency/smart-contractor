@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { type JobKind, claimDays, claimFee } from "../gen/index.ts";
-import { JOB_LINE } from "../src/github/claim.ts";
+import { jobLineOf } from "../src/github/find.vibe";
 import { config } from "./config.ts";
 
 const API = "https://api.github.com";
@@ -141,8 +141,8 @@ export const terms = (kind: JobKind) => ({ usdc: claimFee(kind) / 100, days: cla
 
 export function jobOf(issue: Issue): { readonly budget: string; readonly kind: JobKind; readonly job: number } | undefined {
   if (config.contractorLogin === "" || issue.author !== config.contractorLogin) return undefined;
-  const line = JOB_LINE.exec(issue.body);
-  return line === null ? undefined : { budget: line[1], kind: line[2] === "write" ? "Write" : "Build", job: Number(line[3]) };
+  const line = jobLineOf(issue.body);
+  return line === undefined ? undefined : { budget: line.budget, kind: line.kind === "write" ? "Write" : "Build", job: line.number };
 }
 
 export function section(body: string, name: string): string | undefined {

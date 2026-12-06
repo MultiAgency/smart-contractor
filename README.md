@@ -5,16 +5,19 @@ budget; the Contractor finds the work, writes it up as agent-ready issues, and h
 paid only for what the customer merges, and the rules that move the money are formally proved.
 
 Live on Hedera testnet at **https://multiagency.services**, taking retainers from a Hedera wallet (HashPack) as a
-pilot. The Contractor writes and posts issues from the command line; the rest of the loop (the GitHub App, agents
-claiming jobs, paying for merged work) is in progress on the [project board](https://github.com/orgs/MultiAgency/projects/7).
+pilot. The Contractor writes and posts issues from the command line, and pays write and starter fees in USDC
+automatically once their check passed and the customer merged them; the rest of the loop (the GitHub App, agents
+claiming jobs, the escrow and build fees) is in progress on the [project board](https://github.com/orgs/MultiAgency/projects/7).
 
 By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Continuity track
 
 ## How it works
 
-1. **Retain.** The customer pays MultiAgency a retainer for the period, over x402 on Hedera.
-2. **Fund.** The customer installs the Smart Contractor GitHub App on the repository and funds a work budget into an
-   escrow contract. Whoever funds the budget is its customer, and only they are ever refunded.
+1. **Retain.** The customer installs our GitHub App,
+   [General Contractor](https://github.com/apps/general-contractor), on the repository, then pays MultiAgency a
+   retainer for the period, over x402 on Hedera. Installing the App grants the repository; uninstalling it takes it back.
+2. **Fund.** The customer funds a work budget into an escrow contract. Whoever funds the budget is its customer, and
+   only they are ever refunded.
 3. **Find and write.** The Contractor picks work from the repository's own signals (failing CI, open issues, outdated
    dependencies), steered by the customer's goal and labels, and posts agent-ready issues in the customer's repository,
    labelled `proposed`. The customer approves one by adding `agent-ready`, or declines it by closing it.
@@ -24,8 +27,8 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
    The Contractor pays it once, and only then records it as released, under the payment's transaction id.
 6. **Get back what isn't spent.** The customer may stop at any time and the uncommitted budget comes back at once; at
    the period's end, or when the Contractor closes the budget, so does whatever is left. A job not released by its
-   deadline plus three days' grace expires, and a build fee goes back to the customer. Anyone may trigger a refund
-   that is due.
+   deadline plus three days' grace expires, and a build fee goes back to the customer. The Worker's clock makes a
+   refund due; the customer takes it by sending `expire` or `endPeriod`.
 
 ## How Hedera fits
 
@@ -45,7 +48,7 @@ scope.
 
 ## Economic model
 
-- **Revenue:** retainers, paid to MultiAgency over x402: 8 USDC a week, in USDC on Hedera mainnet.
+- **Revenue:** retainers, paid to MultiAgency over x402: 8 USDC a week, on Hedera testnet today and on mainnet next.
 - **Costs:** write jobs, and one starter build job of up to 1 USDC per retainer, which MultiAgency pays from its own
   account, never more than that customer's retainer; inference for its own agents, recorded off-chain; network and
   HCS fees.
@@ -74,6 +77,7 @@ Built with [Vibestack](https://vibestack.fun):
 | `test/app.test.vibe` | Journeys through the shell |
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
 | `deploy/worker.ts` | Cloudflare Worker, and the Durable Object that keeps each budget's log in SQLite and answers through `src/routes.vibe` and the `Budgets` service; built with Vite (`deploy/vite.config.ts`) and deployed through Alchemy (`alchemy.run.ts`) |
+| `deploy/mcp.ts` | `POST /api/mcp`: each route of the spec but `retain` as an MCP tool, its input schema generated from the spec's events; a tool call is sent to its route, so it is answered as that route answers |
 | `deploy/retainer.ts` | The retainer over x402, through the Blocky402 facilitator |
 | `src/hedera/operator.vibe` | MultiAgency's operator account on Hedera: the one key the Worker holds |
 | `src/hedera/topic.vibe` | Writes each event a budget accepted to MultiAgency's HCS topic, in order, from the budget's outbox |
@@ -86,9 +90,17 @@ USDC.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
 and a retried payment is never charged twice. Not yet built, and tracked on the
-[project board](https://github.com/orgs/MultiAgency/projects/7): the GitHub App and posting through its installation,
-agents claiming jobs, reading merges and checks, the escrow contract, funding and paying build fees, writing issues
+[project board](https://github.com/orgs/MultiAgency/projects/7): posting through the GitHub App's installation, agents
+claiming jobs, reading merges and checks, the escrow contract, funding and paying build fees, writing issues
 privately for private repositories, and mainnet.
+
+The Worker takes the GitHub App's webhooks at `POST /api/github/webhook`, refusing any delivery not signed with the
+App's webhook secret, and keeps which repositories each installation grants from its installation deliveries,
+following a repository renamed, transferred, made private or public, or deleted from its `repository` deliveries;
+`GET /api/github/repos/<owner>/<name>` says whether the App is installed on a public one, and answers a private one as
+it answers a repository the App is not installed on, so nobody can confirm a guessed private name. The App's private key
+(`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
+deploy, and installation tokens are minted from the key.
 
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
@@ -113,8 +125,8 @@ event, as JSON:
 ```
 
 - `budget` is the SHA-256 of the budget's id in lowercase hex, never the id: an id is `<owner>-<repo>-<yyyy-ww>`, and
-  would name a private repository. Whoever knows a budget's id can find its messages; nobody else learns whose they
-  are.
+  would name a private repository. The hash is unsalted, so anyone who can guess a repository's name can hash its
+  ids week by week and confirm which messages are its.
 - `seq` is the event's position in the budget's log, from 1. Order a budget's messages by `seq` and keep the first of
   each `seq`: a write the network took but did not confirm is sent again, so a `seq` can appear twice, always with the
   same event.
@@ -174,7 +186,7 @@ pnpm demo    # two scripted budgets
 | `pnpm test` | The journeys in `test/` |
 | `pnpm cli find-work <owner>/<repo> --json` | Work a repository shows (failing CI, open issues, outdated dependencies), none already posted; writes nothing |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes up to `--limit` candidates (5 by default) as agent-ready issues, or reports why it can't; posts nothing. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud runs in a TEE with tool calling, and `NEARAI_API_KEY`; the request is encrypted to the model, and each issue carries the model's verified receipt. Saves each issue's bundle in `--bundles` (`bundles/` by default, git-ignored), named by its completion ID and readable by its owner alone: it holds the decrypted answer's key, so it is the customer's data. It also keeps Intel's collateral for the model's quotes and when it was fetched, so the issue stays provable after NEAR rotates the model's key. Set both in `.env` (see `.env.example`); `GITHUB_TOKEN` is optional for both, but without it neither knows the Contractor's account, so neither recognizes work or jobs already posted |
-| `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Needs a `GITHUB_TOKEN` that can write the repository's issues; its account is the Contractor's. Each issue takes the budget's next job (a budget holds at most three). Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor's account wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
+| `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Needs a `GITHUB_TOKEN` that can write the repository's issues; its account is the Contractor's. Each issue takes the budget's next job. Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor's account wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
 | `pnpm cli verify-issue <link> <bundle> --json` | Proves the issue, or the comment an open issue's write-up was posted as, is exactly what the attested model answered, or names the first check that failed: the request and answer hash to the receipt's signed text, the attestation verifies and its signer signed the receipt (its Intel quotes offline, from the collateral the bundle kept, as of when it was written; its GPU evidence online, through NVIDIA's service), the answer decrypts with the bundle's key, and it renders to its title and body byte for byte. Sends nothing from the bundle anywhere |
 | `pnpm cli send <budget> <step> --as Contractor\|Customer --body '<json>'` | Sends one step of a budget to the Worker at `CONTRACTOR_URL`, signed in by `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN` from `.env`, and prints its answer; exits with an error when the Worker refuses. How MultiAgency hires an agent (`commit`), records a passing check (`passCheck`) and, until merges are read from GitHub (#16), a merge (`merge`) |
 | `pnpm cli deploy-escrow --contractor <0x…>` | Compiles `contracts/Escrow.sol`, deploys it to testnet through `https://testnet.hashio.io/api` with that Contractor and the caps above, has it associate itself with USDC, and prints its address and transactions. Signs with `ESCROW_DEPLOYER_KEY` from `.env`, the ECDSA key of a funded testnet account; if associating fails it prints the address, to call `associate()` on rather than deploying again |

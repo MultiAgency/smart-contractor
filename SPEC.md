@@ -237,8 +237,10 @@ or multi-target owners configure them in `vibestack.json`
     "targets": ["rust", "ts"],
     "runtime": "effect",
     "faces": { "effect": true, "store": false, "react": true, "uniffi": false, "hypothesis": false, "proptest": true },
-    "stages": { "types": "cargo", "tests": "cargo", "explore": "skip", "verify": "none" },
+    "stages": { "types": "cargo", "tests": "cargo", "explore": "skip", "verify": "none", "format": "auto", "audit": "auto" },
     "verify": "kani",
+    "testCommand": "cargo test --workspace",
+    "verifyCommand": "cargo kani --workspace",
     "drivers": { "api": { "command": "cargo run --bin driver", "timeoutMs": 15000, "cache": true } }
   }
   ```
@@ -248,14 +250,40 @@ or multi-target owners configure them in `vibestack.json`
   Supported `lang` values are `"vibelang"`, `"ts"`, `"rust"`, `"python"`,
   `"solidity"`, `"solana"`, `"swift"`, `"kotlin"`, and `"specs-only"` (auto-detected
   from `Anchor.toml`, `foundry.toml`, `Cargo.toml`, `pyproject.toml`,
-  `Package.swift`, `build.gradle.kts`, or `package.json` when omitted).
+  `Package.swift`, `build.gradle.kts`, or `package.json` when omitted); all 8
+  executable languages have registered `TargetBackend` implementations
+  (including native Swift and Kotlin backends with emission, `replay`, `types`,
+  and `tests`).
   `targets` allows one spec area to emit multiple language cores side by side.
   `faces.proptest` (default `true` for Rust) enables auto-generated `proptest`
   property tests in `gen/tests/properties.rs`, and `faces.hypothesis` enables
   auto-generated Hypothesis property suites in `gen/test_properties.py`.
-  `runtime` selects `"effect"` (default) or `"plain"` for TypeScript owners.
-  `verify` enables target-native formal verifiers (`"none"`, `"kani"`,
-  `"verus"`, `"halmos"`, `"kontrol"`, `"crosshair"`, `"custom"`). Merged with
+  `runtime` selects `"effect"` (default) or `"plain"` for TypeScript owners
+  (emitting `gen/<m>.kinds.ts` whenever `everything__plugin` `EveryEndpoint` /
+  `EveryMount` instances are present).
+  `stages.types` supports `"auto"`, `"vibelang"`, `"tsc"`, `"cargo"` (single-pass
+  strict Clippy via `CLIPPY_CONF_DIR` + `cargo fmt --check`), `"pyright"`,
+  `"basedpyright"`, `"ty"`, `"mypy"` (with `PYTHONPYCACHEPREFIX` under
+  `.spec-cache/pycache`), `"forge"`, `"anchor"`, `"swift"`, `"kotlin"`,
+  `"gradle"`, and `"skip"`; `stages.format` controls formatting checks (`"auto"`
+  or `"skip"`), and `stages.audit` (`"auto"` or `"skip"`) controls dependency
+  and static security audits (`cargo-audit`/`cargo-deny`, `pip-audit`,
+  `aderyn`/`slither`). Passing `--frozen` to `vibestack check` also enforces
+  lockfile integrity (`cargo --locked`, `uv lock --check`) in addition to
+  refusing unwritten `spec/lock.json` review changes, while
+  `vibestack check --only <stage|owner>` runs a focused subset of stages or
+  owners without modifying `spec/lock.json`.
+  `testCommand` and `verifyCommand` configure custom per-owner test/verification
+  commands (`stages.tests: "custom"` / `stages.verify: "custom"`).
+  `verify` enables target-native formal verifiers and static auditors
+  (`"none"`, `"kani"`, `"verus"`, `"halmos"`, `"kontrol"`, `"slither"`,
+  `"aderyn"`, `"audit"`, `"crosshair"`, `"custom"`). Solidity owners support
+  native Foundry trace `replay` alongside `aderyn`/`slither` audits; Solana
+  owners emit `gen/src/<m>_spec.rs`, `gen/tests/solana_replay.rs`,
+  `gen/tests/solana_properties.rs`, and `gen/<m>.solana_spec_meta.json` via
+  `packages/vibestack/src/gen/solana.ts` and verify Anchor IDL drift against
+  `anchor idl build`. Cargo workspace member crates (`crates/*`) are scanned
+  automatically for spec citations, driver isolation, and story QA. Merged with
   `package.json#specOwners`.
 - **`defaults`**, **`explore`**, **`studio`**, **`drivers`**, **`spec.dir`**,
   **`mode`**, **`cacheDir`**, **`stages`**: set default
@@ -264,7 +292,7 @@ or multi-target owners configure them in `vibestack.json`
   Studio's `dev`/`build`/`check` commands for polyglot repos, register root
   conformance drivers, or override the spec root, legacy mode (`"vibelang"`,
   `"typescript"`, or `"specs-only"`), cache directory, or stage runners
-  (`types`, `tests`, `explore`, `verify`).
+  (`types`, `tests`, `explore`, `verify`, `format`, `audit`).
 - **Open-set targets and target version locking (`packages/create-vibestack`)**:
   `create-vibestack --target <name>` resolves `npm:<pkg>` kits first, then any
   dynamically discovered directory under `targets/<name>/` (with a manifest),
@@ -878,9 +906,13 @@ under `src/`.
 ## Checking harder
 
 Simulation is seeded from what it simulates and the fixed profile, so a run
-repeats exactly; exploring the page does not. `pnpm all check -- --nightly`
-uses the larger nightly profile, explores each page five times as long, and
-always checks afresh.
+repeats exactly; exploring the page does not. `vibestack check --nightly`
+(or `pnpm all check -- --nightly`, setting `VIBESTACK_NIGHTLY=1` for target
+runners and verifiers such as Halmos `--loop 4`, Kontrol `--max-depth 1000`,
+and Trident fuzzing) uses the larger nightly profile, explores each page five
+times as long, and always checks afresh. A
+failing `always` rule or an unreached `sometimes` goal prints its seed and the
+`pnpm exec quint run` command that replays it.
 
 To check a model exhaustively up to a depth with the Apalache model checker
 (needs Java 17+, downloads Apalache on first use):

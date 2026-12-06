@@ -12,7 +12,7 @@ export interface Found extends Candidate {
 /** A dependency the manifest pins, and the version range it asks for. */
 export interface Dependency { readonly name: string; readonly range: string }
 
-const budgetLine = /^Contractor budget (\S+) (?:(?:write|build) )?job (\d+)\s*$/m
+const budgetLine = /^Contractor budget (\S+) (?:(write|build) )?job (\d{1,9})\s*$/
 const linkPattern = /https?:\/\/[^\s)>\]"']+/g
 
 /**
@@ -24,19 +24,34 @@ export function isPosted(issue: Issue): boolean {
   return issue.labels.includes("proposed") || issue.labels.includes("agent-ready")
 }
 
-/** The jobs the posted issues among `issues` are for, by the budget lines the Contractor wrote on them, whether the issue is open or closed. */
-export function postedJobs(issues: readonly Issue[]): Job[] {
-  return issues.filter(isPosted).flatMap((issue) => issue.notes.flatMap((note) => [...note.matchAll(new RegExp(budgetLine.source, "gm"))].map((line) => ({ budget: line[1], number: Number(line[2]) }))))
+/** The jobs the posted issues among `issues` are for, by the job line each note the Contractor wrote on them ends with, whether the issue is open or closed. */
+/** The job a text the Contractor wrote is for: its last non-blank line, when that is a job line, never a line before it. */
+export function jobLineOf(text: string): { readonly budget: string; readonly kind: "write" | "build" | undefined; readonly number: number } | undefined {
+  const line = budgetLine.exec(text.split("\n").filter((each) => each.trim() !== "").at(-1) ?? "")
+  return line === null ? undefined : { budget: line[1], kind: line[2] === "write" || line[2] === "build" ? line[2] : undefined, number: Number(line[3]) }
 }
 
-/** Every link the Contractor wrote on the posted issues among `issues`, and their own: the sources of work they were written from. */
+export function postedJobs(issues: readonly Issue[]): Job[] {
+  return issues.filter(isPosted).flatMap((issue) => issue.notes.flatMap((note) => {
+    const line = jobLineOf(note)
+    return line === undefined ? [] : [{ budget: line.budget, number: line.number }]
+  }))
+}
+
+/** The links on the `Source:` lines the Contractor wrote on the posted issues among `issues`, and their own: the sources of work they were written from. */
 export function postedLinks(issues: readonly Issue[]): string[] {
   const links = new Set<string>()
   for (const issue of issues.filter(isPosted)) {
     links.add(issue.link)
-    for (const link of issue.notes.flatMap((note) => note.match(linkPattern) ?? [])) links.add(link)
+    const sources = issue.notes.flatMap((note) => note.split("\n")).filter((line) => line.startsWith("Source: "))
+    for (const link of sources.flatMap((line) => line.match(linkPattern) ?? [])) links.add(link)
   }
   return [...links]
+}
+
+/** Whether text written for an issue has a line that could pass for the Contractor's own: a job line, or a `Source:` line. */
+export function forgesALine(text: string): boolean {
+  return text.split("\n").map((line) => line.trim()).some((line) => budgetLine.test(line) || line.startsWith("Source:"))
 }
 
 /** The manifest's text as an object, or nothing where it is not JSON. */

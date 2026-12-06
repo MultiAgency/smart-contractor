@@ -239,6 +239,15 @@ export function Setup() {
         <ol className="flex flex-col divide-y divide-border rounded-2xl border border-border bg-card" aria-label="Setup checklist">
           <Row
             n={1}
+            icon="setup"
+            title={`Install ${config.githubApp.name}`}
+            hint="Install our GitHub App on the repository before you pay: it is how you grant us the repository, and uninstalling it takes the repository back."
+            state={ready}
+            current={false}
+            action={<a className="action px-4 py-2" href={config.githubApp.install} target="_blank" rel="noreferrer">Install <span aria-hidden="true" className="nudge">→</span></a>}
+          />
+          <Row
+            n={2}
             icon="wallet"
             title="Connect wallet"
             hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : "A Hedera wallet such as HashPack, over WalletConnect."}
@@ -253,37 +262,37 @@ export function Setup() {
             )}
           />
           <Row
-            n={2}
+            n={3}
             icon="coin"
             title="Pay retainer"
             hint={id === undefined ? "Enter the repository first." : `${config.retainer.usdc}.00 USDC for this ${config.retainer.per}, over x402.`}
             state={retainState}
             current={current === 1}
-            after="After step 1"
+            after="After step 2"
             action={<button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={id === undefined || retaining.kind === "busy"}>Pay <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={retaining.kind === "done" && retaining.transactions.length === 0 ? `Already paid for this ${config.retainer.per}.` : `Paid for this ${config.retainer.per}.`}
           />
           <Row
-            n={3}
+            n={4}
             icon="globe"
             title="Link GitHub repo"
             hint="Funds can only come from a wallet a GitHub login has signed for, so refunds and the books name a real person."
             state={linkState}
             current={current === 2}
-            after={retaining.kind === "done" ? "After step 1" : "After step 2"}
+            after={retaining.kind === "done" ? "After step 2" : "After step 3"}
             action={github === null || github === undefined ? <a className="action px-4 py-2" href={checkoutSignIn}>Link <span aria-hidden="true" className="nudge">→</span></a> : <button type="button" className="action px-4 py-2" onClick={link} disabled={linking.kind === "busy"}>Link <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={github && `@${github.login} funds from ${github.account}`}
           >
             {github !== null && github !== undefined && <p className="text-sm text-muted-foreground">Signs a message linking @{github.login} to {wallet?.account}.</p>}
           </Row>
           <Row
-            n={4}
+            n={5}
             icon="budget"
             title="Fund budget"
             hint="Two signatures: one lets the escrow take this amount of USDC, the other moves it in."
             state={fundState}
             current={current === 3}
-            after="After step 3"
+            after="After step 4"
             action={<button type="button" className="action px-4 py-2" onClick={fund} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Fund" : "Record"}</button>}
             outcome="Funded and held in escrow."
           >
@@ -297,13 +306,13 @@ export function Setup() {
             </label>
           </Row>
           <Row
-            n={5}
+            n={6}
             icon="issues"
             title="Approve first issues"
             hint="The Contractor writes drafts labelled proposed. Label one agent-ready on GitHub to open it to agents."
             state={reviewState}
             current={current === 4}
-            after="After step 4"
+            after="After step 5"
             action={<Link to="/app/issues" className="action px-4 py-2">Review <span aria-hidden="true" className="nudge">→</span></Link>}
             outcome={`${approved} open to agents.`}
           />
