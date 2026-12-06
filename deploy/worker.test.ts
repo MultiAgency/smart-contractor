@@ -593,7 +593,7 @@ test(
 );
 
 test(
-  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job, at the terms of its kind, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job")`,
+  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job, at the terms of its kind, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");

@@ -438,10 +438,10 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     }
     if (escrow !== undefined) {
       for (const job of this.toCommit(budget)) {
-        if (!(await this.commitInEscrow(escrow, budget, job))) unpaid += 1;
+        if ((await this.commitInEscrow(escrow, budget, job)) === false) unpaid += 1;
       }
       for (const job of this.toRelease(budget, operator)) {
-        if (!(await this.releaseFromEscrow(escrow, operator, job))) unpaid += 1;
+        if ((await this.releaseFromEscrow(escrow, operator, job)) === false) unpaid += 1;
       }
     }
     if (unpaid === 0) this.payouts.succeeded();
@@ -497,6 +497,13 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return kept?.state !== "done";
   }
 
+  /** Whether a hired build job has an escrow call the contract refused today, which waits for the next UTC day. */
+  private parked(budget: Budget): boolean {
+    return buildJobs(budget).some((job) =>
+      (["commit", "release"] as const).some((step) => this.store.escrowCall(job, step)?.state === "reverted" && !this.escrowDue(job, step)),
+    );
+  }
+
   /** The build jobs whose fee is next committed in the escrow. */
   private toCommit(budget: Budget): number[] {
     return buildJobs(budget).filter((job) => this.escrowDue(job, "commit"));
@@ -511,9 +518,10 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   /**
    * Runs one escrow call for a job, as `payJob` sends a payout: kept before it is first sent, only ever sent again, and
-   * signed anew only once the mirror node says it never ran. The call's transaction once it ran; undefined until then.
+   * signed anew only once the mirror node says it never ran. The call's transaction once it ran, `parked` once the
+   * escrow refused it, and undefined while it is not known to have run.
    */
-  private async callEscrow(escrow: EscrowWriter, job: number, step: "commit" | "release", make: () => Promise<EscrowCall | undefined>): Promise<SignedCall | undefined> {
+  private async callEscrow(escrow: EscrowWriter, job: number, step: EscrowStep, make: () => Promise<EscrowCall | undefined>): Promise<SignedCall | "parked" | undefined> {
     const kept = this.store.escrowCall(job, step);
     if (kept?.state === "done") return kept.signed;
     if (kept?.state === "reverted") this.store.dropEscrowCall(job, step);
@@ -537,11 +545,11 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (sent.value === "failed") this.store.dropEscrowCall(job, step);
     if (sent.value === "reverted") console.error("escrow", step, job, signed.transaction, "the escrow refused the call: it is tried anew tomorrow");
     if (sent.value === "done" || sent.value === "reverted") this.store.settleEscrowCall(job, step, sent.value);
-    return sent.value === "done" ? signed : undefined;
+    return sent.value === "done" ? signed : sent.value === "reverted" ? "parked" : undefined;
   }
 
-  /** Commits a hired build job's fee in the escrow, to its agent, by the end of its deadline's day; false until it is committed. */
-  private async commitInEscrow(escrow: EscrowWriter, budget: Budget, job: number): Promise<boolean> {
+  /** Commits a hired build job's fee in the escrow, to its agent, by the end of its deadline's day; false until it is committed, `parked` once the escrow refused it. */
+  private async commitInEscrow(escrow: EscrowWriter, budget: Budget, job: number): Promise<boolean | "parked"> {
     const committed = await this.callEscrow(escrow, job, "commit", async () => {
       const { agent, fee, deadline } = jobAt(budget, job);
       const origin = this.store.origin(budget.now);
@@ -555,19 +563,20 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const data = commitData(await sha256(this.name()), job, to, BigInt(fee) * UNITS_PER_CENT, until);
       return { label: `Smart Contractor commit job ${job}`, data, gas: COMMIT_GAS };
     });
-    return committed !== undefined;
+    return committed === "parked" ? committed : committed !== undefined;
   }
 
   /**
    * Releases an owed build job's fee from the escrow, once its commit ran and its merge's evidence is recorded, then
    * records the release under the escrow call's transaction id; false while it is not known to be released.
    */
-  private async releaseFromEscrow(escrow: EscrowWriter, operator: string, job: number): Promise<boolean> {
+  private async releaseFromEscrow(escrow: EscrowWriter, operator: string, job: number): Promise<boolean | "parked"> {
     const released = await this.callEscrow(escrow, job, "release", async () => {
       const merge = this.store.merge(job);
       if (merge === undefined) return undefined;
       return { label: `Smart Contractor release job ${job}`, data: releaseData(await sha256(this.name()), job, await evidenceOf(merge)), gas: RELEASE_GAS };
     });
+    if (released === "parked") return released;
     return released !== undefined && this.released(job, released.transaction, operator);
   }
 
@@ -609,7 +618,9 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (this.operator === undefined) return undefined;
     const own = this.payer !== undefined && owed(budget, this.operator).length > 0;
     const build = this.escrow !== undefined && (this.toCommit(budget).length > 0 || this.toRelease(budget, this.operator).length > 0);
-    return own || build ? this.payouts.next() : undefined;
+    const tomorrow = this.escrow !== undefined && this.parked(budget) ? (Math.floor(Date.now() / DAY_MS) + 1) * DAY_MS : undefined;
+    const retry = own || build ? this.payouts.next() : undefined;
+    return retry === undefined ? tomorrow : Math.min(retry, tomorrow ?? Infinity);
   }
 
   private async snapshot(id: string): Promise<BudgetSnapshot> {
@@ -790,7 +801,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return this.gated(async () => {
       const { kind, status } = jobAt(await this.settle(), job);
       if (kind !== "Build" || status !== "Committed") return { error: `job ${job} is not a hired build job awaiting its fee` };
-      if (this.store.escrowCall(job, "release") === undefined) {
+      const release = this.store.escrowCall(job, "release")?.state;
+      if (release !== "sent" && release !== "done") {
         this.store.merged(job, evidence);
         this.payouts.succeeded();
       }

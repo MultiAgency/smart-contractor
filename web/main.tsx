@@ -182,7 +182,7 @@ function Start() {
   const [repository, setRepository] = useState("");
   const [budget, setBudget] = useState("100");
   const [goal, setGoal] = useState("");
-  const [fundedIn, setFundedIn] = useState<string>();
+  const [fundedFor, setFundedFor] = useState<{ readonly id: string; readonly transaction: string }>();
   const [wallet, setWallet] = useState<Wallet>();
   const [connecting, setConnecting] = useState<StepState>(ready);
   const [retaining, setRetaining] = useState<StepState>(ready);
@@ -192,6 +192,7 @@ function Start() {
   const id = repo === undefined ? undefined : budgetId(repo, new Date());
   const amount = Number(budget);
   const amountValid = Number.isFinite(amount) && amount > 0;
+  const fundedIn = fundedFor !== undefined && fundedFor.id === id ? fundedFor.transaction : undefined;
 
   const connect = async () => {
     setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
@@ -221,7 +222,7 @@ function Start() {
     setFunding({ kind: "busy", doing: fundedIn === undefined ? "Sign the approval, then the funding, in your wallet" : "Recording the funding" });
     try {
       const transaction = fundedIn ?? (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })));
-      setFundedIn(transaction);
+      setFundedFor({ id, transaction });
       await recordFunding(id, transaction);
       setFunding({ kind: "done", transactions: signed });
     } catch (error) {
