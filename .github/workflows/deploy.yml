@@ -1,0 +1,78 @@
+name: deploy
+
+on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tip:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      current: ${{ steps.tip.outputs.current }}
+    steps:
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
+          if [ "$tip" = "$SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$SHA is no longer the tip of main ($tip); its own run deploys the tip"
+          fi
+
+  deploy:
+    needs: tip
+    if: needs.tip.outputs.current == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FORCE_COLOR: "1"
+      ALCHEMY_STATE_STORE: cloudflare
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      HCS_TOPIC: ${{ vars.HCS_TOPIC }}
+      OPERATOR_ACCOUNT: ${{ vars.OPERATOR_ACCOUNT }}
+      OPERATOR_KEY: ${{ secrets.OPERATOR_KEY }}
+      CUSTOMER_ACCOUNT: ${{ vars.CUSTOMER_ACCOUNT }}
+      CLIENT_ACCOUNT_CONTRACT: "0.0.11768001"
+      CLIENT_ACCOUNT_ADDRESS: "0xB32D35E1A0DeC34C89D30e8594d56622301a2021"
+      COMMERCE_CONTRACT: "0.0.11767999"
+      CONTRACTOR_LOGIN: jlwaugh
+      GITHUB_CLIENT_ID: Iv23liVvzSrpqZsW9gl8
+      GITHUB_CLIENT_SECRET: ${{ secrets.GH_APP_CLIENT_SECRET }}
+      GITHUB_WEBHOOK_SECRET: ${{ secrets.GH_APP_WEBHOOK_SECRET }}
+      GITHUB_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+      VITE_CLIENT_ACCOUNT_CONTRACT: "0.0.11768001"
+      VITE_CLIENT_ACCOUNT_ADDRESS: "0xB32D35E1A0DeC34C89D30e8594d56622301a2021"
+      VITE_MULTIAGENCY_ACCOUNT: "0.0.11716572"
+      VITE_HCS_TOPIC: ${{ vars.HCS_TOPIC }}
+      VITE_WALLETCONNECT_PROJECT_ID: ${{ vars.VITE_WALLETCONNECT_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --ignore-workspace --frozen-lockfile
+
+      - name: Deploy production and run its smoke checks
+        run: pnpm run deploy --stage production

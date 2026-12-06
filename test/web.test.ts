@@ -1,13 +1,15 @@
 import { proto } from "@hiero-ledger/proto";
 import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hiero-ledger/sdk";
 import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
-import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, evmAddress, expiredAtOf, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
+import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, STOP_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, evmAddress, expiredAtOf, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, stopCall, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetPage, repositoryOfBudget } from "../web/books.ts";
 import { currentBudget } from "../web/contractor.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { isBudgetOf, legacyBudgetId } from "../src/github/repository.ts";
+import { isOpenJob, issueOf } from "../src/github/issues.ts";
 
 const repository = (input: string) => {
   const parsed = parseRepository(input);
@@ -202,7 +204,7 @@ describe('Release a build fee with the evidence of its merge (spec/index.md, "St
 describe('Get back what is not spent (spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Nobody has to ask for what is not spent")', () => {
   const accountAbi = new Interface([
     "function refundUncommitted(address customer, bytes32 budget)",
-    "function settle(address customer, bytes32 budget, uint8 job)",
+    "function stop(bytes32 budget)",
     "function budgets(address customer, bytes32 budget) view returns (uint8 status, uint64 periodEnd, uint64 funded, uint64 uncommitted, uint64 committed, uint64 released, uint64 refunded)",
     "function getJob(uint256 jobId) view returns ((uint256 id, address client, address provider, address evaluator, string description, uint256 budget, uint256 expiredAt, uint8 status, address hook))",
   ]);
@@ -211,8 +213,10 @@ describe('Get back what is not spent (spec/index.md, "Story: Get back what is no
   const refund = { label: "Refund what no job holds", contractId: ACCOUNT_ID, data: refundUncommittedData(customer, BUDGET_KEY), gas: REFUND_GAS };
   const settle = (job: number) => ({ label: `Settle job ${job}`, contractId: ACCOUNT_ID, data: settleData(customer, BUDGET_KEY, job), gas: SETTLE_GAS });
 
-  it("encodes the refund and reads the budget and a job's expiry as the client account's and the kernel's ABIs do", () => {
+  it("encodes the refund and the stop, and reads the budget and a job's expiry as the client account's and the kernel's ABIs do", () => {
     expect(refundUncommittedData(customer, BUDGET_KEY)).toBe(accountAbi.encodeFunctionData("refundUncommitted", [customer, `0x${BUDGET_KEY}`]));
+    expect(stopCall(ACCOUNT_ID, BUDGET_KEY)).toEqual({ label: "Stop the budget", contractId: ACCOUNT_ID, data: accountAbi.encodeFunctionData("stop", [`0x${BUDGET_KEY}`]), gas: STOP_GAS });
+    expect(() => stopCall("account", BUDGET_KEY)).toThrow();
     expect(budgetsData(customer, BUDGET_KEY)).toBe(accountAbi.encodeFunctionData("budgets", [customer, `0x${BUDGET_KEY}`]));
     expect(accountBudgetOf(accountAbi.encodeFunctionResult("budgets", [1, NOW, 5_000_000n, 3_000_000n, 2_000_000n, 0n, 0n]))).toEqual(active);
     expect(accountBudgetOf("0x")).toBeUndefined();
@@ -236,5 +240,21 @@ describe('Get back what is not spent (spec/index.md, "Story: Get back what is no
     expect(refundRefusal([{ ...settle(3), data: settleData(customer, "cd".repeat(32), 3) }], ACCOUNT_ID, BUDGET_KEY)).toContain("not for this budget");
     expect(refundRefusal([{ ...refund, gas: 5_000_000 }], ACCOUNT_ID, BUDGET_KEY)).toContain("gas");
     expect(refundRefusal([{ ...refund, data: getJobData(7n) }], ACCOUNT_ID, BUDGET_KEY)).toContain("other than the client account's refundUncommitted or settle");
+  });
+});
+
+describe(`Read GitHub for the public pages through the Contractor (spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App")`, () => {
+  it("never asks GitHub's API from the browser", () => {
+    const pages = readdirSync(new URL("../web/", import.meta.url), { recursive: true, encoding: "utf8" }).filter((file) => /\.(tsx?|html)$/.test(file));
+    expect(pages.length).toBeGreaterThan(0);
+    expect(pages.filter((file) => readFileSync(new URL(`../web/${file}`, import.meta.url), "utf8").match(/api\.github\.com/) !== null)).toEqual([]);
+  });
+
+  it("shows an issue as GitHub answers it, never a pull request, and an open job only while it is open and agent-ready", () => {
+    const raw = { number: 7, title: "Dark mode", html_url: "https://github.com/acme/app/issues/7", repository_url: "https://api.github.com/repos/Acme/app", state: "open", labels: [{ name: "agent-ready" }, "bug"], user: null, body: null, updated_at: "2026-12-06T00:00:00Z", comments: 2 };
+    const issue = issueOf(raw);
+    expect(issue).toEqual({ owner: "Acme", repo: "app", number: 7, author: "", title: "Dark mode", url: raw.html_url, body: "", labels: ["agent-ready", "bug"], state: "open", updated: raw.updated_at, comments: 2 });
+    expect([issueOf({ ...raw, pull_request: {} }), issueOf({ ...raw, number: "7" }), issueOf(null)]).toEqual([undefined, undefined, undefined]);
+    expect([isOpenJob(issue!), isOpenJob({ ...issue!, state: "closed" }), isOpenJob({ ...issue!, labels: ["bug"] })]).toEqual([true, false, false]);
   });
 });

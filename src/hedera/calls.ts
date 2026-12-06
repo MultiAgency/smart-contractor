@@ -40,6 +40,7 @@ export const SELECTORS = {
   submit: selector("submit(uint256,bytes32,bytes)"),
   settle: selector("settle(address,bytes32,uint32)"),
   refundUncommitted: selector("refundUncommitted(address,bytes32)"),
+  stop: selector("stop(bytes32)"),
   budgets: selector("budgets(address,bytes32)"),
   jobs: selector("jobs(address,bytes32,uint32)"),
   getJob: selector("getJob(uint256)"),
@@ -53,6 +54,7 @@ export const COMPLETE_GAS = 150_000;
 export const SUBMIT_GAS = 60_000;
 export const SETTLE_GAS = 200_000;
 export const REFUND_GAS = 200_000;
+export const STOP_GAS = 200_000;
 
 /** How far from an ERC-8183 job's expiry the Contractor keeps clear: longer than a signed call stays valid, 180 seconds, and than any clock skew. */
 export const EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -136,6 +138,12 @@ export const settleData = (customer: string, budgetKey: BudgetKey, job: number):
 
 /** The client account's `refundUncommitted` of the customer's budget whose period is over, returning what no job holds to the customer. */
 export const refundUncommittedData = (customer: string, budgetKey: BudgetKey): string => `0x${SELECTORS.refundUncommitted}${addressWord(customer)}${budgetKey}`;
+
+/** The call the customer signs from the account that funded the budget keyed `budgetKey` to stop it: the client account refunds what is uncommitted to them in the same transaction. */
+export const stopCall = (account: string, budgetKey: BudgetKey): ContractCall => {
+  if (evmAddress(account) === undefined || !HEX_WORD.test(budgetKey)) throw new Error(`not a client account and budget key: ${account}, ${budgetKey}`);
+  return { label: "Stop the budget", contractId: account, data: `0x${SELECTORS.stop}${budgetKey}`, gas: STOP_GAS };
+};
 
 /** The client account's `budgets` view of the customer's budget, whose first word is its status. */
 export const budgetsData = (customer: string, budgetKey: BudgetKey): string => `0x${SELECTORS.budgets}${addressWord(customer)}${budgetKey}`;

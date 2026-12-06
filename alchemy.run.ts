@@ -17,7 +17,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { AlertsDO, BudgetDO, InstallationsDO, LinksDO, MergesDO, PaymentsDO, PostsDO, PreviewsDO } from "./deploy/worker.ts";
+import type { AlertsDO, BoardsDO, BudgetDO, InstallationsDO, LinksDO, MergesDO, PaymentsDO, PostsDO, PreviewsDO } from "./deploy/worker.ts";
 
 const FACILITATORS = {
   "hedera:testnet": "https://api.testnet.blocky402.com",
@@ -111,6 +111,9 @@ const SmartContractor = (
       PREVIEWS: Workers.DurableObject<PreviewsDO>("PreviewsDO", {
         className: "PreviewsDO",
       }),
+      BOARDS: Workers.DurableObject<BoardsDO>("BoardsDO", {
+        className: "BoardsDO",
+      }),
       ALERTS: Workers.DurableObject<AlertsDO>("AlertsDO", {
         className: "AlertsDO",
       }),
@@ -154,6 +157,7 @@ const VerifyDeploy = Alchemy.Action(
   (input: {
     url: string;
     workerName: string;
+    versionId: string | undefined;
     readOnly: boolean;
     clientAccount: boolean;
     customer: Redacted.Redacted<string>;
@@ -210,6 +214,9 @@ export default Alchemy.Stack(
     const stageName = yield* Alchemy.Stage;
     const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
     assertStageGuard(stageTarget, {});
+    if (stageTarget.kind === "production" && process.env.ALCHEMY_STATE_STORE !== "cloudflare") {
+      return yield* Effect.die(new Error("production keeps its state in Cloudflare's state store: set ALCHEMY_STATE_STORE=cloudflare"));
+    }
     const bearerTokens = yield* BearerTokens;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
     const operatorKey = yield* Config.option(Config.Redacted("OPERATOR_KEY"));
@@ -234,6 +241,7 @@ export default Alchemy.Stack(
     const verification = yield* VerifyDeploy({
       url: worker.url.as<string>(),
       workerName: worker.workerName,
+      versionId: worker.versionId,
       readOnly: stageTarget.kind === "production",
       clientAccount: Boolean(process.env.CLIENT_ACCOUNT_CONTRACT && process.env.COMMERCE_CONTRACT),
       customer: bearerTokens.Customer,

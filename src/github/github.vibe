@@ -11,6 +11,9 @@ export error NotASlug { input: string }
 /** GitHub or the npm registry answered something other than what was asked for. */
 export error Unreadable { url: string; reason: string }
 
+/** GitHub's GraphQL API refused what the token may not do, or found nothing where it was asked: asking again gets the same answer. */
+export error Refused { url: string; reason: string }
+
 /** Posting needs a token that can write the repository's issues, and none was given. */
 export error NoToken { slug: string }
 
@@ -147,6 +150,24 @@ effect function post(slug: Slug, url: string, payload: unknown, answered: number
 effect function decoded<S extends Schema.Constraint>(url: string, response: HttpClientResponse.HttpClientResponse, shape: S) {
   const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
   return try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
+}
+
+schema GraphQLError { message: string; type?: string }
+
+const lasting = new Set(["FORBIDDEN", "NOT_FOUND"])
+
+/** What GitHub's GraphQL API answers to `query` with `variables`, as `shape`: an answer with errors is refused where each is one asking again would get, else unreadable. */
+export effect function graphql<S extends Schema.Constraint>(query: string, variables: Record<string, unknown>, shape: S) {
+  const access = try GitHubAccess
+  const url = `${access.api}/graphql`
+  const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), { query, variables }), false)
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  const reply = try decoded(url, response, Schema.Struct({ data: Schema.optional(Schema.NullOr(Schema.Unknown)), errors: Schema.optional(Schema.Array(GraphQLError)) }))
+  const errors = reply.errors ?? []
+  const reason = errors.map((error) => error.message).join("; ")
+  if (errors.length > 0 && errors.every((error) => lasting.has(error.type ?? ""))) throw new Refused({ url, reason })
+  if (errors.length > 0) throw new Unreadable({ url, reason })
+  return try Effect.mapError(Schema.decodeUnknownEffect(shape)(reply.data), (error) => new Unreadable({ url, reason: error.message }))
 }
 
 function nextPage(response: HttpClientResponse.HttpClientResponse): string | undefined {
@@ -513,7 +534,6 @@ schema GraphClosing { nodes: GraphIssue[] }
 schema GraphPull { closingIssuesReferences: GraphClosing }
 schema GraphPullRepository { pullRequest: GraphPull | null }
 schema GraphData { repository: GraphPullRepository | null }
-schema ClosingReply { data: GraphData | null }
 
 const closingQuery = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { closingIssuesReferences(first: 25) { nodes { number repository { databaseId } } } } } }"
 
@@ -523,12 +543,9 @@ export interface ClosedIssue { readonly repository: number; readonly number: num
 /** The issues GitHub lists among a pull request's closing references, open or closed. */
 export effect function readClosing(slug: Slug, pull: number) {
   const access = try GitHubAccess
-  const url = `${access.api}/graphql`
   const [owner, name] = slug.split("/")
-  const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), { query: closingQuery, variables: { owner, name, number: pull } }), false)
-  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
-  const found = (try decoded(url, response, ClosingReply)).data?.repository?.pullRequest
-  if (found === null || found === undefined) throw new Unreadable({ url, reason: `no pull request ${slug}#${pull}` })
+  const found = (try graphql(closingQuery, { owner, name, number: pull }, GraphData)).repository?.pullRequest
+  if (found === null || found === undefined) throw new Unreadable({ url: `${access.api}/graphql`, reason: `no pull request ${slug}#${pull}` })
   return found.closingIssuesReferences.nodes.map((node): ClosedIssue => ({ repository: node.repository.databaseId, number: node.number }))
 }
 

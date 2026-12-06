@@ -189,7 +189,7 @@
         "306d5f0e2e39"
       ],
       "## Story: Get back what is not spent": [
-        "f47c0ab9ba1b"
+        "38465addc138"
       ],
       "Story: Get back what is not spent / Time passes": [
         "e3b0c44298fc",
@@ -264,6 +264,24 @@
         "7a6f3bfe0f13",
         "90593ac8c22f"
       ],
+      "## Story: See where each job stands": [
+        "a43d3e261d13"
+      ],
+      "Story: See where each job stands / A private repository's jobs are shown only to a signed-in GitHub login that can read the repository": [
+        "4198d9cc0b93",
+        "62c1cd8e3e87",
+        "ff1288e76e0a"
+      ],
+      "Story: See where each job stands / A budget has a board only once its retainer is paid": [
+        "17ba61fe87c6",
+        "03ee54c6552e",
+        "910296d7bf28"
+      ],
+      "Story: See where each job stands / A job's card is in one column by the job's status: proposed until hired, hired until merged, merged until paid, then paid or expired": [
+        "e3b0c44298fc",
+        "07956dff0177",
+        "1744a37e7957"
+      ],
       "## Story: Reach the Contractor over HTTP": [
         "8f7f6a76a4f7"
       ],
@@ -272,8 +290,13 @@
         "4293a7406fc0",
         "e5a159acca1d"
       ],
+      "Story: Reach the Contractor over HTTP / The public pages read a repository's issues through the Contractor, only for a public repository with the App": [
+        "5c5d4e1f5815",
+        "cef24c093956",
+        "ff1288e76e0a"
+      ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
-        "563fc6687de7",
+        "97d4c278046b",
         "4f2fc64bbb99",
         "a2efcf8a9b64"
       ],
