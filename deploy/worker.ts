@@ -1,9 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type JobKind, claimFee, claimed, claimedKind, enabled, grace, instances, jobAt } from "../gen/index.ts";
+import { type Budget, type JobKind, type JobPost, claimFee, claimed, claimedKind, claimedPost, enabled, grace, instances, jobAt, mergedPosts } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
-import { type Claim, type NotAClaim, claimIn } from "../src/github/claim.ts";
+import { type Claim, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
@@ -17,7 +17,7 @@ import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe
 import { type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
 import { type Logged, type Outbox, type Topic, hederaTopic, publish } from "../src/hedera/topic.vibe";
 import { GitHubAccess, commentOn, slugOf as repositorySlug } from "../src/github/github.vibe";
-import { checkPassed, jobsMerged } from "../src/github/merges.vibe";
+import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
 import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster, relayer } from "../src/sign-in.auth.vibe";
@@ -1127,8 +1127,9 @@ const checkCommit = async (env: SmartContractorEnv, { installation, repository, 
 
 // spec/index.md, "Story: Pay what is owed"
 /**
- * A pull request closed: when it merged, each job of the Contractor's issues it closes is merged in the name of the
- * account the user who merged linked, with what proves the merge for a build fee held in escrow, and its check is read.
+ * A pull request closed: when it merged, each job the Contractor recorded posting on the issues it closes is merged in
+ * the name of the account the user who merged linked, with what proves the merge for a build fee held in escrow, and its
+ * check is read.
  * The job waits on its check before its budget takes the merge, so a merge taken is never left unread.
  */
 const closedPull = async (env: SmartContractorEnv, pull: Closed): Promise<Handled> => {
@@ -1136,11 +1137,11 @@ const closedPull = async (env: SmartContractorEnv, pull: Closed): Promise<Handle
   const account = await env.LINKS.getByName("links").account(String(pull.mergedBy));
   if (account === undefined) return { status: 200, body: { ok: true, merged: [], passed: [], unlinked: pull.mergedBy } };
   const closing = { repository: pull.repository.id, slug: pull.repository.fullName, number: pull.number, merged: pull.merged, intoDefaultBranch: pull.intoDefaultBranch };
-  const read = await readGitHub(env, pull.installation, jobsMerged(closing, contractors(env)));
+  const read = await readGitHub(env, pull.installation, issuesMerged(closing));
   if (!read.ok) return read.answer;
   const merges = env.MERGES.getByName("merges");
   const merged: { budget: string; job: number }[] = [];
-  for (const { budget, number: job } of read.value) {
+  for (const { budget, job } of mergedPosts(await env.POSTS.getByName("posts").on(pull.repository.id, read.value), read.value)) {
     if (!SAFE_ID.test(budget) || !Number.isSafeInteger(job)) continue;
     const taken = env.BUDGETS.getByName(budget);
     const expires = (await taken.expiresAt(job)) ?? Date.now();
@@ -1283,15 +1284,17 @@ export class MergesDO extends DurableObject<MergesEnv> {
   }
 }
 
-// spec/index.md, "Story: Claim a job"
-/** Hires the Hedera account a claim's login linked by `claim` on the claim's budget, with the reply for its issue: a comment that claims nothing records nothing. */
+// spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
+/** Hires the Hedera account a claim's login linked by `claim` for the job the Contractor recorded posting on the claim's issue, with the reply for its issue: a comment that claims nothing records nothing. */
 const hireClaimant = async (
   env: SmartContractorEnv,
   found: Claim | NotAClaim,
   claim: (budget: DurableObjectStub<BudgetDO>, id: string, hire: Hire) => Promise<Answer>,
 ): Promise<Handled> => {
   if ("ignored" in found) return { status: 202, body: { ok: true, recorded: false, ignored: found.ignored } };
-  if (!SAFE_ID.test(found.budget)) return { status: 202, body: { ok: true, recorded: false, ignored: "the issue names no budget of the Contractor's" } };
+  const post = claimedPost(await env.POSTS.getByName("posts").on(found.repository, [found.issue]), found.issue, found.asked);
+  const kind = found.asked.toLowerCase();
+  if (post.issue !== found.issue || !SAFE_ID.test(post.budget)) return { status: 202, body: { ok: true, recorded: false, ignored: `the Contractor posted no ${kind} job on this issue` } };
   const agent = await env.LINKS.getByName("links").account(found.user);
   if (agent === undefined) {
     const reply = `@${found.login} has no Hedera account linked: link one at /link, then claim again.`;
@@ -1299,17 +1302,23 @@ const hireClaimant = async (
   }
   const usdcToken = env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
   const holds = await mirrorOf(env).canHold(agent, usdcToken).catch(() => undefined);
-  const { status, body } = await claim(env.BUDGETS.getByName(found.budget), found.budget, { job: found.job, asked: found.asked, agent, login: found.login });
+  const { status, body } = await claim(env.BUDGETS.getByName(post.budget), post.budget, { job: post.job, asked: found.asked, agent, login: found.login });
   const hired: unknown = body;
   if (status !== 200 || holds === true || !isRecord(hired)) return { status, body: hired };
   const warning = holds === false ? `${agent} cannot hold USDC yet` : `whether ${agent} can hold USDC could not be checked`;
   return { status, body: { ...hired, associated: holds ?? null, reply: `${String(hired.reply)} ${warning}: associate it with ${usdcToken} before the merge, or nothing is sent.` } };
 };
 
-// spec/index.md, "Story: Claim a job"
-/** A new comment on an issue: a claim it makes is hired on in the App's name, and the reply is commented on the issue. */
+// spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
+/** A new issue or comment: a job the Contractor posts in it is recorded; a claim it makes is hired on in the App's name, and the reply is commented on the issue. */
 const commented = async (env: SmartContractorEnv, comment: Commented): Promise<Handled> => {
-  const found = claimIn(comment.delivery, contractors(env));
+  const posting = postedIn(comment.delivery, contractors(env));
+  if (posting !== undefined) {
+    const recorded = await env.POSTS.getByName("posts").record(comment.repository.id, posting);
+    const { issue, budget, job, kind } = posting;
+    return { status: 200, body: { ok: true, posted: { issue, budget, job, kind }, recorded } };
+  }
+  const found = claimIn(comment.delivery);
   const { status, body } = await hireClaimant(env, found, (budget, id, hire) => budget.claimCommented(id, env.GITHUB_APP_SLUG, hire));
   if (!isRecord(body) || typeof body.reply !== "string") return { status, body };
   const reply = body.reply;
@@ -1356,6 +1365,36 @@ const installation = async (match: RegExpExecArray, env: SmartContractorEnv): Pr
   const installed = (await env.INSTALLATIONS.getByName("installations").installation(slug))?.private === false;
   return jsonResponse({ repository: slug, installed, install: installUrl(env) });
 };
+
+// spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
+/** Each job the Contractor posted, as it wrote it, by the repository's id and the issue it posted the job on: a job is recorded on the first issue it is posted on, and never changes. */
+export class PostsDO extends DurableObject {
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS posts (budget TEXT NOT NULL, job INTEGER NOT NULL, repository INTEGER NOT NULL, issue INTEGER NOT NULL, content TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (budget, job))",
+    );
+    ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS posts_by_issue ON posts (repository, issue)");
+  }
+
+  /** Records `posting` on the repository `repository`, unless its job was posted before: whether it was recorded now. */
+  record(repository: number, { budget, job, issue, content, kind }: Posting): boolean {
+    return this.ctx.storage.sql.exec("INSERT INTO posts (budget, job, repository, issue, content, kind) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", budget, job, repository, issue, content, kind).rowsWritten > 0;
+  }
+
+  /** The jobs posted on the issues `issues` of the repository `repository`, in the order they were posted. */
+  on(repository: number, issues: readonly number[]): JobPost[] {
+    if (issues.length === 0) return [];
+    return this.ctx.storage.sql
+      .exec<{ budget: string; job: number; issue: number; kind: string }>(
+        `SELECT budget, job, issue, kind FROM posts WHERE repository = ? AND issue IN (${issues.map(() => "?").join(", ")}) ORDER BY rowid`,
+        repository,
+        ...issues,
+      )
+      .toArray()
+      .map(({ budget, job, issue, kind }) => ({ budget, job, issue, kind: kind === "Write" ? "Write" : "Build" }));
+  }
+}
 
 // spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"
 /** Each GitHub user's link to the Hedera account it is paid at, and the one challenge it may sign next, kept under the user's id: a login can change hands, an id never does. */
@@ -1522,9 +1561,8 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     const authorization = request.headers.get("authorization");
     const caller = await Effect.runPromise(bearer(env.BEARER_TOKENS, authorization));
     if (caller?.by !== "Contractor") return jsonResponse({ ok: false, error: "a claim is relayed as the Contractor" }, caller === undefined ? 401 : 403);
-    if (!env.CONTRACTOR_LOGIN) return jsonResponse({ error: "claims_not_configured" }, 503);
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
-    const found = claimIn(read.ok ? read.data : undefined, contractors(env));
+    const found = claimIn(read.ok ? read.data : undefined);
     const { status, body } = await hireClaimant(env, found, (budget, id, hire) => budget.claim(id, authorization, hire));
     return jsonResponse(body, status);
   }

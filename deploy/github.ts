@@ -104,7 +104,7 @@ export interface Checked {
   readonly sha: string;
 }
 
-/** A new comment GitHub says was written on an issue or pull request: where to answer it, and the delivery as GitHub sent it, which a claim is read from. */
+/** A new comment GitHub says was written on an issue or pull request, or a new issue: where to answer it, and the delivery as GitHub sent it, which a claim or a posted job is read from. */
 export interface Commented {
   readonly installation: number;
   readonly repository: Repository;
@@ -186,9 +186,12 @@ const closedIn = (payload: Record<string, unknown>): Delivery | undefined => {
   return { kind: "closed", pull: { installation: installation.id, repository, number: number as number, merged, intoDefaultBranch, mergedBy, head, base, evidence } };
 };
 
-/** A comment on an issue of a repository the App is installed on, as an `issue_comment` delivery names it: only a new one is read. */
-const commentedIn = (payload: Record<string, unknown>): Delivery | undefined => {
-  if (payload.action !== "created") return { kind: "ignored", event: `issue_comment.${String(payload.action)}` };
+/**
+ * A new comment on an issue, or a new issue, of a repository the App is installed on, as an `issue_comment` or `issues`
+ * delivery names it: only a comment just created or an issue just opened is read, never an edit.
+ */
+const commentedIn = (payload: Record<string, unknown>, event: string, action: string): Delivery | undefined => {
+  if (payload.action !== action) return { kind: "ignored", event: `${event}.${String(payload.action)}` };
   const installation = installationIn(payload);
   const [repository] = repositoriesIn([payload.repository]) ?? [];
   const issue = isRecord(payload.issue) ? payload.issue.number : undefined;
@@ -198,11 +201,12 @@ const commentedIn = (payload: Record<string, unknown>): Delivery | undefined => 
 
 /** What a delivery GitHub signed asks of the Contractor, or undefined when its payload is not what GitHub sends for its event. */
 export const deliveryOf = (event: string, payload: unknown): Delivery | undefined => {
-  if (!["installation", "installation_repositories", "repository", "pull_request", "check_suite", "status", "issue_comment"].includes(event)) return { kind: "ignored", event };
+  if (!["installation", "installation_repositories", "repository", "pull_request", "check_suite", "status", "issue_comment", "issues"].includes(event)) return { kind: "ignored", event };
   if (!isRecord(payload)) return undefined;
   if (event === "status") return checkedIn(payload, payload.sha);
   if (typeof payload.action !== "string") return undefined;
-  if (event === "issue_comment") return commentedIn(payload);
+  if (event === "issue_comment") return commentedIn(payload, event, "created");
+  if (event === "issues") return commentedIn(payload, event, "opened");
   if (event === "pull_request") return payload.action === "closed" ? closedIn(payload) : { kind: "ignored", event: `${event}.${payload.action}` };
   if (event === "check_suite") {
     if (payload.action !== "completed") return { kind: "ignored", event: `${event}.${payload.action}` };

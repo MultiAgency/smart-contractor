@@ -357,10 +357,12 @@ pure val eval_witness_sometimesMoreThanThreeJobsAreHired = (
 
 An agent claims a job by commenting `/claim write` or `/claim build` on an
 open issue labelled `agent-ready` ([Work](./work/)), from a GitHub login
-linked to its Hedera account. The issue's job line names the budget, the
-number of the job and, for a write job, its kind (`Contractor budget <id>
-write job <n>`); a line that names no kind is a build job. A claim for
-another kind than the line names is not a claim, so the claimant never picks
+linked to its Hedera account. The job line the Contractor posted on the issue
+names the budget, the number of the job and, for a write job, its kind
+(`Contractor budget <id> write job <n>`); a line that names no kind is a
+build job. The Contractor records that line as it posts it, and a claim is
+for the job recorded, never for what the issue's text says later. A claim for
+another kind than the one recorded is not a claim, so the claimant never picks
 who pays. The Contractor hires the agent's linked account for it on the
 first valid claim, at the terms below, and answers with them; a claim it
 cannot hire on records nothing.
@@ -415,6 +417,46 @@ A job already hired is never hired again, whoever claims it.
 ```quint
 pure def lawOnlyTheFirstClaimOfAJobIsHired(budget: Budget, job: int, asked: JobKind, agent: PersonId, who: PersonId): bool =
   budget.hired.includes(job) implies claimed(budget, job, asked, agent, who) == noJob
+```
+
+### A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it
+
+The Contractor records each job as it posts it: the issue it opened, or
+commented on, with the job line, and the budget, number and kind that line
+named when the Contractor wrote it. A job is recorded on the first issue it is
+posted on. Whoever can edit an issue can rewrite its text afterwards, so a
+claim is hired, and a merge counts, only for what the record holds: a claim
+takes the first job recorded on its issue of the kind it asks for, and a merge
+counts for each job recorded on the issues it closes. An issue the Contractor
+posted no job on takes no claim, whatever its text says.
+
+```quint
+type JobPost = { issue: int, budget: str, job: int, kind: JobKind }
+
+pure val noJobPost: JobPost = { issue: 0, budget: "", job: 0, kind: Build }
+
+pure def claimedPost(posts: List[JobPost], issue: int, asked: JobKind): JobPost =
+  posts.foldl(noJobPost, (found, p) => if (found == noJobPost and p.issue == issue and p.kind == asked) p else found)
+
+pure def mergedPosts(posts: List[JobPost], closed: Set[int]): List[JobPost] = posts.select(p => closed.contains(p.issue))
+
+pure def lawAClaimTakesOnlyAJobPostedOnItsIssueOfTheKindItAsks(posts: List[JobPost], issue: int, asked: JobKind): bool =
+  val p = claimedPost(posts, issue, asked)
+  p == noJobPost or (p.issue == issue and p.kind == asked and posts.foldl(false, (seen, q) => seen or q == p))
+
+pure def lawAMergeCountsOnlyForJobsPostedOnTheIssuesItCloses(posts: List[JobPost], closed: Set[int]): bool =
+  mergedPosts(posts, closed).foldl(true, (ok, q) => ok and closed.contains(q.issue))
+
+pure def lawAnIssueWithNoPostTakesNoClaim(posts: List[JobPost], issue: int, asked: JobKind): bool =
+  posts.foldl(true, (none, q) => none and q.issue != issue) implies claimedPost(posts, issue, asked) == noJobPost
+
+pure val postsValues: Set[List[JobPost]] = Set(
+  List(),
+  List({ issue: 7, budget: "B1", job: 1, kind: Build }),
+  List({ issue: 7, budget: "B1", job: 1, kind: Write }, { issue: 8, budget: "B1", job: 2, kind: Build }, { issue: 7, budget: "B1", job: 3, kind: Build }),
+)
+pure val issueValues = Set(7, 8, 9)
+pure val closedValues: Set[Set[int]] = Set(Set(), Set(7), Set(8, 9))
 ```
 
 ### A claim is hired only as the Contractor may hire: never past the period's end, and never for more than the money of its kind left uncommitted

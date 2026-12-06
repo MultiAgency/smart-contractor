@@ -433,55 +433,29 @@ export effect function addLabels(slug: Slug, number: number, labels: readonly st
   try post(slug, `${access.api}/repos/${slug}/issues/${number}/labels`, { labels }, 200)
 }
 
-schema GraphAuthor { __typename: string; login: string }
-schema GraphComment { author: GraphAuthor | null; body: string }
-schema GraphComments { nodes: GraphComment[] }
-schema GraphLabels { nodes: LabelReply[] }
 schema GraphRepository { databaseId: number }
-schema GraphIssue { number: number; url: string; body: string; repository: GraphRepository; author: GraphAuthor | null; labels: GraphLabels; comments: GraphComments }
+schema GraphIssue { number: number; repository: GraphRepository }
 schema GraphClosing { nodes: GraphIssue[] }
 schema GraphPull { closingIssuesReferences: GraphClosing }
 schema GraphPullRepository { pullRequest: GraphPull | null }
 schema GraphData { repository: GraphPullRepository | null }
 schema ClosingReply { data: GraphData | null }
 
-const closingQuery = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { closingIssuesReferences(first: 25) { nodes { number url body repository { databaseId } author { __typename login } labels(first: 50) { nodes { name } } comments(last: 100) { nodes { author { __typename login } body } } } } } } }"
+const closingQuery = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { closingIssuesReferences(first: 25) { nodes { number repository { databaseId } } } } } }"
 
-/** A login as GitHub's REST API spells it: GraphQL drops a bot's `[bot]`. */
-function loginOf(author: GraphAuthor | null): string {
-  if (author === null) return ""
-  return (author.__typename === "Bot" ? `${author.login}[bot]` : author.login).toLowerCase()
-}
+/** An issue a pull request closes: its number, in the repository of this id. */
+export interface ClosedIssue { readonly repository: number; readonly number: number }
 
-/** An issue a pull request closes, by the id of the repository it is in, with what the Contractor wrote on it. */
-export interface ClosedIssue { readonly repository: number; readonly issue: Issue }
-
-/**
- * The issues GitHub lists among a pull request's closing references, open or closed, each with what `contractors`
- * wrote on it: its body, where one of them opened it, and each of their own comments on it.
- */
-export effect function readClosing(slug: Slug, pull: number, contractors: readonly string[]) {
+/** The issues GitHub lists among a pull request's closing references, open or closed. */
+export effect function readClosing(slug: Slug, pull: number) {
   const access = try GitHubAccess
   const url = `${access.api}/graphql`
   const [owner, name] = slug.split("/")
-  const ours = new Set(contractors.map((login) => login.toLowerCase()))
   const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), { query: closingQuery, variables: { owner, name, number: pull } }), false)
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
   const found = (try decoded(url, response, ClosingReply)).data?.repository?.pullRequest
   if (found === null || found === undefined) throw new Unreadable({ url, reason: `no pull request ${slug}#${pull}` })
-  return found.closingIssuesReferences.nodes.map((node): ClosedIssue => ({
-    repository: node.repository.databaseId,
-    issue: {
-      number: node.number,
-      title: "",
-      body: node.body,
-      link: node.url,
-      open: false,
-      labels: node.labels.nodes.map((label) => label.name),
-      assignees: [],
-      notes: [...(ours.has(loginOf(node.author)) ? [node.body] : []), ...node.comments.nodes.filter((comment) => ours.has(loginOf(comment.author))).map((comment) => comment.body)],
-    },
-  }))
+  return found.closingIssuesReferences.nodes.map((node): ClosedIssue => ({ repository: node.repository.databaseId, number: node.number }))
 }
 
 schema CheckRunApp { id: number }

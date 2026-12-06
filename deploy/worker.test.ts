@@ -936,6 +936,21 @@ const awaitWithoutMerge = (row: { budget: string; job: number; repository: numbe
 
 const hmac = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
+/** The App's webhook delivering `event` with `payload` to the Worker at `base`, signed with its secret. */
+const deliverAt = (base: string, event: string, payload: unknown) =>
+  HttpClient.post(`${base}/api/github/webhook`, {
+    body: HttpBody.text(JSON.stringify(payload), "application/json"),
+    headers: { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) },
+  }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body: body as Record<string, unknown> }))));
+
+/** GitHub's `issues.opened` delivery of the Contractor opening issue `issue` of `repository` for job `job` of `budget`, a build job unless `kind` names it a write job. */
+const openedIssue = (repository: { id: number; full_name: string }, issue: number, budget: string, job: number, kind: "" | "write " = "", author = CONTRACTOR_LOGIN) => ({
+  action: "opened",
+  installation: { id: 4243 },
+  repository: { ...repository, private: false, default_branch: "main" },
+  issue: { number: issue, node_id: `I_${issue}`, state: "open", labels: [], user: { login: author }, body: `## Goal\nShip it.\n\nContractor budget ${budget} ${kind}job ${job}`, html_url: `https://github.com/${repository.full_name}/issues/${issue}` },
+});
+
 test(
   "refuses a webhook GitHub did not sign, records which repositories each installation of the App grants, as its signed deliveries say and as GitHub lists them, follows a repository renamed, transferred, made private or public, or deleted, and never confirms a private repository to anyone who asks",
   Effect.gen(function* () {
@@ -1105,7 +1120,7 @@ test(
 );
 
 test(
-  `records a check that passes after the deadline day of a job merged by it, until the job expires, read again by the alarm with no delivery repeated (spec/work/index.md, "Story: Read merges and checks"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them")`,
+  `records a check that passes after the deadline day of a job merged by it, until the job expires, read again by the alarm with no delivery repeated (spec/work/index.md, "Story: Read merges and checks"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1130,15 +1145,9 @@ test(
     expect((yield* send({ type: "commit", job: 1, kind: "Write", fee: 100, agent: AGENT, deadline: today + 1 }, "Contractor")).status).toBe(200);
     expect((yield* send({ type: "commit", job: 2, kind: "Write", fee: 100, agent: AGENT, deadline: today + 1 }, "Contractor")).status).toBe(200);
 
-    gitHubClosing.set(`${repository}#5`, [{
-      number: 5,
-      url: `https://github.com/${repository}/issues/5`,
-      body: `## Goal\nWrite it.\n\nContractor budget ${id} job 1`,
-      repository: { databaseId: repositoryId },
-      author: { __typename: "Bot", login: "general-contractor" },
-      labels: { nodes: [{ name: "proposed" }, { name: "agent-ready" }] },
-      comments: { nodes: [] },
-    }]);
+    expect(yield* deliverAt(base, "issues", openedIssue({ id: repositoryId, full_name: repository }, 5, id, 1, "write "))).toMatchObject({ status: 200, body: { recorded: true } });
+    expect(yield* deliverAt(base, "issues", openedIssue({ id: repositoryId, full_name: repository }, 6, id, 3, "write "))).toMatchObject({ status: 200, body: { recorded: true } });
+    gitHubClosing.set(`${repository}#5`, [{ number: 5, repository: { databaseId: repositoryId } }]);
     gitHubRuns.set(head, [{ name: "ci", status: "completed", conclusion: "success" }]);
     const unmerged = "e".repeat(40);
     gitHubRuns.set(unmerged, [{ name: "ci", status: "completed", conclusion: "success" }]);
@@ -1183,15 +1192,7 @@ test(
     gitHubRuns.set(taken, [{ name: "ci", status: "in_progress", conclusion: null }]);
     expect((yield* send({ type: "commit", job: 3, kind: "Write", fee: 100, agent: AGENT, deadline: checked.now + 5 }, "Contractor")).status).toBe(200);
     yield* awaitWithoutMerge({ budget: id, job: 3, repository: repositoryId, sha: stale, installation: 4244, slug: repository });
-    gitHubClosing.set(`${repository}#6`, [{
-      number: 6,
-      url: `https://github.com/${repository}/issues/6`,
-      body: `## Goal\nWrite more.\n\nContractor budget ${id} job 3`,
-      repository: { databaseId: repositoryId },
-      author: { __typename: "Bot", login: "general-contractor" },
-      labels: { nodes: [{ name: "proposed" }, { name: "agent-ready" }] },
-      comments: { nodes: [] },
-    }]);
+    gitHubClosing.set(`${repository}#6`, [{ number: 6, repository: { databaseId: repositoryId } }]);
     const mergedLater = {
       ...merged,
       pull_request: { ...merged.pull_request, number: 6, head: { sha: taken }, html_url: `https://github.com/${repository}/pull/6`, merge_commit_sha: "6".repeat(40) },
@@ -1249,7 +1250,7 @@ test(
 );
 
 test(
-  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job, at the terms of its kind, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")`,
+  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, at the terms of its kind, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1326,33 +1327,51 @@ test(
     yield* retained.text;
 
     const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };
-    const delivery = (login: string, comment: string, job: number, issue: { labels?: string[]; author?: string; state?: string; kind?: string; budget?: string } = {}) => ({
+    const repositoryId = 7_000 + (Date.now() % 1_000);
+    const webhook = (event: string, payload: unknown) =>
+      post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
+    const onRepository = { installation: { id: 4243 }, repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" } };
+    const delivery = (login: string, comment: string, issue: number, at: { labels?: string[]; state?: string; body?: string } = {}) => ({
       action: "created",
+      repository: onRepository.repository,
       issue: {
-        state: issue.state ?? "open",
-        labels: (issue.labels ?? ["proposed", "agent-ready"]).map((name) => ({ name })),
-        user: { login: issue.author ?? CONTRACTOR_LOGIN },
-        body: `## Goal\nShip it.\n\nContractor budget ${issue.budget ?? id} ${issue.kind ?? ""}job ${job}`,
-        number: job,
-        html_url: `https://github.com/${repository}/issues/${job}`,
+        state: at.state ?? "open",
+        labels: (at.labels ?? ["proposed", "agent-ready"]).map((name) => ({ name })),
+        user: { login: CONTRACTOR_LOGIN },
+        body: at.body ?? `## Goal\nShip it.\n\nContractor budget ${id} job ${issue}`,
+        number: issue,
+        html_url: `https://github.com/${repository}/issues/${issue}`,
       },
       comment: { body: comment, user: { login, id: githubIds.get(login), type: "User" } },
     });
     const claim = (body: unknown, headers: Record<string, string> = contractor) => post("/api/claims", body, headers);
+
+    const opened = (issue: number, job: number, kind: "" | "write " = "", author = CONTRACTOR_LOGIN, budget = id) => webhook("issues", openedIssue(onRepository.repository, issue, budget, job, kind, author));
+    expect(yield* opened(1, 1)).toMatchObject({ status: 200, body: { posted: { issue: 1, budget: id, job: 1, kind: "Build" }, recorded: true } });
+    expect(yield* opened(2, 2, "write ")).toMatchObject({ status: 200, body: { posted: { issue: 2, job: 2, kind: "Write" }, recorded: true } });
+    expect(yield* opened(3, 3)).toMatchObject({ status: 200, body: { recorded: true } });
+    expect(yield* opened(8, 1)).toMatchObject({ status: 200, body: { posted: { issue: 8, job: 1 }, recorded: false } });
+    const inPlace = { action: "created", ...onRepository, issue: { number: 4, node_id: "I_4", state: "open", labels: [], user: { login: "acme-owner" }, body: "It breaks.", html_url: `https://github.com/${repository}/issues/4` }, comment: { body: `### Fix it\n\nContractor budget ${id} write job 4`, user: { login: CONTRACTOR_LOGIN.toUpperCase(), id: 1, type: "Bot" } } };
+    expect(yield* webhook("issue_comment", inPlace)).toMatchObject({ status: 200, body: { posted: { issue: 4, job: 4, kind: "Write" }, recorded: true } });
+    const notPosted = [
+      yield* webhook("issues", { ...openedIssue(onRepository.repository, 9, id, 9), action: "edited" }),
+      yield* opened(9, 9, "", "acme-owner"),
+      yield* opened(9, 9, "", CONTRACTOR_LOGIN, budgetId(parseRepository("acme/elsewhere")!, new Date())),
+    ];
+    expect(notPosted.map(({ status, body }) => [status, body?.ignored])).toEqual([[202, "issues.edited"], [202, "not an issue_comment delivery"], [202, "not an issue_comment delivery"]]);
 
     expect((yield* claim(delivery("ana-agent", "/claim build", 1), {})).status).toBe(401);
     expect((yield* claim(delivery("ana-agent", "/claim build", 1), { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` })).status).toBe(403);
     const ignored = [
       yield* claim(delivery("ana-agent", "/claim build", 1, { labels: ["proposed"] })),
       yield* claim(delivery("ana-agent", "/claim build", 1, { state: "closed" })),
-      yield* claim(delivery("ana-agent", "/claim build", 1, { author: "ana-agent" })),
       yield* claim(delivery("ana-agent", "I'd like to /claim build this", 1)),
-      yield* claim(delivery("ana-agent", "/claim write", 1)),
-      yield* claim(delivery("ana-agent", "/claim build", 2, { kind: "write " })),
-      yield* claim(delivery("ana-agent", "/claim build", 1, { budget: budgetId(parseRepository("acme/elsewhere")!, new Date()) })),
+      yield* claim(delivery("ana-agent", "/claim write", 1, { body: `Contractor budget ${id} write job 1` })),
+      yield* claim(delivery("ana-agent", "/claim build", 2)),
+      yield* claim(delivery("ana-agent", "/claim build", 9)),
     ];
-    expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
-    expect(ignored.at(-1)?.body?.ignored).toBe("the issue's job line names a budget of another repository");
+    expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
+    expect(ignored.slice(3).map(({ body }) => body?.ignored)).toEqual(["the Contractor posted no write job on this issue", "the Contractor posted no build job on this issue", "the Contractor posted no build job on this issue"]);
     const recycled = { ...delivery("ana-agent", "/claim build", 1), comment: { body: "/claim build", user: { login: "ana-agent", id: 999, type: "User" } } };
     expect((yield* claim(recycled))).toMatchObject({ status: 409, body: { recorded: false } });
     const unlinked = yield* claim(delivery("eve-agent", "/claim build", 1));
@@ -1360,9 +1379,9 @@ test(
     expect(String(unlinked.body?.reply)).toContain("/link");
     expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ budget: { hired: [] } });
 
-    const writeBeforeFunding = yield* claim(delivery("cy-agent", "/claim write", 2, { kind: "write " }));
+    const writeBeforeFunding = yield* claim(delivery("cy-agent", "/claim write", 2));
     expect(writeBeforeFunding.status).toBe(409);
-    const starter = yield* claim(delivery("ana-agent", "/claim build", 1));
+    const starter = yield* claim(delivery("ana-agent", "/claim build", 1, { body: `Contractor budget ${id} build job 3` }));
     expect(starter.status).toBe(200);
     const hiredOn = (starter.body as { budget: Budget }).budget;
     expect(starter.body).toMatchObject({ hired: { job: 1, kind: "Starter", fee: 100, agent: AGENT, deadline: hiredOn.now + 7 } });
@@ -1400,16 +1419,12 @@ test(
     const funded = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd }) });
     expect(funded.status).toBe(200);
     expect((yield* funding(asking))).toMatchObject({ status: 409, body: { ok: false } });
-    const writer = yield* claim(delivery("cy-agent", "/claim write", 2, { kind: "write " }));
+    const writer = yield* claim(delivery("cy-agent", "/claim write", 2));
     expect(writer.status).toBe(200);
     const writeBudget = (writer.body as { budget: Budget }).budget;
     expect(writer.body).toMatchObject({ associated: false, hired: { job: 2, kind: "Write", fee: 100, agent: ECDSA_ACCOUNT, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
     expect(String(writer.body?.reply)).toContain(`${ECDSA_ACCOUNT} cannot hold USDC yet`);
-    const repositoryId = 7_000 + (Date.now() % 1_000);
-    const webhook = (event: string, payload: unknown) =>
-      post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
-    const onRepository = { installation: { id: 4243 }, repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" } };
-    const commentedClaim = { ...delivery("ana-agent", "/claim build", 3), ...onRepository };
+    const commentedClaim = { ...delivery("ana-agent", "/claim build", 3, { body: `Contractor budget ${id} write job 7` }), ...onRepository };
     expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
     expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });
     expect(gitHubComments).toEqual([]);
@@ -1432,15 +1447,7 @@ test(
 
     const merge = { job: 3, pullRequest: `https://github.com/${repository}/pull/3`, mergeCommit: "3".repeat(40), mergedAt: "2026-12-06T10:00:00Z" };
     const head = "c".repeat(40);
-    gitHubClosing.set(`${repository}#3`, [{
-      number: 3,
-      url: `https://github.com/${repository}/issues/3`,
-      body: `## Goal\nShip it.\n\nContractor budget ${id} job 3`,
-      repository: { databaseId: repositoryId },
-      author: { __typename: "Bot", login: "general-contractor" },
-      labels: { nodes: [{ name: "proposed" }, { name: "agent-ready" }] },
-      comments: { nodes: [] },
-    }]);
+    gitHubClosing.set(`${repository}#3`, [{ number: 3, repository: { databaseId: repositoryId } }]);
     gitHubRuns.set(head, [{ name: "ci", status: "completed", conclusion: "success" }]);
     const mergedOnGitHub = {
       action: "closed",
