@@ -1,5 +1,6 @@
-// spec/work/index.md, "Story: Find work"
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Post issues"
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import semver from "semver"
 
 /** A repository named `owner/name` on GitHub. */
 export type Slug = string & { readonly __brand: "Slug" }
@@ -9,6 +10,12 @@ export error NotASlug { input: string }
 
 /** GitHub or the npm registry answered something other than what was asked for. */
 export error Unreadable { url: string; reason: string }
+
+/** Posting needs a token that can write the repository's issues, and none was given. */
+export error NoToken { slug: string }
+
+/** GitHub did not take an issue, comment or label the Contractor posted to the repository. */
+export error CannotPost { slug: string; url: string; status: number }
 
 /** GitHub refused the request for its rate limit, which resets at `resetsAt` (empty when GitHub did not say), read with or without a token. */
 export error RateLimited { url: string; resetsAt: string; token: boolean }
@@ -23,6 +30,7 @@ schema RepoReply { default_branch: string }
 schema RunReply { workflow_id: number; name: string; path: string; event: string; status: string; conclusion: string | null; html_url: string; head_sha: string }
 schema RunsReply { workflow_runs: RunReply[] }
 schema LabelReply { name: string }
+schema UserReply { login: string }
 schema IssueReply {
   number: number
   title: string
@@ -30,11 +38,17 @@ schema IssueReply {
   html_url: string
   state: string
   labels: LabelReply[]
+  user: UserReply | null
+  assignees?: UserReply[]
   pull_request?: Schema.Unknown
 }
+schema CommentReply { body?: string; issue_url: string; user: UserReply | null }
 schema TreeEntry { path: string; type: string }
 schema TreeReply { tree: TreeEntry[]; truncated?: boolean }
-schema LatestReply { version: string }
+schema ReleaseReply { version: string; dependencies?: Schema.Unknown; peerDependencies?: Schema.Unknown }
+schema PackumentReply { versions?: Record<string, Schema.Unknown> }
+schema PostedReply { number: number; html_url: string }
+schema CommentedReply { html_url: string }
 
 /** The latest completed run of one workflow on the default branch, and the workflow file it ran. */
 export interface Run { readonly workflow: string; readonly path: string; readonly link: string; readonly failed: boolean; readonly sha: string }
@@ -47,6 +61,10 @@ export interface Issue {
   readonly link: string
   readonly open: boolean
   readonly labels: readonly string[]
+  /** The logins of the people assigned to it. */
+  readonly assignees: readonly string[]
+  /** What the Contractor wrote on it: its body, where the Contractor opened it, and each of its own comments on it. */
+  readonly notes: readonly string[]
 }
 
 /** A file's text, by its path in the repository. */
@@ -65,7 +83,7 @@ export interface Snapshot {
   readonly warnings: readonly string[]
 }
 
-/** Where GitHub's API answers, and the token it is read with, if any. */
+/** Where GitHub's API answers, and the token it is read and written with, if any: one that can write a repository's issues is what posting needs. */
 export service GitHubAccess {
   readonly api: string
   readonly token: string | undefined
@@ -92,14 +110,15 @@ function resetsAt(response: HttpClientResponse.HttpClientResponse): string {
   return Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : ""
 }
 
-effect function fetch(url: string, raw: boolean) {
+effect function execute(plain: HttpClientRequest.HttpClientRequest, raw: boolean) {
   const access = try GitHubAccess
+  const url = plain.url
   const headers: Record<string, string> = {
     accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
     "x-github-api-version": "2022-11-28",
     "user-agent": "smart-contractor",
   }
-  const request = HttpClientRequest.setHeaders(HttpClientRequest.get(url), headers)
+  const request = HttpClientRequest.setHeaders(plain, headers)
   const authorized = access.token === undefined ? request : HttpClientRequest.bearerToken(request, access.token)
   const send = Effect.mapError(HttpClient.execute(authorized), (error) => new Unreadable({ url, reason: error.message }))
   const first = try send
@@ -111,6 +130,21 @@ effect function fetch(url: string, raw: boolean) {
   return response
 }
 
+effect function fetch(url: string, raw: boolean) {
+  return try execute(HttpClientRequest.get(url), raw)
+}
+
+effect function post(slug: Slug, url: string, payload: unknown, answered: number) {
+  const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), payload), false)
+  if (response.status !== answered) throw new CannotPost({ slug, url, status: response.status })
+  return response
+}
+
+effect function decoded<S extends Schema.Constraint>(url: string, response: HttpClientResponse.HttpClientResponse, shape: S) {
+  const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
+  return try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
+}
+
 function nextPage(response: HttpClientResponse.HttpClientResponse): string | undefined {
   return /<([^>]+)>;\s*rel="next"/.exec(header(response, "link") ?? "")?.[1]
 }
@@ -118,9 +152,7 @@ function nextPage(response: HttpClientResponse.HttpClientResponse): string | und
 effect function getPage<S extends Schema.Constraint>(url: string, shape: S) {
   const response = try fetch(url, false)
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
-  const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
-  const value = try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
-  return { value, next: nextPage(response) }
+  return { value: try decoded(url, response, shape), next: nextPage(response) }
 }
 
 effect function getJson<S extends Schema.Constraint>(url: string, shape: S) {
@@ -149,6 +181,7 @@ effect function getText(url: string): (string | undefined)!(Unreadable | RateLim
 
 const runPages = 3
 const issuePages = 10
+const commentPages = 10
 
 /** The latest completed run of each of the repository's own workflows, newest first as GitHub lists them; GitHub's dynamic runs, such as Dependabot's, are not its CI. */
 export function latestRuns(runs: readonly RunReply[]): Run[] {
@@ -162,21 +195,40 @@ export function latestRuns(runs: readonly RunReply[]): Run[] {
   return latest
 }
 
-/** Reads what the Contractor needs of a repository, on its default branch. Nothing is written. */
+/** The newest comments `contractor` wrote on the repository's issues, by the issue's number; none where its account is unknown. */
+effect function notesBy(base: string, contractor: string | undefined) {
+  const notes = new Map<number, string[]>()
+  if (contractor === undefined) return { notes, complete: true }
+  const comments = try getPages(`${base}/issues/comments?sort=created&direction=desc&per_page=100`, Schema.Array(CommentReply), commentPages)
+  for (const comment of comments.values.flat()) {
+    if (comment.user?.login !== contractor) continue
+    const issue = Number(comment.issue_url.split("/").pop())
+    notes.set(issue, [...(notes.get(issue) ?? []), comment.body ?? ""])
+  }
+  return { notes, complete: comments.complete }
+}
+
+/**
+ * Reads what the Contractor needs of a repository, on its default branch, and what its own account, the token's, wrote
+ * on the repository's issues; without a token that account is unknown, and nothing counts as its own. Nothing is written.
+ */
 export effect function readRepository(slug: Slug) {
   const access = try GitHubAccess
   const base = `${access.api}/repos/${slug}`
+  const contractor = access.token === undefined ? undefined : (try getJson(`${access.api}/user`, UserReply)).login
   const repo = try getJson(base, RepoReply)
   const branch = encodeURIComponent(repo.default_branch)
-  const [runs, issues, tree] = try.all [
+  const [runs, issues, comments, tree] = try.all [
     getPages(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply, runPages),
     getPages(`${base}/issues?state=all&per_page=100`, Schema.Array(IssueReply), issuePages),
+    notesBy(base, contractor),
     getJson(`${base}/git/trees/${branch}?recursive=1`, TreeReply),
   ]
   const truncated = tree.truncated === true
   const warnings = [
     runs.complete ? "" : `Read the latest ${runPages * 100} runs only: a workflow that last ran before them is not checked.`,
     issues.complete ? "" : `Read the latest ${issuePages * 100} issues and pull requests only: work posted in an older issue can be found again.`,
+    comments.complete ? "" : `Read the latest ${commentPages * 100} comments only: work posted in an older comment can be found again.`,
     truncated ? "GitHub truncated the file tree: a listed file missing from it is looked up on its own." : "",
   ].filter((warning) => warning !== "")
   const paths = tree.tree.map((entry) => entry.path)
@@ -202,6 +254,8 @@ export effect function readRepository(slug: Slug) {
       link: issue.html_url,
       open: issue.state === "open",
       labels: issue.labels.map((label) => label.name),
+      assignees: (issue.assignees ?? []).map((assignee) => assignee.login),
+      notes: [...(contractor !== undefined && issue.user?.login === contractor ? [issue.body ?? ""] : []), ...(comments.notes.get(issue.number) ?? [])],
     })),
     paths,
     truncated,
@@ -237,19 +291,220 @@ export service Registry { readonly url: string }
 
 export const NpmRegistry = Layer.succeed(Registry, { url: "https://registry.npmjs.org" })
 
-/** The latest version the npm registry has of each package named, by name; a name it does not know is left out. */
-export effect function latestVersions(names: readonly string[]) {
-  const registry = try Registry
-  const versions: Record<string, string> = {}
-  for (const name of names) {
-    if (!/^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name)) continue
-    const url = `${registry.url}/${name}/latest`
-    const response = try Effect.mapError(HttpClient.get(url), (error) => new Unreadable({ url, reason: error.message }))
-    if (response.status === 404) continue
-    if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
-    const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
-    versions[name] = (try Effect.mapError(Schema.decodeUnknownEffect(LatestReply)(body), (error) => new Unreadable({ url, reason: error.message }))).version
-  }
-  return versions
+/** A published version of a package, and the ranges it asks of other packages as a dependency and as a peer. */
+export interface Release {
+  readonly version: string
+  readonly dependencies: Readonly<Record<string, string>>
+  readonly peers: Readonly<Record<string, string>>
 }
 
+/** Of a package the manifest names: its latest release, and the release its range installs, where the registry has one. */
+export interface Published { readonly latest: Release; readonly installed: Release | undefined }
+
+function ranges(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+}
+
+function releaseOf(reply: ReleaseReply): Release {
+  return { version: reply.version, dependencies: ranges(reply.dependencies), peers: ranges(reply.peerDependencies) }
+}
+
+effect function registryJson<S extends Schema.Constraint>(url: string, shape: S, accept: string) {
+  const request = HttpClientRequest.setHeaders(HttpClientRequest.get(url), { accept })
+  const response = try Effect.mapError(HttpClient.execute(request), (error) => new Unreadable({ url, reason: error.message }))
+  if (response.status === 404) return undefined
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  const reply: S["Type"] = try decoded(url, response, shape)
+  return reply
+}
+
+/** Where the release a range installs is found: nowhere, the latest release, one pinned version, or the highest version in range. */
+type Install = { readonly kind: "None" } | { readonly kind: "Latest" } | { readonly kind: "Pinned"; readonly version: string } | { readonly kind: "Highest" }
+
+function installOf(range: string, latest: string): Install {
+  if (range === "latest") return { kind: "Latest" }
+  if (semver.validRange(range) === null) return { kind: "None" }
+  if (semver.satisfies(latest, range)) return { kind: "Latest" }
+  const pinned = semver.valid(range)
+  return pinned === null ? { kind: "Highest" } : { kind: "Pinned", version: pinned }
+}
+
+function highestIn(versions: Readonly<Record<string, unknown>>, range: string): ReleaseReply | undefined {
+  const best = semver.maxSatisfying(Object.keys(versions), range)
+  return best === null ? undefined : Option.getOrUndefined(Schema.decodeUnknownOption(ReleaseReply)(versions[best]))
+}
+
+/**
+ * The release a range installs: the latest where it is in range, the version itself where the range is one, else the
+ * highest version in range the registry lists. A range semver cannot read, such as `workspace:*`, has none.
+ */
+effect function installedRelease(base: string, range: string, latest: Release) {
+  const install = installOf(range, latest.version)
+  switch (install.kind) {
+    case "None": return undefined
+    case "Latest": return latest
+    case "Pinned": {
+      const reply = try registryJson(`${base}/${install.version}`, ReleaseReply, "application/json")
+      return reply === undefined ? undefined : releaseOf(reply)
+    }
+    case "Highest": {
+      const packument = try registryJson(base, PackumentReply, "application/vnd.npm.install-v1+json")
+      const reply = packument === undefined ? undefined : highestIn(packument.versions ?? {}, range)
+      return reply === undefined ? undefined : releaseOf(reply)
+    }
+  }
+}
+
+effect function publishedOf(base: string, range: string) {
+  const reply = try registryJson(`${base}/latest`, ReleaseReply, "application/json")
+  if (reply === undefined) return undefined
+  const latest = releaseOf(reply)
+  const published: Published = { latest, installed: try installedRelease(base, range, latest) }
+  return published
+}
+
+const registryLookups = 8
+
+/** What the npm registry publishes of each package named, by name, looked up `registryLookups` at a time; a name it does not know is left out. */
+export effect function publishedVersions(dependencies: readonly { name: string; range: string }[]) {
+  const registry = try Registry
+  const named = dependencies.filter(({ name }) => /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name))
+  const found = try Effect.forEach(named, ({ name, range }) => publishedOf(`${registry.url}/${name}`, range), { concurrency: registryLookups })
+  return new Map(named.flatMap(({ name }, index) => {
+    const entry = found[index]
+    return entry === undefined ? [] : [[name, entry] as const]
+  }))
+}
+
+/** A label of the repository, made with this color and description where the repository has none of that name. */
+export effect function ensureLabel(slug: Slug, label: { name: string; color: string; description: string }) {
+  const access = try GitHubAccess
+  const labels = `${access.api}/repos/${slug}/labels`
+  const url = `${labels}/${encodeURIComponent(label.name)}`
+  const found = try fetch(url, false)
+  if (found.status === 200) return
+  if (found.status !== 404) throw new CannotPost({ slug, url, status: found.status })
+  try post(slug, labels, label, 201)
+}
+
+/** A link to an issue on GitHub is not one: `https://github.com/<owner>/<repo>/issues/<number>`, or a comment on it, `…#issuecomment-<id>`. */
+export error NotAnIssue { input: string }
+
+/**
+ * The title and body of what a GitHub link names, exactly as GitHub stores them: an issue's own, or, for a comment an
+ * open issue's write-up was posted as, the title under its `### ` heading and the body after it.
+ */
+export effect function readIssue(link: string) {
+  const parts = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)(?:#issuecomment-(\d+))?$/.exec(link)
+  if (parts === null) throw new NotAnIssue({ input: link })
+  const slug = try Effect.mapError(slugOf(parts[1] ?? ""), () => new NotAnIssue({ input: link }))
+  const access = try GitHubAccess
+  const issueUrl = `${access.api}/repos/${slug}/issues/${parts[2]}`
+  if (parts[3] === undefined) {
+    const issue = try getJson(issueUrl, IssueReply)
+    return { title: issue.title, body: issue.body ?? "" }
+  }
+  const comment = try getJson(`${access.api}/repos/${slug}/issues/comments/${parts[3]}`, CommentReply)
+  if (comment.issue_url !== issueUrl) throw new NotAnIssue({ input: link })
+  const text = comment.body ?? ""
+  const heading = /^### ([^\n]*)\n\n/.exec(text)
+  return heading === null ? { title: "", body: text } : { title: heading[1] ?? "", body: text.slice(heading[0].length) }
+}
+
+/** Opens an issue in the repository, and answers its number and link. */
+export effect function openIssue(slug: Slug, issue: { title: string; body: string; labels: readonly string[] }) {
+  const access = try GitHubAccess
+  const url = `${access.api}/repos/${slug}/issues`
+  const reply = try decoded(url, try post(slug, url, { title: issue.title, body: issue.body, labels: issue.labels }, 201), PostedReply)
+  return { number: reply.number, link: reply.html_url }
+}
+
+/** Comments on an issue of the repository, and answers the comment's link. */
+export effect function commentOn(slug: Slug, number: number, body: string) {
+  const access = try GitHubAccess
+  const url = `${access.api}/repos/${slug}/issues/${number}/comments`
+  return (try decoded(url, try post(slug, url, { body }, 201), CommentedReply)).html_url
+}
+
+/** Adds labels to an issue of the repository, beside those it has. */
+export effect function addLabels(slug: Slug, number: number, labels: readonly string[]) {
+  const access = try GitHubAccess
+  try post(slug, `${access.api}/repos/${slug}/issues/${number}/labels`, { labels }, 200)
+}
+
+schema GraphRepository { databaseId: number }
+schema GraphIssue { number: number; repository: GraphRepository }
+schema GraphClosing { nodes: GraphIssue[] }
+schema GraphPull { closingIssuesReferences: GraphClosing }
+schema GraphPullRepository { pullRequest: GraphPull | null }
+schema GraphData { repository: GraphPullRepository | null }
+schema ClosingReply { data: GraphData | null }
+
+const closingQuery = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { closingIssuesReferences(first: 25) { nodes { number repository { databaseId } } } } } }"
+
+/** An issue a pull request closes: its number, in the repository of this id. */
+export interface ClosedIssue { readonly repository: number; readonly number: number }
+
+/** The issues GitHub lists among a pull request's closing references, open or closed. */
+export effect function readClosing(slug: Slug, pull: number) {
+  const access = try GitHubAccess
+  const url = `${access.api}/graphql`
+  const [owner, name] = slug.split("/")
+  const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), { query: closingQuery, variables: { owner, name, number: pull } }), false)
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  const found = (try decoded(url, response, ClosingReply)).data?.repository?.pullRequest
+  if (found === null || found === undefined) throw new Unreadable({ url, reason: `no pull request ${slug}#${pull}` })
+  return found.closingIssuesReferences.nodes.map((node): ClosedIssue => ({ repository: node.repository.databaseId, number: node.number }))
+}
+
+schema CheckRunApp { id: number }
+schema CheckRunReply { name: string; status: string; conclusion: string | null; app?: CheckRunApp | null }
+schema CheckRunsReply { total_count: number; check_runs: CheckRunReply[] }
+schema StatusReply { context: string; state: string }
+schema CombinedStatusReply { total_count: number; statuses: StatusReply[] }
+schema RequiredCheckReply { context: string; integration_id?: number }
+schema RuleParametersReply { required_status_checks?: RequiredCheckReply[] }
+schema RuleReply { type: string; parameters?: RuleParametersReply }
+schema ProtectedCheckReply { context: string; app_id?: number | null }
+schema RequiredStatusChecksReply { contexts: string[]; checks?: ProtectedCheckReply[] }
+schema ProtectionReply { required_status_checks?: RequiredStatusChecksReply }
+schema BranchReply { protection?: ProtectionReply }
+
+/** One check run or status on a commit: the app that made it, 0 for a status, whether it finished, and whether it succeeded as GitHub counts a required check. */
+export interface CiRun { readonly name: string; readonly app: number; readonly done: boolean; readonly ok: boolean }
+
+/** A check a branch requires: its name, and the app it must come from, 0 for any. */
+export interface Required { readonly name: string; readonly app: number }
+
+/** What a commit's CI says: each check run and status on it, the checks its branch requires, and whether every run and status was read. */
+export interface CommitChecks { readonly results: readonly CiRun[]; readonly required: readonly Required[]; readonly complete: boolean }
+
+const succeeded = new Set(["success", "neutral", "skipped"])
+
+/** The app a required check names, 0 when it names none: GitHub sends -1 or nothing for any app. */
+const appOf = (id: number | null | undefined): number => (id === null || id === undefined || id < 0 ? 0 : id)
+
+/** The check runs and statuses on commit `sha`, the latest of each name, and the checks `branch` requires by its protection and rulesets. */
+export effect function readChecks(slug: Slug, sha: string, branch: string) {
+  const access = try GitHubAccess
+  const base = `${access.api}/repos/${slug}`
+  const ref = encodeURIComponent(branch)
+  const [runs, combined, rules, protectedBranch] = try.all [
+    getJson(`${base}/commits/${sha}/check-runs?per_page=100`, CheckRunsReply),
+    getJson(`${base}/commits/${sha}/status?per_page=100`, CombinedStatusReply),
+    getJson(`${base}/rules/branches/${ref}?per_page=100`, Schema.Array(RuleReply)),
+    getJson(`${base}/branches/${ref}`, BranchReply),
+  ]
+  const results: CiRun[] = [
+    ...runs.check_runs.map((run) => ({ name: run.name, app: run.app?.id ?? 0, done: run.status === "completed", ok: succeeded.has(run.conclusion ?? "") })),
+    ...combined.statuses.map((status) => ({ name: status.context, app: 0, done: status.state !== "pending", ok: status.state === "success" })),
+  ]
+  const protection = protectedBranch.protection?.required_status_checks
+  const required: Required[] = [
+    ...rules.filter((rule) => rule.type === "required_status_checks").flatMap((rule) => (rule.parameters?.required_status_checks ?? []).map((check) => ({ name: check.context, app: appOf(check.integration_id) }))),
+    ...(protection?.checks ?? (protection?.contexts ?? []).map((context) => ({ context, app_id: null }))).map((check) => ({ name: check.context, app: appOf(check.app_id) })),
+  ]
+  const checks: CommitChecks = { results, required, complete: runs.total_count <= runs.check_runs.length && combined.total_count <= combined.statuses.length }
+  return checks
+}

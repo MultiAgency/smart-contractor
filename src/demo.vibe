@@ -1,5 +1,5 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
-import type { Job, PersonId, Role } from "../gen/index.effect.vibe"
+import { type Job, type PersonId, type Role, jobAt } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory, reason } from "./app.vibe"
 import { signedIn } from "./sign-in.auth.vibe"
 
@@ -29,6 +29,9 @@ const steps: [string, Role, PersonId, string, object][] = [
   ["B1", "Contractor", "op", "release", { job: 2, tx: "0.0.1-1" }], // a transaction id pays once
   ["B1", "Contractor", "op", "release", { job: 2, tx: "0.0.1-2" }],
   ["B1", "Customer", "ana", "stop", {}],
+  ["B2", "Customer", "ana", "fund", { amount: 5000, periodEnd: 10 }], // nobody retained it yet
+  ["B2", "Customer", "ana", "retain", { amount: 500 }],
+  ["B2", "Customer", "cy", "fund", { amount: 5000, periodEnd: 10 }], // only the customer who retained it funds
   ["B2", "Customer", "ana", "fund", { amount: 5000, periodEnd: 10 }],
   ["B2", "Contractor", "op", "commit", { job: 1, kind: "Build", fee: 2000, agent: "cy", deadline: 5 }],
   ["B2", "Customer", "ana", "tick", { days: 6 }],
@@ -52,7 +55,7 @@ effect function main() {
       const sent = `${id} ${who.padEnd(4)}${role.padEnd(11)}${[type, ...Object.values(carried)].join(" ").padEnd(30)}`
       const line = effect {
         const b = try budgets.dispatch(id, { ...carried, type }, signedIn(role, who))
-        return `✓ ${sent} ${b.status.padEnd(8)} day ${b.now} uncommitted ${b.uncommitted} refunded ${b.refunded} | ${shown(b.first)} | ${shown(b.second)} | ${shown(b.third)}`
+        return `✓ ${sent} ${b.status.padEnd(8)} day ${b.now} uncommitted ${b.uncommitted} refunded ${b.refunded} | ${b.hired.map((job) => shown(jobAt(b, job))).join(" | ")}`
       } catch (error) => `✗ ${sent} ${reason(error)}`
       try Console.log(line)
     }

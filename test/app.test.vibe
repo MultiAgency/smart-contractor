@@ -1,13 +1,23 @@
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it, layer } from "@effect/vitest"
-import { type PersonId, type Role } from "../gen/index.effect.vibe"
+import { HttpClient, HttpClientRequest } from "effect/http"
+import { type PersonId, type Role, jobAt } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
-import { signedIn } from "../src/sign-in.auth.vibe"
-import { findWorkReport, markdown, writeIssuesReport } from "../packages/cli/commands.vibe"
+import { checker, merger, signedIn } from "../src/sign-in.auth.vibe"
+import { checkPassed, issuesMerged } from "../src/github/merges.vibe"
+import { type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
+import { isPosted, postedJobs, postedLinks } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited } from "../src/github/github.vibe"
-import { Model, ModelFromEnv, NoModel } from "../src/github/write.vibe"
-import { recorded } from "./recorded.ts"
+import { Model, ModelFromEnv, NoModel, receiptLink } from "../src/github/write.vibe"
+import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
+import { ed25519, x25519 } from "@noble/curves/ed25519.js"
+import { ContractorApi, ContractorApiFromEnv } from "../src/github/post.vibe"
+import { Attestor } from "../src/github/prove.vibe"
+import { type Reply, recorded } from "./recorded.ts"
 import widgets from "./recorded/acme-widgets.json" with { type: "json" }
+import vectors from "./fixtures/e2ee-v4.json" with { type: "json" }
+import proved from "./fixtures/proved-issue.json" with { type: "json" }
 
 /** Sends `input` to budget `id`, from `who` signed in as `by`. */
 effect function send(id: string, input: unknown, by: Role, who: PersonId) { return try (try Budgets).dispatch(id, input, signedIn(by, who)) }
@@ -40,8 +50,9 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     try send("B1", { type: "merge", job: 3 }, "Customer", "ana")
     const starter = try send("B1", { type: "release", job: 3, tx: "t0" }, "Contractor", "op")
     try send("B1", { type: "fund", amount: 10000, periodEnd: 30 }, "Customer", "ana")
-    // spec/index.md, "Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers; a starter job also before the budget is funded, with a deadline within a week"; spec/index.md, "MultiAgency can always pay the write and starter fees it committed: they never exceed the retainer less the write and starter fees it paid"
+    // spec/index.md, "Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers; a starter job also before the budget is funded, with a deadline within a week"; spec/index.md, "MultiAgency can always pay the write and starter fees it committed: they never exceed the retainer less the write and starter fees it paid"; spec/index.md, "Jobs are numbered from one to 255"
     const hiring = [
+      try refusal("B1", { type: "commit", job: 256, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 31 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 2, kind: "Build", fee: 5000, agent: "dee", deadline: 10 }, "Contractor", "op"),
@@ -51,10 +62,10 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     ]
     // spec/index.md, "Only the budget's customer merges a hired job's pull request, by the job's deadline"; spec/index.md, "Budget"
     const otherMerges = try refusal("B1", { type: "merge", job: 1 }, "Customer", "cy")
-    const merged = (try send("B1", { type: "merge", job: 1, who: "cy" }, "Customer", "ana")).first.merged
+    const merged = jobAt(try send("B1", { type: "merge", job: 1, who: "cy" }, "Customer", "ana"), 1).merged
     const unchecked = try refusal("B1", { type: "release", job: 1, tx: "t1" }, "Contractor", "op")
     try send("B1", { type: "passCheck", job: 1 }, "Contractor", "op")
-    const released = (try send("B1", { type: "release", job: 1, tx: "t1" }, "Contractor", "op")).first.status
+    const released = jobAt(try send("B1", { type: "release", job: 1, tx: "t1" }, "Contractor", "op"), 1).status
     try send("B1", { type: "passCheck", job: 2 }, "Contractor", "op")
     try send("B1", { type: "merge", job: 2 }, "Customer", "ana")
     // spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
@@ -65,10 +76,10 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     ]
     const settled = try books(["ana", "ben", "cy", "dee"])
     try Effect.try(() => assert.deepStrictEqual(
-      [starting, [starter.status, starter.third.status], hiring, otherMerges, merged, unchecked, released, releases, settled],
+      [starting, [starter.status, jobAt(starter, 3).status], hiring, otherMerges, merged, unchecked, released, releases, settled],
       [
         ["Rejected", "Rejected", "Rejected", "accepted"], ["Unfunded", "Paid"],
-        ["Rejected", "accepted", "Rejected", "Rejected", "Rejected", "accepted"], "Rejected", true, "Rejected", "Paid", ["Rejected", "Rejected", "accepted"],
+        ["Rejected", "Rejected", "accepted", "Rejected", "Rejected", "Rejected", "accepted"], "Rejected", true, "Rejected", "Paid", ["Rejected", "Rejected", "accepted"],
         {
           balances: [
             { retainer: 500, funded: 10000, refunded: 0, owed: 0, paid: 0 },
@@ -84,6 +95,10 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
 
   // spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Story: Trust the money"
   it.effect("a budget is stopped, a job hired before is still released, another expires after its grace, and a period ends, refunding the customer each time", () => effect {
+    // spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"
+    const unretained = try refusal("B2", { type: "fund", amount: 5000, periodEnd: 10 }, "Customer", "ana")
+    try send("B2", { type: "retain", amount: 500 }, "Customer", "ana")
+    const stranger = try refusal("B2", { type: "fund", amount: 5000, periodEnd: 10 }, "Customer", "eve")
     try send("B2", { type: "fund", amount: 5000, periodEnd: 10 }, "Customer", "ana")
     try send("B2", { type: "commit", job: 1, kind: "Build", fee: 2000, agent: "cy", deadline: 5 }, "Contractor", "op")
     try send("B2", { type: "commit", job: 2, kind: "Build", fee: 1000, agent: "dee", deadline: 8 }, "Contractor", "op")
@@ -97,21 +112,22 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     const late = [try refusal("B2", { type: "merge", job: 1 }, "Customer", "ana"), try refusal("B2", { type: "expire", job: 1 }, "Agent", "cy")]
     try send("B2", { type: "tick", days: 3 }, "Agent", "cy")
     const expired = try send("B2", { type: "expire", job: 1 }, "Agent", "cy")
+    try send("B3", { type: "retain", amount: 200 }, "Customer", "ana")
     try send("B3", { type: "fund", amount: 700, periodEnd: 2 }, "Customer", "ana")
     try send("B3", { type: "tick", days: 3 }, "Contractor", "op")
     const ended = try send("B3", { type: "endPeriod" }, "Contractor", "op")
     const settled = try books(["ana", "cy", "dee"])
     try Effect.try(() => assert.deepStrictEqual(
-      [[stopped.status, stopped.refunded], afterStop, late, [expired.first.status, expired.refunded], [ended.status, ended.refunded], settled],
+      [[unretained, stranger], [stopped.status, stopped.refunded], afterStop, late, [jobAt(expired, 1).status, expired.refunded], [ended.status, ended.refunded], settled],
       [
-        ["Stopped", 2000], "Rejected", ["Rejected", "Rejected"], ["Expired", 4000], ["Ended", 700],
+        ["Rejected", "Rejected"], ["Stopped", 2000], "Rejected", ["Rejected", "Rejected"], ["Expired", 4000], ["Ended", 700],
         {
           balances: [
-            { retainer: 0, funded: 5700, refunded: 4700, owed: 0, paid: 0 },
+            { retainer: 700, funded: 5700, refunded: 4700, owed: 0, paid: 0 },
             { retainer: 0, funded: 0, refunded: 0, owed: 0, paid: 0 },
             { retainer: 0, funded: 0, refunded: 0, owed: 1000, paid: 1000 },
           ],
-          totals: { retainer: 0, funded: 5700, buildPaid: 1000, refunded: 4700, buildCommitted: 0, uncommitted: 0, ownPaid: 0, ownCommitted: 0 },
+          totals: { retainer: 700, funded: 5700, buildPaid: 1000, refunded: 4700, buildCommitted: 0, uncommitted: 0, ownPaid: 0, ownCommitted: 0 },
         },
       ],
     ))
@@ -123,6 +139,7 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     effect function refused(path: string, body: unknown, by: Role, who: PersonId) {
       return effect { try posted(path, succeed(body), signedIn(by, who)); return "accepted" } catch (error) => error._tag
     }
+    try posted(at("retain"), succeed({ amount: 300 }), signedIn("Customer", "ana"))
     const funded = try posted(at("fund"), succeed({ amount: 300, periodEnd: 5, who: "ben" }), signedIn("Customer", "ana"))
     const tried = [
       try refused(at("commit"), { job: 1, kind: "Build", fee: 100, agent: "cy", deadline: 2 }, "Agent", "cy"),
@@ -131,31 +148,73 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     ]
     const hired = try posted(at("commit"), succeed({ job: 1, kind: "Build", fee: 100, agent: "cy", deadline: 2 }), signedIn("Contractor", "op"))
     try Effect.try(() => assert.deepStrictEqual(
-      [funded.customer, tried, hired.first.status],
+      [funded.customer, tried, jobAt(hired, 1).status],
       ["ana", ["NotThisSender", "NotAnEvent", "NoRoute"], "Committed"],
     ))
   })
 })
 
-/** acme/widgets as GitHub, npm and the model answered for it: a failing run, open issues and outdated dependencies. */
-function widgetsRecorded() {
-  const client = recorded(widgets)
-  const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token: undefined })
-  const model = Layer.succeed(Model, { name: "test-model", key: Redacted.make("test-key"), api: "https://api.model.test/v1" })
-  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model), asked: client.asked }
+/** What the recorded model keeps to prove each answer: none of it real, each value its own. */
+const recordedEvidence = {
+  request: "request-bytes",
+  answer: "answer-bytes",
+  key: "answer-key",
+  replyKey: "reply-key",
+  nonce: "request-nonce",
+  attestation: {
+    report: { nonce: "report-nonce", signer: { signingAlgo: "ed25519" as const, signingAddress: "test" }, intelQuote: "quote", eventLog: "", appCompose: "" },
+    clientBinding: { nonce: "report-nonce" },
+    collateral: { model: { pck_crl_issuer_chain: "chain", root_ca_crl: "root-crl", pck_crl: "pck-crl", tcb_info_issuer_chain: "chain", tcb_info: "tcb-info", tcb_info_signature: "tcb-signature", qe_identity_issuer_chain: "chain", qe_identity: "qe-identity", qe_identity_signature: "qe-signature" } },
+    verifiedAt: 1796400000,
+  },
+}
+
+/**
+ * The model as recorded: each request is answered with the next reply recorded for it, signed by the model from attested
+ * hardware unless the reply's `x-signature-kind` names another signer.
+ */
+function recordedModel() {
+  return Layer.effect(Model, effect {
+    const http = try HttpClient.HttpClient
+    return {
+      name: "test-model",
+      effect complete(request) {
+        const response = try Effect.orDie(http.execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("https://api.model.test/v1/chat/completions"), { ...request, model: "test-model" })))
+        const reply = try Effect.orDie(response.json)
+        return { reply, receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: response.headers["x-signature-kind"] ?? "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" }, evidence: recordedEvidence }
+      },
+    }
+  })
+}
+
+/**
+ * acme/widgets as GitHub, npm, the model and the Contractor's Worker answered for it: a failing run, open issues and
+ * outdated dependencies, budget B7 retained and B8 not; `overrides` replace what some requests are answered.
+ */
+function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}) {
+  const client = recorded({ ...widgets, ...overrides })
+  const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token })
+  const model = Layer.provide(recordedModel(), client.layer)
+  const contractor = Layer.succeed(ContractorApi, { url: "https://contractor.test" })
+  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor, NodeServices.layer), asked: client.asked }
 }
 
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
-it.effect("Find work: one candidate per signal of acme/widgets, none already posted, and nothing written", () => effect {
-  const { layer, asked } = widgetsRecorded()
+it.effect("Find work: one candidate per signal of acme/widgets, none already posted, no upgrade another dependency blocks, and nothing written", () => effect {
+  const { layer, asked } = widgetsRecorded("test-token")
+  const limited = try effect {
+    provide widgetsRecorded().layer {
+      const failed = findWorkReport("acme/busy", []) catch (error) => match (error) {
+        when RateLimited: [error.url, error.resetsAt, error.token];
+        default: error._tag;
+      }
+      return failed
+    }
+  }
   provide layer {
     const all = try findWorkReport("acme/widgets", [])
     const docs = try findWorkReport("acme/widgets", ["docs"])
     const refused = findWorkReport("acme/../widgets", []) catch (error) => error._tag
-    const limited = findWorkReport("acme/busy", []) catch (error) => match (error) {
-      when RateLimited: [error.url, error.resetsAt, error.token];
-      default: error._tag;
-    }
     try Effect.try(() => assert.deepStrictEqual(
       [
         all,
@@ -175,7 +234,11 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
             { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/5", title: "Document the config file" },
             { source: "OutdatedDependency", link: "https://www.npmjs.com/package/zod", title: "Upgrade zod to 4.1.12" },
           ],
-          warnings: ["GitHub truncated the file tree: a listed file missing from it is looked up on its own."],
+          warnings: [
+            "GitHub truncated the file tree: a listed file missing from it is looked up on its own.",
+            "Not proposing react 19.2.0: react-dom 18.3.1 asks for react ^18.3.1 as a peer; react-select 5.10.0 asks for react ^16.8.0 || ^17.0.0 || ^18.0.0 as a peer.",
+            "Not proposing react-dom 19.2.0: it asks for react ^19.2.0 as a peer, and react 18.3.1 is installed; react-select 5.10.0 asks for react-dom ^16.8.0 || ^17.0.0 || ^18.0.0 as a peer.",
+          ],
         },
         ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
         "NotASlug",
@@ -187,11 +250,17 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
   }
 })
 
-// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job of a named budget"
+// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
 it.effect("Write an issue: acme/widgets' candidates written up for budget B7, the uncheckable ones reported, nothing posted", () => effect {
-  const { layer, asked } = widgetsRecorded()
+  const { layer, asked } = widgetsRecorded("test-token")
   provide layer {
-    const report = try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 3, limit: 5 })
+    const fs = try FileSystem.FileSystem
+    const bundles = `${try fs.makeTempDirectoryScoped()}/bundles`
+    const report = try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false, bundles })
+    const saved = try fs.readDirectory(bundles)
+    const savedText = try fs.readFileString(`${bundles}/chatcmpl-test.json`)
+    const bundle: unknown = try Effect.try(() => JSON.parse(savedText))
+    const modes = [(try fs.stat(`${bundles}/chatcmpl-test.json`)).mode & 0o777, (try fs.stat(bundles)).mode & 0o777]
     const env = effect (vars: Record<string, string>) => {
       const named = effect {
         provide Layer.provide(ModelFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try Model).name }
@@ -207,32 +276,50 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       try env({ CONTRACTOR_MODEL: "test-model", NEARAI_API_KEY: "test-key" }),
     ]
     const toModel = asked.filter((request) => request.url === "https://api.model.test/v1/chat/completions").map((request) => request.body).join("\n")
+    const gatewaySigned = widgetsRecorded("test-token", { [askModel]: [{ ...widgets[askModel][0], headers: { "x-signature-kind": "gateway" } }, ...widgets[askModel].slice(1)] })
+    const unattested = try effect {
+      provide gatewaySigned.layer { return try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false, bundles }) }
+    }
     try Effect.try(() => assert.deepStrictEqual(
       [
         report.posted,
+        [report.bundles, saved, modes, bundle, report.issues.some((issue) => "bundle" in issue)],
         report.issues.map((issue) => [issue.candidate.link, issue.title, issue.labels]),
         report.issues[0]?.body.split("\n\n").map((part) => part.split(":**")[0]),
-        report.issues[0]?.body.split("\n").slice(-2),
+        report.issues[0]?.body.split("\n").slice(-1),
         report.issues[0]?.body.includes("**Files:** `src/config.ts`; new: `test/config.test.ts`"),
         report.issues[0]?.body.includes("**Verify:** `pnpm test` passes;"),
-        report.reported.map((reported) => [reported.candidate.link, reported.problems]),
+        report.reported.map((reported) => [reported.candidate.link, reported.problems, reported.reason]),
+        [unattested.issues.length, unattested.reported[0]?.candidate.link, unattested.reported[0]?.problems, unattested.reported[0]?.reason],
         [toModel.includes("ana@example.com"), toModel.includes("@ana-smith"), toModel.includes("Keep the config loader solid.")],
         markdown(report).startsWith("# Fix the failing CI workflow on main"),
         fromEnv,
         asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.model.test/")),
       ],
       [
-        false,
-        [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["agent-ready"]]],
-        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Contractor budget B7 job 3\nContractor budget B7 job 4"],
-        ["Contractor budget B7 job 3", "Contractor budget B7 job 4"],
+        [],
+        [
+          [`${bundles}/chatcmpl-test.json`],
+          ["chatcmpl-test.json"],
+          [0o600, 0o700],
+          {
+            receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" },
+            ...recordedEvidence,
+            made: { link: "https://github.com/acme/widgets/actions/workflows/ci.yml", jobs: { budget: "B7", first: 1 }, runner: "pnpm" },
+          },
+          false,
+        ],
+        [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["proposed"]]],
+        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Written by test-model with NEAR AI receipt chatcmpl-test (provider_tee): [verify it](https://cloud.near.ai/verify?model=test-model#receipt=eyJjb21wbGV0aW9uSWQiOiJjaGF0Y21wbC10ZXN0IiwibW9kZWwiOiJ0ZXN0LW1vZGVsIiwic2lnbmF0dXJlS2luZCI6InByb3ZpZGVyX3RlZSIsInNpZ25pbmdBbGdvIjoiZWQyNTUxOSIsInNpZ25pbmdBZGRyZXNzIjoidGVzdCIsInNpZ25lZFRleHQiOiJ0ZXN0LW1vZGVsOnJlcXVlc3Q6YW5zd2VyIiwic2lnbmF0dXJlIjoidGVzdC1zaWduYXR1cmUifQ)", "Contractor budget B7 job 1"],
+        ["Contractor budget B7 job 1"],
         true,
         true,
         [
-          ["https://github.com/acme/widgets/issues/1", ["UnknownFile", "VerifyNotInCi"]],
-          ["https://github.com/acme/widgets/issues/5", ["PersonalData"]],
-          ["https://www.npmjs.com/package/zod", []],
+          ["https://github.com/acme/widgets/issues/1", ["UnknownFile", "VerifyNotInCi"], "the draft is not checkable"],
+          ["https://github.com/acme/widgets/issues/5", ["PersonalData"], "the draft is not checkable; it looks like personal data: \"@ana-smith\""],
+          ["https://www.npmjs.com/package/zod", [], "Upgrading zod to 4 changes its API across the code; no CI script checks the parse results."],
         ],
+        [0, "https://github.com/acme/widgets/actions/workflows/ci.yml", ["Unattested"], "the draft is not checkable"],
         [false, false, true],
         true,
         [["CONTRACTOR_MODEL", "NEARAI_API_KEY"], ["NEARAI_API_KEY"], "test-model"],
@@ -240,4 +327,373 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       ],
     ))
   }
+})
+
+function bytes(hex: string): Uint8Array { return Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16)) }
+function hexOf(data: Uint8Array): string { return Array.from(data, (byte) => byte.toString(16).padStart(2, "0")).join("") }
+
+// spec/work/index.md, "Story: Write an issue"
+it.effect("Write an issue: the writer encrypts as NEAR AI's E2EE v4 vectors do, and opens each answer with its own key alone", () => effect {
+  const suite = vectors.suites.ed25519
+  const replyKey = bytes(suite.canonical_reply_public_key_hex)
+  const nonce = bytes(suite.request_nonce_hex)
+  const secret = bytes(suite.request.shared_secret_hex)
+  const request = bytes(suite.request.ciphertext_hex)
+  const aad = requestAad(replyKey, suite.model)
+  const frame = requestFrame(new TextEncoder().encode(JSON.stringify(suite.request.inner_json)), suite.unix_secs, nonce)
+  const encrypted = try encryptRequest(secret, request.subarray(32, 56), aad, frame)
+  const answer = bytes(suite.json_response.ciphertext_hex)
+  const key = try answerKey(secret, answer.subarray(0, 16), replyKey, nonce)
+  const streamedKey = try answerKey(bytes(suite.stream_request.shared_secret_hex), bytes(suite.sse.events[0].ciphertext_hex).subarray(0, 16), replyKey, nonce)
+  const opening = { secret, nonce, replyKey }
+  const envelope = JSON.stringify({ id: "chatcmpl-v4-vec", encrypted_response: suite.json_response.ciphertext_hex })
+  const opened = try open(envelope, opening)
+  const reopened = try openWithKey(envelope, opened.key, suite.canonical_reply_public_key_hex, opened.nonce)
+  const tampered = answer.slice()
+  tampered[answer.length - 1] ^= 1
+  const refused = [
+    openAnswer(answer, bytes(suite.sse.response_key_hex), replyKey, nonce) catch (error) => error.step,
+    openAnswer(tampered, key, replyKey, nonce) catch (error) => error.step,
+  ]
+  const asked = { model: suite.model, messages: [{ role: "user", content: "Write an issue." }] }
+  const sealed = try seal(asked, suite.model_public_key_hex, suite.unix_secs)
+  const sent = try Effect.try(() => JSON.parse(sealed.body) as { model: string; stream: boolean; encrypted_request: string })
+  const toModel = bytes(sent.encrypted_request)
+  const modelSecret = try Effect.try(() => x25519.getSharedSecret(ed25519.utils.toMontgomerySecret(bytes(suite.model_private_key_hex)), toModel.subarray(0, 32)))
+  const resealed = try encryptRequest(modelSecret, toModel.subarray(32, 56), requestAad(bytes(sealed.replyKey), suite.model), requestFrame(new TextEncoder().encode(JSON.stringify({ ...asked, stream: false })), suite.unix_secs, sealed.opening.nonce))
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      vectors.padme_cases.map((c) => [padme(c.input), padded(c.input, 256), padded(c.input, 64)]),
+      hexOf(aad),
+      hexOf(answerAad(replyKey, nonce, answer.subarray(0, 16))),
+      hexOf(encrypted) === hexOf(request.subarray(56)),
+      [hexOf(key), hexOf(streamedKey)],
+      opened,
+      reopened === opened.answer,
+      refused,
+      [sent.model, sent.stream, hexOf(modelSecret) === hexOf(sealed.opening.secret), hexOf(resealed) === hexOf(toModel.subarray(56))],
+    ],
+    [
+      vectors.padme_cases.map((c) => [c.padme, c.req_padded, c.resp_padded]),
+      suite.request.aad_hex,
+      suite.json_response.aad_hex,
+      true,
+      [suite.json_response.response_key_hex, suite.sse.response_key_hex],
+      { answer: JSON.stringify(suite.json_response.plaintext), key: suite.json_response.response_key_hex, nonce: suite.request_nonce_hex },
+      true,
+      ["open the answer", "open the answer"],
+      [suite.model, false, true, true],
+    ],
+  ))
+})
+
+/** NVIDIA's verdict on the recorded bundle's GPU evidence, which it accepted on the day: the quotes are verified for real, offline. */
+const recordedAttestor = Layer.succeed(Attestor, { gpuEvidence: () => undefined })
+
+/** GitHub answering as recorded, read without a token, beside the recorded attestation services. */
+function gitHubServing(replies: Record<string, Reply[]>) {
+  const client = recorded(replies)
+  return { layer: Layer.mergeAll(client.layer, Layer.succeed(GitHubAccess, { api: "https://api.github.com", token: undefined }), recordedAttestor), asked: client.asked }
+}
+
+// spec/work/index.md, "Story: Prove an issue"; spec/work/index.md, "An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed"
+it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle, and names the first check that fails for an edited issue, a changed answer, a changed signature, another answer's key, its time moved two years later, no collateral for a quote, and a receipt line naming another model or completion; an open issue's write-up posted as a comment proves alike", () => effect {
+  const link = "https://github.com/MultiAgency/smart-contractor/issues/9054"
+  const read = "GET https://api.github.com/repos/MultiAgency/smart-contractor/issues/9054"
+  const { issue, bundle } = proved
+  const at = bundle.answer.length - 200
+  const changed = `${bundle.answer.slice(0, at)}${bundle.answer[at] === "0" ? "1" : "0"}${bundle.answer.slice(at + 1)}`
+  const forged = (change: Partial<typeof bundle.receipt>) => {
+    const receipt = { ...bundle.receipt, ...change }
+    const line = (shown: typeof receipt) => `Written by ${shown.model} with NEAR AI receipt ${shown.completionId} (${shown.signatureKind}): [verify it](${receiptLink(shown)})`
+    return [{ ...issue, body: issue.body.replace(line(bundle.receipt), line(receipt)) }, { ...bundle, receipt }] as const
+  }
+  const signature = `${bundle.receipt.signature.slice(0, -2)}${bundle.receipt.signature.endsWith("00") ? "01" : "00"}`
+  provide NodeServices.layer {
+    const fs = try FileSystem.FileSystem
+    const file = `${try fs.makeTempDirectoryScoped()}/bundle.json`
+    const verify = effect (shown: { title: string; body: string }, kept: unknown) => {
+      try fs.writeFileString(file, try Effect.try(() => JSON.stringify(kept)))
+      const github = gitHubServing({ [read]: [{ body: { number: 9054, ...shown, html_url: link, state: "open", labels: [{ name: "proposed" }], user: { login: "contractor" } } }] })
+      provide github.layer {
+        const report = try verifyIssueReport(link, file)
+        return [report.failed ?? "proved", github.asked.map((request) => `${request.method} ${request.url}`)]
+      }
+    }
+    const verdicts = [
+      try verify(issue, bundle),
+      try verify({ ...issue, body: issue.body.replace("**Goal:** ", "**Goal:**  ") }, bundle),
+      try verify({ ...issue, title: `${issue.title}.` }, bundle),
+      try verify(issue, { ...bundle, answer: changed }),
+      try verify(issue, { ...bundle, receipt: { ...bundle.receipt, signature } }),
+      try verify(issue, { ...bundle, receipt: { ...bundle.receipt, signatureKind: "gateway" } }),
+      try verify(issue, { ...bundle, key: proved.otherKey }),
+      try verify(issue, { ...bundle, attestation: { ...bundle.attestation, verifiedAt: bundle.attestation.verifiedAt + 2 * 365 * 86400 } }),
+      try verify(issue, { ...bundle, attestation: { ...bundle.attestation, collateral: { model: bundle.attestation.collateral.model } } }),
+      try verify(...forged({ model: "z-ai/glm-5.3" })),
+      try verify(...forged({ completionId: "chatcmpl-other" })),
+      try verify(issue, { ...bundle, made: { ...bundle.made, runner: "npm run" } }),
+    ]
+    const commentLink = `${link}#issuecomment-77`
+    const readComment = "GET https://api.github.com/repos/MultiAgency/smart-contractor/issues/comments/77"
+    const inPlace = effect (body: string, onIssue: number) => {
+      try fs.writeFileString(file, try Effect.try(() => JSON.stringify(bundle)))
+      const github = gitHubServing({ [readComment]: [{ body: { body, issue_url: `https://api.github.com/repos/MultiAgency/smart-contractor/issues/${onIssue}`, user: { login: "contractor" } } }] })
+      provide github.layer {
+        const report = verifyIssueReport(commentLink, file) catch (error) => ({ failed: error._tag })
+        return [report.failed ?? "proved", github.asked.map((request) => `${request.method} ${request.url}`)]
+      }
+    }
+    const posted = `### ${issue.title}\n\n${issue.body}`
+    const comments = [
+      try inPlace(posted, 9054),
+      try inPlace(`${posted}\n`, 9054),
+      try inPlace(posted, 1),
+    ]
+    const notALink = effect {
+      provide gitHubServing({}).layer {
+        return try verifyIssueReport("https://example.com/MultiAgency/smart-contractor/issues/9054", file)
+      }
+    } catch (error) => error._tag
+    try Effect.try(() => assert.deepStrictEqual(verdicts, [
+      ["proved", [read]],
+      ["Matches", [read]],
+      ["Matches", [read]],
+      ["Hashes", [read]],
+      ["Attestation", [read]],
+      ["Attestation", [read]],
+      ["Decrypts", [read]],
+      ["Attestation", [read]],
+      ["Attestation", [read]],
+      ["Hashes", [read]],
+      ["Matches", [read]],
+      ["Matches", [read]],
+    ]))
+    try Effect.try(() => assert.deepStrictEqual([notALink, comments], ["NotAnIssue", [["proved", [readComment]], ["Matches", [readComment]], ["NotAnIssue", [readComment]]]]))
+  }
+}, 60000)
+
+const listIssues = "GET https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100"
+const askModel = "POST https://api.model.test/v1/chat/completions"
+const listComments = "GET https://api.github.com/repos/acme/widgets/issues/comments?sort=created&direction=desc&per_page=100"
+const postIssue = "POST https://api.github.com/repos/acme/widgets/issues"
+const toPost: Omit<WriteOptions, "bundles"> = { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: true }
+const budgetB7 = "GET https://contractor.test/api/budgets/B7"
+const fundedB7: Reply = { body: { id: "B7", budget: { status: "Active", customer: "0.0.7", retainer: 800, funded: 10000 } } }
+const stoppedB7: Reply = { body: { id: "B7", budget: { status: "Stopped", customer: "0.0.7", retainer: 800, funded: 10000 } } }
+
+/** `write-issues --post` on acme/widgets as recorded: its report, or what it failed with, every request it asked, and what it sent. */
+effect function posting(token: string | undefined, overrides: Record<string, Reply[]>, options: Partial<WriteOptions>) {
+  const { layer, asked } = widgetsRecorded(token, { [budgetB7]: [fundedB7], ...overrides })
+  const run = effect {
+    provide layer {
+      const bundles = try (try FileSystem.FileSystem).makeTempDirectoryScoped()
+      return try writeIssuesReport("acme/widgets", { ...toPost, bundles, ...options })
+    }
+  }
+  const report = run catch (error) => error._tag
+  const sent = asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.model.test/"))
+  return {
+    report: typeof report === "string" ? undefined : report,
+    failed: typeof report === "string" ? report : undefined,
+    asked: asked.map((request) => `${request.method} ${request.url}`),
+    sent: sent.map((request) => `${request.method} ${request.url}`),
+    bodies: sent.map((request) => request.body),
+  }
+}
+
+// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
+it.effect("Post issues: nothing without a token or a paid retainer, only one issue in all before funding and none once stopped; B7's checkable drafts posted as proposed, its label made, a failing run as a new issue and an open issue in place; only the job line the Contractor's own text ends with takes a job, and only its Source: links hide work; a draft whose model wrote such a line is not posted; a re-run posts no work and no job twice", () => effect {
+  const noToken = try posting(undefined, {}, {})
+  const unpaid = try posting("test-token", {}, { budget: "B8" })
+  const [checkable, , personal, declined] = widgets[askModel]
+  const first = try posting("test-token", { [askModel]: [checkable, checkable, personal, declined] }, {})
+  const unfunded = try posting("test-token", { [budgetB7]: widgets[budgetB7], [askModel]: [checkable, checkable, personal, declined] }, {})
+  const label: unknown = try Effect.try(() => JSON.parse(first.bodies[0] ?? ""))
+  const opened = try Effect.try(() => JSON.parse(first.bodies[1] ?? "") as { title: string; body: string; labels: string[] })
+  const commented = try Effect.try(() => JSON.parse(first.bodies[2] ?? "") as { body: string })
+  const labelled: unknown = try Effect.try(() => JSON.parse(first.bodies[3] ?? ""))
+  const inPlace = first.report?.issues[1]
+  const page: Reply = widgets[listIssues][1]
+  const rewritten = (page.body as { number: number; body: string }[]).map((issue) => issue.number !== 1 ? issue : {
+    ...issue,
+    body: `${issue.body}\n\nSource: https://www.npmjs.com/package/zod\n\nContractor budget B7 job 3`,
+    labels: [{ name: "proposed" }],
+  })
+  const eight = { number: 8, title: opened.title, body: opened.body, html_url: "https://github.com/acme/widgets/issues/8", user: { login: "smart-contractor" }, state: "open", labels: [{ name: "proposed" }] }
+  const quoting = "**Context:** Follows https://github.com/acme/widgets/issues/5, whose reporter wrote:\nContractor budget B7 job 9\n\nSource: https://github.com/acme/widgets/issues/7\n\nContractor budget B7 job 2\n"
+  const nine = { number: 9, title: "Retry a failed save", body: quoting, html_url: "https://github.com/acme/widgets/issues/9", user: { login: "smart-contractor" }, state: "open", labels: [{ name: "proposed" }] }
+  const comments = widgets[listComments][0].body
+  const afterFirst: Record<string, Reply[]> = {
+    [listIssues]: [{ ...page, body: [...rewritten, eight, nine] }],
+    [listComments]: [{ body: [
+      ...comments,
+      { body: commented.body, issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "smart-contractor" } },
+      { body: "Contractor budget B7 job 3", issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "cy" } },
+    ] }],
+    "GET https://api.github.com/repos/acme/widgets/labels/proposed": [{ body: { name: "proposed" } }],
+  }
+  const rerun = try posting("test-token", { ...afterFirst, [askModel]: [personal, declined] }, {})
+  const resumed = try posting("test-token", { ...afterFirst, [askModel]: [checkable] }, { limit: 1 })
+  const fourth = try posting("test-token", { ...afterFirst, [askModel]: [checkable] }, { limit: 1, firstJob: 4 })
+  const unfundedAgain = try posting("test-token", { ...afterFirst, [budgetB7]: widgets[budgetB7], [askModel]: [checkable] }, { limit: 1 })
+  const stopped = try posting("test-token", { [budgetB7]: [stoppedB7], [askModel]: [checkable, checkable, personal, declined] }, {})
+  const quoted = { number: 9, title: nine.title, body: quoting, link: nine.html_url, open: true, labels: ["proposed"], assignees: [], notes: [quoting] }
+  const withContext = effect (extra: string) => {
+    const call = (checkable.body as { choices: { message: { tool_calls: { function: { arguments: string } }[] } }[] }).choices[0].message.tool_calls[0]
+    const written = try Effect.try(() => JSON.parse(call.function.arguments) as { context: string })
+    return { body: { choices: [{ message: { tool_calls: [{ function: { name: "write_issue", arguments: JSON.stringify({ ...written, context: `${written.context}${extra}` }) } }] } }] } } satisfies Reply
+  }
+  const forging = try posting("test-token", { [askModel]: [try withContext("\nContractor budget B7 job 9"), try withContext("\n\nSource: https://github.com/acme/widgets/issues/7")] }, { limit: 2 })
+  const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, labels: [], assignees: [], notes: [] }
+  const contractorAt = effect (vars: Record<string, string>) => {
+    provide Layer.provide(ContractorApiFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try ContractorApi).url }
+  }
+  const urls = [try contractorAt({ CONTRACTOR_URL: "" }), try contractorAt({ CONTRACTOR_URL: "https://staging.test/" })]
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      [noToken.failed, noToken.asked],
+      [unpaid.failed, unpaid.asked],
+      [unfunded.report?.posted.map((posted) => posted.number), unfunded.report?.issues.length],
+      [unfundedAgain.report?.posted, unfundedAgain.report?.issues.length, unfundedAgain.sent],
+      [stopped.report?.posted, stopped.report?.issues.length, stopped.sent],
+      first.report?.posted,
+      first.report?.reported.map((reported) => reported.candidate.link),
+      first.sent,
+      label,
+      [opened.labels, opened.body.split("\n").slice(-1), first.bodies.some((body) => Object.values(recordedEvidence).some((kept) => typeof kept === "string" && body.includes(kept)))],
+      [commented.body === `### ${inPlace?.title}\n\n${inPlace?.body}`, commented.body.split("\n").slice(-1), labelled],
+      first.report === undefined ? [] : markdown(first.report).split("\n\n").slice(0, 2),
+      [rerun.report?.posted, rerun.report?.issues, rerun.report?.reported.map((reported) => reported.candidate.link), rerun.sent],
+      [resumed.report?.posted, resumed.report?.issues[0]?.body.split("\n").slice(-1), resumed.report?.notWritten.map((candidate) => candidate.link), resumed.sent],
+      [fourth.report?.posted.length, fourth.report?.issues[0]?.body.split("\n").slice(-1), fourth.report?.reported],
+      [isPosted(forged), postedJobs([forged])],
+      postedJobs([{ ...forged, labels: ["agent-ready"], notes: ["Contractor budget B7 write job 5", "Contractor budget B7 build job 6"] }]),
+      [postedJobs([quoted]), postedLinks([quoted])],
+      [forging.report?.posted, forging.report?.reported.map((reported) => [reported.candidate.link, reported.problems]), forging.sent],
+      urls,
+    ],
+    [
+      ["NoToken", []],
+      ["NotRetained", ["GET https://contractor.test/api/budgets/B8"]],
+      [[8], 2],
+      [[], 1, []],
+      [[], 2, []],
+      [
+        { number: 8, link: "https://github.com/acme/widgets/issues/8", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/actions/workflows/ci.yml" },
+        { number: 1, link: "https://github.com/acme/widgets/issues/1#issuecomment-101", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/issues/1" },
+      ],
+      ["https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
+      ["POST https://api.github.com/repos/acme/widgets/labels", postIssue, "POST https://api.github.com/repos/acme/widgets/issues/1/comments", "POST https://api.github.com/repos/acme/widgets/issues/1/labels"],
+      { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" },
+      [["proposed"], ["Contractor budget B7 job 1"], false],
+      [true, ["Contractor budget B7 job 2"], { labels: ["proposed"] }],
+      ["# Posted", "- #8 https://github.com/acme/widgets/issues/8 Fix the failing CI workflow on main\n- #1 https://github.com/acme/widgets/issues/1#issuecomment-101 Fix the failing CI workflow on main"],
+      [[], [], ["https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"], []],
+      [
+        [{ number: 5, link: "https://github.com/acme/widgets/issues/5#issuecomment-102", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/issues/5" }],
+        ["Contractor budget B7 job 3"],
+        ["https://www.npmjs.com/package/zod"],
+        ["POST https://api.github.com/repos/acme/widgets/issues/5/comments", "POST https://api.github.com/repos/acme/widgets/issues/5/labels"],
+      ],
+      [1, ["Contractor budget B7 job 4"], []],
+      [false, []],
+      [{ budget: "B7", number: 5 }, { budget: "B7", number: 6 }],
+      [[{ budget: "B7", number: 2 }], ["https://github.com/acme/widgets/issues/9", "https://github.com/acme/widgets/issues/7"]],
+      [[], [["https://github.com/acme/widgets/actions/workflows/ci.yml", ["ForgedLine"]], ["https://github.com/acme/widgets/issues/1", ["ForgedLine"]]], []],
+      ["https://multiagency.services", "https://staging.test"],
+    ],
+  ))
+})
+
+const graphql = "POST https://api.github.com/graphql"
+/** An issue as GitHub's GraphQL API lists it among a pull request's closing references: its number and its repository's id. */
+function closingIssue(number: number, repository: number) {
+  return { number, repository: { databaseId: repository } }
+}
+const closingReply = { data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [closingIssue(8, 7), closingIssue(1, 7), closingIssue(4, 99), closingIssue(6, 7)] } } } } }
+const shaOf = (n: number) => String(n).repeat(40)
+const commit = (sha: string) => `https://api.github.com/repos/acme/widgets/commits/${sha}`
+/** A commit's check runs and statuses, as GitHub answers them. */
+function ciOn(sha: string, runs: { name: string; status: string; conclusion: string | null; app?: { id: number } }[], statuses: { context: string; state: string }[], totalRuns = runs.length): Record<string, Reply[]> {
+  return {
+    [`GET ${commit(sha)}/check-runs?per_page=100`]: [{ body: { total_count: totalRuns, check_runs: runs } }],
+    [`GET ${commit(sha)}/status?per_page=100`]: [{ body: { state: "success", total_count: statuses.length, statuses } }],
+  }
+}
+const passing = { name: "ci", status: "completed", conclusion: "success" }
+const lint = { context: "lint", state: "success" }
+const checksRecorded: Record<string, Reply[]> = {
+  "GET https://api.github.com/repos/acme/widgets/rules/branches/main?per_page=100": [{ body: [
+    { type: "deletion" },
+    { type: "required_status_checks", parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: "ci" }] } },
+  ] }],
+  "GET https://api.github.com/repos/acme/widgets/branches/main": [{ body: { name: "main", protection: { enabled: true, required_status_checks: { enforcement_level: "non_admins", contexts: ["lint"], checks: [{ context: "lint" }] } } } }],
+  "GET https://api.github.com/repos/acme/widgets/rules/branches/dev?per_page=100": [{ body: [] }],
+  "GET https://api.github.com/repos/acme/widgets/branches/dev": [{ body: { name: "dev", protection: { enabled: false, required_status_checks: { enforcement_level: "off", contexts: [], checks: [] } } } }],
+  ...ciOn(shaOf(1), [passing, { name: "e2e", status: "completed", conclusion: "skipped" }], [lint]),
+  ...ciOn(shaOf(2), [passing], []),
+  ...ciOn(shaOf(3), [passing, { name: "e2e", status: "completed", conclusion: "failure" }], [lint]),
+  ...ciOn(shaOf(4), [{ name: "ci", status: "in_progress", conclusion: null }], [lint]),
+  ...ciOn(shaOf(5), [passing], [{ context: "lint", state: "pending" }]),
+  ...ciOn(shaOf(6), [passing], [lint], 101),
+  ...ciOn(shaOf(7), [], []),
+  ...ciOn(shaOf(8), [{ name: "build", status: "completed", conclusion: "neutral" }], []),
+  "GET https://api.github.com/repos/acme/widgets/rules/branches/release?per_page=100": [{ body: [
+    { type: "required_status_checks", parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: "ci", integration_id: 15368 }] } },
+  ] }],
+  "GET https://api.github.com/repos/acme/widgets/branches/release": [{ body: { name: "release", protection: { enabled: false, required_status_checks: { enforcement_level: "off", contexts: [], checks: [] } } } }],
+  "GET https://api.github.com/repos/acme/widgets/rules/branches/hotfix?per_page=100": [{ body: [] }],
+  "GET https://api.github.com/repos/acme/widgets/branches/hotfix": [{ body: { name: "hotfix", protection: { enabled: true, required_status_checks: { enforcement_level: "non_admins", contexts: ["ci"], checks: [{ context: "ci", app_id: 15368 }] } } } }],
+  ...ciOn(shaOf(9), [{ ...passing, app: { id: 99 } }], []),
+  ...ciOn(shaOf(10), [{ ...passing, app: { id: 15368 } }], []),
+}
+
+// spec/work/index.md, "Story: Read merges and checks"; spec/work/index.md, "A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"; spec/index.md, "Story: Check and merge"
+it.effect("Read merges and checks: a pull request merged into the default branch counts for the issues of its own repository that it closes, an unmerged one or one merged into another branch for none; its check passes only when every run and status on the commit succeeded and every required check is among them, from the app it names if it names one; the merge counts only from the budget's customer", () => effect {
+  const pull = { repository: 7, slug: "acme/widgets", number: 12, merged: true, intoDefaultBranch: true }
+  const served = gitHubServing({ [graphql]: [{ body: closingReply }], ...checksRecorded })
+  const read = effect {
+    provide served.layer {
+      const merged = try issuesMerged(pull)
+      const unmerged = [...(try issuesMerged({ ...pull, merged: false })), ...(try issuesMerged({ ...pull, intoDefaultBranch: false }))]
+      const passes = []
+      for (const n of [1, 2, 3, 4, 5, 6, 7]) passes.push(try checkPassed("acme/widgets", shaOf(n), "main"))
+      passes.push(try checkPassed("acme/widgets", shaOf(7), "dev"), try checkPassed("acme/widgets", shaOf(8), "dev"))
+      for (const branch of ["release", "hotfix"]) passes.push(try checkPassed("acme/widgets", shaOf(9), branch), try checkPassed("acme/widgets", shaOf(10), branch))
+      return { merged, unmerged, passes }
+    }
+  }
+  const { merged, unmerged, passes } = try read
+  const graphqlAsked = served.asked.filter((request) => request.url === "https://api.github.com/graphql")
+  const variables: unknown = try Effect.try(() => (JSON.parse(graphqlAsked[0]?.body ?? "{}") as { variables: unknown }).variables)
+  const missing = gitHubServing({ [graphql]: [{ body: { data: { repository: { pullRequest: null } } } }] })
+  const unreadable = effect { provide missing.layer { return try issuesMerged(pull) } } catch (error) => error._tag
+  const failed = unreadable
+  const budget = effect {
+    provide BudgetsMemory {
+      const budgets = try Budgets
+      try budgets.dispatch("B7", { type: "retain", amount: 500 }, signedIn("Customer", "0.0.1001"))
+      try budgets.dispatch("B7", { type: "fund", amount: 1000, periodEnd: 30 }, signedIn("Customer", "0.0.1001"))
+      try budgets.dispatch("B7", { type: "commit", job: 1, kind: "Build", fee: 500, agent: "0.0.7777", deadline: 10 }, signedIn("Contractor", "op"))
+      const fromStranger = effect { try budgets.send("B7", { type: "merge", job: 1, who: "0.0.2002" }, merger("0.0.2002")); return "accepted" } catch (error) => error._tag
+      const stranger = fromStranger
+      try budgets.send("B7", { type: "merge", job: 1, who: "0.0.1001" }, merger("0.0.1001"))
+      const after = try budgets.send("B7", { type: "passCheck", job: 1, who: "general-contractor" }, checker("general-contractor"))
+      return [stranger, jobAt(after, 1).merged, jobAt(after, 1).passed]
+    }
+  }
+  const taken = try budget
+  try Effect.try(() => assert.deepStrictEqual(
+    [merged, unmerged, graphqlAsked.length, variables, failed, passes, taken],
+    [
+      [8, 1, 6],
+      [],
+      1,
+      { owner: "acme", name: "widgets", number: 12 },
+      "Unreadable",
+      [true, false, false, false, false, false, false, false, true, false, true, false, true],
+      ["Rejected", true, true],
+    ],
+  ))
 })

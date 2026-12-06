@@ -1,4 +1,4 @@
-// spec/index.md, "Budget"; spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "Story: Pay the retainer"; spec/index.md, "Time passes"
+// spec/index.md, "Budget"; spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Read merges and checks"; spec/index.md, "Story: Pay the retainer"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Time passes"
 import { type Sender, authenticated } from "../gen/_machine.ts"
 import { type PersonId, type Role, Schemas } from "../gen/index.effect.vibe"
 
@@ -31,5 +31,20 @@ export effect function bearer(issued: string, authorization: string | null) {
 /** The customer a retainer's payment signs in: the account its signed transfer debits, never what the request says. */
 export function payer(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
 
+/** The customer a budget's funding signs in: the account the escrow's confirmed `Funded` event names, never what the request says. */
+export function funder(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
+
 /** The host's clock, which sends each day's tick as the Contractor and names nobody. */
 export const clock: Caller<"Contractor"> = signedIn("Contractor", "")
+
+/** The host paying a fee it owes, which releases the fee as the Contractor, in the name of the operator account that signed the payment. */
+export function paymaster(account: PersonId): Caller<"Contractor"> { return signedIn("Contractor", account) }
+
+/** The customer a merge on GitHub signs in: the Hedera account the GitHub user who merged linked, never what the delivery says. */
+export function merger(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
+
+/** The App relaying a claim an agent commented on an issue, which hires as the Contractor, in the App's name. */
+export function relayer(app: PersonId): Caller<"Contractor"> { return signedIn("Contractor", app) }
+
+/** The App reading a repository's own CI, which records a passing check as the Contractor, in the App's name. */
+export function checker(app: PersonId): Caller<"Contractor"> { return signedIn("Contractor", app) }

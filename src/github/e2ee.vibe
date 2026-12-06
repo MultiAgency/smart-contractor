@@ -1,0 +1,151 @@
+// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
+import { xchacha20poly1305 } from "@noble/ciphers/chacha.js"
+import { ed25519, x25519 } from "@noble/curves/ed25519.js"
+import { hkdf } from "@noble/hashes/hkdf.js"
+import { sha256 } from "@noble/hashes/sha2.js"
+import { bytesToHex, hexToBytes, randomBytes } from "@noble/hashes/utils.js"
+
+/** The one endpoint the writer encrypts to, as NEAR AI's E2EE v4 binds it into every request and answer. */
+export const chatPath = "/v1/chat/completions"
+
+const suite = 2
+const requestDomain = "nearai-e2ee-request-v4"
+const answerKeyDomain = "nearai-e2ee-response-key-v4"
+const answerDomain = "nearai-e2ee-response-v4"
+const requestKeyInfo = "ed25519_encryption"
+
+/** A request could not be encrypted to the model, or its answer did not open with the key it derives. */
+export error Unsealed { step: string }
+
+/** What opens the answer to one request: its shared secret, its nonce and the reply key both are bound to. Never leaves this module. */
+interface Opening { readonly secret: Uint8Array; readonly nonce: Uint8Array; readonly replyKey: Uint8Array }
+
+/** One request encrypted to the model: the exact body to send, the reply key to name in its headers, and how to open its answer. */
+export interface Sealed { readonly body: string; readonly replyKey: string; readonly opening: Opening }
+
+/** An answer opened: the model's JSON as it wrote it, the 32-byte key that opens this answer and no other, and the request's nonce, which the answer is bound to. */
+export interface Opened { readonly answer: string; readonly key: string; readonly nonce: string }
+
+schema Envelope { encrypted_response: string }
+
+/** The Padme length NEAR pads to: `length` rounded up so that only its top bits vary. */
+export function padme(length: number): number {
+  if (length <= 1) return length
+  const e = Math.floor(Math.log2(length))
+  const z = e - (Math.floor(Math.log2(e)) + 1)
+  if (z <= 0) return length
+  const step = 2 ** z
+  return Math.ceil(length / step) * step
+}
+
+/** The length of a frame whose content is `length` bytes, padded to Padme and then to whole blocks. */
+export function padded(length: number, block: number): number {
+  return Math.ceil(Math.max(padme(length), block) / block) * block
+}
+
+function utf8(text: string): Uint8Array { return new TextEncoder().encode(text) }
+
+function joined(parts: readonly (Uint8Array | readonly number[])[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((length, part) => length + part.length, 0))
+  let at = 0
+  for (const part of parts) {
+    for (const byte of part) out[at++] = byte
+  }
+  return out
+}
+
+function u32(value: number): number[] { return [value >>> 24 & 255, value >>> 16 & 255, value >>> 8 & 255, value & 255] }
+
+function u64(value: number): number[] { return [...u32(Math.floor(value / 2 ** 32)), ...u32(value >>> 0)] }
+
+/** The request frame: version 4, the client's time, the request nonce, the inner JSON's length and the JSON, zero-padded. */
+export function requestFrame(inner: Uint8Array, unixSecs: number, nonce: Uint8Array): Uint8Array {
+  const content = joined([[4], u64(unixSecs), nonce, u32(inner.length), inner])
+  return joined([content, new Uint8Array(padded(content.length, 256) - content.length)])
+}
+
+/** What a request's ciphertext is bound to: the suite, the reply key, the endpoint, the model and that it does not stream. */
+export function requestAad(replyKey: Uint8Array, model: string): Uint8Array {
+  return joined([utf8(requestDomain), [suite], replyKey, [0], utf8(chatPath), [0], utf8(model), [0, 0]])
+}
+
+/** What a whole, unstreamed answer is bound to: its request's nonce, the answer's salt, the endpoint, and that it is the one final frame. */
+export function answerAad(replyKey: Uint8Array, nonce: Uint8Array, salt: Uint8Array): Uint8Array {
+  return joined([utf8(answerDomain), [suite], replyKey, [0], nonce, [0], salt, [0], utf8(chatPath), [0, 0, 0, 1, 0], u64(0), [1]])
+}
+
+/** Encrypts a request frame under the key its shared secret derives. */
+export effect function encryptRequest(secret: Uint8Array, nonce: Uint8Array, aad: Uint8Array, frame: Uint8Array) {
+  return try Effect.try({
+    try: () => xchacha20poly1305(hkdf(sha256, secret, undefined, utf8(requestKeyInfo), 32), nonce, aad).encrypt(frame),
+    catch: () => new Unsealed({ step: "encrypt the request" }),
+  })
+}
+
+/** The key of one answer: from the request's shared secret, salted with the answer's own salt and bound to the request's nonce. */
+export effect function answerKey(secret: Uint8Array, salt: Uint8Array, replyKey: Uint8Array, nonce: Uint8Array) {
+  return try Effect.try({
+    try: () => hkdf(sha256, secret, salt, joined([utf8(answerKeyDomain), [suite], replyKey, [0], nonce]), 32),
+    catch: () => new Unsealed({ step: "derive the answer's key" }),
+  })
+}
+
+/** Opens an answer's ciphertext (its salt, its nonce, then the sealed frame) with its key, and returns the JSON it frames. */
+export effect function openAnswer(blob: Uint8Array, key: Uint8Array, replyKey: Uint8Array, nonce: Uint8Array) {
+  const salt = blob.subarray(0, 16)
+  const frame = try Effect.try({
+    try: () => xchacha20poly1305(key, blob.subarray(16, 40), answerAad(replyKey, nonce, salt)).decrypt(blob.subarray(40)),
+    catch: () => new Unsealed({ step: "open the answer" }),
+  })
+  const length = frame.length < 4 ? 0 : (frame[0] << 24 | frame[1] << 16 | frame[2] << 8 | frame[3]) >>> 0
+  const end = 4 + length
+  if (length === 0 || end > frame.length || frame.length !== padded(end, 64) || frame.subarray(end).some((byte) => byte !== 0)) {
+    throw new Unsealed({ step: "read the answer's frame" })
+  }
+  return try Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true }).decode(frame.subarray(4, end)),
+    catch: () => new Unsealed({ step: "read the answer as UTF-8" }),
+  })
+}
+
+/** Encrypts one chat completion to the model's attested Ed25519 key, under a fresh reply key, ephemeral key and nonces. */
+export effect function seal(inner: { readonly model: string }, modelKey: string, unixSecs: number) {
+  const keys = try Effect.try({
+    try: () => {
+      const ephemeral = x25519.keygen()
+      const secret = x25519.getSharedSecret(ephemeral.secretKey, ed25519.utils.toMontgomery(hexToBytes(modelKey)))
+      return { ephemeral: ephemeral.publicKey, secret, replyKey: ed25519.keygen().publicKey, nonce: randomBytes(16), boxNonce: randomBytes(24) }
+    },
+    catch: () => new Unsealed({ step: "agree a key with the model" }),
+  })
+  const json = try Effect.try({ try: () => utf8(JSON.stringify({ ...inner, stream: false })), catch: () => new Unsealed({ step: "write the request" }) })
+  const sealed = try encryptRequest(keys.secret, keys.boxNonce, requestAad(keys.replyKey, inner.model), requestFrame(json, unixSecs, keys.nonce))
+  const body = JSON.stringify({ model: inner.model, stream: false, encrypted_request: try hex(joined([keys.ephemeral, keys.boxNonce, sealed])) })
+  return { body, replyKey: try hex(keys.replyKey), opening: { secret: keys.secret, nonce: keys.nonce, replyKey: keys.replyKey } } satisfies Sealed
+}
+
+effect function blobOf(response: string) {
+  const envelope = try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Envelope))(response), () => new Unsealed({ step: "read the encrypted answer" }))
+  const blob = try Effect.try({ try: () => hexToBytes(envelope.encrypted_response), catch: () => new Unsealed({ step: "read the encrypted answer" }) })
+  if (blob.length < 40) throw new Unsealed({ step: "read the encrypted answer" })
+  return blob
+}
+
+/** Opens the model's answer to a sealed request: the JSON it wrote, the key of this answer alone, and the request's nonce. */
+export effect function open(response: string, opening: Opening) {
+  const blob = try blobOf(response)
+  const key = try answerKey(opening.secret, blob.subarray(0, 16), opening.replyKey, opening.nonce)
+  const answer = try openAnswer(blob, key, opening.replyKey, opening.nonce)
+  return { answer, key: try hex(key), nonce: try hex(opening.nonce) } satisfies Opened
+}
+
+/** Opens an answer with its own key, given the reply key and request nonce it is bound to, without the request's shared secret. */
+export effect function openWithKey(response: string, key: string, replyKey: string, nonce: string) {
+  const blob = try blobOf(response)
+  const bytes = try Effect.try({ try: () => ({ key: hexToBytes(key), replyKey: hexToBytes(replyKey), nonce: hexToBytes(nonce) }), catch: () => new Unsealed({ step: "read the answer's key" }) })
+  return try openAnswer(blob, bytes.key, bytes.replyKey, bytes.nonce)
+}
+
+effect function hex(bytes: Uint8Array) {
+  return try Effect.try({ try: () => bytesToHex(bytes), catch: () => new Unsealed({ step: "write hex" }) })
+}

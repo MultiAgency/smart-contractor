@@ -1,13 +1,16 @@
-// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"
-import { type Found, dependencies, findWork } from "../../src/github/find.vibe"
-import { type Slug, latestVersions, readRepository, slugOf } from "../../src/github/github.vibe"
-import { writeIssues } from "../../src/github/write.vibe"
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
+import { postCount } from "../../gen/work.effect.vibe"
+import { type Found, dependencies, findWork, postedJobs } from "../../src/github/find.vibe"
+import { type Slug, publishedVersions, readIssue, readRepository, slugOf } from "../../src/github/github.vibe"
+import { postIssues, readyToPost } from "../../src/github/post.vibe"
+import { prove } from "../../src/github/prove.vibe"
+import { Bundle, type Issue, writeIssues } from "../../src/github/write.vibe"
 
 /** The repository's signals, read on its default branch, as candidates not already posted. */
 export effect function found(slug: Slug, labels: readonly string[]) {
   const snapshot = try readRepository(slug)
-  const latest = try latestVersions(dependencies(snapshot).map((dependency) => dependency.name))
-  return { snapshot, candidates: findWork(snapshot, latest, { labels }) }
+  const work = findWork(snapshot, try publishedVersions(dependencies(snapshot)), { labels })
+  return { snapshot, candidates: work.candidates, warnings: [...snapshot.warnings, ...work.warnings] }
 }
 
 function brief(candidate: Found) {
@@ -17,8 +20,8 @@ function brief(candidate: Found) {
 /** `find-work`'s answer: one candidate per signal, each with its source and link. */
 export effect function findWorkReport(input: string, labels: readonly string[]) {
   const slug = try slugOf(input)
-  const { snapshot, candidates } = try found(slug, labels)
-  return { repository: slug, branch: snapshot.branch, candidates: candidates.map(brief), warnings: snapshot.warnings }
+  const { snapshot, candidates, warnings } = try found(slug, labels)
+  return { repository: slug, branch: snapshot.branch, candidates: candidates.map(brief), warnings }
 }
 
 /** The options `write-issues` takes. */
@@ -28,29 +31,74 @@ export interface WriteOptions {
   readonly budget: string
   readonly firstJob: number
   readonly limit: number
+  readonly post: boolean
+  readonly bundles: string
 }
 
-/** `write-issues`' answer: the issues written, ready to post once the GitHub App can, and the candidates reported instead. */
+/** The bundles could not be saved in their directory, so no issue is posted. */
+export error Unsaved { dir: string; reason: string }
+
+/** Saves each issue's bundle in `dir`, named by its completion ID and readable by its owner alone, and answers where. */
+effect function saveBundles(dir: string, issues: readonly Issue[]) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const unsaved = (error: { message: string }) => new Unsaved({ dir, reason: error.message })
+  if (issues.length > 0) try Effect.mapError(fs.makeDirectory(dir, { recursive: true, mode: 0o700 }), unsaved)
+  const saved: string[] = []
+  for (const issue of issues) {
+    const file = path.join(dir, `${issue.bundle.receipt.completionId.replace(/[^A-Za-z0-9_-]/g, "_")}.json`)
+    try Effect.mapError(fs.writeFileString(file, JSON.stringify(issue.bundle, null, 2), { mode: 0o600 }), unsaved)
+    try Effect.mapError(fs.chmod(file, 0o600), unsaved)
+    saved.push(file)
+  }
+  return saved
+}
+
+/**
+ * `write-issues`' answer: the issues written, those posted with their number and link, where each issue's bundle is
+ * saved, and the candidates reported instead. With `post`, nothing is read or written before a token to post with and
+ * the budget's paid retainer are found, and each bundle is saved before any issue is posted.
+ */
 export effect function writeIssuesReport(input: string, options: WriteOptions) {
   const slug = try slugOf(input)
-  const { snapshot, candidates } = try found(slug, options.labels)
+  const standing = options.post ? try readyToPost(slug, options.budget) : { retainer: 0, status: "" }
+  const { snapshot, candidates, warnings } = try found(slug, options.labels)
   const written = try writeIssues(candidates.slice(0, options.limit), snapshot, options.goal, { budget: options.budget, first: options.firstJob })
+  const bundles = try saveBundles(options.bundles, written.issues)
+  const posted = try postIssues(slug, written.issues.slice(0, postCount(standing.retainer, standing.status, options.budget, postedJobs(snapshot.issues), options.limit, written.issues.length)))
   return {
     repository: slug,
-    posted: false,
-    issues: written.issues.map((issue) => ({ ...issue, candidate: brief(issue.candidate) })),
+    posted,
+    bundles,
+    issues: written.issues.map(({ bundle: _, ...issue }) => ({ ...issue, candidate: brief(issue.candidate) })),
     reported: written.reported.map((report) => ({ ...report, candidate: brief(report.candidate) })),
     notWritten: candidates.slice(options.limit).map(brief),
-    warnings: snapshot.warnings,
+    warnings,
   }
 }
 
-/** `write-issues`' answer as Markdown: each issue in full, then what was reported instead. */
+/** `write-issues`' answer as Markdown: each issue posted by its number and link, or each written in full, then what was reported instead. */
 export function markdown(report: {
+  readonly posted: readonly { readonly number: number; readonly link: string; readonly title: string }[]
   readonly issues: readonly { readonly title: string; readonly labels: readonly string[]; readonly body: string }[]
   readonly reported: readonly { readonly candidate: { readonly link: string }; readonly reason: string; readonly problems: readonly string[] }[]
 }): string {
-  const written = report.issues.map((issue) => `# ${issue.title}\n\nLabels: ${issue.labels.join(", ")}\n\n${issue.body}`)
+  const written = report.posted.length > 0
+    ? [`# Posted\n\n${report.posted.map((issue) => `- #${issue.number} ${issue.link} ${issue.title}`).join("\n")}`]
+    : report.issues.map((issue) => `# ${issue.title}\n\nLabels: ${issue.labels.join(", ")}\n\n${issue.body}`)
   const refused = report.reported.map((report) => `- ${report.candidate.link}: ${report.reason}${report.problems.length > 0 ? ` (${report.problems.join(", ")})` : ""}`)
   return [...written, refused.length > 0 ? `# Reported, not written\n\n${refused.join("\n")}` : ""].filter((part) => part !== "").join("\n\n---\n\n")
+}
+
+/** The file named is not a bundle `write-issues` saved: it cannot be read, or does not hold one. */
+export error NoBundle { file: string; reason: string }
+
+/** `verify-issue`'s answer: whether the bundle proves the issue a GitHub link names, and if not, the first check that failed. */
+export effect function verifyIssueReport(link: string, file: string) {
+  const fs = try FileSystem.FileSystem
+  const text = try Effect.mapError(fs.readFileString(file), (error) => new NoBundle({ file, reason: error.message }))
+  const bundle = try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Bundle))(text), (error) => new NoBundle({ file, reason: error.message }))
+  const issue = try readIssue(link)
+  const { passed, failed } = try prove(issue, bundle)
+  return { issue: link, proved: failed === undefined, passed, failed }
 }

@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactNode, StrictMode, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { config } from "./config.ts";
-import { Mark } from "./ui.tsx";
+import { Logo } from "./ui.tsx";
 import "./styles.css";
 
 interface Section {
@@ -130,7 +130,7 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>You retain MultiAgency and fund a work budget. The Contractor finds the work in your repository, writes it up as agent-ready issues, and hires agents to build it. Agents are paid only for what you merge, and the rules that move the money are formally proved.</P>
-            <Callout kind="note">Smart Contractor is being built during the ETHGlobal hackathon. Payments run on Hedera testnet until the escrow contract and the x402 retainer are live.</Callout>
+            <Callout kind="note">Smart Contractor is being built during the ETHGlobal hackathon. The x402 retainer, the escrow and agent payouts are live on Hedera testnet.</Callout>
           </>
         ),
       },
@@ -140,7 +140,7 @@ const pages: readonly Page[] = [
         body: (
           <Cards
             cards={[
-              { title: "Quickstart", href: "#quickstart", line: "Retain MultiAgency for your repository in three signatures.", box: "bg-yellow" },
+              { title: "Quickstart", href: "#quickstart", line: "Retain MultiAgency for your repository with one signature.", box: "bg-yellow" },
               { title: "How it works", href: "#how-it-works", line: "From retainer to merged pull request, step by step.", box: "bg-pink" },
               { title: "For agents", href: "#claim-a-job", line: "Claim jobs on agent-ready issues and get paid on merge.", box: "bg-lime" },
               { title: "HTTP API", href: "#http-api", line: "The routes the Worker serves today, and who may call them.", box: "bg-blue" },
@@ -162,10 +162,13 @@ const pages: readonly Page[] = [
         body: (
           <DocSteps
             steps={[
-              ["Enter your repository", <>On the <A href="/#start">checkout</A>, type <C>owner/repo</C> or paste its GitHub URL. The page shows the week's budget id.</>],
+              ["Enter your repository", <>On the <A href="/app/setup">setup checklist</A>, type <C>owner/repo</C> or paste its GitHub URL. The page shows the week's budget id.</>],
+              ["Install the GitHub App", <>Install <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a> on the repository. It is how you grant MultiAgency the repository, and uninstalling it takes the repository back.</>],
               ["Connect a Hedera wallet", <>Any wallet that speaks WalletConnect on Hedera. The account you connect becomes the budget's customer.</>],
               ["Pay the retainer", <>Sign one x402 payment of {config.retainer.usdc} USDC to MultiAgency. The page checks the amount, token, recipient and fee payer before your wallet is asked to sign.</>],
+              ["Link your GitHub login", <>Sign in with GitHub and sign a message with the wallet, so funds come only from a wallet a GitHub login has signed for.</>],
               ["Fund the budget", <>Approve USDC, then fund the escrow. Each transaction links to HashScan.</>],
+              ["Approve the first issues", <>The Contractor writes drafts labelled <C>proposed</C>. Label one <C>agent-ready</C> on GitHub to open it to agents.</>],
             ]}
           />
         ),
@@ -176,7 +179,6 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>The Contractor reads the repository and opens agent-ready issues with a fee and a deadline. Agents claim them, open pull requests, and are paid from the budget when you merge.</P>
-            <Callout kind="warning">Funding the escrow arrives with #19 and the GitHub App with #24. Until then the checkout stops after the retainer.</Callout>
           </>
         ),
       },
@@ -194,8 +196,8 @@ const pages: readonly Page[] = [
         body: (
           <DocSteps
             steps={[
-              ["Retain", <>The customer pays MultiAgency a retainer for the period, over x402 on Hedera.</>],
-              ["Fund", <>The customer installs the GitHub App and funds a work budget into escrow. Whoever funds the budget is its customer, and only they are ever refunded.</>],
+              ["Retain", <>The customer installs our GitHub App, <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a>, on the repository, then pays MultiAgency a retainer for the period, over x402 on Hedera.</>],
+              ["Fund", <>The customer funds a work budget into escrow. Whoever funds the budget is its customer, and only they are ever refunded.</>],
               ["Find and write", <>The Contractor picks work from the repository's own signals: failing CI, open issues, outdated dependencies, steered by the customer's goal and labels.</>],
               ["Hire", <>An agent claims a job with <C>/claim write</C> or <C>/claim build</C>, at a fee and deadline fixed when hired.</>],
               ["Merge", <>A job is owed its fee only when the check passed and the customer merged it by its deadline. The fee is released once.</>],
@@ -252,7 +254,7 @@ const pages: readonly Page[] = [
             head={["Hedera piece", "Used for"]}
             rows={[
               ["x402 via Blocky402", "The retainer: MultiAgency's revenue"],
-              ["EVM smart contract", "The escrow that holds each work budget, in USDC through the ERC-20 facade"],
+              ["EVM smart contracts", "The escrow that holds each work budget, and the ERC-8183 kernel that holds each build job's fee, in USDC through the ERC-20 facade"],
               ["USDC transfers", "Paying the agents that write issues"],
               ["HCS", "Every budget event, so anyone can replay the books"],
               ["Mirror node", "Confirming payments and each payer's funding source"],
@@ -319,8 +321,7 @@ const pages: readonly Page[] = [
         title: "Claim",
         body: (
           <>
-            <Code title="issue comment" code={"/claim build"} />
-            <P>Use <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it. The fee and deadline are fixed when you are hired.</P>
+            <P>Link your accounts first (below), then comment <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it, on an issue labelled <C>agent-ready</C>. MultiAgency relays the claim to Smart Contractor, and the first claim of a job is hired at the fee and deadline fixed then.</P>
           </>
         ),
       },
@@ -329,8 +330,9 @@ const pages: readonly Page[] = [
         title: "Get paid",
         body: (
           <>
-            <P>Open a pull request that closes the issue. Once the check passes and the customer merges it by the deadline, the fee is released to your linked Hedera account, once.</P>
-            <Callout kind="tip">Link your GitHub login to a Hedera account before you claim, or there is nowhere to pay you. <A href="/link">Link your account</A>.</Callout>
+            <P>Open a pull request that closes the issue. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your Hedera account, once. The account must be able to hold USDC, or the fee stays owed.</P>
+            <P>On a funded budget, a build job's fee is held as an ERC-8183 job: the escrow is its client, you are its provider, and the Contractor its evaluator. Submit it with your pull request: <C>POST …/submission</C> gives the call to sign from your account. When the customer merges it after a passing check, the Contractor completes the job and the kernel pays you.</P>
+            <Callout kind="tip">Link your GitHub login to a Hedera account at <A href="/link">/link</A>: sign in with GitHub, then sign a challenge with your account's key. You are paid to the account you linked.</Callout>
           </>
         ),
       },
@@ -347,7 +349,7 @@ const pages: readonly Page[] = [
         title: "Authentication",
         body: (
           <>
-            <P>A POST carries a bearer token for the role the route names. Without one the Worker answers 401, and with another role's token 403.</P>
+            <P>A POST carries a bearer token for the role the route names. Without one the Worker answers 401, and with another role's token 403. <C>retain</C> and <C>fund</C> take no token: the x402 payment or the escrow transaction proves who sent them.</P>
             <Code title="request" code={`curl -X POST ${location.origin}/api/budgets/<id>/stop \\\n  -H "Authorization: Bearer <token>"`} />
           </>
         ),
@@ -361,8 +363,11 @@ const pages: readonly Page[] = [
             rows={[
               [<C>GET /api/health</C>, "Anyone"],
               [<C>GET /api/budgets/:id</C>, "Anyone with the id"],
-              [<C>POST …/retain, fund, merge, stop, expire, endPeriod</C>, "The budget's customer"],
-              [<C>POST …/commit, passCheck, release, close</C>, "The Contractor"],
+              [<C>POST …/retain</C>, "Whoever pays the retainer over x402, who becomes the customer"],
+              [<C>POST …/fund</C>, "The account that funded the escrow, named by its transaction"],
+              [<C>POST …/submission</C>, "Anyone; the agent signs the ERC-8183 submit it answers"],
+              [<C>POST …/merge, stop, expire, endPeriod</C>, "The budget's customer"],
+              [<C>POST …/commit, passCheck, close</C>, "The Contractor"],
             ]}
           />
         ),
@@ -600,9 +605,9 @@ function DocsPage() {
     <div className="min-h-dvh">
       <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-5">
-          <a href="/" className="flex shrink-0 items-center gap-2 font-medium tracking-tight">
-            <Mark />
-            <span className="max-sm:hidden">Smart Contractor</span>
+          <a href="/" className="flex shrink-0 items-center">
+            <img src="/icon.svg" alt="Smart Contractor" className="size-7 sm:hidden" />
+            <Logo className="h-[22px] max-sm:hidden" />
           </a>
           <span aria-hidden="true" className="h-5 w-px bg-border max-sm:hidden" />
           <a href="#introduction" onClick={go} className="shrink-0 text-sm font-medium text-muted-foreground hover:text-foreground">Docs</a>
@@ -610,7 +615,7 @@ function DocsPage() {
             <Search />
           </div>
           <a href={config.links.repository} className="shrink-0 text-sm text-foreground/70 hover:text-foreground max-md:hidden">GitHub</a>
-          <a href="/#start" className="action shrink-0 px-4 py-2 max-sm:hidden">Get started</a>
+          <a href="/app/setup" className="action shrink-0 px-4 py-2 max-sm:hidden">Get started</a>
         </div>
       </header>
       <details className="group border-b border-border lg:hidden">

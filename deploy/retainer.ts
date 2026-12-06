@@ -10,6 +10,7 @@ import {
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { inspectHederaTransaction, isCryptoTransferPayload, mirrorNodeUrlForNetwork } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
+import { mirrorNode } from "../src/hedera/mirror.ts";
 
 export type Network = "hedera:testnet" | "hedera:mainnet";
 
@@ -17,12 +18,22 @@ export interface RetainerEnv {
   readonly NETWORK: string;
   readonly CONTRACTOR_ACCOUNT: string;
   readonly FACILITATOR_URL: string;
+  readonly MIRROR_NODE?: string;
 }
 
 export const RETAINER_CENTS = 800;
 const RETAIN_ROUTE = "POST /api/budgets/:id/retain";
 const PAYMENT_WINDOW_SECONDS = 60;
 const MIRROR_DELAY_MS = 1_500;
+const EVM_ALIAS = /^\d+\.\d+\.([0-9a-fA-F]{40})$/;
+
+const mirrorFor = (env: RetainerEnv) => mirrorNode(env.MIRROR_NODE ?? mirrorNodeUrlForNetwork(env.NETWORK as Network));
+
+/** The payer's account as `0.0.N`, the form the escrow's funder is read in: an EVM alias resolved through the mirror node. */
+const accountOf = async (env: RetainerEnv, payer: string): Promise<string | undefined> => {
+  const alias = EVM_ALIAS.exec(payer);
+  return alias === null ? payer : mirrorFor(env).accountAt(`0x${alias[1].toLowerCase()}`);
+};
 
 export interface PaymentIdentity {
   readonly transaction: string;
@@ -155,9 +166,14 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
   }
   const { paymentPayload: payload, paymentRequirements: requirements } = result;
   const identity = await identify(payload);
-  const payer = payerOf(payload, requirements);
-  if (identity === undefined || payer === undefined) {
+  const debited = payerOf(payload, requirements);
+  if (identity === undefined || debited === undefined) {
     return { kind: "answer", response: answer({ error: "the payment must be one transfer of the retainer, in USDC, from the customer's account to MultiAgency" }, 400) };
+  }
+  const payer = await accountOf(env, debited).catch(() => null);
+  if (payer === null) return { kind: "answer", response: answer({ error: "mirror_unreachable", message: "The mirror node could not resolve the paying EVM alias. Retry the same payment: it is not charged." }, 503) };
+  if (payer === undefined) {
+    return { kind: "answer", response: answer({ error: "alias_not_found", message: `The mirror node has no account for ${debited} yet. Retry the same payment once it does: it is not charged.` }, 400) };
   }
   return { kind: "held", held: { payload, requirements, payer, identity } };
 };
@@ -165,34 +181,18 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
 export const collect = async (env: RetainerEnv, held: Held): Promise<ProcessSettleResultResponse> =>
   (await paywall(env)).processSettlement(held.payload, held.requirements);
 
-const mirrorTransactionId = (transaction: string): string => {
-  const match = /^(\d+\.\d+\.\d+)@(\d+)\.(\d{1,9})$/.exec(transaction);
-  if (!match) throw new Error(`not a Hedera transaction id: ${transaction}`);
-  return `${match[1]}-${match[2]}-${match[3].padStart(9, "0")}`;
-};
-
-interface MirrorTransaction {
-  readonly nonce: number;
-  readonly scheduled: boolean;
-  readonly result: string;
-  readonly token_transfers?: readonly { readonly token_id: string; readonly account: string; readonly amount: number }[];
-}
+export const refusedBeforeSubmitting = (settlement: ProcessSettleResultResponse | undefined): boolean =>
+  settlement !== undefined && !settlement.success && settlement.errorReason.startsWith("invalid_");
 
 export const credited = async (env: RetainerEnv, held: Held, attempts: number): Promise<boolean | undefined> => {
   const { payTo, asset, amount } = held.requirements;
-  const url = `${mirrorNodeUrlForNetwork(env.NETWORK as Network)}/api/v1/transactions/${mirrorTransactionId(held.identity.transaction)}`;
+  const mirror = mirrorFor(env);
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, MIRROR_DELAY_MS));
-    const response = await fetch(url);
-    if (response.status === 404) continue;
-    if (!response.ok) throw new Error(`mirror node: HTTP ${response.status}`);
-    const { transactions } = (await response.json()) as { transactions: MirrorTransaction[] };
-    const parent = transactions.find((t) => t.nonce === 0 && !t.scheduled);
-    if (!parent) continue;
-    if (parent.result !== "SUCCESS") return false;
-    return (parent.token_transfers ?? []).some(
-      (t) => t.token_id === asset && t.account === payTo && BigInt(t.amount) >= BigInt(amount),
-    );
+    const credits = await mirror.credits(held.identity.transaction);
+    if (credits === undefined) continue;
+    if (credits === "failed") return false;
+    return credits.some((credit) => credit.token === asset && credit.account === payTo && credit.amount >= BigInt(amount));
   }
   return undefined;
 };

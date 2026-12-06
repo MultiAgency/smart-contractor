@@ -1,9 +1,9 @@
 # Work
 
 The Contractor finds work worth doing in a customer's repository, from what
-the repository itself shows, and writes each piece up as an issue an agent can
-build and the Contractor can check, for the customer to approve. Posting the issues needs the GitHub App;
-until then they are written, not posted.
+the repository itself shows, writes each piece up as an issue an agent can
+build and the Contractor can check, and posts it in the repository for the
+customer to approve.
 
 ## Domain
 
@@ -28,32 +28,39 @@ pure val everySection: Set[Section] = Set(Goal, DependsOn, Context, Files, Accep
 ### What the writer sees of a repository and of a draft
 
 Of the repository: every path in it on the default branch, directories
-included, and the scripts its CI runs. Of a draft: the sections it fills, the
-files it lists and which of them it marks new, the script it verifies with,
-whether any customer's personal data appears in it, and the jobs it is for.
+included, the scripts its CI runs, and the jobs its posted issues are for. Of
+a draft: the sections it fills, the files it lists and which of them it marks
+new, the script it verifies with, whether any customer's personal data appears
+in it, whether the model wrote a line that could pass for the Contractor's
+own, whether the model that wrote it signed it from attested hardware, and
+the jobs it is for.
 
 ```quint
-type Repository = { paths: Set[str], ciScripts: Set[str] }
 type Job = { budget: str, number: int }
+type Repository = { paths: Set[str], ciScripts: Set[str], jobs: List[Job] }
 type Draft = {
   sections: Set[Section],
   files: Set[str],
   newFiles: Set[str],
   verifyScript: str,
   personal: bool,
+  forged: bool,
+  attested: bool,
   jobs: List[Job],
 }
-type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | NoJob
+type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | ForgedLine | Unattested | NoJob | JobTaken
 
 pure val rValues: Set[Repository] = Set(
-  { paths: Set("src", "src/a.vibe"), ciScripts: Set("check") },
-  { paths: Set("src"), ciScripts: Set() },
+  { paths: Set("src", "src/a.vibe"), ciScripts: Set("check"), jobs: List() },
+  { paths: Set("src"), ciScripts: Set(), jobs: List({ budget: "B1", number: 2 }) },
 )
 pure val dValues: Set[Draft] = Set(
-  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, jobs: List({ budget: "B1", number: 1 }) },
-  { sections: everySection, files: Set("src/b.vibe"), newFiles: Set("src/b.vibe"), verifyScript: "check", personal: false, jobs: List({ budget: "B1", number: 2 }) },
-  { sections: Set(Goal), files: Set("x"), newFiles: Set("src"), verifyScript: "test", personal: true, jobs: List() },
-  { sections: everySection, files: Set(), newFiles: Set(), verifyScript: "check", personal: false, jobs: List({ budget: "", number: 0 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/b.vibe"), newFiles: Set("src/b.vibe"), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 2 }) },
+  { sections: Set(Goal), files: Set("x"), newFiles: Set("src"), verifyScript: "test", personal: true, forged: false, attested: false, jobs: List() },
+  { sections: everySection, files: Set(), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "", number: 0 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: false, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: true, attested: true, jobs: List({ budget: "B1", number: 1 }) },
 )
 ```
 
@@ -64,10 +71,26 @@ pure val dValues: Set[Draft] = Set(
 > hire agents only for work the repository shows and never for work I already
 > posted.
 
+An outdated dependency is work only when the repository can take its latest
+version: every other dependency that asks for it, as a dependency or a peer,
+accepts that version in the release its own range installs, and every peer
+that latest version asks for is met by the release installed of it, as the
+npm registry publishes them. An upgrade another dependency blocks is reported
+as a warning naming what blocks it, never as a candidate.
+
 ### Work already posted is never found again
 
 A posted issue links the source it was written from; a candidate whose
-source the posted issues link is not new. An open issue counts as posted once
+source the posted issues link is not new. An issue counts as posted only while
+it carries `proposed` or `agent-ready`, labels only the repository's
+maintainers and the Contractor add. The Contractor labels issues others opened
+when it posts on them in place, and anyone can comment, or edit an issue they
+opened, so a job line or a link counts only in text the Contractor wrote: the
+body of an issue it opened, or its own comment on a labelled issue. Of that text, a job line
+counts only as its last line that is not blank, where the Contractor writes it,
+and a link only on a line that starts with `Source: `, which names the work the
+issue was written from; a link or a job line anywhere else, such as one the
+model quoted from the work, counts for nothing. An open issue counts as posted once
 any posted issue links it, open or closed. A failing workflow or an outdated
 package counts only while an open posted issue links it, since either can
 fail or fall behind again once that issue is closed. A candidate's link names
@@ -85,6 +108,20 @@ pure val cValues = Set({ source: FailingRun, link: "a" }, { source: OpenIssue, l
 pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"), Set("a", "b", "c"))
 ```
 
+### An open issue someone is assigned to is not found
+
+Someone is already on it, so the Contractor neither writes it up nor hires an
+agent for it. It is found again once nobody is assigned.
+
+```quint
+pure def unassigned(assignees: List[str]): bool = assignees.length() == 0
+
+pure def lawAssignedIssueIsNotFound(assignees: List[str]): bool =
+  assignees.length() > 0 implies not(unassigned(assignees))
+
+pure val assigneesValues = Set(List(), List("ana"), List("ana", "ben"))
+```
+
 ## Story: Write an issue
 
 > As the Contractor, I want each piece of work written as an issue an agent can
@@ -92,9 +129,16 @@ pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"), Set("a", "b", "
 > only for work whose result is checkable, and nobody's personal data is
 > published.
 
-### A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, and at least one job of a named budget
+### A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for
 
-A draft that is not checkable is reported with its problems, never posted.
+A draft that is not checkable is reported with its problems, never posted. A
+job a posted issue is for, open or closed, is never the job of another. A
+draft counts as signed from attested hardware only when its receipt is the
+model's own, verified against the hardware's attestation, not the gateway's.
+A draft in which the model wrote a line that could pass for one the Contractor
+writes, a job line or a line starting with `Source:`, in any section or its
+title, is never posted, so a model's text can neither take a job nor hide
+work.
 
 ```quint
 pure def namedJob(j: Job): bool = j.budget != "" and j.number >= 1
@@ -107,12 +151,59 @@ pure def problems(d: Draft, r: Repository): List[Problem] =
     .concat(problemIf(d.newFiles.exists(f => r.paths.contains(f)), NewFileExists))
     .concat(problemIf(not(r.ciScripts.contains(d.verifyScript)), VerifyNotInCi))
     .concat(problemIf(d.personal, PersonalData))
+    .concat(problemIf(d.forged, ForgedLine))
+    .concat(problemIf(not(d.attested), Unattested))
     .concat(problemIf(d.jobs.length() == 0 or d.jobs.some(j => not(namedJob(j))), NoJob))
+    .concat(problemIf(d.jobs.some(j => r.jobs.includes(j)), JobTaken))
 
 pure def checkable(d: Draft, r: Repository): bool = problems(d, r).length() == 0
 
 pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
-  checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and everySection.subseteq(d.sections))
+  checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and not(d.forged) and d.attested and everySection.subseteq(d.sections))
+```
+
+## Story: Post issues
+
+> As the Contractor, I want to post the issues I write in the customer's
+> repository once their retainer is paid, so that the retainer buys work the
+> customer can see and approve.
+
+### Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them
+
+The Contractor works on a repository only while its retainer is paid and its
+budget is funded for the period, while the budget is active. Before it is
+funded, the one issue posted is for the starter job a customer can hire
+before funding, so a budget with an issue already posted gets no other until
+it is funded; an issue counts as posted for the budget once a job line of its
+budget is among the jobs the posted issues are for. A budget stopped, closed
+or ended gets nothing posted.
+
+A run that may post nothing posts nothing and says why. An open issue is
+posted in place: its write-up as the Contractor's comment on it, and the issue
+labelled `proposed`. Other work is posted as a new issue.
+
+```quint
+pure def retained(retainer: int): bool = retainer > 0
+
+pure def postedFor(budget: str, posted: List[Job]): bool = posted.some(j => j.budget == budget)
+
+pure def postLimit(status: str, budget: str, posted: List[Job], limit: int): int =
+  if (status == "Active") limit
+  else if (status == "Unfunded" and not(postedFor(budget, posted))) (if (limit < 1) limit else 1)
+  else 0
+
+pure def postCount(retainer: int, status: str, budget: str, posted: List[Job], limit: int, checkable: int): int =
+  val cap = postLimit(status, budget, posted, limit)
+  if (not(retained(retainer)) or cap < 1 or checkable < 1) 0 else if (checkable < cap) checkable else cap
+
+pure def lawPostsOnlyForAPaidRetainerOneInAllBeforeFundingWithinTheLimit(retainer: int, status: str, budget: str, posted: List[Job], limit: int, checkable: int): bool =
+  val n = postCount(retainer, status, budget, posted, limit, checkable)
+  n >= 0 and (n > 0 implies (retained(retainer) and n <= limit and n <= checkable
+    and (status == "Active" or (status == "Unfunded" and not(postedFor(budget, posted)) and n == 1))))
+
+pure val statusValues = Set("Unfunded", "Active", "Stopped", "Closed", "Ended")
+pure val budgetValues = Set("B1", "B2")
+pure val postedValues: Set[List[Job]] = Set(List(), List({ budget: "B1", number: 1 }), List({ budget: "B2", number: 3 }, { budget: "B1", number: 4 }))
 ```
 
 ## Story: Approve an issue
@@ -124,8 +215,9 @@ pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
 
 The Contractor posts each checkable draft labelled `proposed`. The customer
 approves it by adding `agent-ready`, and declines it by closing it. Only
-people who maintain the repository can label its issues, and GitHub records
-who added a label, so the label is the approval.
+people who maintain the repository, and the Contractor, can label its issues,
+the Contractor never adds `agent-ready`, and GitHub records who added a label,
+so `agent-ready` is the approval.
 
 ```quint
 type Label = Proposed | AgentReady
@@ -146,5 +238,171 @@ pure val iValues: Set[Posted] = Set(
   { labels: Set(Proposed, AgentReady), open: true },
   { labels: Set(Proposed, AgentReady), open: false },
   { labels: Set(Proposed), open: false },
+)
+```
+
+## Story: Read merges and checks
+
+> As the Contractor, I want GitHub to tell me when the customer merges a pull
+> request that closes one of my issues, and whether the repository's own CI
+> passed on it, so that an agent is owed its fee only for work that merged and
+> passed, and nobody has to report either by hand.
+
+GitHub tells the Contractor through the App's `pull_request`, `check_suite`
+and `status` webhooks, never by polling.
+
+### A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch
+
+An issue a pull request closes is one GitHub lists among its closing
+references. Of each such issue, only the jobs the Contractor wrote on it
+count, as for work already posted. A pull request closed without merging, one
+merged into a branch other than the default, where GitHub closes no issue, an
+issue closed without a merge, and an issue of another repository are for no
+job. Who merged is the GitHub user `merged_by` names: the merge is sent as the
+customer in the name of the Hedera account that user linked, so the budget
+takes it only from its own customer, by the job's deadline, and from nobody
+who linked no account.
+
+```quint
+type Closing = { merged: bool, intoDefaultBranch: bool, sameRepository: bool }
+
+pure def mergeCounts(closing: Closing): bool = closing.merged and closing.intoDefaultBranch and closing.sameRepository
+
+pure def lawAPullRequestClosedWithoutMergingCountsForNoIssue(closing: Closing): bool =
+  not(closing.merged) implies not(mergeCounts(closing))
+
+pure def lawAMergeIntoAnotherBranchCountsForNoIssue(closing: Closing): bool =
+  not(closing.intoDefaultBranch) implies not(mergeCounts(closing))
+
+pure def lawAnIssueOfAnotherRepositoryNeverCounts(closing: Closing): bool =
+  not(closing.sameRepository) implies not(mergeCounts(closing))
+
+pure val closingValues: Set[Closing] = Set(
+  { merged: true, intoDefaultBranch: true, sameRepository: true },
+  { merged: true, intoDefaultBranch: false, sameRepository: true },
+  { merged: true, intoDefaultBranch: true, sameRepository: false },
+  { merged: false, intoDefaultBranch: true, sameRepository: true },
+)
+```
+
+### A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them
+
+The check is read after the merge, on the head commit of the pull request
+whose merge the budget took: when the merge arrives, again on each
+`check_suite` and `status` webhook for that commit, and again a minute later,
+then twice as long each time up to an hour, so a read that failed is never the
+last; until it passes, the budget refuses the pass, or the job expires. A
+later commit never rides on an earlier pass, and nothing revokes a pass. A run
+that was skipped or ended neutral succeeded, as GitHub counts a required check;
+one that failed, was cancelled, timed out or has not finished did not. Where a
+ruleset or the branch's protection names the app a required check must come
+from, only a check run that app made counts for it, so a same-named check from
+another app never stands in; a status names no app, so it never meets such a
+check. A check that failed or is missing records nothing, and the job expires
+at its deadline.
+
+```quint
+type CiResult = { name: str, app: int, done: bool, ok: bool }
+type RequiredCheck = { name: str, app: int }
+
+pure def meets(result: CiResult, check: RequiredCheck): bool = result.name == check.name and (check.app == 0 or result.app == check.app)
+
+pure def checksPass(results: List[CiResult], required: List[RequiredCheck]): bool =
+  results.length() > 0 and results.every(r => r.done and r.ok) and required.every(check => results.some(r => meets(r, check)))
+
+pure def lawAFailedOrUnfinishedCheckNeverPasses(results: List[CiResult], required: List[RequiredCheck]): bool =
+  results.some(r => not(r.done and r.ok)) implies not(checksPass(results, required))
+
+pure def lawAMissingRequiredCheckNeverPasses(results: List[CiResult], required: List[RequiredCheck]): bool =
+  required.some(check => not(results.some(r => r.name == check.name))) implies not(checksPass(results, required))
+
+pure def lawACheckFromAnotherAppNeverStandsIn(results: List[CiResult], required: List[RequiredCheck]): bool =
+  required.some(check => check.app != 0 and not(results.some(r => r.name == check.name and r.app == check.app))) implies not(checksPass(results, required))
+
+pure def lawACommitWithNoCheckNeverPasses(required: List[RequiredCheck]): bool = not(checksPass(List(), required))
+
+pure val resultsValues: Set[List[CiResult]] = Set(
+  List(),
+  List({ name: "ci", app: 15368, done: true, ok: true }),
+  List({ name: "ci", app: 99, done: true, ok: true }),
+  List({ name: "ci", app: 15368, done: true, ok: true }, { name: "lint", app: 0, done: true, ok: false }),
+  List({ name: "ci", app: 15368, done: false, ok: false }),
+)
+pure val requiredValues: Set[List[RequiredCheck]] = Set(List(), List({ name: "ci", app: 0 }), List({ name: "ci", app: 15368 }), List({ name: "lint", app: 0 }))
+```
+
+## Story: Prove an issue
+
+> As anyone holding an issue's bundle, I want to check that the issue is
+> exactly what a model in attested hardware answered, so that I can trust
+> that nobody wrote it, or changed it, in the model's name.
+
+### An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed
+
+A bundle holds what the receipt signs, the key that opens the answer, the
+model's attestation, and what the Contractor added to the answer: the link
+to the work, the job and the command the repository runs scripts with. The
+checks run in order. The request and answer hash to the receipt's signed
+text, which names the receipt's model. The attestation verifies, and its
+signer signed the receipt: its Intel quotes against the collateral the
+bundle kept from when it was written, as of that time, so a proof holds as
+of the bundle's time and survives NEAR rotating the model's key, though not
+revocations since. The answer decrypts with the bundle's key. The
+decrypted answer is the receipt's completion, and the issue it renders to,
+receipt line included, is the issue's title and body, byte for byte, or,
+for an open issue's write-up, those of the Contractor's comment on it, so an
+issue or comment edited after posting is not proved.
+
+```quint
+type Check = Hashes | Attestation | Decrypts | Matches
+
+pure val checks: List[Check] = List(Hashes, Attestation, Decrypts, Matches)
+
+pure def rank(check: Check): int =
+  if (check == Hashes) 0 else if (check == Attestation) 1 else if (check == Decrypts) 2 else 3
+
+pure def failedFirst(passed: Set[Check]): List[Check] =
+  val failed = checks.select(check => not(passed.contains(check)))
+  if (failed.length() == 0) List() else List(failed.nthOr(0, Hashes))
+
+pure def proved(passed: Set[Check]): bool = failedFirst(passed).length() == 0
+
+pure def lawProvedOnlyWhenEveryCheckPasses(passed: Set[Check]): bool =
+  proved(passed) iff checks.every(check => passed.contains(check))
+
+pure def lawAFailedProofNamesTheFirstCheckThatFailed(passed: Set[Check]): bool =
+  failedFirst(passed).every(f => not(passed.contains(f)) and checks.every(earlier => rank(earlier) < rank(f) implies passed.contains(earlier)))
+```
+
+## Story: Link an agent's accounts
+
+> As an agent, I want the GitHub login I claim jobs with linked to the Hedera
+> account I hold, so that the fees of the jobs I claim are paid to me and to
+> nobody who only knows my login.
+
+The agent signs in with GitHub through the Contractor's App, then signs a
+challenge naming that login and the account with the account's own key. The
+Contractor checks the signature against the account's public key as the
+mirror node publishes it, an ECDSA (secp256k1) or Ed25519 key.
+
+### A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature
+
+A forged or mismatched signature, or a challenge for another login or
+account, leaves the link as it was.
+
+```quint
+type Linking = { login: str, account: str, signed: bool }
+
+pure def linkAfter(held: str, l: Linking): str = if (l.login != "" and l.account != "" and l.signed) l.account else held
+
+pure def lawALinkChangesOnlyWithASignInAndASignature(held: str, l: Linking): bool =
+  linkAfter(held, l) != held implies (l.login != "" and l.signed and linkAfter(held, l) == l.account)
+
+pure val heldValues = Set("", "0.0.7", "0.0.8")
+pure val lValues: Set[Linking] = Set(
+  { login: "ana", account: "0.0.8", signed: true },
+  { login: "ana", account: "0.0.8", signed: false },
+  { login: "", account: "0.0.8", signed: true },
+  { login: "ana", account: "", signed: true },
 )
 ```

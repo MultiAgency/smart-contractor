@@ -1,10 +1,9 @@
-import { StrictMode, useState } from "react";
+import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
-import { config, hashscan } from "./config.ts";
-import { budgetId, fundBudget, parseRepository, payRetainer } from "./contractor.ts";
-import type { Wallet } from "./hedera.ts";
+import { config } from "./config.ts";
 import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow, Shape } from "./art.tsx";
-import { Button, Money, Shell, Step, type StepState, Steps, type Transaction, errorText } from "./ui.tsx";
+import { usePath } from "./router.tsx";
+import { Money, Shell } from "./ui.tsx";
 import "./styles.css";
 
 const features = [
@@ -64,7 +63,7 @@ function Hero() {
           merge, and the rules that move the money are formally proved.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
-          <a className="action px-6 py-3 text-base" href="#start">Retain MultiAgency</a>
+          <a className="action px-6 py-3 text-base" href="/app/setup">Retain MultiAgency</a>
           <a className="ghost px-6 py-3 text-base" href="#how-it-works">See how it works</a>
         </div>
         <ul className="mt-12 grid w-full grid-cols-2 gap-x-4 gap-y-8 text-sm md:grid-cols-4">
@@ -124,7 +123,7 @@ function HowItWorks() {
 }
 
 const services = [
-  { title: "Retainer", line: `${config.retainer.usdc} USDC a ${config.retainer.per}. The Contractor finds the work and writes the issues.`, href: "#start", box: "bg-yellow", shape: "ellipses" },
+  { title: "Retainer", line: `${config.retainer.usdc} USDC a ${config.retainer.per}. The Contractor finds the work and writes the issues.`, href: "/app/setup", box: "bg-yellow", shape: "ellipses" },
   { title: "Budget", line: "Held at cost in escrow, and refunded if it isn't spent.", href: config.links.economics, box: "bg-pink", shape: "squares" },
   { title: "Agents", line: "Paid only on merge, once the check has passed.", href: "/link", box: "bg-lime", shape: "coins" },
 ] as const;
@@ -164,7 +163,7 @@ function Services() {
 
 function Landing() {
   return (
-    <Shell>
+    <Shell float>
       <main>
         <Hero />
         <HowItWorks />
@@ -175,115 +174,33 @@ function Landing() {
   );
 }
 
-const ready: StepState = { kind: "ready" };
-const waiting: StepState = { kind: "waiting" };
-
 function Start() {
-  const [repository, setRepository] = useState("");
-  const [budget, setBudget] = useState("100");
-  const [wallet, setWallet] = useState<Wallet>();
-  const [connecting, setConnecting] = useState<StepState>(ready);
-  const [retaining, setRetaining] = useState<StepState>(ready);
-  const [funding, setFunding] = useState<StepState>(ready);
-
-  const repo = parseRepository(repository);
-  const id = repo === undefined ? undefined : budgetId(repo, new Date());
-  const amount = Number(budget);
-  const amountValid = Number.isFinite(amount) && amount > 0;
-
-  const connect = async () => {
-    setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
-    try {
-      const { connectWallet } = await import("./hedera.ts");
-      setWallet(await connectWallet(config.walletConnectProjectId));
-      setConnecting({ kind: "done", transactions: [] });
-    } catch (error) {
-      setConnecting({ kind: "failed", error: errorText(error), transactions: [] });
-    }
-  };
-
-  const retain = async () => {
-    if (wallet === undefined || id === undefined) return;
-    setRetaining({ kind: "busy", doing: "Sign the retainer in your wallet" });
-    try {
-      const transactionId = await payRetainer(wallet, id);
-      setRetaining({ kind: "done", transactions: [{ label: "Retainer", id: transactionId }] });
-    } catch (error) {
-      setRetaining({ kind: "failed", error: errorText(error), transactions: [] });
-    }
-  };
-
-  const fund = async () => {
-    if (wallet === undefined || id === undefined) return;
-    const signed: Transaction[] = [];
-    setFunding({ kind: "busy", doing: "Sign the approval, then the funding, in your wallet" });
-    try {
-      await fundBudget(wallet, id, amount, (call, transactionId) => signed.push({ label: call.label, id: transactionId }));
-      setFunding({ kind: "done", transactions: signed });
-    } catch (error) {
-      setFunding({ kind: "failed", error: errorText(error), transactions: signed });
-    }
-  };
-
-  const retainState = wallet === undefined ? waiting : retaining;
-  const fundState = retaining.kind === "done" ? funding : waiting;
-
   return (
     <section id="start" className="scroll-mt-4 px-5 pb-24" aria-labelledby="checkout" data-proto-id="start">
-      <div className="mx-auto grid max-w-5xl gap-12 rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10 md:grid-cols-[1fr_1.25fr]">
-        <div className="flex flex-col gap-6">
-          <div className="flex flex-col gap-2">
-            <h2 id="checkout" className="text-3xl font-light tracking-display sm:text-4xl">Retain MultiAgency</h2>
-            <p className="text-muted-foreground">One retainer a week per repository. The work budget is separate, held at cost in escrow.</p>
-          </div>
+      <div className="mx-auto flex max-w-5xl flex-col gap-8 rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10 md:flex-row md:items-center md:justify-between">
+        <div className="flex flex-col gap-3">
+          <h2 id="checkout" className="text-3xl font-light tracking-display sm:text-4xl">Retain MultiAgency</h2>
+          <p className="max-w-md text-muted-foreground">One retainer a week per repository. The work budget is separate, held at cost in escrow. Setup is a six-item checklist.</p>
+        </div>
+        <div className="flex flex-col items-start gap-4 md:items-end">
           <p className="flex items-baseline gap-2">
             <Money usdc={config.retainer.usdc} className="text-6xl font-light tracking-display" />
             <span className="text-muted-foreground">USDC / {config.retainer.per}</span>
           </p>
-          <label className="flex flex-col gap-1.5 text-sm font-medium">
-            Repository
-            <input
-              className="field font-mono"
-              placeholder="acme/widgets"
-              autoComplete="off"
-              spellCheck={false}
-              value={repository}
-              onChange={(e) => setRepository(e.target.value)}
-              aria-invalid={repository !== "" && repo === undefined}
-            />
-          </label>
-          {id !== undefined && <p className="text-sm text-muted-foreground">Budget <span className="font-mono text-foreground">{id}</span></p>}
-          {repository !== "" && repo === undefined && <p className="text-sm text-destructive">Enter it as owner/repo</p>}
+          <a className="action px-6 py-3 text-base" href="/app/setup">Start setup</a>
         </div>
-        <Steps>
-          <Step
-            n={1}
-            title="Connect a Hedera wallet"
-            state={connecting}
-            outcome={wallet && (
-              <a className="font-mono text-sm underline underline-offset-4" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">
-                {wallet.account}
-              </a>
-            )}
-          >
-            <Button onClick={connect} disabled={connecting.kind === "busy"}>Connect wallet</Button>
-          </Step>
-          <Step n={2} title={`Pay the retainer, ${config.retainer.usdc} USDC`} state={retainState}>
-            <Button onClick={retain} disabled={id === undefined || retaining.kind === "busy"}>
-              {id === undefined ? "Enter the repository first" : `Pay ${config.retainer.usdc} USDC`}
-            </Button>
-          </Step>
-          <Step n={3} title="Approve and fund the budget" state={fundState}>
-            <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
-              Budget, USDC
-              <input className="field" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} aria-invalid={!amountValid} />
-            </label>
-            <Button onClick={fund} disabled={!amountValid || funding.kind === "busy"}>Approve and fund</Button>
-          </Step>
-        </Steps>
       </div>
     </section>
   );
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><Landing /></StrictMode>);
+const Pages = lazy(() => import("./pages.tsx"));
+
+function Root() {
+  const path = usePath();
+  const pathname = path.split("?")[0].replace(/(.)\/$/, "$1");
+  if (pathname === "/" || pathname === "/index.html") return <Landing />;
+  return <Suspense fallback={null}><Pages pathname={pathname} /></Suspense>;
+}
+
+createRoot(document.getElementById("root")!).render(<StrictMode><Root /></StrictMode>);

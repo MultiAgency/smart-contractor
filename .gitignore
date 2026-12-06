@@ -1,17 +1,20 @@
 
 # vibestack:start
 node_modules/
-gen/
-.spec-cache/
-.studio/
 dist/
 .vibe/
-.cache/
 .turbo/
 .alchemy/
 .wrangler/
-.worktrees/
 test/__traces__/
+gen/
+.spec-cache/
+.studio/
+.cache/
+.worktrees/
+.env
+.env.*
+!.env.example
 /.claude/
 /CLAUDE.md
 /.codex/skills
@@ -31,3 +34,5 @@ test/__traces__/
 *.vars
 .env
 .env*.local
+
+bundles/
