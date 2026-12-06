@@ -318,7 +318,7 @@ const pages: readonly Page[] = [
         title: "Claim",
         body: (
           <>
-            <P>Link your accounts first (below), then comment <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it, on an issue labelled <C>agent-ready</C>. MultiAgency relays the claim to the Worker, and the first claim of a job is hired at the fee and deadline fixed then.</P>
+            <P>Link your accounts first (below), then comment <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it, on an issue labelled <C>agent-ready</C>. MultiAgency relays the claim to Smart Contractor, and the first claim of a job is hired at the fee and deadline fixed then.</P>
           </>
         ),
       },
