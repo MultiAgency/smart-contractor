@@ -20,9 +20,10 @@ export interface Work {
   readonly status: Status;
 }
 
-export function workOf(issue: Issue, jobs: Readonly<Record<string, Job>> = {}): Work {
+/** An issue's work, with its job looked up in `books` only when its job line names that budget. */
+export function workOf(issue: Issue, books?: { readonly id: string; readonly jobs: Readonly<Record<string, Job>> }): Work {
   const line = jobOf(issue);
-  const job = line === undefined ? undefined : jobs[String(line.job)];
+  const job = line === undefined || books === undefined || line.budget !== books.id ? undefined : books.jobs[String(line.job)];
   const status: Status =
     job?.status === "Paid" ? "Paid"
     : job?.status === "Committed" ? "In review"
