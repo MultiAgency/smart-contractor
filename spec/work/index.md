@@ -31,7 +31,8 @@ Of the repository: every path in it on the default branch, directories
 included, the scripts its CI runs, and the jobs its posted issues are for. Of
 a draft: the sections it fills, the files it lists and which of them it marks
 new, the script it verifies with, whether any customer's personal data appears
-in it, whether the model that wrote it signed it from attested hardware, and
+in it, whether the model wrote a line that could pass for the Contractor's
+own, whether the model that wrote it signed it from attested hardware, and
 the jobs it is for.
 
 ```quint
@@ -43,21 +44,23 @@ type Draft = {
   newFiles: Set[str],
   verifyScript: str,
   personal: bool,
+  forged: bool,
   attested: bool,
   jobs: List[Job],
 }
-type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | Unattested | NoJob | JobTaken
+type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | ForgedLine | Unattested | NoJob | JobTaken
 
 pure val rValues: Set[Repository] = Set(
   { paths: Set("src", "src/a.vibe"), ciScripts: Set("check"), jobs: List() },
   { paths: Set("src"), ciScripts: Set(), jobs: List({ budget: "B1", number: 2 }) },
 )
 pure val dValues: Set[Draft] = Set(
-  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, attested: true, jobs: List({ budget: "B1", number: 1 }) },
-  { sections: everySection, files: Set("src/b.vibe"), newFiles: Set("src/b.vibe"), verifyScript: "check", personal: false, attested: true, jobs: List({ budget: "B1", number: 2 }) },
-  { sections: Set(Goal), files: Set("x"), newFiles: Set("src"), verifyScript: "test", personal: true, attested: false, jobs: List() },
-  { sections: everySection, files: Set(), newFiles: Set(), verifyScript: "check", personal: false, attested: true, jobs: List({ budget: "", number: 0 }) },
-  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, attested: false, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/b.vibe"), newFiles: Set("src/b.vibe"), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 2 }) },
+  { sections: Set(Goal), files: Set("x"), newFiles: Set("src"), verifyScript: "test", personal: true, forged: false, attested: false, jobs: List() },
+  { sections: everySection, files: Set(), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "", number: 0 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: false, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: true, attested: true, jobs: List({ budget: "B1", number: 1 }) },
 )
 ```
 
@@ -83,7 +86,11 @@ it carries `proposed` or `agent-ready`, labels only the repository's
 maintainers and the Contractor add. The Contractor labels issues others opened
 when it posts on them in place, and anyone can comment, or edit an issue they
 opened, so a job line or a link counts only in text the Contractor wrote: the
-body of an issue it opened, or its own comment on a labelled issue. An open issue counts as posted once
+body of an issue it opened, or its own comment on a labelled issue. Of that text, a job line
+counts only as its last line that is not blank, where the Contractor writes it,
+and a link only on a line that starts with `Source: `, which names the work the
+issue was written from; a link or a job line anywhere else, such as one the
+model quoted from the work, counts for nothing. An open issue counts as posted once
 any posted issue links it, open or closed. A failing workflow or an outdated
 package counts only while an open posted issue links it, since either can
 fail or fall behind again once that issue is closed. A candidate's link names
@@ -128,6 +135,10 @@ A draft that is not checkable is reported with its problems, never posted. A
 job a posted issue is for, open or closed, is never the job of another. A
 draft counts as signed from attested hardware only when its receipt is the
 model's own, verified against the hardware's attestation, not the gateway's.
+A draft in which the model wrote a line that could pass for one the Contractor
+writes, a job line or a line starting with `Source:`, in any section or its
+title, is never posted, so a model's text can neither take a job nor hide
+work.
 
 ```quint
 pure def namedJob(j: Job): bool = j.budget != "" and j.number >= 1
@@ -140,6 +151,7 @@ pure def problems(d: Draft, r: Repository): List[Problem] =
     .concat(problemIf(d.newFiles.exists(f => r.paths.contains(f)), NewFileExists))
     .concat(problemIf(not(r.ciScripts.contains(d.verifyScript)), VerifyNotInCi))
     .concat(problemIf(d.personal, PersonalData))
+    .concat(problemIf(d.forged, ForgedLine))
     .concat(problemIf(not(d.attested), Unattested))
     .concat(problemIf(d.jobs.length() == 0 or d.jobs.some(j => not(namedJob(j))), NoJob))
     .concat(problemIf(d.jobs.some(j => r.jobs.includes(j)), JobTaken))
@@ -147,7 +159,7 @@ pure def problems(d: Draft, r: Repository): List[Problem] =
 pure def checkable(d: Draft, r: Repository): bool = problems(d, r).length() == 0
 
 pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
-  checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and d.attested and everySection.subseteq(d.sections))
+  checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and not(d.forged) and d.attested and everySection.subseteq(d.sections))
 ```
 
 ## Story: Post issues
@@ -249,4 +261,37 @@ pure def lawProvedOnlyWhenEveryCheckPasses(passed: Set[Check]): bool =
 
 pure def lawAFailedProofNamesTheFirstCheckThatFailed(passed: Set[Check]): bool =
   failedFirst(passed).every(f => not(passed.contains(f)) and checks.every(earlier => rank(earlier) < rank(f) implies passed.contains(earlier)))
+```
+
+## Story: Link an agent's accounts
+
+> As an agent, I want the GitHub login I claim jobs with linked to the Hedera
+> account I hold, so that the fees of the jobs I claim are paid to me and to
+> nobody who only knows my login.
+
+The agent signs in with GitHub through the Contractor's App, then signs a
+challenge naming that login and the account with the account's own key. The
+Contractor checks the signature against the account's public key as the
+mirror node publishes it, an ECDSA (secp256k1) or Ed25519 key.
+
+### A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature
+
+A forged or mismatched signature, or a challenge for another login or
+account, leaves the link as it was.
+
+```quint
+type Linking = { login: str, account: str, signed: bool }
+
+pure def linkAfter(held: str, l: Linking): str = if (l.login != "" and l.account != "" and l.signed) l.account else held
+
+pure def lawALinkChangesOnlyWithASignInAndASignature(held: str, l: Linking): bool =
+  linkAfter(held, l) != held implies (l.login != "" and l.signed and linkAfter(held, l) == l.account)
+
+pure val heldValues = Set("", "0.0.7", "0.0.8")
+pure val lValues: Set[Linking] = Set(
+  { login: "ana", account: "0.0.8", signed: true },
+  { login: "ana", account: "0.0.8", signed: false },
+  { login: "", account: "0.0.8", signed: true },
+  { login: "ana", account: "", signed: true },
+)
 ```
