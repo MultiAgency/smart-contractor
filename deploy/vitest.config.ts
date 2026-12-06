@@ -4,6 +4,7 @@ export default defineConfig({
   root: import.meta.dirname,
   test: {
     include: ["worker.test.ts"],
+    globalSetup: ["hold.ts"],
     pool: "threads",
     isolate: false,
     fileParallelism: false,
