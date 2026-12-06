@@ -3,7 +3,7 @@ import { ContractExecuteTransaction, ContractId, ReceiptStatusError, Status, Sta
 import { mirrorNodeUrlForNetwork } from "@x402/hedera"
 import { type ContractLog, fromBase64, mirrorNode, toBase64 } from "./mirror.ts"
 import type { Operator } from "./operator.vibe"
-import { budgetsData, escrowActiveOf, escrowSettledOf, evmAddress, getJobData, jobStatusOf, jobsData } from "./calls.ts"
+import { type EscrowBudget, budgetsData, escrowBudgetOf, escrowSettledOf, evmAddress, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
 
 /** The topic of the escrow's `Funded(bytes32 indexed budget, address indexed customer, uint64 amount, uint64 periodEnd)`: the keccak-256 of that signature. */
 export const FUNDED = "0x42f714e74dfd5b4c6381a5b2fcd57cee62b8cf60405b37c44c64d73674f55c3b"
@@ -34,10 +34,10 @@ export interface Escrow {
   jobId(customer: string, budget: string, job: number): bigint!Unreachable
   /** Whether the escrow has settled a job of the customer's budget, booking its fee released or refunded, whoever called `settle`. */
   settled(customer: string, budget: string, job: number): boolean!Unreachable
-  /** Whether the escrow still holds the customer's budget active: funded, and not yet stopped, closed or ended, whoever did it. */
-  active(customer: string, budget: string): boolean!Unreachable
-  /** The ERC-8183 status of a job, as `getJob` answers it. */
-  jobStatus(jobId: bigint): number!Unreachable
+  /** The customer's budget as the escrow holds it now, whoever last changed it. */
+  budget(customer: string, budget: string): EscrowBudget!Unreachable
+  /** The ERC-8183 status of a job, and when it expires, in seconds since the epoch, as `getJob` answers them. */
+  kernelJob(jobId: bigint): { readonly status: number; readonly expiredAt: number }!Unreachable
   /** The address an agent's account calls a contract from, which an ERC-8183 job must name as its provider for the agent to submit it; undefined for an account Hedera does not know. */
   addressOf(account: string): (string | undefined)!Unreachable
 }
@@ -104,20 +104,21 @@ export function hederaEscrow(config: EscrowConfig): Escrow | undefined {
       if (settled === undefined) throw new Unreachable({ reason: `jobs(${job}) answered ${answer}` })
       return settled
     },
-    effect active(customer, budget) {
+    effect budget(customer, budget) {
       const answer = try ask(() => mirror.view(escrowAt, budgetsData(customer, budget)))
-      const active = try orDie(Effect.try(() => escrowActiveOf(answer)))
-      if (active === undefined) throw new Unreachable({ reason: `budgets answered ${answer}` })
-      return active
+      const held = try orDie(Effect.try(() => escrowBudgetOf(answer)))
+      if (held === undefined) throw new Unreachable({ reason: `budgets answered ${answer}` })
+      return held
     },
     effect addressOf(account) {
       return try ask(() => mirror.evmAddressOf(account))
     },
-    effect jobStatus(jobId) {
+    effect kernelJob(jobId) {
       const answer = try ask(() => mirror.view(commerceAt, getJobData(jobId)))
       const status = try orDie(Effect.try(() => jobStatusOf(answer)))
-      if (status === undefined) throw new Unreachable({ reason: `getJob(${jobId}) answered ${answer}` })
-      return status
+      const expiredAt = try orDie(Effect.try(() => expiredAtOf(answer)))
+      if (status === undefined || expiredAt === undefined) throw new Unreachable({ reason: `getJob(${jobId}) answered ${answer}` })
+      return { status, expiredAt }
     },
   }
 }

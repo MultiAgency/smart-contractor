@@ -27,7 +27,7 @@ import { type Budget, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/hedera/topic.vibe";
 import { signedBytes } from "../src/hedera/link.ts";
 import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
-import { type ContractCall, decodeCall, evmAddress, fundingRefusal, submitData } from "../src/hedera/calls.ts";
+import { type ContractCall, SETTLE_GAS, decodeCall, evmAddress, fundingRefusal, refundRefusal, settleData, submitData } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../src/github/repository.ts";
 import { type Sent, replay } from "../src/ledger.ts";
 
@@ -140,7 +140,7 @@ const consensusNode = createServer((request, response) => {
         if (ran) {
           const jobId = BigInt(escrow.kernel.size + 1);
           escrow.jobs.set(key, jobId);
-          escrow.kernel.set(jobId, { status: ACP.Funded, budget, job });
+          escrow.kernel.set(jobId, { status: ACP.Funded, budget, job, expiredAt: BigInt(`0x${decoded.words[5]}`) + KERNEL_GRACE });
         }
       } else {
         const found = escrow.kernel.get(BigInt(`0x${decoded.words[0]}`));
@@ -322,9 +322,11 @@ process.env.GITHUB_WEB = `http://127.0.0.1:${(github.address() as AddressInfo).p
 process.env.GITHUB_API = process.env.GITHUB_WEB;
 
 const escrowCalls = new Map<string, unknown>();
+/** How long after its deadline the escrow has an ERC-8183 job expire, in seconds: the contract's `GRACE`. */
+const KERNEL_GRACE = 3n * 86_400n;
 const escrow = {
   jobs: new Map<string, bigint>(),
-  kernel: new Map<bigint, { status: number; budget: string; job: number }>(),
+  kernel: new Map<bigint, { status: number; budget: string; job: number; expiredAt: bigint }>(),
   settled: new Set<bigint>(),
   periods: new Map<string, number>(),
   ended: new Set<string>(),
@@ -358,13 +360,13 @@ const viewOf = (to: string, data: string): string => {
   }
   if (decoded?.fn === "budgets" && to === evmAddress(ESCROW)) {
     const key = `${decoded.words[0].slice(24)}/${decoded.words[1]}`;
-    return `0x${word(escrow.ended.has(key) ? 4n : escrow.periods.has(key) ? 1n : 0n)}${word(0n).repeat(6)}`;
+    return `0x${word(escrow.ended.has(key) ? 4n : escrow.periods.has(key) ? 1n : 0n)}${word(BigInt(escrow.periods.get(key) ?? 0))}${word(0n).repeat(5)}`;
   }
   if (decoded?.fn === "getJob" && to === evmAddress(COMMERCE)) {
     const jobId = BigInt(`0x${decoded.words[0]}`);
     const found = escrow.kernel.get(jobId);
     if (found === undefined) throw new Error(`getJob(${jobId}) of a job never opened`);
-    return `0x${word(32n)}${word(jobId)}${word(0n).repeat(3)}${word(9n * 32n)}${word(0n).repeat(2)}${word(BigInt(found.status))}${word(0n)}${word(0n)}`;
+    return `0x${word(32n)}${word(jobId)}${word(0n).repeat(3)}${word(9n * 32n)}${word(0n)}${word(found.expiredAt)}${word(BigInt(found.status))}${word(0n)}${word(0n)}`;
   }
   throw new Error(`the Contractor reads only the escrow's jobs and budgets and the kernel's getJob, not ${data.slice(0, 10)} on ${to}`);
 };
@@ -705,7 +707,7 @@ test(
 );
 
 test(
-  `funds a budget only from the escrow's confirmed Funded event, once, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Trust the money")`,
+  `funds a budget only from the escrow's confirmed Funded event, once, for a period with a day left to hire in, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the HCS topic once, under the budget's hash, after a write that failed (spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"; spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -757,6 +759,11 @@ test(
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", customer: "", retainer: 0 }, log: [] });
     const firstEvent = Date.now();
     yield* retainAsCustomer(base, id, `0.0.${CUSTOMER_EVM.slice(2)}`);
+
+    const lastDayEnds = Math.floor(firstEvent / 1000) + 2;
+    yield* Effect.sleep(`${firstEvent + 1100 - Date.now()} millis`);
+    const tooLate = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd: lastDayEnds }) });
+    expect(tooLate).toMatchObject({ status: 409, body: { ok: false, error: `this budget's week ends at ${new Date(lastDayEnds * 1000).toISOString()}, too soon to hire anyone in it; fund next week's budget`, budget: { status: "Unfunded" } } });
     const retained = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { log: Sent[] };
 
     const funded = yield* fund(base, id, { transaction });
@@ -765,12 +772,12 @@ test(
     const fundedBody = funded.body as unknown as { transaction: string; budget: Budget; log: Sent[] };
     expect(fundedBody).toMatchObject({ ok: true, transaction, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
     expect(fundedBody.log).toEqual([...retained.log, { event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
-    expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.ceil((periodEnd * 1000 - after) / 1000));
-    expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.ceil((periodEnd * 1000 - firstEvent) / 1000));
+    expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.floor((periodEnd * 1000 - after) / 1000));
+    expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - firstEvent) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
     const twice = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd }) });
     expect(twice).toMatchObject({ status: 409, body: { ok: false, budget: { funded: 10000 } } });
-    expect((twice.body as unknown as { log: Sent[] }).log.filter(({ event }) => event.type !== "tick")).toEqual(fundedBody.log);
+    expect((twice.body as unknown as { log: Sent[] }).log.filter(({ event }) => event.type !== "tick")).toEqual(fundedBody.log.filter(({ event }) => event.type !== "tick"));
 
     const agentCommits = yield* send({ type: "commit", job: 1, kind: "Build", fee: 7000, agent: "agent", deadline: 10 }, "Agent");
     expect(agentCommits.status).toBe(403);
@@ -848,16 +855,16 @@ test(
     yield* linkCustomer(base);
     yield* Effect.sleep(`${1000 - (Date.now() % 1000)} millis`);
     yield* retainAsCustomer(base, id);
-    const periodEnd = Math.floor(Date.now() / 1000) + 5;
+    const periodEnd = Math.floor(Date.now() / 1000) + 6;
     const before = Date.now();
     const funded = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: 10000n * UNITS_PER_CENT, periodEnd }) });
     const after = Date.now();
     expect(funded).toMatchObject({ status: 200, body: { budget: { now: 0 } } });
     const endDay = (funded.body as { budget: { periodEnd: number } }).budget.periodEnd;
-    const dayAt = (accepted: number) => Math.ceil((periodEnd * 1000 - accepted) / 1000);
+    const dayAt = (accepted: number) => Math.floor((periodEnd * 1000 - accepted) / 1000);
     expect(endDay).toBeGreaterThanOrEqual(dayAt(after));
     expect(endDay).toBeLessThanOrEqual(dayAt(before));
-    expect(endDay).toBeGreaterThanOrEqual(3);
+    expect(endDay).toBeGreaterThanOrEqual(5);
     const hired = yield* send({ type: "commit", job: 1, kind: "Build", fee: 4000, agent: "agent", deadline: 2 }, "Contractor");
     expect(hired.status).toBe(200);
     const tooEarly = yield* send({ type: "expire", job: 1 }, "Customer");
@@ -1268,7 +1275,7 @@ test(
 );
 
 test(
-  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, answering every claim a person comments with what to do next or, once per reason, why nobody was hired, at the terms of its kind, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")`,
+  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, answering every claim a person comments with what to do next or, once per reason, why nobody was hired, at the terms of its kind, offers anyone the escrow's settle of a job it no longer holds open, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"; spec/index.md, "Nobody has to ask for what is not spent")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1479,6 +1486,14 @@ test(
     const [customerWord, , , agentWord, feeWord, deadlineWord] = committed[0].words;
     expect([`0x${customerWord.slice(24)}`, `0x${agentWord.slice(24)}`, BigInt(`0x${feeWord}`)]).toEqual([CUSTOMER_EVM, AGENT_EVM, 2_000_000n]);
     expect(Number(BigInt(`0x${deadlineWord}`))).toBeLessThanOrEqual(periodEnd);
+    const refunds = call(`/api/budgets/${id}/refunds`).pipe(Effect.map(({ body }) => body as { calls: ContractCall[] }));
+    expect(yield* refunds).toEqual({ calls: [] });
+    const committedJob = escrow.kernel.get(escrow.jobs.get(`${CUSTOMER_EVM.slice(2)}/${hashOf(id)}/3`)!)!;
+    committedJob.status = ACP.Rejected;
+    const owed = yield* refunds;
+    expect(owed).toEqual({ calls: [{ label: "Settle job 3", contractId: ESCROW, data: settleData(CUSTOMER_EVM, hashOf(id), 3), gas: SETTLE_GAS }] });
+    expect(refundRefusal(owed.calls, ESCROW, hashOf(id))).toBeUndefined();
+    committedJob.status = ACP.Funded;
 
     const merge = { job: 3, pullRequest: `https://github.com/${repository}/pull/3`, mergeCommit: "3".repeat(40), mergedAt: "2026-12-06T10:00:00Z" };
     const head = "c".repeat(40);

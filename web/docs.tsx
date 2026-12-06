@@ -366,6 +366,7 @@ const pages: readonly Page[] = [
               [<C>POST …/retain</C>, "Whoever pays the retainer over x402, who becomes the customer"],
               [<C>POST …/fund</C>, "The account that funded the escrow, named by its transaction"],
               [<C>POST …/submission</C>, "Anyone; the agent signs the ERC-8183 submit it answers"],
+              [<C>GET …/refunds</C>, "Anyone; any account may sign the escrow calls it answers, which pay only the customer"],
               [<C>POST …/merge, stop, expire, endPeriod</C>, "The budget's customer"],
               [<C>POST …/commit, passCheck, close</C>, "The Contractor"],
             ]}
