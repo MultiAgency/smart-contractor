@@ -3,7 +3,7 @@ import { Check, Coin, Icon, type IconName } from "./alive.tsx";
 import { PageTitle, useAccount } from "./app.tsx";
 import { config, hashscan } from "./config.ts";
 import { budgetId, budgetStanding, checkoutSignIn, currentBudgetId, fundBudget, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance } from "./contractor.ts";
-import { repositoryIssues, stage } from "./github.ts";
+import { openJobIssues, stage } from "./github.ts";
 import { Link } from "./router.tsx";
 import { Money, type StepState, type Transaction, errorText } from "./ui.tsx";
 
@@ -136,7 +136,7 @@ export function Setup() {
   useEffect(() => {
     if (repo === undefined || funding.kind !== "done") return;
     let live = true;
-    repositoryIssues(repo.owner, repo.name)
+    openJobIssues(repo.owner, repo.name)
       .then((issues) => live && setApproved(issues.filter((issue) => stage(issue) === "Open").length))
       .catch(() => undefined);
     return () => {

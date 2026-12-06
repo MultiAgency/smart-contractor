@@ -75,10 +75,12 @@ export const openJobs = () =>
     found.items.filter((raw) => raw.pull_request === undefined).map(issueOf),
   );
 
-export const repositoryIssues = (owner: string, repo: string) =>
-  get<readonly RawIssue[]>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=all&sort=updated&per_page=100`).then((raws) =>
+export const repositoryIssues = (owner: string, repo: string, query = "state=all&sort=updated&per_page=100") =>
+  get<readonly RawIssue[]>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?${query}`).then((raws) =>
     raws.filter((raw) => raw.pull_request === undefined).map((raw) => issueOf({ ...raw, repository_url: `${API}/repos/${owner}/${repo}` })),
   );
+
+export const openJobIssues = (owner: string, repo: string) => repositoryIssues(owner, repo, "state=open&labels=agent-ready&per_page=100");
 
 export const oneIssue = (owner: string, repo: string, number: number) =>
   get<RawIssue>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${number}`).then((raw) => issueOf({ ...raw, repository_url: `${API}/repos/${owner}/${repo}` }));

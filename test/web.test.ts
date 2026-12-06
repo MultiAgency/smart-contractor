@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
 import { commitData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, parseEvidence, releaseData, weekEnd } from "../src/hedera/calls.ts";
-import { budgetPage } from "../web/books.ts";
+import { budgetPage, repositoryOfBudget } from "../web/books.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { legacyBudgetId } from "../src/github/repository.ts";
 
@@ -53,6 +53,8 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
     expect(budgetPage("acme.widgets-2026-49", nextWeek)).toBe("/r?id=acme.widgets-2026-49");
     expect(budgetPage("acme.widgets-2026-49", new Date("2026-12-04T12:00:00Z"))).toBe("/r?id=acme.widgets-2026-49");
     expect(budgetPage("acme-widgets-2026-49", nextWeek)).toBe("/r?id=acme-widgets-2026-49");
+    expect(repositoryOfBudget("acme.my.widgets-2026-50")).toEqual(repository("acme/my.widgets"));
+    expect(repositoryOfBudget("acme-widgets-2026-49")).toBeUndefined();
   });
 
   it("has the wallet sign exactly the bytes the Hedera SDK submits", () => {

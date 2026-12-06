@@ -61,7 +61,7 @@ function Footer() {
     <footer className="relative overflow-clip border-t border-border bg-card">
       <div className="mx-auto grid max-w-6xl gap-12 px-5 pt-14 pb-10 lg:grid-cols-[1.2fr_2fr]">
         <div className="flex flex-col items-start gap-5">
-          <a href="/" className="flex items-center gap-2 font-medium tracking-tight"><Mark />Smart Contractor</a>
+          <a href="/" className="flex items-center"><Logo /></a>
           <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent on Hedera. {config.retainer.usdc} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
           <a className="action px-4 py-2" href="/app/setup">Retain MultiAgency</a>
           <span className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
@@ -108,9 +108,8 @@ export function Shell({ children, float = false }: { readonly children: ReactNod
     <div className="relative flex min-h-dvh flex-col">
       <header className={float ? "absolute inset-x-0 top-0 z-20" : "sticky top-0 z-30 border-b border-border/70 bg-background/80 backdrop-blur-md"}>
         <div className={`mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 ${float ? "py-5" : "py-3"}`}>
-          <a href="/" className="flex items-center gap-2 font-medium tracking-tight whitespace-nowrap">
-            <Mark />
-            Smart Contractor
+          <a href="/" className="flex shrink-0 items-center">
+            <Logo className="h-5 sm:h-[26px]" />
           </a>
           <nav className="flex items-center gap-2 text-sm whitespace-nowrap" aria-label="Main">
             <div className="mr-4 hidden items-center gap-1 lg:flex">
@@ -119,7 +118,7 @@ export function Shell({ children, float = false }: { readonly children: ReactNod
               ))}
             </div>
             <a className="ghost hidden px-4 py-2 sm:inline-flex" href="/app">Dashboard</a>
-            <a className="action px-4 py-2" href="/app/setup">Get started</a>
+            <a className="action hidden px-4 py-2 sm:inline-flex" href="/app/setup">Get started</a>
             <button type="button" className="ghost px-2.5 py-2 lg:hidden" aria-expanded={open} aria-controls="site-menu" onClick={() => setOpen(true)}>
               <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
               <span className="sr-only">Open menu</span>
@@ -132,7 +131,7 @@ export function Shell({ children, float = false }: { readonly children: ReactNod
           <button type="button" className="fade-in absolute inset-0 bg-foreground/30 backdrop-blur-sm" aria-label="Close menu" onClick={() => setOpen(false)} />
           <div className="sheet-drop absolute inset-x-0 top-0 flex flex-col gap-4 rounded-b-3xl bg-background px-5 pt-4 pb-6 shadow-xl">
             <div className="flex items-center justify-between">
-              <a href="/" className="flex items-center gap-2 font-medium tracking-tight"><Mark />Smart Contractor</a>
+              <a href="/" className="flex items-center"><Logo /></a>
               <button type="button" className="ghost px-2.5 py-2" onClick={() => setOpen(false)}>
                 <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
                 <span className="sr-only">Close menu</span>
@@ -160,13 +159,8 @@ export function Shell({ children, float = false }: { readonly children: ReactNod
   );
 }
 
-export function Mark() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6">
-      <rect x="2" y="2" width="20" height="20" rx="7" className="fill-foreground" />
-      <path d="M7 12.5l3.2 3.2L17 8.8" fill="none" className="stroke-lime" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
+export function Logo({ className = "h-[22px]" }: { readonly className?: string }) {
+  return <img src="/lockup.svg" alt="Smart Contractor" className={`w-auto max-w-none ${className}`} />;
 }
 
 /** An amount of USDC with its cents greyed, as Terra writes money. */

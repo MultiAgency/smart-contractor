@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactNode, StrictMode, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { config } from "./config.ts";
-import { Mark } from "./ui.tsx";
+import { Logo } from "./ui.tsx";
 import "./styles.css";
 
 interface Section {
@@ -600,9 +600,9 @@ function DocsPage() {
     <div className="min-h-dvh">
       <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-5">
-          <a href="/" className="flex shrink-0 items-center gap-2 font-medium tracking-tight">
-            <Mark />
-            <span className="max-sm:hidden">Smart Contractor</span>
+          <a href="/" className="flex shrink-0 items-center">
+            <img src="/icon.svg" alt="Smart Contractor" className="size-7 sm:hidden" />
+            <Logo className="h-[22px] max-sm:hidden" />
           </a>
           <span aria-hidden="true" className="h-5 w-px bg-border max-sm:hidden" />
           <a href="#introduction" onClick={go} className="shrink-0 text-sm font-medium text-muted-foreground hover:text-foreground">Docs</a>

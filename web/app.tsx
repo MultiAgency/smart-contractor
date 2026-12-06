@@ -2,13 +2,13 @@ import { type ReactNode, createContext, use, useEffect, useState } from "react";
 import { type Books, type Sent, cents, describe, useBooks } from "./books.ts";
 import { config, hashscan } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
-import { type Issue, bullets, plain, repositoryIssues, section, stage, useRead } from "./github.ts";
+import { type Issue, bullets, openJobIssues, plain, repositoryIssues, section, stage, useRead } from "./github.ts";
 import type { Wallet } from "./hedera.ts";
 import { CountMoney, CountNumber, Icon, type IconName, LiveDot, Scene, type SceneName } from "./alive.tsx";
 import { Link, usePath } from "./router.tsx";
 import { BudgetView } from "./public.tsx";
 import { Setup } from "./setup.tsx";
-import { Mark, Money, type StepState, errorText } from "./ui.tsx";
+import { Logo, Money, type StepState, errorText } from "./ui.tsx";
 
 interface Account {
   readonly repository: string;
@@ -153,14 +153,14 @@ function AppShell({ pathname, children }: { readonly pathname: string; readonly 
       <div className="flex flex-1">
         <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col justify-between border-r border-border px-3 py-5 md:flex">
           <div className="flex flex-col gap-6">
-            <a href="/" className="flex items-center gap-2 px-2.5 font-medium tracking-tight"><Mark />Smart Contractor</a>
+            <a href="/" className="flex items-center px-2.5"><Logo className="h-5" /></a>
             <Nav pathname={pathname} rail />
           </div>
           <WalletChip />
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-background/85 px-4 py-3 backdrop-blur md:hidden">
-            <a href="/" className="flex items-center gap-2 font-medium tracking-tight"><Mark />Smart Contractor</a>
+            <a href="/" className="flex items-center"><Logo /></a>
             <button type="button" className="ghost px-3 py-2" aria-expanded={open} aria-controls="app-menu" onClick={() => setOpen(true)}>
               <Icon name="menu" />
               <span className="sr-only">Open menu</span>
@@ -171,7 +171,7 @@ function AppShell({ pathname, children }: { readonly pathname: string; readonly 
               <button type="button" className="fade-in absolute inset-0 bg-foreground/30 backdrop-blur-sm" aria-label="Close menu" onClick={() => setOpen(false)} />
               <div className="sheet-drop absolute inset-x-0 top-0 flex max-h-dvh flex-col gap-6 overflow-y-auto rounded-b-3xl bg-background px-4 pt-3 pb-6 shadow-xl">
                 <div className="flex items-center justify-between">
-                  <a href="/" className="flex items-center gap-2 font-medium tracking-tight"><Mark />Smart Contractor</a>
+                  <a href="/" className="flex items-center"><Logo /></a>
                   <button type="button" className="ghost px-3 py-2" onClick={() => setOpen(false)}>
                     <Icon name="close" />
                     <span className="sr-only">Close menu</span>
@@ -242,7 +242,7 @@ const pickRepository = (
 function Overview() {
   const { repo } = useAccount();
   const books = useBooks({ repository: repo });
-  const issues = useRead(repo === undefined ? undefined : () => repositoryIssues(repo.owner, repo.name), repo === undefined ? "" : `${repo.owner}/${repo.name}`);
+  const issues = useRead(repo === undefined ? undefined : () => openJobIssues(repo.owner, repo.name), repo === undefined ? "" : `open:${repo.owner}/${repo.name}`);
   if (repo === undefined) return <><PageTitle title="Overview" />{pickRepository}</>;
   const budget = books.kind === "found" ? books.budget : undefined;
   const open = issues?.kind === "found" ? issues.value.filter((issue) => stage(issue) === "Open").length : undefined;
