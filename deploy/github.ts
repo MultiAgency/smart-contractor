@@ -246,6 +246,23 @@ export const installationToken = async (
   return { kind: "token", token: body.token, expiresAt: body.expires_at };
 };
 
+/**
+ * Whether the GitHub user with id `user` has admin rights on the repository `slug`, read with an installation's token:
+ * the login is looked up by the id a link is kept under, and the permission counts only while that login is still the id's.
+ */
+export const isAdmin = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<boolean> => {
+  const found = await api(env, `/user/${user}`, token);
+  if (found.status === 404) return false;
+  if (!found.ok) throw new Error(`GitHub answered ${found.status} for user ${user}`);
+  const { login } = (await found.json()) as { login?: unknown };
+  if (typeof login !== "string" || !LOGIN.test(login)) return false;
+  const asked = await api(env, `/repos/${slug}/collaborators/${login}/permission`, token);
+  if (asked.status === 404) return false;
+  if (!asked.ok) throw new Error(`GitHub answered ${asked.status} for ${login}'s permission on ${slug}`);
+  const body: unknown = await asked.json();
+  return isRecord(body) && body.permission === "admin" && isRecord(body.user) && String(body.user.id) === user;
+};
+
 export const installUrl = (env: Pick<GitHubEnv, "GITHUB_APP_SLUG">): string => `${WEB}/apps/${env.GITHUB_APP_SLUG}/installations/new`;
 
 // spec/work/index.md, "Story: Link an agent's accounts"
