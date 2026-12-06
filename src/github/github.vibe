@@ -484,24 +484,32 @@ export effect function readClosing(slug: Slug, pull: number, contractors: readon
   }))
 }
 
-schema CheckRunReply { name: string; status: string; conclusion: string | null }
+schema CheckRunApp { id: number }
+schema CheckRunReply { name: string; status: string; conclusion: string | null; app?: CheckRunApp | null }
 schema CheckRunsReply { total_count: number; check_runs: CheckRunReply[] }
 schema StatusReply { context: string; state: string }
 schema CombinedStatusReply { total_count: number; statuses: StatusReply[] }
-schema RequiredCheckReply { context: string }
+schema RequiredCheckReply { context: string; integration_id?: number }
 schema RuleParametersReply { required_status_checks?: RequiredCheckReply[] }
 schema RuleReply { type: string; parameters?: RuleParametersReply }
-schema RequiredStatusChecksReply { contexts: string[] }
+schema ProtectedCheckReply { context: string; app_id?: number | null }
+schema RequiredStatusChecksReply { contexts: string[]; checks?: ProtectedCheckReply[] }
 schema ProtectionReply { required_status_checks?: RequiredStatusChecksReply }
 schema BranchReply { protection?: ProtectionReply }
 
-/** One check run or status on a commit: whether it finished, and whether it succeeded as GitHub counts a required check. */
-export interface CiRun { readonly name: string; readonly done: boolean; readonly ok: boolean }
+/** One check run or status on a commit: the app that made it, 0 for a status, whether it finished, and whether it succeeded as GitHub counts a required check. */
+export interface CiRun { readonly name: string; readonly app: number; readonly done: boolean; readonly ok: boolean }
+
+/** A check a branch requires: its name, and the app it must come from, 0 for any. */
+export interface Required { readonly name: string; readonly app: number }
 
 /** What a commit's CI says: each check run and status on it, the checks its branch requires, and whether every run and status was read. */
-export interface CommitChecks { readonly results: readonly CiRun[]; readonly required: readonly string[]; readonly complete: boolean }
+export interface CommitChecks { readonly results: readonly CiRun[]; readonly required: readonly Required[]; readonly complete: boolean }
 
 const succeeded = new Set(["success", "neutral", "skipped"])
+
+/** The app a required check names, 0 when it names none: GitHub sends -1 or nothing for any app. */
+const appOf = (id: number | null | undefined): number => (id === null || id === undefined || id < 0 ? 0 : id)
 
 /** The check runs and statuses on commit `sha`, the latest of each name, and the checks `branch` requires by its protection and rulesets. */
 export effect function readChecks(slug: Slug, sha: string, branch: string) {
@@ -515,13 +523,14 @@ export effect function readChecks(slug: Slug, sha: string, branch: string) {
     getJson(`${base}/branches/${ref}`, BranchReply),
   ]
   const results: CiRun[] = [
-    ...runs.check_runs.map((run) => ({ name: run.name, done: run.status === "completed", ok: succeeded.has(run.conclusion ?? "") })),
-    ...combined.statuses.map((status) => ({ name: status.context, done: status.state !== "pending", ok: status.state === "success" })),
+    ...runs.check_runs.map((run) => ({ name: run.name, app: run.app?.id ?? 0, done: run.status === "completed", ok: succeeded.has(run.conclusion ?? "") })),
+    ...combined.statuses.map((status) => ({ name: status.context, app: 0, done: status.state !== "pending", ok: status.state === "success" })),
   ]
-  const required = new Set([
-    ...rules.filter((rule) => rule.type === "required_status_checks").flatMap((rule) => (rule.parameters?.required_status_checks ?? []).map((check) => check.context)),
-    ...(protectedBranch.protection?.required_status_checks?.contexts ?? []),
-  ])
-  const checks: CommitChecks = { results, required: [...required], complete: runs.total_count <= runs.check_runs.length && combined.total_count <= combined.statuses.length }
+  const protection = protectedBranch.protection?.required_status_checks
+  const required: Required[] = [
+    ...rules.filter((rule) => rule.type === "required_status_checks").flatMap((rule) => (rule.parameters?.required_status_checks ?? []).map((check) => ({ name: check.context, app: appOf(check.integration_id) }))),
+    ...(protection?.checks ?? (protection?.contexts ?? []).map((context) => ({ context, app_id: null }))).map((check) => ({ name: check.context, app: appOf(check.app_id) })),
+  ]
+  const checks: CommitChecks = { results, required, complete: runs.total_count <= runs.check_runs.length && combined.total_count <= combined.statuses.length }
   return checks
 }
