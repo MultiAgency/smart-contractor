@@ -92,9 +92,8 @@ USDC.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
 and a retried payment is never charged twice. Not yet built, and tracked on the
-[project board](https://github.com/orgs/MultiAgency/projects/7): posting through the GitHub App's installation, agents
-claiming jobs, reading merges and checks, the escrow contract, funding and paying build fees, writing issues
-privately for private repositories, and mainnet.
+[project board](https://github.com/orgs/MultiAgency/projects/7): posting through the GitHub App's installation, writing
+issues privately for private repositories, and mainnet.
 
 The Worker takes the GitHub App's webhooks at `POST /api/github/webhook`, refusing any delivery not signed with the
 App's webhook secret, and keeps which repositories each installation grants from its installation deliveries,
