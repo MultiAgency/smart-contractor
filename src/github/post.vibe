@@ -1,4 +1,4 @@
-// spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"
+// spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { retained } from "../../gen/work.effect.vibe"
 import { GitHubAccess, NoToken, type Slug, Unreadable, addLabels, commentOn, ensureLabel, openIssue } from "./github.vibe"
@@ -16,17 +16,17 @@ export const ContractorApiFromEnv = Layer.effect(ContractorApi, effect {
 /** The budget's retainer is not paid, so nothing is posted for it. */
 export error NotRetained { budget: string; retainer: number }
 
-schema RetainerReply { retainer: number }
-schema BudgetReply { budget: RetainerReply }
+schema StandingReply { retainer: number; status: string }
+schema BudgetReply { budget: StandingReply }
 
-/** The retainer paid for the budget this period, as the Worker keeps it: 0 for a budget nobody retained. */
-export effect function retainerOf(budget: string) {
+/** The retainer paid for the budget this period and its status, as the Worker keeps them: a retainer of 0 for a budget nobody retained. */
+export effect function standingOf(budget: string) {
   const api = try ContractorApi
   const url = `${api.url}/api/budgets/${encodeURIComponent(budget)}`
   const response = try Effect.mapError(HttpClient.get(url), (error) => new Unreadable({ url, reason: error.message }))
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
   const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
-  return (try Effect.mapError(Schema.decodeUnknownEffect(BudgetReply)(body), (error) => new Unreadable({ url, reason: error.message }))).budget.retainer
+  return (try Effect.mapError(Schema.decodeUnknownEffect(BudgetReply)(body), (error) => new Unreadable({ url, reason: error.message }))).budget
 }
 
 /** A role the Contractor's Worker signs in by bearer token from this machine. */
@@ -53,12 +53,12 @@ export effect function sendStep(budget: string, step: string, body: unknown, as:
   return { status: response.status, reply }
 }
 
-/** The budget's retainer, once there is a token to post with and the retainer is paid; otherwise why nothing may be posted. */
+/** The budget's retainer and status, once there is a token to post with and the retainer is paid; otherwise why nothing may be posted. */
 export effect function readyToPost(slug: Slug, budget: string) {
   if ((try GitHubAccess).token === undefined) throw new NoToken({ slug })
-  const retainer = try retainerOf(budget)
-  if (!retained(retainer)) throw new NotRetained({ budget, retainer })
-  return retainer
+  const standing = try standingOf(budget)
+  if (!retained(standing.retainer)) throw new NotRetained({ budget, retainer: standing.retainer })
+  return standing
 }
 
 /** An open issue's write-up posted in place: the Contractor's comment on it, under the written title, and the issue labelled as written. */
