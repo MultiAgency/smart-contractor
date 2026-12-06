@@ -226,6 +226,8 @@ const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
 const gitHubComments: { path: string; body: string; token: string | undefined }[] = [];
 const githubIds = new Map([["ana-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107]]);
 const repositoryAdmins = new Map<string, readonly string[]>();
+const gitHubReads = new Map<string, unknown>();
+const gitHubRequests: string[] = [];
 const backfilled = `backfilled-${Date.now()}`;
 const installedOnGitHub = new Map<number, string>();
 const reconciling = Promise.withResolvers<void>();
@@ -251,6 +253,7 @@ const github = createServer((request, response) => {
   request.on("data", (chunk) => (raw += chunk));
   request.on("end", () => {
     const reply = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    gitHubRequests.push(`${request.method} ${request.url}`);
     if (request.method === "POST" && request.url === "/login/oauth/access_token") {
       const { client_id, client_secret, code } = JSON.parse(raw) as { client_id: string; client_secret: string; code: string };
       const known = client_id === "Iv1.test" && client_secret === "github-client-secret" && code.startsWith("code-");
@@ -300,6 +303,10 @@ const github = createServer((request, response) => {
       return reply(200, request.url?.includes("/rules/") ? [] : { name: "main" });
     }
     const installed = request.method === "GET" && request.headers.authorization === "Bearer ghs_installation";
+    if (installed && gitHubReads.has(request.url ?? "")) {
+      const read = gitHubReads.get(request.url ?? "");
+      return typeof read === "string" ? response.writeHead(200, { "content-type": "text/plain" }).end(read) : reply(200, read);
+    }
     const byId = /^\/user\/(\d+)$/.exec(request.url ?? "");
     if (installed && byId) {
       const login = [...githubIds].find(([, id]) => String(id) === byId[1])?.[0];
@@ -307,6 +314,7 @@ const github = createServer((request, response) => {
     }
     const permission = /^\/repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(request.url ?? "");
     if (installed && permission) {
+      if (gitHubFailing.has(request.url ?? "")) return reply(502, { message: "Server Error" });
       if (gitHubFailing.has(permission[1] ?? "")) return reply(502, { message: "Server Error" });
       const id = githubIds.get(permission[2] ?? "");
       if (id === undefined) return reply(404, { message: "Not Found" });
@@ -433,14 +441,19 @@ afterAll(Effect.sync(() => void consensusNode.close()));
 afterAll(Effect.sync(() => void mirrorNode.close()));
 afterAll(Effect.sync(() => void github.close()));
 
+/** Signs in with GitHub as `login`, as a page does, and answers the session's cookie. */
+const signIn = async (base: string, login: string): Promise<string> => {
+  const started = await fetch(`${base}/api/github/login?return=/link`, { redirect: "manual" });
+  const state = new URL(started.headers.get("location") ?? "").searchParams.get("state") ?? "";
+  const cookie = (headers: Headers, name: string) => headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`)) ?? "";
+  const done = await fetch(`${base}/api/github/callback?code=code-${login}&state=${state}`, { redirect: "manual", headers: { cookie: cookie(started.headers, "sc_oauth") } });
+  return cookie(done.headers, "sc_session");
+};
+
 /** Links an account to a GitHub login, as the link page does: sign in with GitHub, then sign the challenge with the account's key. */
 const linkAs = (base: string, login: string, account: string, key: PrivateKey) =>
   Effect.promise(async () => {
-    const started = await fetch(`${base}/api/github/login?return=/link`, { redirect: "manual" });
-    const state = new URL(started.headers.get("location") ?? "").searchParams.get("state") ?? "";
-    const cookie = (headers: Headers, name: string) => headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`)) ?? "";
-    const done = await fetch(`${base}/api/github/callback?code=code-${login}&state=${state}`, { redirect: "manual", headers: { cookie: cookie(started.headers, "sc_oauth") } });
-    const session = cookie(done.headers, "sc_session");
+    const session = await signIn(base, login);
     const json = { "content-type": "application/json", cookie: session };
     const asked = (await (await fetch(`${base}/api/link/challenge`, { method: "POST", headers: json, body: JSON.stringify({ account }) })).json()) as { challenge: string };
     const signature = Buffer.from(key.sign(signedBytes(asked.challenge))).toString("base64");
@@ -1559,6 +1572,76 @@ test(
     expect(onChain("commit")).toHaveLength(1);
     expect(onChain("settle")).toHaveLength(1);
     expect((yield* relay({ ...merge, mergeCommit: "4".repeat(40) }, "Contractor")).status).toBe(409);
+  }),
+);
+
+test(
+  'previews the work find-work would find, without a model, only to an admin of a repository the App is installed on, answering everyone else alike and no sooner than the refusal floor, writing nothing, and reading GitHub once in ten minutes (spec/index.md, "Story: Preview the work before paying"; spec/index.md, "A preview is answered only to an admin of a repository the App is installed on, and changes nothing")',
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const stamp = Date.now();
+    const slug = `acme/preview-${stamp}`;
+    const absent = `acme/absent-${stamp}`;
+    const web = `https://github.com/${slug}`;
+    const repo = `/repos/${slug}`;
+    gitHubReads.set(repo, { default_branch: "main" });
+    gitHubReads.set(`${repo}/actions/runs?branch=main&per_page=100`, {
+      workflow_runs: [{ name: "CI", path: ".github/workflows/ci.yml", html_url: `${web}/actions/runs/7`, status: "completed", conclusion: "failure", event: "push", workflow_id: 1, head_sha: "a".repeat(40) }],
+    });
+    const issue = (number: number, title: string, extra: Record<string, unknown> = {}) => ({ number, title, body: "", html_url: `${web}/issues/${number}`, state: "open", labels: [], assignees: [], user: { login: "acme-owner" }, ...extra });
+    gitHubReads.set(`${repo}/issues?state=all&per_page=100`, [
+      issue(1, "Search is slow"),
+      issue(2, "Dark mode"),
+      issue(3, "Speed up search", { labels: [{ name: "proposed" }], user: { login: CONTRACTOR_LOGIN }, body: `Make search fast.\n\nSource: ${web}/issues/1\n\nContractor budget B1 job 1` }),
+      issue(4, "Taken", { assignees: [{ login: "ana-agent" }] }),
+    ]);
+    gitHubReads.set(`${repo}/issues/comments?sort=created&direction=desc&per_page=100`, []);
+    gitHubReads.set(`${repo}/git/trees/main?recursive=1`, { tree: [{ path: ".github", type: "tree" }, { path: ".github/workflows", type: "tree" }, { path: ".github/workflows/ci.yml", type: "blob" }] });
+    gitHubReads.set(`${repo}/contents/.github/workflows/ci.yml?ref=main`, "on: push\njobs: {}\n");
+    const id = yield* installRepository(base, slug, ["acme-owner"]);
+    const flaky = `acme/flaky-${stamp}`;
+    yield* installRepository(base, flaky, ["acme-owner"]);
+    gitHubFailing.add(`/repos/${flaky}/collaborators/acme-owner/permission`);
+    repositoryAdmins.set(absent, ["acme-owner"]);
+    const [admin, stranger] = yield* Effect.promise(() => Promise.all([signIn(base, "acme-owner"), signIn(base, "cy-agent")]));
+    const asked = gitHubRequests.length;
+    const topicBefore = topic.written.length;
+    const previewOf = (repository: string, cookie?: string) =>
+      Effect.gen(function* () {
+        const started = Date.now();
+        const response = yield* HttpClient.get(`${base}/api/github/repos/${repository}/preview`, { headers: cookie === undefined ? {} : { cookie } });
+        const body = yield* response.json;
+        return { status: response.status, body, ms: Date.now() - started };
+      });
+
+    const refusal = { status: 403, body: { ok: false, error: "only a GitHub login signed in here with admin rights on a repository the App is installed on sees its preview" } };
+    const refusals = [[slug, undefined], [slug, stranger], [absent, admin], [absent, undefined], [`acme/nowhere-${stamp}`, stranger], [flaky, admin]] as const;
+    for (const { ms, ...answered } of yield* Effect.all(refusals.map(([repository, cookie]) => previewOf(repository, cookie)), { concurrency: "unbounded" })) {
+      expect(answered).toEqual(refusal);
+      expect(ms).toBeGreaterThanOrEqual(2_000);
+    }
+
+    const work = {
+      status: 200,
+      body: {
+        repository: slug,
+        candidates: [
+          { source: "FailingRun", link: `${web}/actions/workflows/ci.yml`, title: "Fix the failing CI workflow on main" },
+          { source: "OpenIssue", link: `${web}/issues/2`, title: "Dark mode" },
+        ],
+        warnings: [],
+      },
+    };
+    const { ms: _first, ...first } = yield* previewOf(slug, admin);
+    expect(first).toEqual(work);
+    const reading = gitHubRequests.length;
+    const { ms: _again, ...again } = yield* previewOf(slug, admin);
+    expect(again).toEqual(work);
+    expect(gitHubRequests.slice(reading)).toEqual([]);
+    expect(gitHubRequests.slice(asked).filter((request) => !request.startsWith("GET ") && !request.endsWith("/access_tokens"))).toEqual([]);
+    expect(topic.written.slice(topicBefore)).toEqual([]);
+    expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", retainer: 0 }, log: [] });
   }),
 );
 

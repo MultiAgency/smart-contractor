@@ -28,6 +28,13 @@
         "6f1a4794ac96",
         "1744a37e7957"
       ],
+      "## Story: Preview the work before paying": [
+        "5a5f1152724f"
+      ],
+      "Story: Preview the work before paying / A preview is answered only to an admin of a repository the App is installed on, and changes nothing": [
+        "3c68b1c48759",
+        "ffc876394480"
+      ],
       "## Story: Pay the retainer": [
         "0708004a2102"
       ],
@@ -297,7 +304,7 @@
         "8323ebd2d70b"
       ],
       "## Story: Find work": [
-        "db10e2bf403b"
+        "3fe2a44649ed"
       ],
       "Story: Find work / Work already posted is never found again": [
         "5f33073bcf50",

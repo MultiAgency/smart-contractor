@@ -100,8 +100,12 @@ The Worker takes the GitHub App's webhooks at `POST /api/github/webhook`, refusi
 App's webhook secret, and keeps which repositories each installation grants from its installation deliveries,
 following a repository renamed, transferred, made private or public, or deleted from its `repository` deliveries;
 `GET /api/github/repos/<owner>/<name>` says whether the App is installed on a public one, and answers a private one as
-it answers a repository the App is not installed on, so nobody can confirm a guessed private name. The App's private key
-(`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
+it answers a repository the App is not installed on, so nobody can confirm a guessed private name.
+`GET /api/github/repos/<owner>/<name>/preview` answers the work find-work would find there now, through the App's
+installation, with no model call and nothing written, and only to a GitHub login signed in here with admin rights on a
+repository the App is installed on; anyone else gets one refusal, whatever the reason, and no sooner than a fixed floor.
+It reads at most 10 dependencies, proposing no upgrade while any is unread, and keeps its answer for ten minutes per
+repository and installation. The App's private key (`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
 deploy, and installation tokens are minted from the key.
 
 Merges and checks come from the same webhook. When a pull request merges, the Worker reads its closing references and

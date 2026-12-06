@@ -155,6 +155,38 @@ pure def isOwed(j: Job): bool = (j.status == Committed and j.passed and j.merged
 pure def committedFor(b: Budget, kind: JobKind): int = if (kind == Build) b.buildCommitted else b.ownCommitted
 ```
 
+## Story: Preview the work before paying
+
+> As a customer, I want to see the work the Contractor would propose for my
+> repository before I pay its retainer, so that I know what the retainer buys.
+
+The setup page shows an admin of the repository the work finding it would
+find now, read through the App's installation on it: each candidate's source,
+link and title, and the warnings. Only the repository's own signals are read;
+no model is asked.
+
+### A preview is answered only to an admin of a repository the App is installed on, and changes nothing
+
+The gates are those of a retainer: a GitHub login signed in, with admin rights
+on a repository the App is installed on. Anyone else, signed in or not, is
+answered alike, whatever the reason, as for a repository the App is not
+installed on, so a preview never confirms that a private repository exists.
+A preview is no step of any budget: it writes no issue, label, budget step or
+message to the topic.
+
+```quint
+pure def previewed(signedIn: bool, admin: bool, installed: bool): bool = signedIn and admin and installed
+
+pure def lawNobodySignedOutIsPreviewed(admin: bool, installed: bool): bool = not(previewed(false, admin, installed))
+
+pure def lawNoNonAdminIsPreviewed(signedIn: bool, installed: bool): bool = not(previewed(signedIn, false, installed))
+
+pure def lawNoRepositoryWithoutTheAppIsPreviewed(signedIn: bool, admin: bool): bool = not(previewed(signedIn, admin, false))
+
+pure def lawAnAdminOfAnInstalledRepositoryIsPreviewed(signedIn: bool, admin: bool, installed: bool): bool =
+  (signedIn and admin and installed) implies previewed(signedIn, admin, installed)
+```
+
 ## Story: Pay the retainer
 
 > As a customer, I want to pay MultiAgency its retainer for the period, so
