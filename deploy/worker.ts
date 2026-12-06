@@ -1139,7 +1139,7 @@ const commented = async (env: SmartContractorEnv, comment: Commented): Promise<H
   if (!isRecord(body) || typeof body.reply !== "string") return { status, body };
   const reply = body.reply;
   const posted = await readGitHub(env, comment.installation, Effect.flatMap(repositorySlug(comment.repository.fullName), (slug) => commentOn(slug, comment.issue, reply)));
-  return posted.ok ? { status, body: { ...body, replied: posted.value } } : posted.answer;
+  return { status, body: { ...body, replied: posted.ok ? posted.value : null } };
 };
 
 /**

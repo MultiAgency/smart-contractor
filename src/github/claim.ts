@@ -2,6 +2,7 @@
 import { type JobKind } from "../../gen/index.ts";
 import { type Posted, claimable } from "../../gen/work.ts";
 import { jobLineOf } from "./find.vibe";
+import { isBudgetOf, parseRepository } from "./repository.ts";
 
 /** A claim an agent commented: the GitHub user that commented, by login and id, the job it asks for, and the budget and job the issue is for. */
 export interface Claim {
@@ -27,8 +28,10 @@ const loginOf = (value: unknown): string => (isRecord(value) ? text(value.login)
 /**
  * The claim a GitHub `issue_comment` delivery makes, as the Contractor reads it: a new comment `/claim write` or
  * `/claim build` on an issue, not a pull request. The budget and job are read only from a body the Contractor wrote, by
- * one of its logins `contractors`: anyone else can write a job line. The issue must be open and labelled `agent-ready`, and the
- * claim must be for the kind of job the line names, a build where it names none: the claimant never picks who pays.
+ * one of its logins `contractors`: anyone else can write a job line. The line must name a budget of the issue's own
+ * repository: whoever can edit an issue there cannot point it at another customer's budget. The issue must be open and
+ * labelled `agent-ready`, and the claim must be for the kind of job the line names, a build where it names none: the
+ * claimant never picks who pays.
  */
 export const claimIn = (delivery: unknown, contractors: readonly string[]): Claim | NotAClaim => {
   if (!isRecord(delivery) || !isRecord(delivery.issue) || !isRecord(delivery.comment)) return { ignored: "not an issue_comment delivery" };
@@ -45,6 +48,8 @@ export const claimIn = (delivery: unknown, contractors: readonly string[]): Clai
   if (!claimable(posted)) return { ignored: "only an open issue labelled agent-ready is claimed" };
   const line = contractors.includes(loginOf(issue.user)) ? jobLineOf(text(issue.body)) : undefined;
   if (line === undefined) return { ignored: "the issue names no job of the Contractor's" };
+  const repository = parseRepository(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+$/.exec(text(issue.html_url))?.[1] ?? "");
+  if (repository === undefined || !isBudgetOf(repository, line.budget)) return { ignored: "the issue's job line names a budget of another repository" };
   const asked = command[1].toLowerCase();
   const kind = line.kind ?? "build";
   if (asked !== kind) return { ignored: `the issue's job is a ${kind} job, not a ${asked} job` };

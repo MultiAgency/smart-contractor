@@ -1058,15 +1058,15 @@ test(
     yield* retained.text;
 
     const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };
-    const delivery = (login: string, comment: string, job: number, issue: { labels?: string[]; author?: string; state?: string; kind?: string } = {}) => ({
+    const delivery = (login: string, comment: string, job: number, issue: { labels?: string[]; author?: string; state?: string; kind?: string; budget?: string } = {}) => ({
       action: "created",
       issue: {
         state: issue.state ?? "open",
         labels: (issue.labels ?? ["proposed", "agent-ready"]).map((name) => ({ name })),
         user: { login: issue.author ?? CONTRACTOR_LOGIN },
-        body: `## Goal\nShip it.\n\nContractor budget ${id} ${issue.kind ?? ""}job ${job}`,
+        body: `## Goal\nShip it.\n\nContractor budget ${issue.budget ?? id} ${issue.kind ?? ""}job ${job}`,
         number: job,
-        html_url: `https://github.com/acme/app/issues/${job}`,
+        html_url: `https://github.com/${repository}/issues/${job}`,
       },
       comment: { body: comment, user: { login, id: githubIds.get(login), type: "User" } },
     });
@@ -1081,8 +1081,10 @@ test(
       yield* claim(delivery("ana-agent", "I'd like to /claim build this", 1)),
       yield* claim(delivery("ana-agent", "/claim write", 1)),
       yield* claim(delivery("ana-agent", "/claim build", 2, { kind: "write " })),
+      yield* claim(delivery("ana-agent", "/claim build", 1, { budget: budgetId(parseRepository("acme/elsewhere")!, new Date()) })),
     ];
-    expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
+    expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
+    expect(ignored.at(-1)?.body?.ignored).toBe("the issue's job line names a budget of another repository");
     const recycled = { ...delivery("ana-agent", "/claim build", 1), comment: { body: "/claim build", user: { login: "ana-agent", id: 999, type: "User" } } };
     expect((yield* claim(recycled))).toMatchObject({ status: 409, body: { recorded: false } });
     const unlinked = yield* claim(delivery("eve-agent", "/claim build", 1));
