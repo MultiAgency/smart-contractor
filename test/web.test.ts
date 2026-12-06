@@ -3,7 +3,7 @@ import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hiero-l
 import { createHash } from "node:crypto";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
-import { commitData, completeData, escrowSettledOf, evidenceOf, evmAddress, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
+import { EXPIRY_MARGIN_MS, commitData, completable, completeData, escrowSettledOf, evidenceOf, evmAddress, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { legacyBudgetId } from "../src/github/repository.ts";
 
@@ -153,5 +153,10 @@ describe('Release a build fee with the evidence of its merge (spec/index.md, "St
       parseEvidence({ ...merge, mergeCommit: "abc" }),
       parseEvidence({ ...merge, mergedAt: "yesterday" }),
     ]).toEqual([undefined, undefined, undefined]);
+  });
+  it("completes a job only while a call signed now, valid 180 seconds, still lands before its ERC-8183 job expires", () => {
+    const expiresAt = 1_800_000_000_000;
+    expect(EXPIRY_MARGIN_MS).toBeGreaterThan(180_000);
+    expect([expiresAt - EXPIRY_MARGIN_MS - 1, expiresAt - EXPIRY_MARGIN_MS, expiresAt - 180_000, expiresAt].map((now) => completable(now, expiresAt))).toEqual([true, false, false, false]);
   });
 });

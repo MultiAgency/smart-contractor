@@ -51,6 +51,12 @@ export const COMPLETE_GAS = 100_000;
 export const SUBMIT_GAS = 60_000;
 export const SETTLE_GAS = 200_000;
 
+/** How far from an ERC-8183 job's expiry the Contractor keeps clear: longer than a signed call stays valid, 180 seconds, and than any clock skew. */
+export const EXPIRY_MARGIN_MS = 5 * 60_000;
+
+/** Whether the Contractor may still sign a job's `complete`: only while even a call signed now could not land after it expires, so the kernel never pays a job the escrow would refund. */
+export const completable = (now: number, expiresAt: number): boolean => now < expiresAt - EXPIRY_MARGIN_MS;
+
 /** A budget's key in the escrow, its hash, as 64 hex digits with no prefix. */
 export type BudgetKey = string;
 
