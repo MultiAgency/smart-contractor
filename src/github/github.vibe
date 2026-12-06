@@ -54,6 +54,7 @@ schema AdvisoryPackage { ecosystem: string; name: string | null }
 schema VulnerabilityReply { package: AdvisoryPackage | null; vulnerable_version_range: string | null; first_patched_version: string | null }
 schema AdvisoryReply { ghsa_id: string; severity: string; withdrawn_at: string | null; vulnerabilities: VulnerabilityReply[] | null }
 schema PostedReply { number: number; html_url: string }
+schema TitledReply { number: number; title: string; state: string }
 schema CommentedReply { html_url: string }
 
 /** The latest completed run of one workflow on the default branch, and the workflow file it ran. */
@@ -140,8 +141,8 @@ effect function fetch(url: string, raw: boolean) {
   return try execute(HttpClientRequest.get(url), raw)
 }
 
-effect function post(slug: Slug, url: string, payload: unknown, answered: number) {
-  const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), payload), false)
+effect function post(slug: Slug, url: string, payload: unknown, answered: number, method: "POST" | "PATCH" = "POST") {
+  const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.make(method)(url), payload), false)
   if (response.status !== answered) throw new CannotPost({ slug, url, status: response.status })
   return response
 }
@@ -503,6 +504,22 @@ export effect function commentOn(slug: Slug, number: number, body: string) {
   const access = try GitHubAccess
   const url = `${access.api}/repos/${slug}/issues/${number}/comments`
   return (try decoded(url, try post(slug, url, { body }, 201), CommentedReply)).html_url
+}
+
+const titledPages = 10
+
+/** The issue of the repository labelled `label` and titled `title`, open or closed, and whether it is open; undefined where there is none. */
+export effect function issueTitled(slug: Slug, label: string, title: string) {
+  const access = try GitHubAccess
+  const listed = try getPages(`${access.api}/repos/${slug}/issues?labels=${encodeURIComponent(label)}&state=all&per_page=100`, Schema.Array(TitledReply), titledPages)
+  const found = listed.values.flat().find((issue) => issue.title === title)
+  return found === undefined ? undefined : { number: found.number, open: found.state === "open" }
+}
+
+/** Reopens a closed issue of the repository. */
+export effect function reopenIssue(slug: Slug, number: number) {
+  const access = try GitHubAccess
+  try post(slug, `${access.api}/repos/${slug}/issues/${number}`, { state: "open" }, 200, "PATCH")
 }
 
 /** Adds labels to an issue of the repository, beside those it has. */

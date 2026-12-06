@@ -62,6 +62,7 @@ const topic = {
   written: [] as { topic: string; payer: string; text: string }[],
   refused: [] as string[],
   refuseNextFor: undefined as string | undefined,
+  refuseAllFor: undefined as string | undefined,
 };
 const grpcWeb = (bytes: Uint8Array) => {
   const frame = Buffer.alloc(5 + bytes.length);
@@ -162,9 +163,10 @@ const consensusNode = createServer((request, response) => {
       const submitted = Transaction.fromBytes(Buffer.concat(chunks).subarray(5));
       if (!(submitted instanceof TopicMessageSubmitTransaction)) throw new Error(`not a topic message: ${submitted.constructor.name}`);
       const text = Buffer.from(submitted.getMessage() ?? []).toString("utf8");
-      const refuse = topic.refuseNextFor !== undefined && text.includes(topic.refuseNextFor);
+      const refuseNext = topic.refuseNextFor !== undefined && text.includes(topic.refuseNextFor);
+      const refuse = refuseNext || (topic.refuseAllFor !== undefined && text.includes(topic.refuseAllFor));
       if (refuse) {
-        topic.refuseNextFor = undefined;
+        if (refuseNext) topic.refuseNextFor = undefined;
         topic.refused.push(text);
       } else {
         topic.written.push({ topic: String(submitted.topicId), payer: String(submitted.transactionId?.accountId), text });
@@ -186,6 +188,8 @@ process.env.OPERATOR_ACCOUNT = "0.0.5006";
 process.env.OPERATOR_KEY = PrivateKey.generateECDSA().toStringRaw();
 
 const AGENT = "0.0.7777";
+const BROKEN = "0.0.9999";
+const operatorAccount = { tinybars: 100_000_000_000, allowance: 1_000_000_000n, brokenMirror: false };
 const UNASSOCIATED = "0.0.8888";
 const AGENT_EVM = `0x${"a9".repeat(20)}`;
 const CUSTOMER = "0.0.11716642";
@@ -236,6 +240,9 @@ const gitHubRequests: string[] = [];
 const repositoryReaders = new Map<string, readonly string[]>();
 const backfilled = `backfilled-${Date.now()}`;
 const installedOnGitHub = new Map<number, string>();
+const ALERT_REPOSITORY = "MultiAgency/smart-contractor";
+const alertIssues: { number: number; title: string; body: string; state: "open" | "closed"; labels: string[]; comments: string[]; token: string | undefined }[] = [];
+const alertLabels = new Set<string>();
 const reconciling = Promise.withResolvers<void>();
 const listedInstallations = () => [
   [{ id: 900_001, account: { login: backfilled }, suspended_at: null }],
@@ -371,6 +378,32 @@ const github = createServer((request, response) => {
       const nodes = gitHubClosing.get(`${owner}/${name}#${number}`);
       return reply(200, { data: { repository: { pullRequest: nodes === undefined ? null : { closingIssuesReferences: { nodes } } } } });
     }
+    const alerting = new RegExp(`^/repos/${ALERT_REPOSITORY}/(labels(?:/([^/?]+))?|issues(?:\\?labels=alert&state=all&per_page=100|/(\\d+)(/comments)?)?)$`).exec(request.url ?? "");
+    if (alerting && request.headers.authorization === "Bearer ghs_installation") {
+      const [, , label, number, comments] = alerting;
+      const issue = alertIssues.find((found) => String(found.number) === number);
+      if (request.method === "GET" && label !== undefined) return alertLabels.has(label) ? reply(200, { name: label }) : reply(404, { message: "Not Found" });
+      if (request.method === "POST" && alerting[1] === "labels") {
+        alertLabels.add((JSON.parse(raw) as { name: string }).name);
+        return reply(201, {});
+      }
+      if (request.method === "GET" && alerting[1]?.startsWith("issues?")) {
+        return reply(200, alertIssues.filter((found) => found.labels.includes("alert")).map(({ number, title, state }) => ({ number, title, state })));
+      }
+      if (request.method === "POST" && alerting[1] === "issues") {
+        const { title, body, labels } = JSON.parse(raw) as { title: string; body: string; labels: string[] };
+        alertIssues.push({ number: alertIssues.length + 1, title, body, state: "open", labels, comments: [], token: request.headers.authorization });
+        return reply(201, { number: alertIssues.length, html_url: `https://github.com/${ALERT_REPOSITORY}/issues/${alertIssues.length}` });
+      }
+      if (request.method === "PATCH" && issue !== undefined && comments === undefined) {
+        issue.state = (JSON.parse(raw) as { state: "open" | "closed" }).state;
+        return reply(200, {});
+      }
+      if (request.method === "POST" && issue !== undefined && comments !== undefined) {
+        issue.comments.push((JSON.parse(raw) as { body: string }).body);
+        return reply(201, { html_url: `https://github.com/${ALERT_REPOSITORY}/issues/${issue.number}#issuecomment-${issue.comments.length}` });
+      }
+    }
     const commenting = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(request.url ?? "");
     if (request.method === "POST" && commenting) {
       if (gitHubFailing.has(request.url ?? "")) return reply(502, { message: "Server Error" });
@@ -499,11 +532,19 @@ const mirrorNode = createServer((request, response) => {
   const contractCall = /^\/api\/v1\/contracts\/results\/([\d.-]+)$/.exec(url.pathname);
   const lagging = (id: string) => [...reachedConsensus].some(([transaction, at]) => mirrorId(transaction) === id && Date.now() - at <= MIRROR_LAG_MS);
   if (contractCall) return accountCalls.has(contractCall[1]) && !lagging(contractCall[1]) ? reply(200, accountCalls.get(contractCall[1])) : reply(404, {});
+  if (url.pathname === `/api/v1/accounts/0.0.11716572/allowances/tokens`) {
+    const granted = url.searchParams.get("spender.id") === "0.0.5006" && url.searchParams.get("token.id") === "0.0.429274";
+    return reply(200, { allowances: granted ? [{ owner: "0.0.11716572", spender: "0.0.5006", token_id: "0.0.429274", amount: Number(operatorAccount.allowance), amount_granted: 100_000_000 }] : [] });
+  }
+  if (url.pathname === `/api/v1/accounts/${BROKEN}/tokens` && operatorAccount.brokenMirror) return reply(503, {});
   if (url.pathname === `/api/v1/accounts/${CUSTOMER_EVM}`) return reply(200, { account: CUSTOMER, evm_address: CUSTOMER_EVM });
   if (url.pathname === `/api/v1/accounts/${UNLINKED_EVM}`) return reply(200, { account: UNLINKED, evm_address: UNLINKED_EVM });
   const account = /^\/api\/v1\/accounts\/([\d.]+)(\/tokens)?$/.exec(url.pathname);
-  if (account?.[2]) return reply(200, { tokens: account[1] === AGENT ? [{ token_id: "0.0.429274" }] : [] });
-  if (account) return reply(200, { max_automatic_token_associations: 0, key: accountKeys.get(account[1]) ?? null, evm_address: account[1] === AGENT ? AGENT_EVM : evmAddress(account[1]) });
+  if (account?.[2]) return reply(200, { tokens: account[1] === AGENT || account[1] === BROKEN ? [{ token_id: "0.0.429274" }] : [] });
+  if (account) {
+    const balance = account[1] === "0.0.5006" ? { balance: { balance: operatorAccount.tinybars, timestamp: String(Date.now() / 1000), tokens: [] } } : {};
+    return reply(200, { max_automatic_token_associations: 0, key: accountKeys.get(account[1]) ?? null, evm_address: account[1] === AGENT ? AGENT_EVM : evmAddress(account[1]), ...balance });
+  }
   if (url.pathname === "/api/v1/blocks") return reply(200, { blocks: [{ timestamp: { to: String(Date.now() / 1000) } }] });
   const paid = [...ledger.values()].find(
     ({ transaction }) =>
@@ -1143,6 +1184,22 @@ const awaitWithoutMerge = (row: { budget: string; job: number; repository: numbe
     expect(stored).toHaveLength(1);
   });
 
+// spec/index.md, "Story: Be told before money stops moving"
+/** Installs the App on MultiAgency's own repository, where it opens the Worker's alerts. */
+const installAlerts = (base: string) => installRepository(base, ALERT_REPOSITORY);
+
+const alertsTitled = (title: string) => alertIssues.filter((issue) => issue.title === title);
+
+/** The alert titled `title` once it is open on MultiAgency's repository with `comments` comments. */
+const alerted = (title: string, comments = 0) =>
+  Effect.sync(() => alertsTitled(title)).pipe(
+    Effect.filterOrFail(
+      (found) => found.some((issue) => issue.state === "open" && issue.comments.length === comments),
+      () => new Error(`no open alert titled ${title} with ${comments} comments`),
+    ),
+    Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+  );
+
 const hmac = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
 /** The App's webhook delivering `event` with `payload` to the Worker at `base`, signed with its secret. */
@@ -1334,6 +1391,7 @@ test(
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const repository = `acme-${Date.now()}/late`;
+    yield* installAlerts(base);
     const id = yield* installRepository(base, repository);
     const key = yield* keyOf(base, id);
     const repositoryId = 8_000 + (Date.now() % 1_000);
@@ -1389,6 +1447,9 @@ test(
       Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
     );
     expect(jobAt(late, 1)).toMatchObject({ merged: true, passed: false });
+    const [checkAlert] = yield* alerted(`Check reads keep failing for budget ${key}`);
+    expect(checkAlert.body).toContain(`budget \`${key}\``);
+    expect(checkAlert.body).not.toContain(repository);
     gitHubFailing.delete(head);
     const checked = yield* read.pipe(
       Effect.filterOrFail((budget) => jobAt(budget, 1).passed, () => new Error("the check that passed after the deadline day is not recorded yet")),
@@ -2187,5 +2248,95 @@ test(
 
     expect((yield* rpc("tools/call", { name: "retain", arguments: { id } })).body.error).toMatchObject({ code: -32602 });
     expect((yield* rpc("resources/list", {})).body.error).toMatchObject({ code: -32601 });
+  }),
+);
+
+test(
+  `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on HBAR, its allowance below a week's retainer, HCS writes and payouts that keep failing, and a call the client account reverted; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low below 50 HBAR, and its allowance below a week's retainer"; spec/index.md, "A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
+  Effect.gen(function* () {
+    const { url, bearerTokens } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    yield* installAlerts(base);
+    const watch = HttpClient.get(`${base}/cdn-cgi/handler/scheduled`).pipe(
+      Effect.flatMap((response) => response.text),
+      Effect.andThen(Effect.sleep("500 millis")),
+    );
+    const hbarLow = "The operator 0.0.5006 is low on HBAR";
+    const allowanceLow = "The allowance from 0.0.11716572 to the operator 0.0.5006 is low";
+
+    yield* watch;
+    expect([...alertsTitled(hbarLow), ...alertsTitled(allowanceLow)]).toEqual([]);
+    operatorAccount.tinybars = 4_000_000_000;
+    operatorAccount.allowance = 7_990_000n;
+    yield* watch;
+    const [hbar] = yield* alerted(hbarLow);
+    const [allowance] = yield* alerted(allowanceLow);
+    expect(hbar).toMatchObject({ labels: ["alert"], token: "Bearer ghs_installation" });
+    expect(hbar.body).toContain("`0.0.5006` holds 40.00 HBAR, below 50");
+    expect(allowance.body).toContain("7.99 USDC is left of the allowance the revenue account `0.0.11716572` granted the operator `0.0.5006`");
+    yield* watch;
+    expect([alertsTitled(hbarLow), alertsTitled(allowanceLow)]).toEqual([[hbar], [allowance]]);
+    expect([hbar.comments, allowance.comments]).toEqual([[], []]);
+
+    hbar.state = "closed";
+    operatorAccount.tinybars = 5_000_000_000;
+    yield* watch;
+    expect(hbar).toMatchObject({ state: "closed", comments: [] });
+    operatorAccount.tinybars = 4_000_000_000;
+    yield* watch;
+    yield* alerted(hbarLow, 1);
+    expect(alertsTitled(hbarLow)).toEqual([hbar]);
+    expect(allowance.comments).toEqual([]);
+    operatorAccount.tinybars = 100_000_000_000;
+    operatorAccount.allowance = 1_000_000_000n;
+    yield* watch;
+
+    const id = yield* installRepository(base, `acme/alerted-${Date.now()}`);
+    const key = yield* keyOf(base, id);
+    const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
+      HttpClient.post(`${base}/api/budgets/${id}/${type}`, {
+        body: HttpBody.jsonUnsafe(carried),
+        headers: { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` },
+      }).pipe(Effect.flatMap((response) => Effect.map(response.text, () => ({ status: response.status }))));
+    const read = HttpClient.get(`${base}/api/budgets/${id}`).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.map((json) => (json as unknown as { budget: Budget }).budget),
+    );
+    yield* linkCustomer(base);
+    topic.refuseAllFor = key;
+    yield* retainAsCustomer(base, id);
+    const [hcs] = yield* alerted(`HCS writes keep failing for budget ${key}`);
+    expect(hcs.body).toContain(`budget \`${key}\``);
+    expect(hcs.body).not.toContain("alerted");
+    topic.refuseAllFor = undefined;
+    yield* Effect.sync(() => topic.written.filter(({ text }) => text.includes(key))).pipe(
+      Effect.filterOrFail((written) => written.length > 0, () => new Error("the topic does not hold the retain yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect(alertsTitled(hcs.title)).toEqual([hcs]);
+    expect(hcs.comments).toEqual([]);
+
+    operatorAccount.brokenMirror = true;
+    const today = (yield* read).now;
+    expect((yield* send({ type: "commit", job: 1, kind: "Starter", fee: 100, agent: BROKEN, deadline: today + 7 }, "Contractor")).status).toBe(200);
+    expect((yield* send({ type: "passCheck", job: 1 }, "Contractor")).status).toBe(200);
+    expect((yield* send({ type: "merge", job: 1 }, "Customer")).status).toBe(200);
+    const [payout] = yield* alerted(`Payouts keep failing for budget ${key}`);
+    expect(payout.body).toContain(`budget \`${key}\``);
+    operatorAccount.brokenMirror = false;
+    yield* read.pipe(
+      Effect.filterOrFail((budget) => jobAt(budget, 1).status === "Paid", () => new Error("the starter job is not paid yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect(alertsTitled(payout.title)).toEqual([payout]);
+
+    expect((yield* fund(base, id, { transaction: fundInAccount({ funds: key, units: 10000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 120 }) })).status).toBe(200);
+    clientAccount.jobs.set(`${CUSTOMER_EVM.slice(2)}/${key}/2`, 1_000_000n);
+    expect((yield* send({ type: "commit", job: 2, kind: "Build", fee: 2000, agent: AGENT, deadline: (yield* read).now + 5 }, "Contractor")).status).toBe(200);
+    const [reverted] = yield* alerted(`A client account call reverted for budget ${key}`);
+    const refused = clientAccount.calls.filter((call) => call.budget === key && call.fn === "commit");
+    expect(refused).toEqual([expect.objectContaining({ job: 2, ran: false })]);
+    expect(reverted.body).toContain(`The client account reverted the commit call for job 2 of budget \`${key}\`, transaction \`${refused[0]!.transaction}\``);
+    expect(alertsTitled(`Client account calls keep failing for budget ${key}`)).toEqual([]);
   }),
 );

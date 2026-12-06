@@ -17,7 +17,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BoardsDO, BudgetDO, InstallationsDO, LinksDO, MergesDO, PaymentsDO, PostsDO, PreviewsDO } from "./deploy/worker.ts";
+import type { AlertsDO, BoardsDO, BudgetDO, InstallationsDO, LinksDO, MergesDO, PaymentsDO, PostsDO, PreviewsDO } from "./deploy/worker.ts";
 
 const FACILITATORS = {
   "hedera:testnet": "https://api.testnet.blocky402.com",
@@ -39,6 +39,10 @@ const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } 
 
 const GITHUB_APP = { id: "6062487", slug: "general-contractor" } as const;
 
+const ALERT_REPOSITORY = "MultiAgency/smart-contractor";
+
+const DAILY_AT_NOON_UTC = "0 12 * * *";
+
 interface GitHubSecrets {
   readonly webhookSecret: Option.Option<Redacted.Redacted<string>>;
   readonly appKey: Option.Option<Redacted.Redacted<string>>;
@@ -53,11 +57,13 @@ const SmartContractor = (
   github: GitHubSecrets,
   dayMs: number,
   production: boolean,
+  alerting: boolean,
 ) =>
   Workers.Worker("SmartContractor", {
     main: "./deploy/dist/deploy/worker.js",
     ...(production ? PRODUCTION : {}),
     workersDev: true,
+    crons: [DAILY_AT_NOON_UTC],
     assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"], notFoundHandling: "single-page-application" },
     env: {
       NETWORK: network,
@@ -74,6 +80,7 @@ const SmartContractor = (
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       GITHUB_APP_ID: GITHUB_APP.id,
       GITHUB_APP_SLUG: GITHUB_APP.slug,
+      ...(alerting ? { ALERT_REPOSITORY } : {}),
       ...(Option.isSome(github.webhookSecret) ? { GITHUB_WEBHOOK_SECRET: github.webhookSecret.value } : {}),
       ...(Option.isSome(github.appKey) ? { GITHUB_APP_PRIVATE_KEY: github.appKey.value } : {}),
       ...(process.env.GITHUB_CLIENT_ID ? { GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID } : {}),
@@ -106,6 +113,9 @@ const SmartContractor = (
       }),
       BOARDS: Workers.DurableObject<BoardsDO>("BoardsDO", {
         className: "BoardsDO",
+      }),
+      ALERTS: Workers.DurableObject<AlertsDO>("AlertsDO", {
+        className: "AlertsDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
       BEARER_TOKENS: Output.map(
@@ -217,7 +227,7 @@ export default Alchemy.Stack(
     };
     const sessionSecret = yield* Alchemy.makeRandom("SessionSecret");
     const budgetKeySecret = yield* Alchemy.makeRandom("BudgetKeySecret");
-    const worker = yield* SmartContractor(bearerTokens, sessionSecret, budgetKeySecret, operatorKey, github, dayMs, stageTarget.kind === "production").pipe(
+    const worker = yield* SmartContractor(bearerTokens, sessionSecret, budgetKeySecret, operatorKey, github, dayMs, stageTarget.kind === "production", stageTarget.kind === "production" || stageTarget.kind === "test").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, keepsFailing, operatorLow } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
@@ -15,9 +15,9 @@ import { budgetId, isBudgetOf, legacyBudgetId, parseRepository } from "../src/gi
 import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
 import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } from "@x402/hedera";
 import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe";
-import { type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
+import { NotAssociated, type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
 import { type Logged, type Outbox, type Topic, hederaTopic, publish } from "../src/hedera/topic.vibe";
-import { GitHubAccess, NpmRegistry, type Slug, commentOn, slugOf as repositorySlug } from "../src/github/github.vibe";
+import { GitHubAccess, NpmRegistry, type Slug, commentOn, ensureLabel, issueTitled, openIssue, reopenIssue, slugOf as repositorySlug } from "../src/github/github.vibe";
 import { found as findWorkIn } from "../src/github/find.vibe";
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
@@ -246,6 +246,7 @@ type BudgetEnv = RetainerEnv &
   OperatorConfig &
   PayerConfig &
   RetainerVetting &
+  Alerting &
   GitHubReader & {
     readonly HCS_TOPIC?: string;
     readonly DAY_LENGTH_MS: string;
@@ -282,6 +283,54 @@ class Backoff {
     return this.at ?? Date.now() + FIRST_RETRY_MS;
   }
 }
+
+/** A trouble MultiAgency is told of: the title its issue is found again by, and the body, which says what is wrong, with which account or budget, and what to do. */
+export interface Alert {
+  readonly title: string;
+  readonly body: string;
+}
+
+/** What the Worker retries that it tells MultiAgency of once it keeps failing: a budget's payouts, client account calls, HCS writes and check reads. */
+type Watched = "payout" | "account" | "hcs" | "check";
+
+/** What a budget's Durable Object and the merges tell of their troubles through. */
+type Alerting = { readonly ALERTS: { getByName(name: string): { failed(alert: Alert, reverted: boolean): Promise<void>; cleared(title: string): Promise<void> } } };
+
+const WATCHED: Record<Watched, (key: string) => Alert> = {
+  payout: (key) => ({
+    title: `Payouts keep failing for budget ${key}`,
+    body: `The Worker has retried paying a write or starter fee owed on budget \`${key}\` for a quarter of an hour without paying it. Check the operator's HBAR and what is left of its USDC allowance from the revenue account, and that the network and the mirror node answer; the Worker's logs say why under \`payout\`. The fee stays owed and the Worker keeps retrying.`,
+  }),
+  account: (key) => ({
+    title: `Client account calls keep failing for budget ${key}`,
+    body: `The Worker has retried a call to the client account, or a read of it, for budget \`${key}\` for a quarter of an hour without it running. Check the operator's HBAR, and that the network and the mirror node answer; the Worker's logs say why under \`account\`. Build fees wait until it runs.`,
+  }),
+  hcs: (key) => ({
+    title: `HCS writes keep failing for budget ${key}`,
+    body: `The Worker has retried writing budget \`${key}\`'s events to the HCS topic for a quarter of an hour without writing them. Check the operator's HBAR, and that its key is still the topic's submit key; the Worker's logs say why under \`hcs\`. The events wait in the budget's outbox and nothing is lost.`,
+  }),
+  check: (key) => ({
+    title: `Check reads keep failing for budget ${key}`,
+    body: `The Worker has retried reading the check of a pull request merged for budget \`${key}\` for a quarter of an hour of its day without reading it. Check that GitHub answers and that the App's installation on the repository still grants it; the Worker's logs say why under \`github\`. A job whose check is not read by its grace expires unpaid.`,
+  }),
+};
+
+const revertTitle = (key: string): string => `A client account call reverted for budget ${key}`;
+
+const revertAlert = (key: string, job: number, step: AccountStep, transaction: string): Alert => ({
+  title: revertTitle(key),
+  body: `The client account reverted the ${step} call for job ${job} of budget \`${key}\`, transaction \`${transaction}\`. It is tried anew the next UTC day. Look the transaction up on HashScan: the day's hire cap, the job's expiry, or a Contractor address replaced on the client account can each refuse it.`,
+});
+
+const operatorAlert = (operator: string, tinybars: number): Alert => ({
+  title: `The operator ${operator} is low on HBAR`,
+  body: `The operator \`${operator}\` holds ${(tinybars / 1e8).toFixed(2)} HBAR, below 50. It pays the fee of every transaction the Worker sends: payouts, client account calls and HCS writes stop once it runs out. Send it HBAR.`,
+});
+
+const allowanceAlert = (revenue: string, operator: string, cents: number): Alert => ({
+  title: `The allowance from ${revenue} to the operator ${operator} is low`,
+  body: `${usdc(cents)} USDC is left of the allowance the revenue account \`${revenue}\` granted the operator \`${operator}\`, below a week's retainer of 8 USDC. Write and starter fees stop being paid once it runs out. Top it up from the revenue account.`,
+});
 
 /** The jobs whose fee MultiAgency pays from its own account and owes now: hired, checked, merged and not yet released. */
 const owed = (budget: Budget, who: string): number[] =>
@@ -443,6 +492,11 @@ class BudgetStore implements Logs, Outbox {
 
   settleAccountCall(job: number, step: AccountStep, state: "done" | "reverted"): void {
     this.storage.sql.exec("UPDATE escrow_calls SET done = ?, settled_ms = ? WHERE job = ? AND step = ?", ACCOUNT_CALL_STATES.indexOf(state), Date.now(), job, step);
+  }
+
+  /** Whether the client account reverted a call of the budget that has not been tried anew since. */
+  holdsReverted(): boolean {
+    return this.storage.sql.exec("SELECT 1 FROM escrow_calls WHERE done = ? LIMIT 1", ACCOUNT_CALL_STATES.indexOf("reverted")).toArray().length > 0;
   }
 
   dropAccountCall(job: number, step: AccountStep): void {
@@ -617,6 +671,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   private arranging: Promise<void> | undefined;
   private readonly writes = new Backoff();
   private readonly payouts = new Backoff();
+  private readonly troubled = new Set<Watched>();
+  private readonly worked = new Set<Watched>();
   private readonly boards = new Backoff();
 
   constructor(ctx: DurableObjectState, env: BudgetEnv) {
@@ -693,6 +749,44 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (unpaid === 0) this.payouts.succeeded();
     else this.payouts.failed();
     await this.ctx.blockConcurrencyWhile(async () => this.schedule(await this.settle()));
+    await this.report("payout");
+    await this.report("account");
+  }
+
+  /** Logs a failure of what the Worker retries for the budget, which counts toward telling MultiAgency it keeps failing. */
+  private trouble(watched: Watched, ...logged: unknown[]): void {
+    console.error(watched, ...logged);
+    this.troubled.add(watched);
+  }
+
+  // spec/index.md, "A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  /** Tells the alerts what became of `watched` since the last report: a failure, or a success with none. */
+  private async report(watched: Watched): Promise<void> {
+    const failed = this.troubled.delete(watched);
+    const worked = this.worked.delete(watched);
+    if (!failed && !worked) return;
+    const alert = WATCHED[watched](await this.key());
+    const alerts = this.env.ALERTS.getByName("alerts");
+    await (failed ? alerts.failed(alert, false) : alerts.cleared(alert.title)).catch((error: unknown) => console.error("alert", alert.title, error));
+  }
+
+  /** Tells the alerts at once that the client account refused the call `step` for a job, kept as reverted. */
+  private async refused(job: number, step: AccountStep): Promise<void> {
+    const transaction = this.store.accountCall(job, step)?.signed.transaction ?? "";
+    console.error("account", step, job, transaction, "the client account refused the call: it is tried anew tomorrow");
+    const alert = revertAlert(await this.key(), job, step, transaction);
+    await this.env.ALERTS.getByName("alerts")
+      .failed(alert, true)
+      .catch((error: unknown) => console.error("alert", alert.title, error));
+  }
+
+  /** Tells the alerts that the budget holds no reverted call any more, once a call reverted before ran. */
+  private async unreverted(): Promise<void> {
+    if (this.store.holdsReverted()) return;
+    const title = revertTitle(await this.key());
+    await this.env.ALERTS.getByName("alerts")
+      .cleared(title)
+      .catch((error: unknown) => console.error("alert", title, error));
   }
 
   /**
@@ -706,7 +800,9 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const { kind, agent, fee } = jobAt(await this.current(), job);
       const exit = await Effect.runPromiseExit(payer.sign({ to: agent, cents: fee, memo: `Smart Contractor ${kind} job ${job}` }));
       if (Exit.isFailure(exit)) {
-        console.error("payout", job, JSON.stringify(Cause.squash(exit.cause)));
+        const failure = Cause.squash(exit.cause);
+        if (failure instanceof NotAssociated) console.error("payout", job, JSON.stringify(failure));
+        else this.trouble("payout", job, JSON.stringify(failure));
         return false;
       }
       signed = exit.value;
@@ -714,11 +810,15 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     }
     const sent = await Effect.runPromiseExit(payer.send(signed));
     if (Exit.isFailure(sent)) {
-      console.error("payout", job, signed.transaction, JSON.stringify(Cause.squash(sent.cause)));
+      this.trouble("payout", job, signed.transaction, JSON.stringify(Cause.squash(sent.cause)));
       return false;
     }
-    if (sent.value === "failed") this.store.dropPayout(job);
+    if (sent.value === "failed") {
+      this.store.dropPayout(job);
+      this.trouble("payout", job, signed.transaction, "the transfer ran and failed: a new one is signed");
+    }
     if (sent.value !== "paid") return false;
+    this.worked.add("payout");
     return this.released(job, signed.transaction, operator);
   }
 
@@ -729,7 +829,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       return this.run(Budgets.use((budgets) => budgets.send(OWN, { type: "release", job, tx, who: operator }, paymaster(operator)))).then(
         () => true,
         (error: unknown) => {
-          console.error("paid but not released", job, tx, error);
+          this.trouble("payout", "paid but not released", job, tx, error);
           return false;
         },
       );
@@ -820,12 +920,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     const kept = this.store.accountContract();
     if (kept !== undefined) {
       const at = this.reader.known.find(({ contract }) => contract === kept);
-      if (at === undefined) console.error("account", `the budget's client account ${kept} is not configured, current or retired`);
+      if (at === undefined) this.trouble("account", `the budget's client account ${kept} is not configured, current or retired`);
       return at === undefined ? {} : { at };
     }
     const found = await Effect.runPromiseExit(this.reader.holding(customer, await this.key()));
     if (Exit.isFailure(found)) {
-      console.error("account", "holding", JSON.stringify(Cause.squash(found.cause)));
+      this.trouble("account", "holding", JSON.stringify(Cause.squash(found.cause)));
       return undefined;
     }
     if (found.value === undefined) return {};
@@ -872,10 +972,13 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (refunded !== "parked") return refunded !== undefined;
     const held = await Effect.runPromiseExit(this.reader.budget(at, customer, budgetKey));
     if (Exit.isFailure(held)) {
-      console.error("account", "budget", JSON.stringify(Cause.squash(held.cause)));
+      this.trouble("account", "budget", JSON.stringify(Cause.squash(held.cause)));
       return refunded;
     }
-    if (held.value.status === ACCOUNT_ACTIVE) return refunded;
+    if (held.value.status === ACCOUNT_ACTIVE) {
+      await this.refused(REFUND, "refund");
+      return refunded;
+    }
     this.store.settleAccountCall(REFUND, "refund", "done");
     return true;
   }
@@ -887,6 +990,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
    */
   private async callAccount(writer: AccountWriter, job: number, step: AccountStep, make: () => Promise<AccountCall | undefined>): Promise<SignedCall | "parked" | undefined> {
     const kept = this.store.accountCall(job, step);
+    const retried = kept?.state === "reverted";
     if (kept?.state === "done") return kept.signed;
     if (kept?.state === "reverted") this.store.dropAccountCall(job, step);
     let signed = kept?.state === "sent" ? kept.signed : undefined;
@@ -895,7 +999,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (call === undefined) return undefined;
       const exit = await Effect.runPromiseExit(writer.sign(call));
       if (Exit.isFailure(exit)) {
-        console.error("account", step, job, JSON.stringify(Cause.squash(exit.cause)));
+        this.trouble("account", step, job, JSON.stringify(Cause.squash(exit.cause)));
         return undefined;
       }
       signed = exit.value;
@@ -903,12 +1007,16 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     }
     const sent = await Effect.runPromiseExit(writer.send(signed));
     if (Exit.isFailure(sent)) {
-      console.error("account", step, job, signed.transaction, JSON.stringify(Cause.squash(sent.cause)));
+      this.trouble("account", step, job, signed.transaction, JSON.stringify(Cause.squash(sent.cause)));
       return undefined;
     }
-    if (sent.value === "failed") this.store.dropAccountCall(job, step);
-    if (sent.value === "reverted") console.error("account", step, job, signed.transaction, "the client account refused the call: it is tried anew tomorrow");
+    if (sent.value === "failed") {
+      this.store.dropAccountCall(job, step);
+      this.trouble("account", step, job, signed.transaction, "the call failed: a new one is signed");
+    }
     if (sent.value === "done" || sent.value === "reverted") this.store.settleAccountCall(job, step, sent.value);
+    if (sent.value === "done") this.worked.add("account");
+    if (sent.value === "done" && retried) await this.unreverted();
     return sent.value === "done" ? signed : sent.value === "reverted" ? "parked" : undefined;
   }
 
@@ -921,13 +1029,14 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const at = await this.account();
       const to = await this.agentAddress(agent);
       if (until === undefined || customer === undefined || at === undefined || to === undefined) {
-        console.error("account", "commit", job, `no commit for agent ${agent}, deadline ${until}, funder ${customer}, account ${at?.contract}`);
+        this.trouble("account", "commit", job, `no commit for agent ${agent}, deadline ${until}, funder ${customer}, account ${at?.contract}`);
         return undefined;
       }
       const budgetKey = await this.key();
       const data = commitData(customer, budgetKey, job, to, BigInt(fee) * UNITS_PER_CENT, until, `Smart Contractor budget ${budgetKey} job ${job}`);
       return { label: `Smart Contractor commit job ${job}`, contract: at.contract, data, gas: COMMIT_GAS };
     });
+    if (committed === "parked") await this.refused(job, "commit");
     return committed === "parked" ? committed : committed !== undefined;
   }
 
@@ -946,18 +1055,21 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (merge === undefined || customer === undefined || at === undefined || jobId === undefined) return undefined;
       const expiry = this.accountExpiry(await this.current(), job);
       if (expiry === undefined || !completable(Date.now(), expiry)) {
-        console.error("account", "release", job, `too close to the ERC-8183 job's expiry at ${expiry} to complete it`);
+        this.trouble("account", "release", job, `too close to the ERC-8183 job's expiry at ${expiry} to complete it`);
         return undefined;
       }
       const kernel = await Effect.runPromiseExit(this.reader!.kernelJob(at, jobId));
       if (Exit.isFailure(kernel)) {
-        console.error("account", "status", job, JSON.stringify(Cause.squash(kernel.cause)));
+        this.trouble("account", "status", job, JSON.stringify(Cause.squash(kernel.cause)));
         return undefined;
       }
       if (kernel.value.status !== KERNEL.submitted) return undefined;
       return { label: `Smart Contractor release job ${job}`, contract: at.contract, data: completeData(customer, await this.key(), job, await evidenceOf(merge)), gas: COMPLETE_GAS };
     });
-    if (released === "parked") return released;
+    if (released === "parked") {
+      await this.refused(job, "release");
+      return released;
+    }
     return released !== undefined && this.released(job, released.transaction, operator);
   }
 
@@ -975,10 +1087,13 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (settled !== "parked") return settled !== undefined;
     const elsewhere = await Effect.runPromiseExit(this.reader.settled(at, customer, budgetKey, job));
     if (Exit.isFailure(elsewhere)) {
-      console.error("account", "settled", job, JSON.stringify(Cause.squash(elsewhere.cause)));
+      this.trouble("account", "settled", job, JSON.stringify(Cause.squash(elsewhere.cause)));
       return settled;
     }
-    if (!elsewhere.value) return settled;
+    if (!elsewhere.value) {
+      await this.refused(job, "settle");
+      return settled;
+    }
     this.store.settleAccountCall(job, "settle", "done");
     return true;
   }
@@ -988,7 +1103,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (this.reader === undefined) return undefined;
     const found = await Effect.runPromiseExit(this.reader.addressOf(agent));
     if (Exit.isFailure(found)) {
-      console.error("account", "agent", agent, JSON.stringify(Cause.squash(found.cause)));
+      this.trouble("account", "agent", agent, JSON.stringify(Cause.squash(found.cause)));
       return undefined;
     }
     return found.value;
@@ -1001,7 +1116,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (this.reader === undefined || customer === undefined || at === undefined) return undefined;
     const found = await Effect.runPromiseExit(this.reader.jobId(at, customer, await this.key(), job));
     if (Exit.isFailure(found)) {
-      console.error("account", "job", job, JSON.stringify(Cause.squash(found.cause)));
+      this.trouble("account", "job", job, JSON.stringify(Cause.squash(found.cause)));
       return undefined;
     }
     return found.value === 0n ? undefined : found.value;
@@ -1083,11 +1198,13 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     const exit = await Effect.runPromiseExit(publish(await this.key(), this.store, this.topic));
     if (Exit.isSuccess(exit)) {
       this.writes.succeeded();
+      this.worked.add("hcs");
     } else {
-      console.error("hcs", JSON.stringify(Cause.squash(exit.cause)));
+      this.trouble("hcs", JSON.stringify(Cause.squash(exit.cause)));
       this.writes.failed();
     }
     await this.schedule(await this.current());
+    await this.report("hcs");
   }
 
   /** When the budget's next due day begins, if one is ahead. */
@@ -1233,7 +1350,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     });
     const found = await Effect.runPromiseExit(read);
     if (Exit.isFailure(found)) {
-      console.error("account", "refunds", JSON.stringify(Cause.squash(found.cause)));
+      this.trouble("account", "refunds", JSON.stringify(Cause.squash(found.cause)));
       return undefined;
     }
     return { account: at.contract, active: found.value.held.status === ACCOUNT_ACTIVE, calls: dueRefunds(at.contract, customer, key, found.value.held, found.value.jobs, Math.floor(Date.now() / 1000)) };
@@ -1548,9 +1665,10 @@ type GitHubReader = Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" |
 
 /** What reading a merge's check and recording its pass needs of the Worker's env. */
 type MergesEnv = GitHubReader &
-  Pick<GitHubEnv, "GITHUB_APP_SLUG"> & {
+  Pick<GitHubEnv, "GITHUB_APP_SLUG"> &
+  Alerting & {
     readonly DAY_LENGTH_MS: string;
-    readonly BUDGETS: { getByName(name: string): { passMergedCheck(job: number, app: string): Promise<PassOutcome> } };
+    readonly BUDGETS: { getByName(name: string): { passMergedCheck(job: number, app: string): Promise<PassOutcome>; key(): Promise<string> } };
   };
 
 const GITHUB_UNAVAILABLE: Handled = { status: 502, body: { error: "github_unavailable" } };
@@ -1743,7 +1861,9 @@ export class MergesDO extends DurableObject<MergesEnv> {
       )
       .toArray();
     for (const { installation, repository, slug, sha } of due) {
-      await readPasses(this.env, { installation, slug, sha }, await this.awaiting(repository, sha), (budget, job) => this.settled(budget, job));
+      const awaiting = await this.awaiting(repository, sha);
+      const read = await readPasses(this.env, { installation, slug, sha }, awaiting, (budget, job) => this.settled(budget, job));
+      await this.report(awaiting, read.ok);
       for (const { budget, job, tries } of this.ctx.storage.sql
         .exec<{ budget: string; job: number; tries: number }>("SELECT budget, job, tries FROM awaiting WHERE repository = ? AND sha = ? AND retry_at <= ?", repository, sha, now)
         .toArray()) {
@@ -1754,11 +1874,140 @@ export class MergesDO extends DurableObject<MergesEnv> {
     await this.schedule();
   }
 
+  // spec/index.md, "A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  /** Tells the alerts whether the check the budgets of `awaiting` wait on was read. */
+  private async report(awaiting: readonly Awaiting[], read: boolean): Promise<void> {
+    for (const budget of new Set(awaiting.map((waiting) => waiting.budget))) {
+      const alert = WATCHED.check(await this.env.BUDGETS.getByName(budget).key());
+      const alerts = this.env.ALERTS.getByName("alerts");
+      await (read ? alerts.cleared(alert.title) : alerts.failed(alert, false)).catch((error: unknown) => console.error("alert", alert.title, error));
+    }
+  }
+
   /** The alarm, at the next retry of a check not yet settled, if any. */
   private async schedule(): Promise<void> {
     const [next] = this.ctx.storage.sql.exec<{ at: number | null }>("SELECT MIN(retry_at) AS at FROM awaiting").toArray();
     if (next?.at === null || next?.at === undefined) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next.at);
+  }
+}
+
+/** What telling MultiAgency of a trouble needs of the Worker's env: the App, MultiAgency's own repository it opens issues on, and the accounts and the mirror node it watches. */
+type AlertsEnv = GitHubReader &
+  Pick<OperatorConfig, "NETWORK" | "OPERATOR_ACCOUNT"> & {
+    readonly CONTRACTOR_ACCOUNT: string;
+    readonly MIRROR_NODE?: string;
+    readonly ALERT_REPOSITORY?: string;
+    readonly DAY_LENGTH_MS: string;
+    readonly INSTALLATIONS: { getByName(name: string): { installation(slug: string): Promise<{ readonly installation: number } | undefined> } };
+  };
+
+const ALERT_LABEL = { name: "alert", color: "d93f0b", description: "Trouble the Worker found with the operator, its allowance or payments" };
+
+const issueFound = (found: { readonly open: boolean } | undefined): AlertIssue => (found === undefined ? "IssueNone" : found.open ? "IssueOpen" : "IssueClosed");
+
+// spec/index.md, "Story: Be told before money stops moving"
+/**
+ * Each trouble MultiAgency is told of, by its issue's title: since when it has failed with no success, until when, and
+ * whether a call reverted; and whether it was told. A trouble is told once, as an issue the App opens on MultiAgency's
+ * own repository, and again only once it has cleared and comes back.
+ */
+export class AlertsDO extends DurableObject<AlertsEnv> {
+  private readonly dayMs: number;
+
+  constructor(ctx: DurableObjectState, env: AlertsEnv) {
+    super(ctx, env);
+    if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
+    this.dayMs = Number(env.DAY_LENGTH_MS);
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS alerts (title TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL, reverted INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0)",
+    );
+  }
+
+  // spec/index.md, "A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  /** What the Worker retries failed again, or a call reverted: told once it keeps failing. */
+  async failed(alert: Alert, reverted: boolean): Promise<void> {
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const now = Date.now();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO alerts (title, first, last, reverted) VALUES (?, ?, ?, ?) ON CONFLICT (title) DO UPDATE SET last = excluded.last, reverted = MAX(reverted, excluded.reverted)",
+        alert.title,
+        now,
+        now,
+        reverted ? 1 : 0,
+      );
+      const [failure] = this.ctx.storage.sql.exec<{ first: number; last: number; reverted: number }>("SELECT first, last, reverted FROM alerts WHERE title = ?", alert.title).toArray();
+      if (failure !== undefined && keepsFailing({ first: failure.first, last: failure.last, reverted: failure.reverted === 1 }, this.dayMs)) await this.tell(alert);
+    });
+  }
+
+  /** What the Worker retries succeeded, or what it watches is fine again: a trouble that comes back is told anew. */
+  async cleared(title: string): Promise<void> {
+    this.ctx.storage.sql.exec("DELETE FROM alerts WHERE title = ?", title);
+  }
+
+  // spec/index.md, "The operator is low below 50 HBAR, and its allowance below a week's retainer"
+  /** Reads the operator's HBAR and what is left of its allowance from the revenue account, as the Worker's clock does once a day, and tells of either that is low. */
+  async watch(): Promise<void> {
+    const operator = this.env.OPERATOR_ACCOUNT;
+    if (operator === undefined) return;
+    const revenue = this.env.CONTRACTOR_ACCOUNT;
+    const mirror = mirrorOf(this.env);
+    const token = this.env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
+    const read = await Promise.all([mirror.tinybars(operator), mirror.allowance(revenue, operator, token)]).catch((error: unknown) => {
+      console.error("alert", "mirror", error);
+      return undefined;
+    });
+    if (read === undefined) return;
+    const [tinybars, units] = read;
+    const cents = Number(units / UNITS_PER_CENT);
+    await this.ctx.blockConcurrencyWhile(async () => {
+      for (const [alert, low] of [
+        [operatorAlert(operator, tinybars ?? 0), operatorLow(tinybars ?? 0)],
+        [allowanceAlert(revenue, operator, cents), allowanceLow(cents)],
+      ] as const) {
+        if (!low) {
+          await this.cleared(alert.title);
+          continue;
+        }
+        this.ctx.storage.sql.exec("INSERT INTO alerts (title, first, last, reverted) VALUES (?, ?, ?, 0) ON CONFLICT (title) DO UPDATE SET last = excluded.last", alert.title, Date.now(), Date.now());
+        await this.tell(alert);
+      }
+    });
+  }
+
+  // spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared"
+  /** Tells of a trouble on MultiAgency's repository unless it was told since it last cleared: opens its issue, reopens it, or comments on it. */
+  private async tell(alert: Alert): Promise<void> {
+    const [row] = this.ctx.storage.sql.exec<{ told: number }>("SELECT told FROM alerts WHERE title = ?", alert.title).toArray();
+    const told = row?.told === 1;
+    if (told) return;
+    const repository = this.env.ALERT_REPOSITORY;
+    if (repository === undefined) {
+      console.error("alert", "no repository to tell of it on", alert.title, alert.body);
+      return;
+    }
+    const installed = await this.env.INSTALLATIONS.getByName("installations").installation(repository.toLowerCase());
+    if (installed === undefined) {
+      console.error("alert", `the App is not installed on ${repository}`, alert.title);
+      return;
+    }
+    const posted = await readGitHub(
+      this.env,
+      installed.installation,
+      Effect.gen(function* () {
+        const slug = yield* repositorySlug(repository);
+        const found = yield* issueTitled(slug, ALERT_LABEL.name, alert.title);
+        const step = alertStep(told, true, issueFound(found));
+        if (step === "Opening") {
+          yield* ensureLabel(slug, ALERT_LABEL);
+          yield* openIssue(slug, { title: alert.title, body: alert.body, labels: [ALERT_LABEL.name] });
+        }
+        if (step === "Reopening" && found !== undefined) yield* reopenIssue(slug, found.number);
+        if ((step === "Reopening" || step === "Commenting") && found !== undefined) yield* commentOn(slug, found.number, alert.body);
+      }),
+    );
+    if (posted.ok) this.ctx.storage.sql.exec("UPDATE alerts SET told = 1 WHERE title = ?", alert.title);
   }
 }
 
@@ -2203,7 +2452,7 @@ const secured = (response: Response): Response => {
   return new Response(response.body, { status: response.status, headers });
 };
 
-const mirrorOf = (env: SmartContractorEnv) => mirrorNode(env.MIRROR_NODE ?? mirrorNodeUrlForNetwork(env.NETWORK));
+const mirrorOf = (env: { readonly MIRROR_NODE?: string; readonly NETWORK: string }) => mirrorNode(env.MIRROR_NODE ?? mirrorNodeUrlForNetwork(env.NETWORK));
 
 const linkedBody = (read: BodyRead) => {
   if (!read.ok || !isRecord(read.data)) return undefined;
@@ -2633,6 +2882,10 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
 };
 
 const worker = {
+  // spec/index.md, "The operator is low below 50 HBAR, and its allowance below a week's retainer"
+  scheduled(_controller: ScheduledController, env: SmartContractorEnv, ctx: ExecutionContext): void {
+    ctx.waitUntil(env.ALERTS.getByName("alerts").watch());
+  },
   async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health") {

@@ -255,6 +255,24 @@ As soon as a job is owed, its check passed and the customer merged it, the budge
   sent as the Contractor in the operator's name. Until then it sends the same transfer again from its alarm, and signs a
   new one only once the network or the mirror node shows the first never ran. No HTTP route releases a fee.
 
+### Alerts
+
+The Worker tells MultiAgency of trouble before money stops moving, as an issue the App opens on this repository,
+labelled `alert`, saying what is wrong, with which account or budget, and what to do. Once a day, at noon UTC, its cron
+reads the operator's HBAR and what is left of the revenue account's USDC allowance to it from the mirror node:
+
+| Alert | When | Why that line |
+|---|---|---|
+| The operator is low on HBAR | below 50 HBAR | it pays the fee of every transaction the Worker sends; a build job's client account calls, the costliest, take under a million gas, so 50 HBAR pays for dozens and leaves days to top it up |
+| The allowance is low | below 8 USDC | a week's retainer, the most MultiAgency pays in write and starter fees on one budget |
+| Payouts, client account calls, HCS writes or check reads keep failing for a budget | failing with no success since for a quarter of an hour (check reads: of the Worker's day) | past several retries, so a single failure never alerts |
+| A client account call reverted for a budget | at once | it is retried only the next UTC day |
+
+Each alert is one issue, found again by its title, which names a budget only by its key. While the trouble lasts nothing
+more is posted; once it has cleared and comes back, the Worker reopens the closed issue, or comments on the open one.
+Top the operator up by sending it HBAR, and the allowance by approving more USDC to it from the revenue account. Only
+production posts alerts here; a personal stage only logs them, and the deploy tests post to their fake GitHub.
+
 The shell is [VibeLang](https://github.com/smithersai/vibelang): TypeScript syntax in which an `effect` function
 returns an [Effect](https://effect.website). `gen/index.ts` and `src/ledger.ts` stay TypeScript, because they are what
 the proofs are about.
