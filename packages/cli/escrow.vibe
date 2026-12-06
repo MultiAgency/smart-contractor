@@ -13,12 +13,12 @@ export effect function deployEscrow(contractor: string) {
   const key = Option.getOrUndefined(try Config.option(Config.Redacted("ESCROW_DEPLOYER_KEY")))
   if (key === undefined) throw new NoDeployerKey()
   const source = try (try FileSystem.FileSystem).readFileString("contracts/Escrow.sol")
-  const { usdc, rpc, chainId, maxJobs, maxReleasePerCall, maxReleasePerDay } = testnetEscrow
+  const { usdc, rpc, chainId, maxReleasePerCall, maxReleasePerDay } = testnetEscrow
   const { abi, bytecode } = try Effect.try({ try: () => compile({ "Escrow.sol": source }).Escrow, catch: (error) => new NotDeployed({ reason: String(error) }) })
   const wallet = try Effect.try({ try: () => new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId)), catch: () => new NotDeployed({ reason: "ESCROW_DEPLOYER_KEY is not a hex ECDSA private key" }) })
   const deployed = try tryPromise({
     try: async () => {
-      const deploying = await new ContractFactory(abi as never, bytecode, wallet).deploy(usdc, contractor, maxJobs, maxReleasePerCall, maxReleasePerDay, { gasLimit: 2_000_000 })
+      const deploying = await new ContractFactory(abi as never, bytecode, wallet).deploy(usdc, contractor, maxReleasePerCall, maxReleasePerDay, { gasLimit: 2_000_000 })
       await deploying.waitForDeployment()
       return { address: await deploying.getAddress(), transaction: deploying.deploymentTransaction()?.hash ?? "" }
     },
@@ -36,7 +36,6 @@ export effect function deployEscrow(contractor: string) {
     address: deployed.address,
     contractor,
     usdc,
-    maxJobs,
     maxReleasePerCall: String(maxReleasePerCall),
     maxReleasePerDay: String(maxReleasePerDay),
     deployed: deployed.transaction,

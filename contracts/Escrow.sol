@@ -54,7 +54,6 @@ contract Escrow is IEscrow {
 
     address public immutable usdc;
     address public immutable contractor;
-    uint8 public immutable maxJobs;
     uint64 public immutable maxReleasePerCall;
     uint64 public immutable maxReleasePerDay;
 
@@ -82,13 +81,12 @@ contract Escrow is IEscrow {
     error AssociateFailed(int64 responseCode);
     error TransferFailed();
 
-    constructor(address usdc_, address contractor_, uint8 maxJobs_, uint64 maxReleasePerCall_, uint64 maxReleasePerDay_) {
-        if (usdc_ == address(0) || contractor_ == address(0) || maxJobs_ == 0 || maxReleasePerCall_ == 0 || maxReleasePerCall_ > maxReleasePerDay_) {
+    constructor(address usdc_, address contractor_, uint64 maxReleasePerCall_, uint64 maxReleasePerDay_) {
+        if (usdc_ == address(0) || contractor_ == address(0) || maxReleasePerCall_ == 0 || maxReleasePerCall_ > maxReleasePerDay_) {
             revert BadConfig();
         }
         usdc = usdc_;
         contractor = contractor_;
-        maxJobs = maxJobs_;
         maxReleasePerCall = maxReleasePerCall_;
         maxReleasePerDay = maxReleasePerDay_;
     }
@@ -200,7 +198,7 @@ contract Escrow is IEscrow {
     }
 
     function _job(bytes32 budget, uint8 job) private view returns (Job storage) {
-        if (job == 0 || job > maxJobs) revert NoSuchJob();
+        if (job == 0) revert NoSuchJob();
         return jobs[budget][job];
     }
 

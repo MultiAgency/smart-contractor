@@ -30,7 +30,7 @@ interface Event {
 
 type Outcome = { readonly ok: true; readonly result: readonly unknown[]; readonly events: readonly Event[] } | { readonly ok: false; readonly error: string };
 
-const world = async (config: { maxJobs?: number; perCall?: bigint; perDay?: bigint } = {}) => {
+const world = async (config: { perCall?: bigint; perDay?: bigint } = {}) => {
   const common = new Common({ chain: Mainnet, hardfork: Hardfork.Cancun });
   const evm = await createEVM({ common });
   let now = 1_800_000_000;
@@ -44,8 +44,8 @@ const world = async (config: { maxJobs?: number; perCall?: bigint; perDay?: bigi
   };
   const token = await deploy(people.deployer, compiled.TestUsdc.bytecode);
   if (token === undefined) throw new Error("TestUsdc did not deploy");
-  const args = [token, people.contractor, config.maxJobs ?? 3, config.perCall ?? caps.perCall, config.perDay ?? caps.perDay] as const;
-  const escrow = await deploy(people.contractor, compiled.Escrow.bytecode, AbiCoder.defaultAbiCoder().encode(["address", "address", "uint8", "uint64", "uint64"], args));
+  const args = [token, people.contractor, config.perCall ?? caps.perCall, config.perDay ?? caps.perDay] as const;
+  const escrow = await deploy(people.contractor, compiled.Escrow.bytecode, AbiCoder.defaultAbiCoder().encode(["address", "address", "uint64", "uint64"], args));
   if (escrow === undefined) throw new Error("Escrow did not deploy");
 
   const send = async (abi: Interface, to: string, as: Person, method: string, values: readonly unknown[]): Promise<Outcome> => {
@@ -152,21 +152,20 @@ describe('The escrow holds a budget (spec/index.md, "Story: Fund a budget")', ()
     expect(await w.call("eve", "associate")).toEqual(refused("AssociateFailed"));
   });
 
-  it("refuses a deployment with no token, no Contractor, no jobs, or a per-call cap above the daily one", async () => {
+  it("refuses a deployment with no token, no Contractor, or a per-call cap above the daily one", async () => {
     const w = await world();
     const coder = AbiCoder.defaultAbiCoder();
-    const types = ["address", "address", "uint8", "uint64", "uint64"];
+    const types = ["address", "address", "uint64", "uint64"];
     const deploys = [
-      [w.token, people.contractor, 3, caps.perCall, caps.perDay],
-      ["0x" + "00".repeat(20), people.contractor, 3, caps.perCall, caps.perDay],
-      [w.token, "0x" + "00".repeat(20), 3, caps.perCall, caps.perDay],
-      [w.token, people.contractor, 0, caps.perCall, caps.perDay],
-      [w.token, people.contractor, 3, 0, caps.perDay],
-      [w.token, people.contractor, 3, caps.perDay + 1n, caps.perDay],
+      [w.token, people.contractor, caps.perCall, caps.perDay],
+      ["0x" + "00".repeat(20), people.contractor, caps.perCall, caps.perDay],
+      [w.token, "0x" + "00".repeat(20), caps.perCall, caps.perDay],
+      [w.token, people.contractor, 0, caps.perDay],
+      [w.token, people.contractor, caps.perDay + 1n, caps.perDay],
     ];
     const made = [];
     for (const args of deploys) made.push((await w.deploy(people.eve, compiled.Escrow.bytecode, coder.encode(types, args))) !== undefined);
-    expect(made).toEqual([true, false, false, false, false, false]);
+    expect(made).toEqual([true, false, false, false, false]);
   });
 });
 
@@ -184,7 +183,6 @@ describe('The Contractor hires agents from the budget (spec/index.md, "Story: Hi
     const soon = w.now + day;
     expect(await w.commit(id, 1, "ben", usdc(10), soon, "ana")).toEqual(refused("NotContractor"));
     expect(await w.commit(id, 0, "ben", usdc(10), soon)).toEqual(refused("NoSuchJob"));
-    expect(await w.commit(id, 4, "ben", usdc(10), soon)).toEqual(refused("NoSuchJob"));
     expect(await w.call("contractor", "commit", budgetOf(id), 1, "0x" + "00".repeat(20), usdc(10), soon)).toEqual(refused("NoAgent"));
     expect(await w.commit(id, 1, "ben", 0n, soon)).toEqual(refused("ZeroAmount"));
     expect(await w.commit(id, 1, "ben", caps.perCall + 1n, soon)).toEqual(refused("FeeOverCallCap"));
@@ -202,11 +200,15 @@ describe('The Contractor hires agents from the budget (spec/index.md, "Story: Hi
     expect(await w.commit(id, 1, "ben", usdc(10), w.now + day)).toEqual(refused("NotActive"));
   });
 
-  it("takes the number of jobs from its deployment", async () => {
-    const w = await world({ maxJobs: 5 });
-    await w.fund("ana", id, usdc(100), w.now + 7 * day);
-    expect(await w.commit(id, 5, "ben", usdc(10), w.now + day)).toMatchObject({ ok: true });
-    expect(await w.commit(id, 6, "ben", usdc(10), w.now + day)).toEqual(refused("NoSuchJob"));
+  it("hires any job from 1 to 255, and pays it", async () => {
+    const { w } = await funded();
+    const soon = w.now + day;
+    expect(await w.commit(id, 4, "ben", usdc(10), soon)).toMatchObject({ ok: true, events: [{ name: "Committed", args: { job: 4n } }] });
+    expect(await w.commit(id, 255, "cat", usdc(20), soon)).toMatchObject({ ok: true, events: [{ name: "Committed", args: { job: 255n } }] });
+    expect(await w.release(id, 255)).toMatchObject({ ok: true, events: [{ name: "Released", args: { job: 255n, fee: usdc(20) } }] });
+    expect(await w.job(id, 4)).toMatchObject({ status: JobStatus.Committed, fee: usdc(10) });
+    expect(await w.balance("cat")).toBe(usdc(20));
+    await conserved(w, [id]);
   });
 });
 
@@ -229,7 +231,7 @@ describe('The Contractor pays what is owed (spec/index.md, "Story: Pay what is o
     expect(await w.release(id, 1, "ana")).toEqual(refused("NotContractor"));
     expect(await w.release(id, 1, "ben")).toEqual(refused("NotContractor"));
     expect(await w.release(id, 2)).toEqual(refused("NotCommitted"));
-    expect(await w.release(id, 9)).toEqual(refused("NoSuchJob"));
+    expect(await w.release(id, 0)).toEqual(refused("NoSuchJob"));
   });
 
   it("keeps the job owed when the agent cannot take USDC, so a later release pays it", async () => {
@@ -341,7 +343,7 @@ describe('The money adds up (spec/index.md, "Story: Trust the money"; spec/index
     const callers = ["contractor", "ana", "bob", "eve"] as const;
     for (let step = 0; step < 150; step += 1) {
       const budget = ids[next(ids.length)];
-      const job = 1 + next(3);
+      const job = [1, 2, 4, 255][next(4)];
       const as = callers[next(callers.length)];
       switch (next(7)) {
         case 0: await w.commit(budget, job, "ben", usdc(1 + next(120)), w.now + 1 + next(12 * day), as); break;
