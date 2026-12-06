@@ -163,7 +163,7 @@ function Services() {
 
 function Landing() {
   return (
-    <Shell>
+    <Shell float>
       <main>
         <Hero />
         <HowItWorks />

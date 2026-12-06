@@ -118,3 +118,5 @@ export const bullets = (text: string) =>
     .filter((line) => line !== "");
 
 export const stage = (issue: Issue) => (issue.state === "closed" ? "Closed" : issue.labels.includes("agent-ready") ? "Open" : issue.labels.includes("proposed") ? "Draft" : "Other");
+
+export const plain = (text: string) => text.replace(/\*\*|`/g, "");

@@ -72,7 +72,7 @@ async function readBooks(id: string): Promise<Books> {
   const answer = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin" });
   if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
   const body = (await answer.json()) as { readonly budget: Budget; readonly log: readonly Sent[] };
-  return { kind: "found", id, budget: body.budget, log: body.log };
+  return { kind: "found", id, budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick") };
 }
 
 export function useBooks(source: { readonly repository?: Repository; readonly id?: string }, refresh: unknown = undefined): Books {

@@ -154,3 +154,93 @@ body { @apply bg-background font-sans text-foreground antialiased; }
   .word-cycle > :not(:first-child) { visibility: hidden; }
   .steps > li, .step-title, .step-detail { transition: none; }
 }
+
+.ico-move { transform-box: fill-box; transform-origin: center; transition: transform 0.32s var(--ease-spring); }
+:is(a, button, .ico-host):is(:hover, :focus-visible, [aria-current="page"], [aria-selected="true"]) .ico-move { transform: var(--to); }
+
+.testnet {
+  background-color: var(--color-amber-soft);
+  background-image: repeating-linear-gradient(-45deg, rgb(110 70 0 / 0.03) 0 8px, transparent 8px 16px);
+  background-size: 22.6px 22.6px;
+}
+
+.shimmer {
+  background: linear-gradient(90deg, var(--color-muted) 0%, #fafafb 50%, var(--color-muted) 100%);
+  background-size: 200% 100%;
+}
+
+.check-draw path { stroke-dasharray: 1; stroke-dashoffset: 0; }
+
+.coin-shine { background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / 0.45) 50%, transparent 65%); background-size: 250% 100%; background-position: 120% 0; }
+
+dialog.sheet::backdrop { background: rgb(11 11 12 / 0.3); backdrop-filter: blur(4px); }
+
+.lift { transition: translate 0.35s var(--ease-spring), box-shadow 0.35s ease-out, border-color 0.2s; }
+.lift:hover { translate: 0 -2px; box-shadow: 0 10px 30px -12px rgb(11 11 12 / 0.18); }
+
+.nudge { transition: translate 0.3s var(--ease-spring); display: inline-block; }
+:is(a, button, tr):hover .nudge { translate: 3px 0; }
+
+.caret { display: inline-block; width: 0.55em; height: 1.1em; vertical-align: -0.15em; background: currentColor; }
+
+@keyframes rise-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
+@keyframes hatch { to { background-position: 22.6px 0; } }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes pop { 0% { scale: 0.6; } 60% { scale: 1.12; } 100% { scale: 1; } }
+@keyframes live { 0% { scale: 1; opacity: 0.6; } 80%, 100% { scale: 2.6; opacity: 0; } }
+@keyframes coin-spin { from { rotate: y -180deg; } to { rotate: y 0deg; } }
+@keyframes shine { 0%, 70% { background-position: 120% 0; } 100% { background-position: -120% 0; } }
+@keyframes sheet-up { from { opacity: 0; translate: 0 24px; scale: 0.98; } to { opacity: 1; translate: 0 0; scale: 1; } }
+@keyframes sheet-drop { from { translate: 0 -24px; opacity: 0; } to { translate: 0 0; opacity: 1; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes scribble { 0%, 100% { translate: 0 0; rotate: -12deg; } 25% { translate: -10px 3px; rotate: -16deg; } 50% { translate: -4px -1px; rotate: -10deg; } 75% { translate: -14px 2px; rotate: -15deg; } }
+@keyframes type { 0% { width: 0; } 60%, 100% { width: 75%; } }
+@keyframes pulse-draw { 0% { stroke-dashoffset: 1; } 55%, 80% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1; } }
+@keyframes wire { to { stroke-dashoffset: -12; } }
+@keyframes glow { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@keyframes slide-out { 0%, 15% { translate: -24px 6px; opacity: 0; } 45%, 100% { translate: 0 0; opacity: 1; } }
+@keyframes seq { 0%, 4% { background: var(--color-card); border-color: var(--color-border); scale: 1; } 10% { background: var(--color-lime); border-color: var(--color-foreground); scale: 1.35; } 18%, 82% { background: var(--color-lime); border-color: var(--color-foreground); scale: 1; } 92%, 100% { background: var(--color-card); border-color: var(--color-border); } }
+@keyframes blink { 50% { opacity: 0; } }
+@keyframes shadow-breathe { from { scale: 1; opacity: 0.12; } to { scale: 0.7; opacity: 0.06; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .enter > * { animation: rise-in 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  .enter > :nth-child(2) { animation-delay: 40ms; }
+  .enter > :nth-child(3) { animation-delay: 80ms; }
+  .enter > :nth-child(4) { animation-delay: 120ms; }
+  .enter > :nth-child(n + 5) { animation-delay: 160ms; }
+  .stagger > * { animation: rise-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  .stagger > :nth-child(2) { animation-delay: 60ms; }
+  .stagger > :nth-child(3) { animation-delay: 120ms; }
+  .stagger > :nth-child(4) { animation-delay: 180ms; }
+  .stagger > :nth-child(5) { animation-delay: 240ms; }
+  .stagger > :nth-child(n + 6) { animation-delay: 300ms; }
+  .testnet { animation: hatch 3s linear infinite; }
+  .shimmer { animation: shimmer 1.4s linear infinite; }
+  .check-draw path { animation: draw 0.45s 0.1s ease-out both; }
+  .pop { animation: pop 0.45s var(--ease-spring) both; }
+  .live-ring { animation: live 1.8s ease-out infinite; }
+  .coin-spin { animation: coin-spin 0.9s var(--ease-spring) both; }
+  .coin-shine { animation: shine 4s ease-in-out infinite; }
+  dialog.sheet[open] { animation: sheet-up 0.45s var(--ease-spring) both; }
+  dialog.sheet[open]::backdrop { animation: fade 0.3s ease-out both; }
+  .sheet-drop { animation: sheet-drop 0.4s var(--ease-spring) both; }
+  .fade-in { animation: fade 0.25s ease-out both; }
+  .scribble { animation: scribble 3.2s ease-in-out infinite; }
+  .type-caret { animation: type 3.2s ease-out infinite; }
+  .pulse-draw { stroke-dasharray: 1; animation: pulse-draw 3.6s ease-in-out infinite; }
+  .wire { animation: wire 1.2s linear infinite; }
+  .plug-glow { animation: glow 1.6s ease-in-out infinite; }
+  .slide-out { animation: slide-out 2.4s var(--ease-spring) both; }
+  .seq-dot { animation: seq 6s ease-out infinite; }
+  .caret { animation: blink 1.05s steps(1) infinite; }
+  .coin-shadow { animation: shadow-breathe 5s ease-in-out infinite alternate; }
+  .slide-pill { transition: translate 0.45s var(--ease-spring), opacity 0.2s; }
+  .fill-bar { transition: width 0.8s var(--ease-spring); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ico-move, .lift, .nudge { transition: none; }
+  .type-caret { width: 75%; }
+}
