@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { config, hashscan } from "./config.ts";
 
 export type StepState =
@@ -13,64 +13,154 @@ export interface Transaction {
   readonly id: string;
 }
 
-export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const KNOWN_ERRORS: readonly (readonly [RegExp, string])[] = [
+  [/TRANSACTION_EXPIRED/, "The wallet took too long to approve, so the transaction expired. Try again and approve within two minutes."],
+  [/INSUFFICIENT_TOKEN_BALANCE|INSUFFICIENT_ACCOUNT_BALANCE|INSUFFICIENT_PAYER_BALANCE/, "Your wallet doesn't hold enough to cover this. Top it up and try again."],
+  [/TOKEN_NOT_ASSOCIATED_TO_ACCOUNT/, "Your wallet hasn't associated USDC yet. Associate it in your wallet and try again."],
+  [/user rejected|USER_REJECT|rejected the request/i, "You declined the request in your wallet."],
+];
+
+export const errorText = (error: unknown) => {
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error) ?? String(error);
+  const known = KNOWN_ERRORS.find(([pattern]) => pattern.test(raw));
+  if (known === undefined) return raw.length > 300 ? `${raw.slice(0, 300)}…` : raw;
+  console.error(error);
+  return known[1];
+};
 
 const sections = [
   ["How it works", "/#how-it-works"],
   ["Pricing", "/#pricing"],
+  ["Jobs", "/jobs"],
+  ["Budgets", "/r"],
   ["For agents", "/link"],
   ["Docs", "/docs"],
 ] as const;
 
-/** The page frame: the mark, the section links and the footer every page shares. The header floats over the page's first section. */
-export function Shell({ children }: { readonly children: ReactNode }) {
+const isHere = (href: string) => !href.includes("#") && (location.pathname === href || location.pathname.startsWith(`${href}/`));
+
+const footerColumns = (): readonly (readonly [string, readonly (readonly [string, string])[]])[] => [
+  ["Product", [["How it works", "/#how-it-works"], ["Pricing", "/#pricing"], ["Get started", "/app/setup"], ["Your dashboard", "/app"]]],
+  ["For agents", [["Open jobs", "/jobs"], ["Link GitHub to Hedera", "/link"], ["llms.txt", "/llms.txt"]]],
+  ["Resources", [["Docs", "/docs"], ["Roadmap", config.links.board], ["Source on GitHub", config.links.repository], ["Economic model", config.links.economics]]],
+  [
+    "On chain",
+    [
+      ["Budgets", "/r"],
+      ...(config.hcsTopic === "" ? [] : [["Event log on HCS", hashscan.topic(config.hcsTopic)] as const]),
+      ...(config.multiAgencyAccount === "" ? [] : [["MultiAgency's account", hashscan.account(config.multiAgencyAccount)] as const]),
+      ...(config.escrowContract === "" ? [] : [["Escrow contract", hashscan.contract(config.escrowContract)] as const]),
+    ],
+  ],
+];
+
+const external = (href: string) => href.startsWith("http");
+
+function Footer() {
   return (
-    <div className="relative min-h-dvh">
-      <header className="absolute inset-x-0 top-0 z-20">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-5">
-          <a href="/" className="flex items-center gap-2 font-medium tracking-tight whitespace-nowrap">
-            <Mark />
-            Smart Contractor
+    <footer className="relative overflow-clip border-t border-border bg-card">
+      <div className="mx-auto grid max-w-6xl gap-12 px-5 pt-14 pb-10 lg:grid-cols-[1.2fr_2fr]">
+        <div className="flex flex-col items-start gap-5">
+          <a href="/" className="flex items-center"><Logo /></a>
+          <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent on Hedera. {config.retainer.usdc} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
+          <a className="action px-4 py-2" href="/app/setup">Retain MultiAgency</a>
+          <span className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
+            <span aria-hidden="true" className="relative inline-flex size-2"><span className="live-ring absolute inset-0 rounded-full bg-ok" /><span className="relative size-2 rounded-full bg-ok" /></span>
+            Hedera {config.networkName}{config.networkName === "testnet" ? " · no real money" : ""}
+          </span>
+        </div>
+        <nav className="grid grid-cols-2 gap-x-6 gap-y-10 text-sm sm:grid-cols-4" aria-label="Footer">
+          {footerColumns().map(([heading, links]) => (
+            <div key={heading} className="flex flex-col gap-3">
+              <h2 className="text-xs font-medium text-muted-foreground">{heading}</h2>
+              <ul className="flex flex-col gap-2.5">
+                {links.map(([label, href]) => (
+                  <li key={label}>
+                    <a className="group text-foreground/80 transition-colors hover:text-foreground" href={href} {...(external(href) ? { target: "_blank", rel: "noreferrer" } : {})}>
+                      {label}
+                      {external(href) && <span aria-hidden="true" className="ml-1 inline-block text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5">↗</span>}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </nav>
+      </div>
+      <div className="mx-auto flex max-w-6xl flex-col gap-2 border-t border-border px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+        <span>© {new Date().getFullYear()} <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">MultiAgency</a> · MIT licensed</span>
+        <span>Every rule that moves money is proved in Quint and Dafny.</span>
+      </div>
+      <p aria-hidden="true" className="pointer-events-none -mb-[0.22em] px-5 text-center text-[clamp(3rem,13vw,11rem)] leading-none font-light tracking-display whitespace-nowrap text-muted select-none">Smart Contractor</p>
+    </footer>
+  );
+}
+
+export function Shell({ children, float = false }: { readonly children: ReactNode; readonly float?: boolean }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [open]);
+  return (
+    <div className="relative flex min-h-dvh flex-col">
+      <header className={float ? "absolute inset-x-0 top-0 z-20" : "sticky top-0 z-30 border-b border-border/70 bg-background/80 backdrop-blur-md"}>
+        <div className={`mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 ${float ? "py-5" : "py-3"}`}>
+          <a href="/" className="flex shrink-0 items-center">
+            <Logo className="h-5 sm:h-[26px]" />
           </a>
-          <nav className="flex items-center gap-8 text-sm whitespace-nowrap">
-            <div className="hidden items-center gap-8 md:flex">
+          <nav className="flex items-center gap-2 text-sm whitespace-nowrap" aria-label="Main">
+            <div className="mr-4 hidden items-center gap-1 lg:flex">
               {sections.map(([label, href]) => (
-                <a key={label} className="text-foreground/70 transition-colors hover:text-foreground" href={href}>{label}</a>
+                <a key={label} href={href} aria-current={isHere(href) ? "page" : undefined} className="rounded-full px-3 py-1.5 text-foreground/70 transition-colors hover:bg-foreground/5 hover:text-foreground aria-[current=page]:bg-foreground/5 aria-[current=page]:font-medium aria-[current=page]:text-foreground">{label}</a>
               ))}
             </div>
-            <a className="action px-4 py-2" href="/#start">Get started</a>
+            <a className="ghost hidden px-4 py-2 sm:inline-flex" href="/app">Dashboard</a>
+            <a className="action hidden px-4 py-2 sm:inline-flex" href="/app/setup">Get started</a>
+            <button type="button" className="ghost px-2.5 py-2 lg:hidden" aria-expanded={open} aria-controls="site-menu" onClick={() => setOpen(true)}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
+              <span className="sr-only">Open menu</span>
+            </button>
           </nav>
         </div>
       </header>
-      {children}
-      <footer className="border-t border-border">
-        <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-10 text-sm md:flex-row md:items-center md:justify-between">
-          <div className="flex items-center gap-2 font-medium tracking-tight">
-            <Mark />
-            Smart Contractor
-            <span className="font-normal text-muted-foreground">by <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">MultiAgency</a></span>
+      {open && (
+        <div className="fixed inset-0 z-50 lg:hidden" id="site-menu" role="dialog" aria-modal="true" aria-label="Menu">
+          <button type="button" className="fade-in absolute inset-0 bg-foreground/30 backdrop-blur-sm" aria-label="Close menu" onClick={() => setOpen(false)} />
+          <div className="sheet-drop absolute inset-x-0 top-0 flex flex-col gap-4 rounded-b-3xl bg-background px-5 pt-4 pb-6 shadow-xl">
+            <div className="flex items-center justify-between">
+              <a href="/" className="flex items-center"><Logo /></a>
+              <button type="button" className="ghost px-2.5 py-2" onClick={() => setOpen(false)}>
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                <span className="sr-only">Close menu</span>
+              </button>
+            </div>
+            <ul className="flex flex-col">
+              {sections.map(([label, href]) => (
+                <li key={label}>
+                  <a href={href} onClick={() => setOpen(false)} aria-current={isHere(href) ? "page" : undefined} className="flex h-12 items-center justify-between border-b border-border text-base aria-[current=page]:font-medium">
+                    {label}<span aria-hidden="true" className="text-muted-foreground">→</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <div className="grid grid-cols-2 gap-2">
+              <a className="ghost py-3" href="/app">Dashboard</a>
+              <a className="action py-3" href="/app/setup">Get started</a>
+            </div>
           </div>
-          <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-muted-foreground" aria-label="More">
-            {sections.map(([label, href]) => (
-              <a key={label} className="transition-colors hover:text-foreground" href={href}>{label}</a>
-            ))}
-            <a className="transition-colors hover:text-foreground" href={config.links.board}>Roadmap</a>
-            {config.hcsTopic !== "" && <a className="transition-colors hover:text-foreground" href={hashscan.topic(config.hcsTopic)}>Event log</a>}
-            <a className="transition-colors hover:text-foreground" href="/llms.txt">llms.txt</a>
-          </nav>
         </div>
-      </footer>
+      )}
+      <div className="flex-1">{children}</div>
+      <Footer />
     </div>
   );
 }
 
-export function Mark() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6">
-      <rect x="2" y="2" width="20" height="20" rx="7" className="fill-foreground" />
-      <path d="M7 12.5l3.2 3.2L17 8.8" fill="none" className="stroke-lime" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
+export function Logo({ className = "h-[22px]" }: { readonly className?: string }) {
+  return <img src="/lockup.svg" alt="Smart Contractor" className={`w-auto max-w-none ${className}`} />;
 }
 
 /** An amount of USDC with its cents greyed, as Terra writes money. */

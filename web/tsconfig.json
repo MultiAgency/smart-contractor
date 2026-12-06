@@ -12,5 +12,6 @@
     "types": ["vite/client"]
   },
   "include": ["./**/*.ts", "./**/*.tsx"],
-  "exclude": ["dist"]
+  "exclude": ["dist"],
+  "vibe": { "sidecarDir": "../.vibe/declarations" }
 }

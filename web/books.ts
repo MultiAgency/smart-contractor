@@ -1,0 +1,148 @@
+import { useEffect, useState } from "react";
+import { legacyBudgetId } from "../src/github/repository.ts";
+import { type Repository, budgetId, currentBudget, parseRepository } from "./contractor.ts";
+import { keep, stored } from "./github.ts";
+
+export interface Job {
+  readonly kind: string;
+  readonly status: string;
+  readonly agent: string;
+  readonly fee: number;
+  readonly deadline: number;
+  readonly passed: boolean;
+  readonly merged: boolean;
+  readonly tx: string;
+}
+
+export interface Budget {
+  readonly status: string;
+  readonly customer: string;
+  readonly retainer: number;
+  readonly funded: number;
+  readonly uncommitted: number;
+  readonly refunded: number;
+  readonly periodEnd: number;
+  readonly now: number;
+  readonly jobs: Record<string, Job>;
+  readonly buildCommitted: number;
+  readonly buildPaid: number;
+}
+
+export interface Sent {
+  readonly event: { readonly type: string; readonly amount?: number; readonly fee?: number; readonly job?: number; readonly tx?: string; readonly who?: string };
+  readonly by: string;
+}
+
+export type Books =
+  | { readonly kind: "none" }
+  | { readonly kind: "loading" }
+  | { readonly kind: "found"; readonly id: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly updating: boolean }
+  | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
+
+export const cents = (value: number) => value / 100;
+
+export const untouched = (budget: Budget) => budget.retainer === 0 && budget.funded === 0;
+
+export function describe({ event, by }: Sent): string {
+  const usdc = (value: number | undefined) => (value === undefined ? "" : ` ${cents(value).toFixed(2)} USDC`);
+  switch (event.type) {
+    case "retain":
+      return `${by} paid the retainer,${usdc(event.amount)}`;
+    case "fund":
+      return `${by} funded the budget with${usdc(event.amount)}`;
+    case "commit":
+      return `${by} hired an agent for job ${event.job} at${usdc(event.fee)}`;
+    case "passCheck":
+      return `Job ${event.job}'s check passed`;
+    case "merge":
+      return `Job ${event.job}'s pull request merged`;
+    case "release":
+      return `Job ${event.job}'s fee was paid to its agent`;
+    case "expire":
+      return `Job ${event.job} expired; a build job's fee is refunded to the customer`;
+    case "stop":
+      return `${by} stopped the budget; what was uncommitted came back`;
+    case "close":
+      return `${by} closed the budget`;
+    case "endPeriod":
+      return "The week ended; what was left came back";
+    default:
+      return event.type;
+  }
+}
+
+export const patience = 8000;
+
+interface Page {
+  readonly budget: Budget;
+  readonly log: readonly Sent[];
+}
+
+async function readPage(id: string): Promise<Page> {
+  const answer = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin", signal: AbortSignal.timeout(patience) }).catch((error: unknown) => {
+    throw new Error(error instanceof DOMException && error.name === "TimeoutError" ? `The Contractor's books didn't answer within ${patience / 1000} seconds` : "Couldn't reach the Contractor's books");
+  });
+  if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
+  const body = (await answer.json()) as Page;
+  return { budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick") };
+}
+
+type Found = Extract<Books, { kind: "found" }>;
+
+const asking = new Map<string, Promise<Found>>();
+
+const remembered = (key: string): Found | undefined => {
+  const saved = stored(`books:${key}`);
+  return saved === undefined ? undefined : { ...(saved as Found), updating: true };
+};
+
+function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found> {
+  const known = asking.get(key);
+  if (known !== undefined) return known;
+  const asked = (source.id !== undefined ? readPage(source.id).then((page) => ({ id: source.id!, page })) : currentBudget(source.repository!, new Date(), readPage).then(({ id, body }) => ({ id, page: body! })))
+    .then(({ id, page }): Found => ({ kind: "found", id, budget: page.budget, log: page.log, updating: false }))
+    .finally(() => asking.delete(key));
+  asking.set(key, asked);
+  asked.then((found) => keep(`books:${key}`, found)).catch(() => undefined);
+  return asked;
+}
+
+const keyOf = (source: { readonly repository?: Repository; readonly id?: string }) => source.id ?? (source.repository === undefined ? undefined : `${budgetId(source.repository, new Date())}@${source.repository.owner}/${source.repository.name}`);
+
+export const prefetchBooks = (repository: Repository | undefined) => {
+  const key = keyOf({ repository });
+  if (key !== undefined && remembered(key) === undefined) lookUp(key, { repository }).catch(() => undefined);
+};
+
+export function useBooks(source: { readonly repository?: Repository; readonly id?: string }, refresh: unknown = undefined): Books {
+  const key = keyOf(source);
+  const [attempt, setAttempt] = useState(0);
+  const first = (): Books => (key === undefined ? { kind: "none" } : remembered(key) ?? { kind: "loading" });
+  const [held, setHeld] = useState(() => ({ key, books: first() }));
+  useEffect(() => {
+    if (key === undefined) {
+      setHeld({ key, books: { kind: "none" } });
+      return;
+    }
+    let live = true;
+    setHeld({ key, books: remembered(key) ?? { kind: "loading" } });
+    lookUp(key, source)
+      .then((found) => live && setHeld({ key, books: found }))
+      .catch((error: unknown) => live && setHeld(({ books: shown }) => ({ key, books: shown.kind === "found" ? { ...shown, updating: false } : { kind: "failed", error: error instanceof Error ? error.message : String(error), retry: () => setAttempt((n) => n + 1) } })));
+    return () => {
+      live = false;
+    };
+  }, [key, refresh, attempt]);
+  return held.key === key ? held.books : first();
+}
+
+export function repositoryOfBudget(id: string): Repository | undefined {
+  const named = /^([a-z0-9][a-z0-9-]*)\.(.+)-\d{4}-\d{2}$/.exec(id);
+  return named === null ? undefined : parseRepository(`${named[1]}/${named[2]}`);
+}
+
+export function budgetPage(id: string | null, now: Date): string {
+  if (id === null) return "/r";
+  const repository = repositoryOfBudget(id);
+  return repository !== undefined && id === budgetId(repository, now) && legacyBudgetId(repository, now) === undefined ? `/r/${repository.owner}/${repository.name}` : `/r?id=${encodeURIComponent(id)}`;
+}

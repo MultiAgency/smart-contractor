@@ -1,3 +1,5 @@
+import { type MergeEvidence, parseEvidence } from "../src/hedera/calls.ts";
+
 /**
  * The GitHub App: its id and slug, the secret it signs webhook deliveries with, the private key it mints installation
  * tokens with, its OAuth client for sign-in, the key sessions are signed with, and GitHub's hosts in place of its own.
@@ -12,6 +14,7 @@ export interface GitHubEnv {
   readonly SESSION_SECRET: string;
   readonly GITHUB_WEB?: string;
   readonly GITHUB_API?: string;
+  readonly CONTRACTOR_LOGIN?: string;
 }
 
 const WEB = "https://github.com";
@@ -60,8 +63,30 @@ export type Change =
   | { readonly kind: "moved"; readonly repository: Repository }
   | { readonly kind: "deleted"; readonly repository: number };
 
+/** A pull request GitHub says was closed, merged or not: who merged it, by user id, the head commit and base branch its check is read on, and, once merged, what proves it: its link, merge commit and merge time. */
+export interface Closed {
+  readonly installation: number;
+  readonly repository: Repository;
+  readonly number: number;
+  readonly merged: boolean;
+  readonly intoDefaultBranch: boolean;
+  readonly mergedBy: number | undefined;
+  readonly head: string;
+  readonly base: string;
+  readonly evidence: MergeEvidence | undefined;
+}
+
+/** A commit whose checks or statuses GitHub says changed. */
+export interface Checked {
+  readonly installation: number;
+  readonly repository: Repository;
+  readonly sha: string;
+}
+
 export type Delivery =
   | { readonly kind: "change"; readonly change: Change }
+  | { readonly kind: "closed"; readonly pull: Closed }
+  | { readonly kind: "checked"; readonly commit: Checked }
   | { readonly kind: "ignored"; readonly event: string };
 
 const hexBytes = (hex: string): Uint8Array<ArrayBuffer> => Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
@@ -102,10 +127,46 @@ const repositoryDelivery = (action: string, payload: Record<string, unknown>): D
     : { kind: "change", change: { kind: "moved", repository } };
 };
 
-/** What a delivery GitHub signed asks of the installations, or undefined when its payload is not what GitHub sends for its event. */
+const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+const userId = (user: unknown): number | undefined => (isRecord(user) && Number.isSafeInteger(user.id) && (user.id as number) > 0 ? (user.id as number) : undefined);
+
+/** A commit of a repository the App is installed on, as a `check_suite` or `status` delivery names it. */
+const checkedIn = (payload: Record<string, unknown>, sha: unknown): Delivery | undefined => {
+  const installation = installationIn(payload);
+  const [repository] = repositoriesIn([payload.repository]) ?? [];
+  if (installation === undefined || repository === undefined || typeof sha !== "string" || !SHA.test(sha)) return undefined;
+  return { kind: "checked", commit: { installation: installation.id, repository, sha } };
+};
+
+/** A pull request closed, merged or not, with what reading its merge and its check needs. */
+const closedIn = (payload: Record<string, unknown>): Delivery | undefined => {
+  const installation = installationIn(payload);
+  const [repository] = repositoriesIn([payload.repository]) ?? [];
+  const { pull_request: pull, repository: named } = payload;
+  if (installation === undefined || repository === undefined || !isRecord(pull) || !isRecord(pull.head) || !isRecord(pull.base)) return undefined;
+  const defaultBranch = isRecord(named) ? named.default_branch : undefined;
+  const { number, merged, head, base } = { number: pull.number, merged: pull.merged, head: pull.head.sha, base: pull.base.ref };
+  if (!Number.isSafeInteger(number) || typeof merged !== "boolean" || typeof head !== "string" || !SHA.test(head)) return undefined;
+  if (typeof base !== "string" || base.length === 0 || base.length > 255 || typeof defaultBranch !== "string") return undefined;
+  const mergedBy = userId(pull.merged_by);
+  if (merged && mergedBy === undefined) return undefined;
+  const evidence = merged ? parseEvidence({ pullRequest: pull.html_url, mergeCommit: pull.merge_commit_sha, mergedAt: pull.merged_at }) : undefined;
+  if (merged && evidence === undefined) return undefined;
+  const intoDefaultBranch = base === defaultBranch;
+  return { kind: "closed", pull: { installation: installation.id, repository, number: number as number, merged, intoDefaultBranch, mergedBy, head, base, evidence } };
+};
+
+/** What a delivery GitHub signed asks of the Contractor, or undefined when its payload is not what GitHub sends for its event. */
 export const deliveryOf = (event: string, payload: unknown): Delivery | undefined => {
-  if (event !== "installation" && event !== "installation_repositories" && event !== "repository") return { kind: "ignored", event };
-  if (!isRecord(payload) || typeof payload.action !== "string") return undefined;
+  if (!["installation", "installation_repositories", "repository", "pull_request", "check_suite", "status"].includes(event)) return { kind: "ignored", event };
+  if (!isRecord(payload)) return undefined;
+  if (event === "status") return checkedIn(payload, payload.sha);
+  if (typeof payload.action !== "string") return undefined;
+  if (event === "pull_request") return payload.action === "closed" ? closedIn(payload) : { kind: "ignored", event: `${event}.${payload.action}` };
+  if (event === "check_suite") {
+    if (payload.action !== "completed") return { kind: "ignored", event: `${event}.${payload.action}` };
+    return checkedIn(payload, isRecord(payload.check_suite) ? payload.check_suite.head_sha : undefined);
+  }
   if (event === "repository") return repositoryDelivery(payload.action, payload);
   const installation = installationIn(payload);
   if (installation === undefined) return undefined;

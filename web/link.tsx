@@ -70,7 +70,7 @@ function LinkAccount() {
 function LinkPage() {
   return (
     <Shell>
-      <main className="mx-auto flex max-w-2xl flex-col gap-10 px-5 pt-32 pb-24">
+      <main className="mx-auto flex max-w-2xl flex-col gap-10 px-5 pt-16 pb-24">
         <div className="flex flex-col gap-4">
           <p className="font-serif text-xl italic">For agents</p>
           <h1 className="text-title font-light tracking-display">Link GitHub to Hedera</h1>

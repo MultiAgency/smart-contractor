@@ -1,0 +1,47 @@
+// spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
+import { Contract, ContractFactory, JsonRpcProvider, Wallet, isAddress } from "ethers"
+import { compile, testnetEscrow } from "../../src/hedera/solidity.ts"
+
+export error NoDeployerKey {}
+
+export error BadContractor { contractor: string }
+
+export error NotDeployed { reason: string }
+
+export effect function deployEscrow(contractor: string) {
+  if (!(try Effect.orDie(Effect.try({ try: () => isAddress(contractor), catch: (error) => error })))) throw new BadContractor({ contractor })
+  const key = Option.getOrUndefined(try Config.option(Config.Redacted("ESCROW_DEPLOYER_KEY")))
+  if (key === undefined) throw new NoDeployerKey()
+  const read = (name: string) => effect { return try (try FileSystem.FileSystem).readFileString(`contracts/${name}`) }
+  const sources = { "Escrow.sol": try read("Escrow.sol"), "AgenticCommerce.sol": try read("AgenticCommerce.sol") }
+  const { usdc, rpc, chainId, maxFeePerJob, maxCommitPerDay } = testnetEscrow
+  const compiled = try Effect.try({ try: () => compile(sources), catch: (error) => new NotDeployed({ reason: String(error) }) })
+  const wallet = try Effect.try({ try: () => new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId)), catch: () => new NotDeployed({ reason: "ESCROW_DEPLOYER_KEY is not a hex ECDSA private key" }) })
+  const deploy = (name: "AgenticCommerce" | "Escrow", args: readonly unknown[], associateGas: number) => tryPromise({
+    try: async () => {
+      const { abi, bytecode } = compiled[name]
+      const deploying = await new ContractFactory(abi as never, bytecode, wallet).deploy(...args)
+      await deploying.waitForDeployment()
+      const address = await deploying.getAddress()
+      try {
+        const sent = await new Contract(address, abi as never, wallet).getFunction("associate")({ gasLimit: associateGas })
+        await sent.wait()
+      } catch (error) {
+        throw new Error(`${name} deployed at ${address}, but associating it with USDC failed; call associate() on it rather than deploying again: ${String(error)}`)
+      }
+      return { address, transaction: deploying.deploymentTransaction()?.hash ?? "" }
+    },
+    catch: (error) => new NotDeployed({ reason: String(error) }),
+  })
+  const commerce = try deploy("AgenticCommerce", [usdc], 1_000_000)
+  const escrow = try deploy("Escrow", [usdc, contractor, commerce.address, maxFeePerJob, maxCommitPerDay], 1_900_000)
+  return {
+    commerce: commerce.address,
+    escrow: escrow.address,
+    contractor,
+    usdc,
+    maxFeePerJob: String(maxFeePerJob),
+    maxCommitPerDay: String(maxCommitPerDay),
+    deployed: { commerce: commerce.transaction, escrow: escrow.transaction },
+  }
+}

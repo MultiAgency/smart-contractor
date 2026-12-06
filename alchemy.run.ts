@@ -17,7 +17,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BudgetDO, InstallationsDO, LinksDO, PaymentsDO } from "./deploy/worker.ts";
+import type { BudgetDO, InstallationsDO, LinksDO, MergesDO, PaymentsDO } from "./deploy/worker.ts";
 
 const FACILITATORS = {
   "hedera:testnet": "https://api.testnet.blocky402.com",
@@ -57,7 +57,7 @@ const SmartContractor = (
     main: "./deploy/dist/deploy/worker.js",
     ...(production ? PRODUCTION : {}),
     workersDev: true,
-    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"] },
+    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"], notFoundHandling: "single-page-application" },
     env: {
       NETWORK: network,
       CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",
@@ -67,6 +67,8 @@ const SmartContractor = (
       ...(process.env.HEDERA_NODE ? { HEDERA_NODE: process.env.HEDERA_NODE } : {}),
       ...(process.env.MIRROR_NODE ? { MIRROR_NODE: process.env.MIRROR_NODE } : {}),
       ...(process.env.ESCROW_CONTRACT ? { ESCROW_CONTRACT: process.env.ESCROW_CONTRACT } : {}),
+      ...(process.env.ESCROW_ADDRESS ? { ESCROW_ADDRESS: process.env.ESCROW_ADDRESS } : {}),
+      ...(process.env.COMMERCE_CONTRACT ? { COMMERCE_CONTRACT: process.env.COMMERCE_CONTRACT } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       GITHUB_APP_ID: GITHUB_APP.id,
       GITHUB_APP_SLUG: GITHUB_APP.slug,
@@ -89,6 +91,9 @@ const SmartContractor = (
       }),
       LINKS: Workers.DurableObject<LinksDO>("LinksDO", {
         className: "LinksDO",
+      }),
+      MERGES: Workers.DurableObject<MergesDO>("MergesDO", {
+        className: "MergesDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
       BEARER_TOKENS: Output.map(
@@ -210,7 +215,7 @@ export default Alchemy.Stack(
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       readOnly: stageTarget.kind === "production",
-      escrow: Boolean(process.env.ESCROW_CONTRACT),
+      escrow: Boolean(process.env.ESCROW_CONTRACT && process.env.COMMERCE_CONTRACT),
       customer: bearerTokens.Customer,
     });
     return {
