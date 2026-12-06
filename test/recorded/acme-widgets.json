@@ -365,7 +365,7 @@
                   "type": "function",
                   "function": {
                     "name": "write_issue",
-                    "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [\"An empty config loads as the defaults.\"], \"verifyHow\": \"with a test that loads an empty config\", \"title\": \"Fix the failing CI workflow on main\", \"goal\": \"CI on main is green again.\", \"context\": \"`pnpm test` fails on main since abc1234; the failure is in `src/config.ts`. It parses with @types/node types.\", \"files\": [\"src/config.ts\", \"test/config.test.ts\"], \"newFiles\": [\"test/config.test.ts\"], \"verifyScript\": \"test\"}"
+                    "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [{\"check\": \"test\", \"args\": {\"path\": \"test/config.test.ts\", \"name\": \"\\\"an empty config loads as the defaults\\\"\"}}], \"verifyHow\": \"with a test that loads an empty config\", \"title\": \"Fix the failing CI workflow on main\", \"goal\": \"CI on main is green again.\", \"context\": \"`pnpm test` fails on main since abc1234; the failure is in `src/config.ts`. It parses with @types/node types.\", \"files\": [\"src/config.ts\", \"test/config.test.ts\"], \"newFiles\": [\"test/config.test.ts\"], \"verifyScript\": \"test\"}"
                   }
                 }
               ]
@@ -392,7 +392,7 @@
                   "type": "function",
                   "function": {
                     "name": "write_issue",
-                    "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [\"An empty config loads as the defaults.\"], \"verifyHow\": \"with a test that loads an empty config\", \"title\": \"Load an empty config\", \"goal\": \"An empty config loads.\", \"context\": \"See `src/loader.ts`.\", \"files\": [\"src/loader.ts\"], \"newFiles\": [], \"verifyScript\": \"build\"}"
+                    "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [{\"check\": \"test\", \"args\": {\"path\": \"test/config.test.ts\", \"name\": \"\\\"an empty config loads as the defaults\\\"\"}}], \"verifyHow\": \"with a test that loads an empty config\", \"title\": \"Load an empty config\", \"goal\": \"An empty config loads.\", \"context\": \"See `src/loader.ts`.\", \"files\": [\"src/loader.ts\"], \"newFiles\": [], \"verifyScript\": \"build\"}"
                   }
                 }
               ]
@@ -419,7 +419,7 @@
                   "type": "function",
                   "function": {
                     "name": "write_issue",
-                    "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [\"An empty config loads as the defaults.\"], \"verifyHow\": \"with a test that loads an empty config\", \"title\": \"Document the config file\", \"goal\": \"The README lists the config keys.\", \"context\": \"Ask @ana-smith which keys matter.\", \"files\": [\"README.md\"], \"newFiles\": [], \"verifyScript\": \"test\"}"
+                    "arguments": "{\"dependsOn\": \"nothing\", \"outOfScope\": \"other workflows\", \"acceptanceCriteria\": [{\"check\": \"test\", \"args\": {\"path\": \"test/config.test.ts\", \"name\": \"\\\"an empty config loads as the defaults\\\"\"}}], \"verifyHow\": \"with a test that loads an empty config\", \"title\": \"Document the config file\", \"goal\": \"The README lists the config keys.\", \"context\": \"Ask @ana-smith which keys matter.\", \"files\": [\"README.md\"], \"newFiles\": [], \"verifyScript\": \"test\"}"
                   }
                 }
               ]

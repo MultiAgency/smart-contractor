@@ -1,6 +1,7 @@
 // spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"
 import { type JobKind, type JobPost } from "../../gen/index.ts";
 import { type Posted, claimable } from "../../gen/work.ts";
+import { checksLineOf } from "./criteria.vibe";
 import { jobLineOf } from "./find.vibe";
 import { isBudgetOf, parseRepository } from "./repository.ts";
 
@@ -24,9 +25,10 @@ export interface NotAClaim {
   readonly from?: Claimant;
 }
 
-/** A job the Contractor posted, as it wrote it: the issue by number and node, and the budget, number and kind its job line named. */
+/** A job the Contractor posted, as it wrote it: the issue by number and node, the budget, number and kind its job line named, and the checks its criteria are, as JSON. */
 export interface Posting extends JobPost {
   readonly content: string;
+  readonly checks: string;
 }
 
 const COMMAND = /^\s*\/claim\s+(write|build)\s*$/im;
@@ -49,7 +51,7 @@ export const postedIn = (delivery: unknown, contractors: readonly string[]): Pos
   const repository = parseRepository(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+$/.exec(text(issue.html_url))?.[1] ?? "");
   const number = Number(issue.number);
   if (line === undefined || repository === undefined || !isBudgetOf(repository, line.budget) || !Number.isSafeInteger(number) || number <= 0) return undefined;
-  return { issue: number, content: text(issue.node_id), budget: line.budget, job: line.number, kind: line.kind === "write" ? "Write" : "Build" };
+  return { issue: number, content: text(issue.node_id), budget: line.budget, job: line.number, kind: line.kind === "write" ? "Write" : "Build", checks: checksLineOf(text(written.body)) };
 };
 
 /**

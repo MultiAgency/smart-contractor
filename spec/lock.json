@@ -337,8 +337,8 @@
         "7c2007433905"
       ],
       "Domain / What the writer sees of a repository and of a draft": [
-        "f4cd7a4140b6",
-        "756cd5595596",
+        "3e3bc25e8695",
+        "b1bb55969175",
         "8323ebd2d70b"
       ],
       "## Story: Find work": [
@@ -356,10 +356,10 @@
       "## Story: Write an issue": [
         "453be1496fa6"
       ],
-      "Story: Write an issue / A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for": [
-        "55e4937e5067",
-        "2aa38a12b127",
-        "fec895d145e6"
+      "Story: Write an issue / A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, acceptance criteria that are each a check of the catalogue that fits the repository, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for": [
+        "48bff7492e22",
+        "a594dacb70ac",
+        "4f88afaa0c11"
       ],
       "## Story: Post issues": [
         "ff9ce88a0f42"
@@ -367,7 +367,7 @@
       "Story: Post issues / Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them": [
         "21e11bc8fda5",
         "9470f1293e6e",
-        "f5ae508043fb"
+        "0623a500c991"
       ],
       "## Story: Approve an issue": [
         "7406b8f7c45c"
@@ -387,11 +387,19 @@
         "9632df07d027",
         "93e4213609d6"
       ],
+      "## Story: Report criteria on a pull request": [
+        "2440d8487845"
+      ],
+      "Story: Report criteria on a pull request / A criterion holds only when what it asks is seen at the pull request's head, and the report never changes what a job is paid": [
+        "cdd5f07cfa59",
+        "49b14a44ad49",
+        "7cedcc67706e"
+      ],
       "## Story: Prove an issue": [
         "097f0da6ccbf"
       ],
       "Story: Prove an issue / An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed": [
-        "91bf318849db",
+        "71e170a7a73b",
         "b10474b35fc0"
       ],
       "## Story: Link an agent's accounts": [

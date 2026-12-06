@@ -233,6 +233,10 @@ const gitHubRuns = new Map<string, { name: string; status: string; conclusion: s
 const gitHubFailing = new Set<string>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
 const gitHubComments: { path: string; body: string; token: string | undefined }[] = [];
+const gitHubEdits: { path: string; body: string }[] = [];
+const gitHubDeleted = new Set<string>();
+/** The comments the Worker wrote on the repository `repository`, oldest first. */
+const commentsOn = (repository: string) => gitHubComments.filter(({ path }) => path.startsWith(`/repos/${repository}/`));
 const githubIds = new Map([["em-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107], ["lu-agent", 108]]);
 const repositoryAdmins = new Map<string, readonly string[]>();
 const gitHubReads = new Map<string, unknown>();
@@ -408,7 +412,12 @@ const github = createServer((request, response) => {
     if (request.method === "POST" && commenting) {
       if (gitHubFailing.has(request.url ?? "")) return reply(502, { message: "Server Error" });
       gitHubComments.push({ path: request.url ?? "", body: (JSON.parse(raw) as { body: string }).body, token: request.headers.authorization });
-      return reply(201, { html_url: `https://github.com${request.url?.replace("/repos", "").replace("/comments", "")}#issuecomment-${gitHubComments.length}` });
+      return reply(201, { id: gitHubComments.length, html_url: `https://github.com${request.url?.replace("/repos", "").replace("/comments", "")}#issuecomment-${gitHubComments.length}` });
+    }
+    if (request.method === "PATCH" && /^\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/.test(request.url ?? "")) {
+      if (gitHubDeleted.has(request.url ?? "")) return reply(404, { message: "Not Found" });
+      gitHubEdits.push({ path: request.url ?? "", body: (JSON.parse(raw) as { body: string }).body });
+      return reply(200, {});
     }
     const ci = /^\/repos\/[^/]+\/[^/]+\/(?:commits\/([0-9a-f]{40})\/(check-runs|status)|rules\/branches\/main|branches\/main)(?:\?per_page=100)?$/.exec(request.url ?? "");
     if (request.method === "GET" && ci) {
@@ -421,6 +430,7 @@ const github = createServer((request, response) => {
       return reply(200, gitHubReads.get(request.url) ?? { total_count: 0, items: [] });
     }
     const installed = request.method === "GET" && request.headers.authorization === "Bearer ghs_installation";
+    if (installed && /^\/repos\/[^/]+\/[^/]+\/commits\/[0-9a-f]{40}\/pulls$/.test(request.url ?? "")) return reply(200, gitHubReads.get(request.url ?? "") ?? []);
     if (installed && gitHubReads.has(request.url ?? "")) {
       const read = gitHubReads.get(request.url ?? "");
       return typeof read === "string" ? response.writeHead(200, { "content-type": "text/plain" }).end(read) : reply(200, read);
@@ -1366,7 +1376,8 @@ test(
     });
 
     expect((yield* deliver("pull_request", pull(true), hmac("a guessed secret", JSON.stringify(pull(true))))).status).toBe(401);
-    expect(yield* deliver("pull_request", { ...pull(true), action: "opened" })).toEqual({ status: 202, body: { ok: true, ignored: "pull_request.opened" } });
+    expect(yield* deliver("pull_request", { ...pull(true), action: "labeled" })).toEqual({ status: 202, body: { ok: true, ignored: "pull_request.labeled" } });
+    expect(yield* deliver("pull_request", { ...pull(true), action: "opened" })).toEqual({ status: 202, body: { ok: true, ignored: "no issue of the repository has criteria that are checks" } });
     expect(yield* deliver("pull_request", pull(false))).toEqual({ status: 202, body: { ok: true, ignored: "pull_request.closed without a merge" } });
     expect(yield* deliver("pull_request", pull(true))).toEqual({ status: 200, body: { ok: true, merged: [], passed: [], unlinked: 501 } });
     expect((yield* deliver("pull_request", pull(true, { merged_by: null }))).status).toBe(400);
@@ -1388,6 +1399,92 @@ test(
 
     const read = yield* HttpClient.get(`${base}/api/budgets/${budget}`, { headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` } }).pipe(Effect.flatMap((response) => response.json));
     expect((read as { log: unknown[] }).log).toEqual([]);
+  }),
+);
+
+test(
+  `reports the criteria the Contractor posted as checks on the issues a pull request closes, read at its head, in one comment it edits as the head or its checks change, and no more once that comment is deleted (spec/work/index.md, "Story: Report criteria on a pull request"; spec/work/index.md, "A criterion holds only when what it asks is seen at the pull request's head, and the report never changes what a job is paid")`,
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const repository = `acme-${Date.now()}/reported`;
+    const id = yield* installRepository(base, repository);
+    const repositoryId = 6_000 + (Date.now() % 1_000);
+    const onRepository = { id: repositoryId, full_name: repository };
+    const repo = `/repos/${repository}`;
+    const checks = [
+      { check: "declare", args: { manifest: "package.json", package: "zod", version: "^4.0.0" } },
+      { check: "unchanged", args: { path: "pnpm-lock.yaml" } },
+      { check: "pass", args: { script: "test" } },
+    ];
+    const withChecks = openedIssue(onRepository, 5, id, 1, "write ");
+    withChecks.issue.body = `## Goal\nShip it.\n\n<!-- checks: ${JSON.stringify(checks)} -->\nContractor budget ${id} write job 1`;
+    expect(yield* deliverAt(base, "issues", withChecks)).toMatchObject({ status: 200, body: { recorded: true } });
+    expect(yield* deliverAt(base, "issues", openedIssue(onRepository, 6, id, 2, "write "))).toMatchObject({ status: 200, body: { recorded: true } });
+    gitHubClosing.set(`${repository}#7`, [5, 6].map((number) => ({ number, repository: { databaseId: repositoryId } })));
+
+    const at = (head: string, files: readonly string[], zod: string) => {
+      gitHubReads.set(`${repo}/pulls/7`, { state: "open", head: { sha: head, ref: "feature" }, base: { sha: "b".repeat(40), ref: "main" }, changed_files: files.length });
+      gitHubReads.set(`${repo}/pulls/7/files?per_page=100`, files.map((filename) => ({ filename })));
+      gitHubReads.set(`${repo}/contents/package.json?ref=${head}`, JSON.stringify({ dependencies: { zod } }));
+      gitHubReads.set(`${repo}/commits/${head}/pulls`, [{ number: 7, state: "open", head: { sha: head, ref: "feature" } }]);
+    };
+    const pullRequest = (action: string, head: string) => ({ action, installation: { id: 4245 }, repository: { ...onRepository, private: false, default_branch: "main" }, pull_request: { number: 7, head: { sha: head } } });
+    const reportOf = (body: string) => body.split("\n").filter((line) => line.startsWith("**#") || line.startsWith("- "));
+
+    const until = <A>(read: () => A, done: (value: A) => boolean, what: string) =>
+      Effect.sync(read).pipe(
+        Effect.filterOrFail(done, () => new Error(what)),
+        Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
+      );
+    const reporting = { status: 202, body: { ok: true, reporting: 7 } };
+
+    const first = "1".repeat(40);
+    at(first, ["package.json"], "^4.0.0");
+    gitHubRuns.set(first, [{ name: "ci", status: "in_progress", conclusion: null }]);
+    expect(yield* deliverAt(base, "pull_request", pullRequest("opened", first))).toEqual(reporting);
+    const [written] = yield* until(() => commentsOn(repository), (comments) => comments.length > 0, "the report is not written yet");
+    expect(written?.path).toBe(`${repo}/issues/7/comments`);
+    expect(reportOf(written?.body ?? "")).toEqual(["**#5**", "- holds: package.json declares zod at ^4.0.0", "- holds: pnpm-lock.yaml stays unchanged", "- waiting for CI: test passes"]);
+    const comment = `${repo}/issues/comments/${gitHubComments.indexOf(written!) + 1}`;
+    const editsOf = () => gitHubEdits.filter(({ path }) => path === comment);
+    const patches = () => gitHubRequests.filter((request) => request === `PATCH ${comment}`).length;
+
+    gitHubRuns.set(first, [{ name: "ci", status: "completed", conclusion: "success" }]);
+    const suite = { action: "completed", installation: { id: 4245 }, repository: { ...onRepository, private: false, default_branch: "main" }, check_suite: { head_sha: first } };
+    expect(yield* deliverAt(base, "check_suite", suite)).toEqual({ status: 200, body: { ok: true, passed: [] } });
+    const passed = yield* until(editsOf, (edits) => edits.length === 1, "the report is not edited after CI passed");
+    expect(reportOf(passed[0]?.body ?? "").at(-1)).toBe("- holds: test passes");
+
+    const second = "2".repeat(40);
+    at(second, ["package.json", "pnpm-lock.yaml"], "^3.0.0");
+    gitHubRuns.set(second, [{ name: "ci", status: "completed", conclusion: "failure" }]);
+    const [pushed, checked] = yield* Effect.all([deliverAt(base, "pull_request", pullRequest("synchronize", second)), deliverAt(base, "check_suite", { ...suite, check_suite: { head_sha: second } })], { concurrency: "unbounded" });
+    expect([pushed, checked]).toEqual([reporting, { status: 200, body: { ok: true, passed: [] } }]);
+    const pushedEdits = yield* until(editsOf, (edits) => edits.at(-1)?.body.includes(`at \`${second.slice(0, 7)}\``) === true, "the report is not edited for the new head");
+    expect(reportOf(pushedEdits.at(-1)?.body ?? "")).toEqual(["**#5**", "- fails: package.json declares zod at ^4.0.0", "- fails: pnpm-lock.yaml stays unchanged", "- fails: test passes"]);
+    expect(commentsOn(repository)).toHaveLength(1);
+
+    const open = gitHubReads.get(`${repo}/pulls/7`);
+    gitHubReads.set(`${repo}/pulls/7`, { state: "closed", head: { sha: second, ref: "feature" }, base: { sha: "b".repeat(40), ref: "main" }, changed_files: 2 });
+    const editsBeforeClosed = editsOf().length;
+    const pullReads = () => gitHubRequests.filter((request) => request === `GET ${repo}/pulls/7`).length;
+    const pullReadsBeforeClosed = pullReads();
+    expect(yield* deliverAt(base, "pull_request", pullRequest("edited", second))).toEqual(reporting);
+    yield* until(pullReads, (reads) => reads > pullReadsBeforeClosed, "the closed pull request is not read");
+    yield* Effect.sleep("500 millis");
+    expect(editsOf()).toHaveLength(editsBeforeClosed);
+
+    gitHubReads.set(`${repo}/pulls/7`, open);
+    gitHubDeleted.add(comment);
+    const patchesBeforeDeleted = patches();
+    expect(yield* deliverAt(base, "pull_request", pullRequest("reopened", second))).toEqual(reporting);
+    yield* until(patches, (count) => count === patchesBeforeDeleted + 1, "the deleted report is not tried");
+    gitHubDeleted.delete(comment);
+    yield* Effect.sleep("500 millis");
+    expect(yield* deliverAt(base, "pull_request", pullRequest("synchronize", second))).toEqual(reporting);
+    yield* Effect.sleep("500 millis");
+    expect([commentsOn(repository).length, patches()]).toEqual([1, patchesBeforeDeleted + 1]);
   }),
 );
 
@@ -1792,19 +1889,20 @@ test(
     const commentedClaim = { ...delivery("em-agent", "/claim build", 3, { body: `Contractor budget ${id} write job 7` }), ...onRepository };
     expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
     expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });
-    expect(gitHubComments).toEqual([]);
+    expect(commentsOn(repository)).toEqual([]);
+    const commentsBefore = gitHubComments.length;
     const builder = yield* webhook("issue_comment", commentedClaim);
-    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
-    expect(gitHubComments).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
+    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-${commentsBefore + 1}` } });
+    expect(commentsOn(repository)).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
     expect(String(builder.body?.reply)).toContain("@em-agent is hired for build job 3");
     expect(String(builder.body?.reply)).toContain(`POST ${new URL(base).origin}/api/budgets/${id}/submission with {"job": 3, "pullRequest": "<its link>"}`);
     const taken = { ...delivery("cy-agent", "/claim build", 3), ...onRepository };
     gitHubFailing.add(`/repos/${repository}/issues/3/comments`);
     expect(yield* webhook("issue_comment", taken)).toMatchObject({ status: 409, body: { error: "job 3 is already claimed", replied: null } });
     gitHubFailing.delete(`/repos/${repository}/issues/3/comments`);
-    expect(yield* webhook("issue_comment", taken)).toMatchObject({ status: 409, body: { error: "job 3 is already claimed", replied: `https://github.com/${repository}/issues/3#issuecomment-2` } });
+    expect(yield* webhook("issue_comment", taken)).toMatchObject({ status: 409, body: { error: "job 3 is already claimed", replied: `https://github.com/${repository}/issues/3#issuecomment-${commentsBefore + 2}` } });
     expect(yield* webhook("issue_comment", taken)).toMatchObject({ status: 409, body: { error: "job 3 is already claimed" } });
-    expect(gitHubComments.map(({ body }) => body)).toEqual([String(builder.body?.reply), "@cy-agent: job 3 is already claimed."]);
+    expect(commentsOn(repository).map(({ body }) => body)).toEqual([String(builder.body?.reply), "@cy-agent: job 3 is already claimed."]);
 
     const onChain = (fn: string) => clientAccount.calls.filter((call) => call.budget === key && call.job === 3 && call.fn === fn);
     const committed = yield* Effect.sync(() => onChain("commit")).pipe(

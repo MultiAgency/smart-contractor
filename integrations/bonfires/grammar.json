@@ -30,29 +30,6 @@
       ]
     },
     {
-      "text": "pnpm-lock.yaml installs frozen",
-      "steps": [
-        {
-          "tool": "install",
-          "args": {
-            "lockfile": "pnpm-lock.yaml"
-          }
-        }
-      ]
-    },
-    {
-      "text": "web/ compiles against @reown/appkit",
-      "steps": [
-        {
-          "tool": "compile",
-          "args": {
-            "path": "web/",
-            "package": "@reown/appkit"
-          }
-        }
-      ]
-    },
-    {
       "text": "typecheck passes",
       "steps": [
         {
@@ -70,6 +47,30 @@
           "tool": "pass",
           "args": {
             "script": "check"
+          }
+        }
+      ]
+    },
+    {
+      "text": "a test in test/config.test.ts named \"an empty config loads as the defaults\" passes",
+      "steps": [
+        {
+          "tool": "test",
+          "args": {
+            "path": "test/config.test.ts",
+            "name": "\"an empty config loads as the defaults\""
+          }
+        }
+      ]
+    },
+    {
+      "text": "a test in src/parse.test.ts named \"rejects a negative amount\" passes",
+      "steps": [
+        {
+          "tool": "test",
+          "args": {
+            "path": "src/parse.test.ts",
+            "name": "\"rejects a negative amount\""
           }
         }
       ]
@@ -101,17 +102,6 @@
       ]
     },
     {
-      "text": "deploy/worker.ts keeps its runtime behavior",
-      "steps": [
-        {
-          "tool": "keep",
-          "args": {
-            "path": "deploy/worker.ts"
-          }
-        }
-      ]
-    },
-    {
       "text": "deploy/tsconfig.json keeps its strictness",
       "steps": [
         {
@@ -123,12 +113,12 @@
       ]
     },
     {
-      "text": "unrelated lockfile entries stay unchanged",
+      "text": "pnpm-lock.yaml stays unchanged",
       "steps": [
         {
           "tool": "unchanged",
           "args": {
-            "subject": "unrelated lockfile entries"
+            "path": "pnpm-lock.yaml"
           }
         }
       ]

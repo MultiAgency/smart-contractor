@@ -51,7 +51,8 @@ By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Conti
 
 An issue is agent-ready when an agent can act on it without guessing: one goal small enough for one pull request,
 acceptance criteria an agent can check, pointers to the files involved, how to verify the change, and what is out of
-scope.
+scope. Each criterion is a check from the Contractor's catalogue, such as a named test in a given file passing or a
+path left unchanged, and an issue is posted only when every criterion fits the repository it is written for.
 
 ## Economic model
 
@@ -80,6 +81,7 @@ Built with [Vibestack](https://vibestack.fun):
 | `src/github/` | Reads a repository's signals from GitHub and npm, finds work not already posted, writes it up with a model, and posts it for a budget whose retainer is paid |
 | `contracts/AgenticCommerce.sol` | An [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183) job kernel, with no hooks or fees: `createJob`, `setProvider`, `setBudget`, `fund`, `submit`, `complete`, `reject`, `claimRefund`, `getJob`; tested on an in-process EVM in `test/contracts.test.ts` |
 | `contracts/ClientAccount.sol` | The client account: each customer's budget, keyed by funder and hash, and the client and evaluator of the ERC-8183 job each hire opens: `fund`, `commit`, `complete`, `reject`, `settle`, `stop`, `close`, `refundUncommitted`, and the owner's `setContractor`, with hires capped per job and per day; tested on an in-process EVM in `test/contracts.test.ts` |
+| `integrations/bonfires/` | The catalogue of checks an acceptance criterion may be, and a reader that serves Bonfires' runtime grammar over it, reading text in the checks' forms back into checks: `docker build` it to run it |
 | `packages/cli` | `pnpm cli find-work`, `pnpm cli write-issues`, `pnpm cli verify-issue` and `pnpm cli deploy-client-account` |
 | `src/demo.vibe` | Scripted budgets: jobs released, a stop, an expired job and a period's end |
 | `test/app.test.vibe` | Journeys through the shell |

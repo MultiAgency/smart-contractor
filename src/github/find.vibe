@@ -1,6 +1,7 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "An open issue someone is assigned to is not found"
 import { type Candidate, type Job, isNew, unassigned } from "../../gen/work.effect.vibe"
 import semver from "semver"
+import { checksMarker } from "./criteria.vibe"
 import { type Advised, type Advisory, type Issue, type Published, type Release, type Slug, type Snapshot, advisoriesOf, publishedVersions, readRepository, within } from "./github.vibe"
 
 /** A piece of work the repository shows: its source and link, and what a writer needs to know of it. */
@@ -49,9 +50,9 @@ export function postedLinks(issues: readonly Issue[]): string[] {
   return [...links]
 }
 
-/** Whether text written for an issue has a line that could pass for the Contractor's own: a job line, or a `Source:` line. */
+/** Whether text written for an issue has a line that could pass for the Contractor's own: a job line, a `Source:` line, or a line carrying checks. */
 export function forgesALine(text: string): boolean {
-  return text.split("\n").map((line) => line.trim()).some((line) => budgetLine.test(line) || line.startsWith("Source:"))
+  return text.split("\n").map((line) => line.trim()).some((line) => budgetLine.test(line) || line.startsWith("Source:") || line.startsWith(checksMarker))
 }
 
 /** The manifest's text as an object, or nothing where it is not JSON. */

@@ -55,7 +55,7 @@ schema VulnerabilityReply { package: AdvisoryPackage | null; vulnerable_version_
 schema AdvisoryReply { ghsa_id: string; severity: string; withdrawn_at: string | null; vulnerabilities: VulnerabilityReply[] | null }
 schema PostedReply { number: number; html_url: string }
 schema TitledReply { number: number; title: string; state: string }
-schema CommentedReply { html_url: string }
+schema CommentedReply { id: number; html_url: string }
 
 /** The latest completed run of one workflow on the default branch, and the workflow file it ran. */
 export interface Run { readonly workflow: string; readonly path: string; readonly link: string; readonly failed: boolean; readonly sha: string }
@@ -499,11 +499,67 @@ export effect function openIssue(slug: Slug, issue: { title: string; body: strin
   return { number: reply.number, link: reply.html_url }
 }
 
-/** Comments on an issue of the repository, and answers the comment's link. */
-export effect function commentOn(slug: Slug, number: number, body: string) {
+effect function commented(slug: Slug, number: number, body: string) {
   const access = try GitHubAccess
   const url = `${access.api}/repos/${slug}/issues/${number}/comments`
-  return (try decoded(url, try post(slug, url, { body }, 201), CommentedReply)).html_url
+  return try decoded(url, try post(slug, url, { body }, 201), CommentedReply)
+}
+
+/** Comments on an issue of the repository, and answers the comment's link. */
+export effect function commentOn(slug: Slug, number: number, body: string) {
+  return (try commented(slug, number, body)).html_url
+}
+
+/** Comments on an issue or pull request of the repository, and answers the comment's id, to edit it by later. */
+export effect function commentFor(slug: Slug, number: number, body: string) {
+  return (try commented(slug, number, body)).id
+}
+
+/** Rewrites a comment of the repository the Contractor wrote: whether it was still there to rewrite. */
+export effect function editComment(slug: Slug, id: number, body: string) {
+  const access = try GitHubAccess
+  const url = `${access.api}/repos/${slug}/issues/comments/${id}`
+  const response = try execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.patch(url), { body }), false)
+  if (response.status === 404) return false
+  if (response.status !== 200) throw new CannotPost({ slug, url, status: response.status })
+  return true
+}
+
+schema PullBranchReply { sha: string; ref: string }
+schema PullReply { state: string; head: PullBranchReply; base: PullBranchReply; changed_files: number }
+schema ChangedFileReply { filename: string; previous_filename?: string }
+schema PullNumberReply { number: number; state: string; head: PullBranchReply }
+
+const filePages = 30
+
+/** A pull request of the repository: whether it is open, its head and base commits, the branch it would merge into, and how many files it changes. */
+export effect function readPull(slug: Slug, number: number) {
+  const access = try GitHubAccess
+  const pull = try getJson(`${access.api}/repos/${slug}/pulls/${number}`, PullReply)
+  return { open: pull.state === "open", head: pull.head.sha, base: pull.base.sha, branch: pull.base.ref, files: pull.changed_files }
+}
+
+/** The paths a pull request that changes `files` files changes, a renamed file under both its names; `complete` says whether GitHub listed them all, which it never does past 3000. */
+export effect function changedPaths(slug: Slug, number: number, files: number) {
+  const access = try GitHubAccess
+  const pages = try getPages(`${access.api}/repos/${slug}/pulls/${number}/files?per_page=100`, Schema.Array(ChangedFileReply), filePages)
+  const listed = pages.values.flat()
+  return { paths: listed.flatMap((file) => file.previous_filename === undefined ? [file.filename] : [file.filename, file.previous_filename]), complete: pages.complete && listed.length >= files }
+}
+
+/** The open pull requests of the repository whose head is commit `sha`, by number. */
+export effect function pullsAt(slug: Slug, sha: string) {
+  const access = try GitHubAccess
+  const pulls = try getJson(`${access.api}/repos/${slug}/commits/${sha}/pulls`, Schema.Array(PullNumberReply))
+  return pulls.filter((pull) => pull.state === "open" && pull.head.sha === sha).map((pull) => pull.number)
+}
+
+/** A file of the repository at commit `ref`, as text, or nothing where there is no such file. */
+export effect function fileAt(slug: Slug, path: string, ref: string) {
+  const access = try GitHubAccess
+  const segments = path.split("/")
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return undefined
+  return try getText(`${access.api}/repos/${slug}/contents/${segments.map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`)
 }
 
 const titledPages = 10
