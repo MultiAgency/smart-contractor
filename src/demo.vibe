@@ -29,6 +29,9 @@ const steps: [string, Role, PersonId, string, object][] = [
   ["B1", "Contractor", "op", "release", { job: 2, tx: "0.0.1-1" }], // a transaction id pays once
   ["B1", "Contractor", "op", "release", { job: 2, tx: "0.0.1-2" }],
   ["B1", "Customer", "ana", "stop", {}],
+  ["B2", "Customer", "ana", "fund", { amount: 5000, periodEnd: 10 }], // nobody retained it yet
+  ["B2", "Customer", "ana", "retain", { amount: 500 }],
+  ["B2", "Customer", "cy", "fund", { amount: 5000, periodEnd: 10 }], // only the customer who retained it funds
   ["B2", "Customer", "ana", "fund", { amount: 5000, periodEnd: 10 }],
   ["B2", "Contractor", "op", "commit", { job: 1, kind: "Build", fee: 2000, agent: "cy", deadline: 5 }],
   ["B2", "Customer", "ana", "tick", { days: 6 }],
