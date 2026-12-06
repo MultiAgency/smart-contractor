@@ -298,6 +298,17 @@
         "7a43011fc61c",
         "3947dd9c996c"
       ],
+      "## Story: Read merges and checks": [
+        "591d1c293879"
+      ],
+      "Story: Read merges and checks / A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch": [
+        "0fab2429dd1d",
+        "b5cc40e55db4"
+      ],
+      "Story: Read merges and checks / A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them": [
+        "b18aaa1c519e",
+        "f85dbd01c384"
+      ],
       "## Story: Prove an issue": [
         "097f0da6ccbf"
       ],

@@ -1,21 +1,26 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
+import { FetchHttpClient, type HttpClient } from "effect/http";
 import { type Budget, enabled, grace, instances, jobAt } from "../gen/index.ts";
 import type { Sent } from "../src/ledger.ts";
-import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
+import type { Rejected } from "../gen/index.effect.vibe";
+import { Budgets, type Kept, type Logs, type NotTheCaller, budgetsIn, reason } from "../src/app.vibe";
 import { type EscrowConfig, type Funding, hederaEscrow } from "../src/hedera/escrow.vibe";
 import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
 import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe";
 import { type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
 import { type Logged, type Outbox, type Topic, hederaTopic, publish } from "../src/hedera/topic.vibe";
+import { GitHubAccess } from "../src/github/github.vibe";
+import { checkPassed, jobsMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
 import { posted } from "../src/routes.vibe";
-import { type Caller, bearer, clock, funder, payer, paymaster } from "../src/sign-in.auth.vibe";
+import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
-import { type GitHubEnv, MAX_WEBHOOK_BYTES, deliveryOf, installUrl, signedBy, slugOf } from "./github.ts";
+import { type Checked, type Closed, type GitHubEnv, MAX_WEBHOOK_BYTES, deliveryOf, installUrl, installationToken, signedBy, slugOf } from "./github.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
 
 export { InstallationsDO } from "./installations.ts";
+export { MergesDO } from "./merges.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
@@ -577,6 +582,31 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     });
   }
 
+  /** Whether the budget took what `send` sends, as of today; a refusal by its rules is an answer, not a failure. */
+  private take(send: Effect.Effect<unknown, Rejected | NotTheCaller, Budgets>): Promise<boolean> {
+    return this.gated(async () => {
+      await this.settle();
+      const taken = await this.run(
+        send.pipe(
+          Effect.as(true),
+          Effect.catchTags({ Rejected: () => Effect.succeed(false), NotTheCaller: ({ who }) => Effect.die(`${who} was sent as another caller`) }),
+        ),
+      );
+      if (taken) await this.schedule(await this.current());
+      return taken;
+    });
+  }
+
+  // spec/index.md, "Only the budget's customer merges a hired job's pull request, by the job's deadline"; spec/work/index.md, "A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch"
+  async merge(job: number, account: string): Promise<boolean> {
+    return this.take(Budgets.use((budgets) => budgets.send(OWN, { type: "merge", job, who: account }, merger(account))));
+  }
+
+  // spec/index.md, "Only the Contractor records that its check of a hired job's pull request passed"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"
+  async passCheck(job: number, app: string): Promise<boolean> {
+    return this.take(Budgets.use((budgets) => budgets.send(OWN, { type: "passCheck", job, who: app }, checker(app))));
+  }
+
   // spec/index.md, "Story: Fund a budget"
   async fund(id: string, pathname: string, funding: Funding): Promise<Answer> {
     return this.gated(async () => {
@@ -614,8 +644,75 @@ export class PaymentsDO extends DurableObject {
   }
 }
 
-/** A delivery from the App: refused unless GitHub signed exactly these bytes with the webhook secret; installation and repository events update which repositories the Contractor may work on. */
-const webhook = async (request: Request, env: SmartContractorEnv): Promise<{ readonly status: number; readonly body: unknown }> => {
+/** Where each GitHub user's link to a Hedera account is kept: the account a user, by GitHub's id, linked, if any. */
+interface Links {
+  account(user: number): Promise<string | undefined>;
+}
+
+type WebhookEnv = SmartContractorEnv & { readonly LINKS?: { getByName(name: string): Links } };
+
+type Handled = { readonly status: number; readonly body: unknown };
+
+type Read<A> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly answer: Handled };
+
+/** What `read` reads of an installation's repositories, with a token for that installation. */
+const readGitHub = async <A, E>(env: WebhookEnv, installation: number, read: Effect.Effect<A, E, GitHubAccess | HttpClient.HttpClient>): Promise<Read<A>> => {
+  const minted = await installationToken(env, installation);
+  if (minted.kind === "unconfigured") return { ok: false, answer: { status: 503, body: { error: "github_not_configured" } } };
+  if (minted.kind === "refused") return { ok: false, answer: { status: 502, body: { error: "github_token_refused", status: minted.status } } };
+  const access = Layer.succeed(GitHubAccess, { api: env.GITHUB_API, token: minted.token });
+  const exit = await Effect.runPromiseExit(Effect.provide(read, Layer.mergeAll(FetchHttpClient.layer, access)));
+  if (Exit.isSuccess(exit)) return { ok: true, value: exit.value };
+  console.error("github", JSON.stringify(Cause.squash(exit.cause)));
+  return { ok: false, answer: { status: 502, body: { error: "github_unavailable" } } };
+};
+
+/** The accounts whose text on an issue is the Contractor's: the App's own, and the account it posts with. */
+const contractors = (env: WebhookEnv): string[] => [`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])];
+
+/** Reads the check of a commit whose merges budgets took, and records a pass for each such job once it passes; a job whose budget refuses the pass is never read again. */
+const checkCommit = async (env: WebhookEnv, { installation, repository, sha }: Checked): Promise<Read<{ budget: string; job: number }[]>> => {
+  const merges = env.MERGES.getByName("merges");
+  const awaiting = await merges.awaiting(repository.id, sha);
+  const passed: { budget: string; job: number }[] = [];
+  for (const base of new Set(awaiting.map((waiting) => waiting.base))) {
+    const read = await readGitHub(env, installation, checkPassed(repository.fullName, sha, base));
+    if (!read.ok) return read;
+    if (!read.value) continue;
+    for (const { budget, job } of awaiting.filter((waiting) => waiting.base === base)) {
+      if (await env.BUDGETS.getByName(budget).passCheck(job, env.GITHUB_APP_SLUG)) passed.push({ budget, job });
+      await merges.settled(budget, job);
+    }
+  }
+  return { ok: true, value: passed };
+};
+
+/** A pull request closed: when it merged, each job of the Contractor's issues it closes is merged in the name of the account the user who merged linked, and its check is read. */
+const closedPull = async (env: WebhookEnv, pull: Closed): Promise<Handled> => {
+  if (!pull.merged || pull.mergedBy === undefined) return { status: 202, body: { ok: true, ignored: "pull_request.closed without a merge" } };
+  const account = await env.LINKS?.getByName("links").account(pull.mergedBy);
+  if (account === undefined) return { status: 200, body: { ok: true, merged: [], passed: [], unlinked: pull.mergedBy } };
+  const closing = { repository: pull.repository.id, slug: pull.repository.fullName, number: pull.number, merged: pull.merged, intoDefaultBranch: pull.intoDefaultBranch };
+  const read = await readGitHub(env, pull.installation, jobsMerged(closing, contractors(env)));
+  if (!read.ok) return read.answer;
+  const merged: { budget: string; job: number }[] = [];
+  for (const { budget, number: job } of read.value) {
+    if (!SAFE_ID.test(budget) || !Number.isSafeInteger(job)) continue;
+    if (!(await env.BUDGETS.getByName(budget).merge(job, account))) continue;
+    await env.MERGES.getByName("merges").merged(budget, job, pull.repository.id, pull.head, pull.base);
+    merged.push({ budget, job });
+  }
+  if (merged.length === 0) return { status: 200, body: { ok: true, merged, passed: [] } };
+  const passed = await checkCommit(env, { installation: pull.installation, repository: pull.repository, sha: pull.head });
+  return passed.ok ? { status: 200, body: { ok: true, merged, passed: passed.value } } : passed.answer;
+};
+
+/**
+ * A delivery from the App: refused unless GitHub signed exactly these bytes with the webhook secret. Installation and
+ * repository events update which repositories the Contractor may work on; pull request, check suite and status events
+ * record merges and passing checks.
+ */
+const webhook = async (request: Request, env: WebhookEnv): Promise<Handled> => {
   if (env.GITHUB_WEBHOOK_SECRET === undefined) return { status: 503, body: { error: "github_not_configured" } };
   const read = await readBounded(request, MAX_WEBHOOK_BYTES);
   if (!read.ok) return { status: read.status, body: { ok: false, error: read.error } };
@@ -627,6 +724,11 @@ const webhook = async (request: Request, env: SmartContractorEnv): Promise<{ rea
   const delivery = payload === undefined ? undefined : deliveryOf(event, payload.data);
   if (delivery === undefined) return { status: 400, body: { ok: false, error: `not what GitHub sends for ${event || "an event"}` } };
   if (delivery.kind === "ignored") return { status: 202, body: { ok: true, ignored: delivery.event } };
+  if (delivery.kind === "closed") return closedPull(env, delivery.pull);
+  if (delivery.kind === "checked") {
+    const passed = await checkCommit(env, delivery.commit);
+    return passed.ok ? { status: 200, body: { ok: true, passed: passed.value } } : passed.answer;
+  }
   const applied = await env.INSTALLATIONS.getByName("installations").apply(read.bytes, delivery.change);
   return { status: 200, body: { ok: true, applied } };
 };

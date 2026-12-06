@@ -99,6 +99,16 @@ it answers a repository the App is not installed on, so nobody can confirm a gue
 (`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
 deploy, and installation tokens are minted from the key.
 
+Merges and checks come from the same webhook. When a pull request merges, the Worker reads its closing references and
+records `merge` for each job the Contractor wrote on a posted issue of the same repository that it closes, sent as the
+customer in the name of the Hedera account the user in `merged_by` linked; the budget takes it only from its own
+customer, by the job's deadline. It then reads that pull request's head commit, and again on each `check_suite` and
+`status` delivery for it, and records `passCheck` once every check run and status there succeeded and every check the
+base branch requires, by protection or ruleset, is among them. Text on an issue counts as the Contractor's when the App
+(`general-contractor[bot]`) or `CONTRACTOR_LOGIN`, the account issues are posted with, wrote it. Until agents' and
+customers' GitHub accounts are linked to Hedera accounts (#22), no merge has a linked account, so none is recorded from
+GitHub yet.
+
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
 Durable Object sets an alarm for the next day on which a hired job's deadline or grace, or the period, passes, so a

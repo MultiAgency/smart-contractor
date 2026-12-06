@@ -208,6 +208,84 @@ pure val iValues: Set[Posted] = Set(
 )
 ```
 
+## Story: Read merges and checks
+
+> As the Contractor, I want GitHub to tell me when the customer merges a pull
+> request that closes one of my issues, and whether the repository's own CI
+> passed on it, so that an agent is owed its fee only for work that merged and
+> passed, and nobody has to report either by hand.
+
+GitHub tells the Contractor through the App's `pull_request`, `check_suite`
+and `status` webhooks, never by polling.
+
+### A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch
+
+An issue a pull request closes is one GitHub lists among its closing
+references. Of each such issue, only the jobs the Contractor wrote on it
+count, as for work already posted. A pull request closed without merging, one
+merged into a branch other than the default, where GitHub closes no issue, an
+issue closed without a merge, and an issue of another repository are for no
+job. Who merged is the GitHub user `merged_by` names: the merge is sent as the
+customer in the name of the Hedera account that user linked, so the budget
+takes it only from its own customer, by the job's deadline, and from nobody
+who linked no account.
+
+```quint
+type Closing = { merged: bool, intoDefaultBranch: bool, sameRepository: bool }
+
+pure def mergeCounts(closing: Closing): bool = closing.merged and closing.intoDefaultBranch and closing.sameRepository
+
+pure def lawAPullRequestClosedWithoutMergingCountsForNoIssue(closing: Closing): bool =
+  not(closing.merged) implies not(mergeCounts(closing))
+
+pure def lawAMergeIntoAnotherBranchCountsForNoIssue(closing: Closing): bool =
+  not(closing.intoDefaultBranch) implies not(mergeCounts(closing))
+
+pure def lawAnIssueOfAnotherRepositoryNeverCounts(closing: Closing): bool =
+  not(closing.sameRepository) implies not(mergeCounts(closing))
+
+pure val closingValues: Set[Closing] = Set(
+  { merged: true, intoDefaultBranch: true, sameRepository: true },
+  { merged: true, intoDefaultBranch: false, sameRepository: true },
+  { merged: true, intoDefaultBranch: true, sameRepository: false },
+  { merged: false, intoDefaultBranch: true, sameRepository: true },
+)
+```
+
+### A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them
+
+The check is read after the merge, on the head commit of the pull request
+whose merge the budget took: when the merge arrives, and again on each
+`check_suite` and `status` webhook for that commit until it passes, so a later
+commit never rides on an earlier pass, and nothing revokes a pass. A run that
+was skipped or ended neutral succeeded, as GitHub counts a required check; one
+that failed, was cancelled, timed out or has not finished did not. A check
+that failed or is missing records nothing, and the job expires at its
+deadline.
+
+```quint
+type CiResult = { name: str, done: bool, ok: bool }
+
+pure def checksPass(results: List[CiResult], required: List[str]): bool =
+  results.length() > 0 and results.every(r => r.done and r.ok) and required.every(name => results.some(r => r.name == name))
+
+pure def lawAFailedOrUnfinishedCheckNeverPasses(results: List[CiResult], required: List[str]): bool =
+  results.some(r => not(r.done and r.ok)) implies not(checksPass(results, required))
+
+pure def lawAMissingRequiredCheckNeverPasses(results: List[CiResult], required: List[str]): bool =
+  required.some(name => not(results.some(r => r.name == name))) implies not(checksPass(results, required))
+
+pure def lawACommitWithNoCheckNeverPasses(required: List[str]): bool = not(checksPass(List(), required))
+
+pure val resultsValues: Set[List[CiResult]] = Set(
+  List(),
+  List({ name: "ci", done: true, ok: true }),
+  List({ name: "ci", done: true, ok: true }, { name: "lint", done: true, ok: false }),
+  List({ name: "ci", done: false, ok: false }),
+)
+pure val requiredValues: Set[List[str]] = Set(List(), List("ci"), List("lint"))
+```
+
 ## Story: Prove an issue
 
 > As anyone holding an issue's bundle, I want to check that the issue is

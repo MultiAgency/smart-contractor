@@ -17,7 +17,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BudgetDO, InstallationsDO, PaymentsDO } from "./deploy/worker.ts";
+import type { BudgetDO, InstallationsDO, MergesDO, PaymentsDO } from "./deploy/worker.ts";
 
 const FACILITATORS = {
   "hedera:testnet": "https://api.testnet.blocky402.com",
@@ -69,6 +69,7 @@ const SmartContractor = (
       GITHUB_APP_ID: GITHUB_APP.id,
       GITHUB_APP_SLUG: GITHUB_APP.slug,
       GITHUB_API: process.env.GITHUB_API ?? "https://api.github.com",
+      ...(process.env.CONTRACTOR_LOGIN ? { CONTRACTOR_LOGIN: process.env.CONTRACTOR_LOGIN } : {}),
       ...(Option.isSome(github.webhookSecret) ? { GITHUB_WEBHOOK_SECRET: github.webhookSecret.value } : {}),
       ...(Option.isSome(github.appKey) ? { GITHUB_APP_PRIVATE_KEY: github.appKey.value } : {}),
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
@@ -79,6 +80,9 @@ const SmartContractor = (
       }),
       INSTALLATIONS: Workers.DurableObject<InstallationsDO>("InstallationsDO", {
         className: "InstallationsDO",
+      }),
+      MERGES: Workers.DurableObject<MergesDO>("MergesDO", {
+        className: "MergesDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
       BEARER_TOKENS: Output.map(

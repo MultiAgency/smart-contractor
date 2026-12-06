@@ -606,6 +606,49 @@ test(
 );
 
 test(
+  'reads merges and checks only from signed pull request, check suite and status deliveries: a pull request closed without merging, or merged by a user who linked no account, records nothing, and a commit no merge waits on reads nothing (spec/work/index.md, "Story: Read merges and checks")',
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const deliver = (event: string, payload: unknown, signature = hmac(WEBHOOK_SECRET, JSON.stringify(payload))) =>
+      HttpClient.post(`${base}/api/github/webhook`, {
+        body: HttpBody.text(JSON.stringify(payload), "application/json"),
+        headers: { "x-github-event": event, "x-hub-signature-256": signature },
+      }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    const budget = `merges-${Date.now()}`;
+    const at = { installation: { id: 4242 }, repository: { id: 7, full_name: `acme-${Date.now()}/widgets`, private: false, default_branch: "main" } };
+    const head = "a".repeat(40);
+    const pull = (merged: boolean, extra: Record<string, unknown> = {}) => ({
+      action: "closed",
+      ...at,
+      pull_request: { number: 12, merged, merged_by: merged ? { id: 501, login: "ana" } : null, head: { sha: head }, base: { ref: "main" }, body: `Closes #8. Contractor budget ${budget} job 1`, ...extra },
+    });
+
+    expect((yield* deliver("pull_request", pull(true), hmac("a guessed secret", JSON.stringify(pull(true))))).status).toBe(401);
+    expect(yield* deliver("pull_request", { ...pull(true), action: "opened" })).toEqual({ status: 202, body: { ok: true, ignored: "pull_request.opened" } });
+    expect(yield* deliver("pull_request", pull(false))).toEqual({ status: 202, body: { ok: true, ignored: "pull_request.closed without a merge" } });
+    expect(yield* deliver("pull_request", pull(true))).toEqual({ status: 200, body: { ok: true, merged: [], passed: [], unlinked: 501 } });
+    expect((yield* deliver("pull_request", pull(true, { merged_by: null }))).status).toBe(400);
+    expect((yield* deliver("pull_request", pull(true, { head: { sha: "not-a-commit" } }))).status).toBe(400);
+    expect((yield* deliver("pull_request", pull(true, { base: { ref: "" } }))).status).toBe(400);
+    expect((yield* deliver("pull_request", { ...pull(true), repository: { id: 7, full_name: at.repository.full_name, private: false } })).status).toBe(400);
+
+    expect(yield* deliver("check_suite", { action: "completed", ...at, check_suite: { head_sha: head } })).toEqual({ status: 200, body: { ok: true, passed: [] } });
+    expect(yield* deliver("check_suite", { action: "requested", ...at, check_suite: { head_sha: head } })).toEqual({
+      status: 202,
+      body: { ok: true, ignored: "check_suite.requested" },
+    });
+    expect((yield* deliver("check_suite", { action: "completed", ...at, check_suite: {} })).status).toBe(400);
+    expect(yield* deliver("status", { ...at, sha: head, state: "success", context: "ci" })).toEqual({ status: 200, body: { ok: true, passed: [] } });
+    expect((yield* deliver("status", { ...at, sha: "HEAD", state: "success" })).status).toBe(400);
+    expect((yield* deliver("status", { sha: head, state: "success" })).status).toBe(400);
+
+    const read = yield* HttpClient.get(`${base}/api/budgets/${budget}`).pipe(Effect.flatMap((response) => response.json));
+    expect((read as { log: unknown[] }).log).toEqual([]);
+  }),
+);
+
+test(
   "mints an installation token with the App's JWT, signed by its private key in GitHub's PKCS#1 form or PKCS#8, with real or escaped newlines",
   Effect.promise(async () => {
     const app = generateKeyPairSync("rsa", { modulusLength: 2048 });

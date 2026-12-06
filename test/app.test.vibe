@@ -4,7 +4,8 @@ import { HttpClient, HttpClientRequest } from "effect/http"
 import { type PersonId, type Role, jobAt } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
-import { signedIn } from "../src/sign-in.auth.vibe"
+import { checker, merger, signedIn } from "../src/sign-in.auth.vibe"
+import { checkPassed, jobsMerged } from "../src/github/merges.vibe"
 import { type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
 import { isPosted, postedJobs } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited } from "../src/github/github.vibe"
@@ -567,6 +568,101 @@ it.effect("Post issues: nothing without a token or a paid retainer; B7's checkab
       [1, ["Contractor budget B7 job 4"], []],
       [false, []],
       ["https://multiagency.services", "https://staging.test"],
+    ],
+  ))
+})
+
+const graphql = "POST https://api.github.com/graphql"
+const contractorUser = { __typename: "User", login: "smart-contractor" }
+const appBot = { __typename: "Bot", login: "general-contractor" }
+const cy = { __typename: "User", login: "cy" }
+/** An issue as GitHub's GraphQL API lists it among a pull request's closing references. */
+function closingIssue(number: number, repository: number, author: unknown, labels: string[], body: string, comments: { author: unknown; body: string }[] = []) {
+  return { number, url: `https://github.com/acme/widgets/issues/${number}`, body, repository: { databaseId: repository }, author, labels: { nodes: labels.map((name) => ({ name })) }, comments: { nodes: comments } }
+}
+const closingReply = { data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [
+  closingIssue(8, 7, contractorUser, ["proposed", "agent-ready"], "**Goal:** fix CI.\n\nContractor budget B7 job 1"),
+  closingIssue(1, 7, cy, ["agent-ready"], "Contractor budget B7 job 9", [
+    { author: contractorUser, body: "### Fix it\n\nContractor budget B7 job 2" },
+    { author: cy, body: "Contractor budget B7 job 3" },
+  ]),
+  closingIssue(4, 99, contractorUser, ["agent-ready"], "Contractor budget B7 job 5"),
+  closingIssue(6, 7, appBot, ["agent-ready"], "Contractor budget B7 job 4"),
+  closingIssue(9, 7, contractorUser, [], "Contractor budget B7 job 6"),
+] } } } } }
+const shaOf = (n: number) => String(n).repeat(40)
+const commit = (sha: string) => `https://api.github.com/repos/acme/widgets/commits/${sha}`
+/** A commit's check runs and statuses, as GitHub answers them. */
+function ciOn(sha: string, runs: { name: string; status: string; conclusion: string | null }[], statuses: { context: string; state: string }[], totalRuns = runs.length): Record<string, Reply[]> {
+  return {
+    [`GET ${commit(sha)}/check-runs?per_page=100`]: [{ body: { total_count: totalRuns, check_runs: runs } }],
+    [`GET ${commit(sha)}/status?per_page=100`]: [{ body: { state: "success", total_count: statuses.length, statuses } }],
+  }
+}
+const passing = { name: "ci", status: "completed", conclusion: "success" }
+const lint = { context: "lint", state: "success" }
+const checksRecorded: Record<string, Reply[]> = {
+  "GET https://api.github.com/repos/acme/widgets/rules/branches/main?per_page=100": [{ body: [
+    { type: "deletion" },
+    { type: "required_status_checks", parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: "ci" }] } },
+  ] }],
+  "GET https://api.github.com/repos/acme/widgets/branches/main": [{ body: { name: "main", protection: { enabled: true, required_status_checks: { enforcement_level: "non_admins", contexts: ["lint"], checks: [{ context: "lint" }] } } } }],
+  "GET https://api.github.com/repos/acme/widgets/rules/branches/dev?per_page=100": [{ body: [] }],
+  "GET https://api.github.com/repos/acme/widgets/branches/dev": [{ body: { name: "dev", protection: { enabled: false, required_status_checks: { enforcement_level: "off", contexts: [], checks: [] } } } }],
+  ...ciOn(shaOf(1), [passing, { name: "e2e", status: "completed", conclusion: "skipped" }], [lint]),
+  ...ciOn(shaOf(2), [passing], []),
+  ...ciOn(shaOf(3), [passing, { name: "e2e", status: "completed", conclusion: "failure" }], [lint]),
+  ...ciOn(shaOf(4), [{ name: "ci", status: "in_progress", conclusion: null }], [lint]),
+  ...ciOn(shaOf(5), [passing], [{ context: "lint", state: "pending" }]),
+  ...ciOn(shaOf(6), [passing], [lint], 101),
+  ...ciOn(shaOf(7), [], []),
+  ...ciOn(shaOf(8), [{ name: "build", status: "completed", conclusion: "neutral" }], []),
+}
+
+// spec/work/index.md, "Story: Read merges and checks"; spec/work/index.md, "A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"; spec/index.md, "Story: Check and merge"
+it.effect("Read merges and checks: a pull request merged into the default branch is for the jobs the Contractor wrote on the posted issues of its own repository that it closes, an unmerged one or one merged into another branch for none; its check passes only when every run and status on the commit succeeded and every required check is among them; the merge counts only from the budget's customer", () => effect {
+  const pull = { repository: 7, slug: "acme/widgets", number: 12, merged: true, intoDefaultBranch: true }
+  const served = gitHubServing({ [graphql]: [{ body: closingReply }], ...checksRecorded })
+  const read = effect {
+    provide served.layer {
+      const merged = try jobsMerged(pull, ["Smart-Contractor", "general-contractor[bot]"])
+      const unmerged = [...(try jobsMerged({ ...pull, merged: false }, ["smart-contractor"])), ...(try jobsMerged({ ...pull, intoDefaultBranch: false }, ["smart-contractor"]))]
+      const passes = []
+      for (const n of [1, 2, 3, 4, 5, 6, 7]) passes.push(try checkPassed("acme/widgets", shaOf(n), "main"))
+      passes.push(try checkPassed("acme/widgets", shaOf(7), "dev"), try checkPassed("acme/widgets", shaOf(8), "dev"))
+      return { merged, unmerged, passes }
+    }
+  }
+  const { merged, unmerged, passes } = try read
+  const graphqlAsked = served.asked.filter((request) => request.url === "https://api.github.com/graphql")
+  const variables: unknown = try Effect.try(() => (JSON.parse(graphqlAsked[0]?.body ?? "{}") as { variables: unknown }).variables)
+  const missing = gitHubServing({ [graphql]: [{ body: { data: { repository: { pullRequest: null } } } }] })
+  const unreadable = effect { provide missing.layer { return try jobsMerged(pull, ["smart-contractor"]) } } catch (error) => error._tag
+  const failed = unreadable
+  const budget = effect {
+    provide BudgetsMemory {
+      const budgets = try Budgets
+      try budgets.dispatch("B7", { type: "retain", amount: 500 }, signedIn("Customer", "0.0.1001"))
+      try budgets.dispatch("B7", { type: "fund", amount: 1000, periodEnd: 30 }, signedIn("Customer", "0.0.1001"))
+      try budgets.dispatch("B7", { type: "commit", job: 1, kind: "Build", fee: 500, agent: "0.0.7777", deadline: 10 }, signedIn("Contractor", "op"))
+      const fromStranger = effect { try budgets.send("B7", { type: "merge", job: 1, who: "0.0.2002" }, merger("0.0.2002")); return "accepted" } catch (error) => error._tag
+      const stranger = fromStranger
+      try budgets.send("B7", { type: "merge", job: 1, who: "0.0.1001" }, merger("0.0.1001"))
+      const after = try budgets.send("B7", { type: "passCheck", job: 1, who: "general-contractor" }, checker("general-contractor"))
+      return [stranger, jobAt(after, 1).merged, jobAt(after, 1).passed]
+    }
+  }
+  const taken = try budget
+  try Effect.try(() => assert.deepStrictEqual(
+    [merged, unmerged, graphqlAsked.length, variables, failed, passes, taken],
+    [
+      [{ budget: "B7", number: 1 }, { budget: "B7", number: 2 }, { budget: "B7", number: 4 }],
+      [],
+      1,
+      { owner: "acme", name: "widgets", number: 12 },
+      "Unreadable",
+      [true, false, false, false, false, false, false, false, true],
+      ["Rejected", true, true],
     ],
   ))
 })
