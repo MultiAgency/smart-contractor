@@ -1,23 +1,26 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
 import { Contract, ContractFactory, JsonRpcProvider, Wallet, isAddress } from "ethers"
-import { compile, testnetEscrow } from "../../src/hedera/solidity.ts"
+import { compile, testnetClientAccount } from "../../src/hedera/solidity.ts"
 
 export error NoDeployerKey {}
 
-export error BadContractor { contractor: string }
+export error BadAddress { flag: string, address: string }
 
 export error NotDeployed { reason: string }
 
-export effect function deployEscrow(contractor: string) {
-  if (!(try Effect.orDie(Effect.try({ try: () => isAddress(contractor), catch: (error) => error })))) throw new BadContractor({ contractor })
-  const key = Option.getOrUndefined(try Config.option(Config.Redacted("ESCROW_DEPLOYER_KEY")))
+/** Deploys the ERC-8183 kernel, then a client account on it whose Contractor is `contractor` and whose owner, who alone may hand the Contractor's role to another key, is `owner`. */
+export effect function deployClientAccount(contractor: string, owner: string) {
+  for (const [flag, address] of [["--contractor", contractor], ["--owner", owner]] as const) {
+    if (!(try Effect.orDie(Effect.try({ try: () => isAddress(address), catch: (error) => error })))) throw new BadAddress({ flag, address })
+  }
+  const key = Option.getOrUndefined(try Config.option(Config.Redacted("CLIENT_ACCOUNT_DEPLOYER_KEY")))
   if (key === undefined) throw new NoDeployerKey()
   const read = (name: string) => effect { return try (try FileSystem.FileSystem).readFileString(`contracts/${name}`) }
-  const sources = { "Escrow.sol": try read("Escrow.sol"), "AgenticCommerce.sol": try read("AgenticCommerce.sol") }
-  const { usdc, rpc, chainId, maxFeePerJob, maxCommitPerDay } = testnetEscrow
+  const sources = { "ClientAccount.sol": try read("ClientAccount.sol"), "AgenticCommerce.sol": try read("AgenticCommerce.sol") }
+  const { usdc, rpc, chainId, maxFeePerJob, maxCommitPerDay } = testnetClientAccount
   const compiled = try Effect.try({ try: () => compile(sources), catch: (error) => new NotDeployed({ reason: String(error) }) })
-  const wallet = try Effect.try({ try: () => new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId)), catch: () => new NotDeployed({ reason: "ESCROW_DEPLOYER_KEY is not a hex ECDSA private key" }) })
-  const deploy = (name: "AgenticCommerce" | "Escrow", args: readonly unknown[], associateGas: number) => tryPromise({
+  const wallet = try Effect.try({ try: () => new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId)), catch: () => new NotDeployed({ reason: "CLIENT_ACCOUNT_DEPLOYER_KEY is not a hex ECDSA private key" }) })
+  const deploy = (name: "AgenticCommerce" | "ClientAccount", args: readonly unknown[], associateGas: number) => tryPromise({
     try: async () => {
       const { abi, bytecode } = compiled[name]
       const deploying = await new ContractFactory(abi as never, bytecode, wallet).deploy(...args)
@@ -34,14 +37,15 @@ export effect function deployEscrow(contractor: string) {
     catch: (error) => new NotDeployed({ reason: String(error) }),
   })
   const commerce = try deploy("AgenticCommerce", [usdc], 1_000_000)
-  const escrow = try deploy("Escrow", [usdc, contractor, commerce.address, maxFeePerJob, maxCommitPerDay], 1_900_000)
+  const account = try deploy("ClientAccount", [usdc, contractor, owner, commerce.address, maxFeePerJob, maxCommitPerDay], 1_900_000)
   return {
     commerce: commerce.address,
-    escrow: escrow.address,
+    clientAccount: account.address,
     contractor,
+    owner,
     usdc,
     maxFeePerJob: String(maxFeePerJob),
     maxCommitPerDay: String(maxCommitPerDay),
-    deployed: { commerce: commerce.transaction, escrow: escrow.transaction },
+    deployed: { commerce: commerce.transaction, clientAccount: account.transaction },
   }
 }

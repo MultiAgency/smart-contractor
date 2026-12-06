@@ -138,6 +138,7 @@ contract AgenticCommerce is IAgenticCommerce {
         Job storage j = _job(jobId);
         if (msg.sender != j.evaluator) revert Unauthorized();
         if (j.status != JobStatus.Submitted) revert WrongStatus();
+        if (block.timestamp >= j.expiredAt) revert PastExpiry();
         j.status = JobStatus.Completed;
         emit JobCompleted(jobId, msg.sender, reason);
         emit PaymentReleased(jobId, j.provider, j.budget);

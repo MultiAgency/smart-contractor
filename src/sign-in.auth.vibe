@@ -31,7 +31,7 @@ export effect function bearer(issued: string, authorization: string | null) {
 /** The customer a retainer's payment signs in: the account its signed transfer debits, never what the request says. */
 export function payer(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
 
-/** The customer a budget's funding signs in: the account the escrow's confirmed `Funded` event names, never what the request says. */
+/** The customer a budget's funding signs in: the account the client account's confirmed `Funded` event names, never what the request says. */
 export function funder(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
 
 /** The host's clock, which sends each day's tick as the Contractor and names nobody. */

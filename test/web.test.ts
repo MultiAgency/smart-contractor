@@ -3,7 +3,7 @@ import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hiero-l
 import { createHash } from "node:crypto";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
-import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, budgetsData, commitData, completable, completeData, dueRefunds, escrowBudgetOf, escrowSettledOf, evidenceOf, evmAddress, expiredAtOf, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
+import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, evmAddress, expiredAtOf, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetPage, repositoryOfBudget } from "../web/books.ts";
 import { currentBudget } from "../web/contractor.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
@@ -99,46 +99,46 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
   });
 });
 
-const ESCROW_ID = "0.0.6006";
+const ACCOUNT_ID = "0.0.6006";
 const USDC_ID = "0.0.429274";
 const BUDGET_KEY = "ab".repeat(32);
 const NOW = 1_800_000_000;
-const signable = () => fundingCalls({ usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 5_000_000n, periodEnd: NOW + 86_400 });
-const expected = { usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 5_000_000n };
+const signable = () => fundingCalls({ usdc: USDC_ID, account: ACCOUNT_ID, budgetKey: BUDGET_KEY, units: 5_000_000n, periodEnd: NOW + 86_400 });
+const expected = { usdc: USDC_ID, account: ACCOUNT_ID, budgetKey: BUDGET_KEY, units: 5_000_000n };
 
 describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a budget")', () => {
-  const escrowAbi = new Interface([
-    "function fund(bytes32 budget, uint64 amount, uint64 periodEnd)",
-    "function commit(address customer, bytes32 budget, uint8 job, address agent, uint64 fee, uint64 deadline, string description)",
-    "function complete(uint256 jobId, bytes32 reason, bytes optParams)",
-    "function settle(address customer, bytes32 budget, uint8 job)",
+  const accountAbi = new Interface([
+    "function fund(bytes32 budgetKey, uint64 amount, uint64 periodEnd)",
+    "function commit(address customer, bytes32 budgetKey, uint32 job, address agent, uint64 fee, uint64 deadline, string description)",
+    "function complete(address customer, bytes32 budgetKey, uint32 job, bytes32 reason)",
+    "function settle(address customer, bytes32 budgetKey, uint32 job)",
     "function submit(uint256 jobId, bytes32 deliverable, bytes optParams)",
-    "function jobs(address customer, bytes32 budget, uint8 job) view returns (uint256 jobId, uint8 status, uint64 fee)",
+    "function jobs(address customer, bytes32 budgetKey, uint32 job) view returns (uint256 jobId, uint8 status, uint64 fee)",
     "function getJob(uint256 jobId) view returns ((uint256 id, address client, address provider, address evaluator, string description, uint256 budget, uint256 expiredAt, uint8 status, address hook))",
     "function approve(address spender, uint256 amount)",
   ]);
 
   it("encodes the approval, the funding, the commit, the ERC-8183 submit and complete, and the job views as the contracts' ABIs do", () => {
     const [approve, fund] = signable();
-    const escrow = `0x${"0".repeat(36)}1776`;
-    expect(evmAddress(ESCROW_ID)).toBe(escrow);
-    expect(approve).toMatchObject({ contractId: USDC_ID, data: escrowAbi.encodeFunctionData("approve", [escrow, 5_000_000n]) });
-    expect(fund).toMatchObject({ contractId: ESCROW_ID, data: escrowAbi.encodeFunctionData("fund", [`0x${BUDGET_KEY}`, 5_000_000n, NOW + 86_400]) });
+    const account = `0x${"0".repeat(36)}1776`;
+    expect(evmAddress(ACCOUNT_ID)).toBe(account);
+    expect(approve).toMatchObject({ contractId: USDC_ID, data: accountAbi.encodeFunctionData("approve", [account, 5_000_000n]) });
+    expect(fund).toMatchObject({ contractId: ACCOUNT_ID, data: accountAbi.encodeFunctionData("fund", [`0x${BUDGET_KEY}`, 5_000_000n, NOW + 86_400]) });
     const agent = evmAddress("0.0.7777")!;
     const customer = `0x${"c1".repeat(20)}`;
     for (const description of ["", "Smart Contractor budget acme-app-2026-49 job 3", "x".repeat(32), "é".repeat(40)]) {
-      expect(commitData(customer, BUDGET_KEY, 3, agent, 2_000_000n, NOW, description)).toBe(escrowAbi.encodeFunctionData("commit", [customer, `0x${BUDGET_KEY}`, 3, agent, 2_000_000n, NOW, description]));
+      expect(commitData(customer, BUDGET_KEY, 3, agent, 2_000_000n, NOW, description)).toBe(accountAbi.encodeFunctionData("commit", [customer, `0x${BUDGET_KEY}`, 3, agent, 2_000_000n, NOW, description]));
     }
-    expect(completeData(7n, "cd".repeat(32))).toBe(escrowAbi.encodeFunctionData("complete", [7n, `0x${"cd".repeat(32)}`, "0x"]));
-    expect(submitData(7n, "ef".repeat(32))).toBe(escrowAbi.encodeFunctionData("submit", [7n, `0x${"ef".repeat(32)}`, "0x"]));
-    expect(settleData(customer, BUDGET_KEY, 3)).toBe(escrowAbi.encodeFunctionData("settle", [customer, `0x${BUDGET_KEY}`, 3]));
-    expect(jobsData(customer, BUDGET_KEY, 3)).toBe(escrowAbi.encodeFunctionData("jobs", [customer, `0x${BUDGET_KEY}`, 3]));
-    expect(getJobData(7n)).toBe(escrowAbi.encodeFunctionData("getJob", [7n]));
-    const answered = escrowAbi.encodeFunctionResult("getJob", [[7n, customer, agent, customer, "a job", 2_000_000n, NOW, 2, `0x${"00".repeat(20)}`]]);
+    expect(completeData(customer, BUDGET_KEY, 2 ** 32 - 1, "cd".repeat(32))).toBe(accountAbi.encodeFunctionData("complete", [customer, `0x${BUDGET_KEY}`, 2 ** 32 - 1, `0x${"cd".repeat(32)}`]));
+    expect(submitData(7n, "ef".repeat(32))).toBe(accountAbi.encodeFunctionData("submit", [7n, `0x${"ef".repeat(32)}`, "0x"]));
+    expect(settleData(customer, BUDGET_KEY, 3)).toBe(accountAbi.encodeFunctionData("settle", [customer, `0x${BUDGET_KEY}`, 3]));
+    expect(jobsData(customer, BUDGET_KEY, 3)).toBe(accountAbi.encodeFunctionData("jobs", [customer, `0x${BUDGET_KEY}`, 3]));
+    expect(getJobData(7n)).toBe(accountAbi.encodeFunctionData("getJob", [7n]));
+    const answered = accountAbi.encodeFunctionResult("getJob", [[7n, customer, agent, customer, "a job", 2_000_000n, NOW, 2, `0x${"00".repeat(20)}`]]);
     expect(jobStatusOf(answered)).toBe(2);
     expect(jobStatusOf("0x")).toBeUndefined();
-    expect([1, 2, 3].map((status) => escrowSettledOf(escrowAbi.encodeFunctionResult("jobs", [7n, status, 2_000_000n])))).toEqual([false, true, true]);
-    expect(escrowSettledOf("0x")).toBeUndefined();
+    expect([1, 2, 3].map((status) => accountSettledOf(accountAbi.encodeFunctionResult("jobs", [7n, status, 2_000_000n])))).toEqual([false, true, true]);
+    expect(accountSettledOf("0x")).toBeUndefined();
   });
 
   it("signs the approval and the funding exactly as the customer entered them", () => {
@@ -147,11 +147,11 @@ describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a bud
 
   it("refuses an approval to another spender, a larger amount, an unknown function, another budget and a period already over, and signs nothing", () => {
     const [approve, fund] = signable();
-    const stranger = { ...approve, data: approve.data.replace(evmAddress(ESCROW_ID)!.slice(2), evmAddress("0.0.6666")!.slice(2)) };
-    const larger = fundingCalls({ usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 50_000_000n, periodEnd: NOW + 86_400 });
+    const stranger = { ...approve, data: approve.data.replace(evmAddress(ACCOUNT_ID)!.slice(2), evmAddress("0.0.6666")!.slice(2)) };
+    const larger = fundingCalls({ usdc: USDC_ID, account: ACCOUNT_ID, budgetKey: BUDGET_KEY, units: 50_000_000n, periodEnd: NOW + 86_400 });
     const unknown = { ...approve, data: `0xa9059cbb${approve.data.slice(10)}` };
-    const otherBudget = fundingCalls({ usdc: USDC_ID, escrow: ESCROW_ID, budget: "cd".repeat(32), units: 5_000_000n, periodEnd: NOW + 86_400 });
-    const over = fundingCalls({ usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 5_000_000n, periodEnd: NOW });
+    const otherBudget = fundingCalls({ usdc: USDC_ID, account: ACCOUNT_ID, budgetKey: "cd".repeat(32), units: 5_000_000n, periodEnd: NOW + 86_400 });
+    const over = fundingCalls({ usdc: USDC_ID, account: ACCOUNT_ID, budgetKey: BUDGET_KEY, units: 5_000_000n, periodEnd: NOW });
     const refusals = [
       fundingRefusal([stranger, fund], expected, NOW),
       fundingRefusal(larger, expected, NOW),
@@ -163,10 +163,10 @@ describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a bud
       fundingRefusal([fund, approve], expected, NOW),
     ];
     expect(refusals).toEqual([
-      `the approval names spender ${evmAddress("0.0.6666")}, not the escrow ${evmAddress(ESCROW_ID)}`,
+      `the approval names spender ${evmAddress("0.0.6666")}, not the client account ${evmAddress(ACCOUNT_ID)}`,
       "the approval is for 50000000 units, not the 5000000 entered",
       "Approve USDC calls a function the Contractor never asks a customer to sign",
-      "the second call must be the escrow's fund, not fund on 0.0.6666",
+      "the second call must be the client account's fund, not fund on 0.0.6666",
       "the funding names another budget",
       "the funding's period is already over",
       "expected two calls, the approval and the funding, not 1",
@@ -200,7 +200,7 @@ describe('Release a build fee with the evidence of its merge (spec/index.md, "St
 });
 
 describe('Get back what is not spent (spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Nobody has to ask for what is not spent")', () => {
-  const escrowAbi = new Interface([
+  const accountAbi = new Interface([
     "function refundUncommitted(address customer, bytes32 budget)",
     "function settle(address customer, bytes32 budget, uint8 job)",
     "function budgets(address customer, bytes32 budget) view returns (uint8 status, uint64 periodEnd, uint64 funded, uint64 uncommitted, uint64 committed, uint64 released, uint64 refunded)",
@@ -208,33 +208,33 @@ describe('Get back what is not spent (spec/index.md, "Story: Get back what is no
   ]);
   const customer = `0x${"c1".repeat(20)}`;
   const active = { status: 1, periodEnd: NOW, uncommitted: 3_000_000n };
-  const refund = { label: "Refund what no job holds", contractId: ESCROW_ID, data: refundUncommittedData(customer, BUDGET_KEY), gas: REFUND_GAS };
-  const settle = (job: number) => ({ label: `Settle job ${job}`, contractId: ESCROW_ID, data: settleData(customer, BUDGET_KEY, job), gas: SETTLE_GAS });
+  const refund = { label: "Refund what no job holds", contractId: ACCOUNT_ID, data: refundUncommittedData(customer, BUDGET_KEY), gas: REFUND_GAS };
+  const settle = (job: number) => ({ label: `Settle job ${job}`, contractId: ACCOUNT_ID, data: settleData(customer, BUDGET_KEY, job), gas: SETTLE_GAS });
 
-  it("encodes the refund and reads the budget and a job's expiry as the escrow's and the kernel's ABIs do", () => {
-    expect(refundUncommittedData(customer, BUDGET_KEY)).toBe(escrowAbi.encodeFunctionData("refundUncommitted", [customer, `0x${BUDGET_KEY}`]));
-    expect(budgetsData(customer, BUDGET_KEY)).toBe(escrowAbi.encodeFunctionData("budgets", [customer, `0x${BUDGET_KEY}`]));
-    expect(escrowBudgetOf(escrowAbi.encodeFunctionResult("budgets", [1, NOW, 5_000_000n, 3_000_000n, 2_000_000n, 0n, 0n]))).toEqual(active);
-    expect(escrowBudgetOf("0x")).toBeUndefined();
-    expect(expiredAtOf(escrowAbi.encodeFunctionResult("getJob", [[7n, customer, customer, customer, "a job", 2_000_000n, NOW, 1, `0x${"00".repeat(20)}`]]))).toBe(NOW);
+  it("encodes the refund and reads the budget and a job's expiry as the client account's and the kernel's ABIs do", () => {
+    expect(refundUncommittedData(customer, BUDGET_KEY)).toBe(accountAbi.encodeFunctionData("refundUncommitted", [customer, `0x${BUDGET_KEY}`]));
+    expect(budgetsData(customer, BUDGET_KEY)).toBe(accountAbi.encodeFunctionData("budgets", [customer, `0x${BUDGET_KEY}`]));
+    expect(accountBudgetOf(accountAbi.encodeFunctionResult("budgets", [1, NOW, 5_000_000n, 3_000_000n, 2_000_000n, 0n, 0n]))).toEqual(active);
+    expect(accountBudgetOf("0x")).toBeUndefined();
+    expect(expiredAtOf(accountAbi.encodeFunctionResult("getJob", [[7n, customer, customer, customer, "a job", 2_000_000n, NOW, 1, `0x${"00".repeat(20)}`]]))).toBe(NOW);
     expect(expiredAtOf("0x")).toBeUndefined();
   });
 
   it("offers the refund once the period is over with something uncommitted, and the settle of each job whose fee comes back: rejected, expired, or past its expiry, never open or completed", () => {
-    expect(dueRefunds(ESCROW_ID, customer, BUDGET_KEY, active, [], NOW)).toEqual([]);
-    expect(dueRefunds(ESCROW_ID, customer, BUDGET_KEY, active, [], NOW + 1)).toEqual([refund]);
-    expect(dueRefunds(ESCROW_ID, customer, BUDGET_KEY, { ...active, uncommitted: 0n }, [], NOW + 1)).toEqual([]);
-    expect(dueRefunds(ESCROW_ID, customer, BUDGET_KEY, { ...active, status: 4 }, [], NOW + 1)).toEqual([]);
+    expect(dueRefunds(ACCOUNT_ID, customer, BUDGET_KEY, active, [], NOW)).toEqual([]);
+    expect(dueRefunds(ACCOUNT_ID, customer, BUDGET_KEY, active, [], NOW + 1)).toEqual([refund]);
+    expect(dueRefunds(ACCOUNT_ID, customer, BUDGET_KEY, { ...active, uncommitted: 0n }, [], NOW + 1)).toEqual([]);
+    expect(dueRefunds(ACCOUNT_ID, customer, BUDGET_KEY, { ...active, status: 4 }, [], NOW + 1)).toEqual([]);
     const jobs = [0, 1, 2, 3, 4, 5].map((status) => ({ job: status + 1, status, expiredAt: NOW + 10 }));
-    expect(dueRefunds(ESCROW_ID, customer, BUDGET_KEY, active, jobs, NOW)).toEqual([settle(5), settle(6)]);
-    expect(dueRefunds(ESCROW_ID, customer, BUDGET_KEY, active, jobs, NOW + 10)).toEqual([refund, settle(2), settle(3), settle(5), settle(6)]);
+    expect(dueRefunds(ACCOUNT_ID, customer, BUDGET_KEY, active, jobs, NOW)).toEqual([settle(5), settle(6)]);
+    expect(dueRefunds(ACCOUNT_ID, customer, BUDGET_KEY, active, jobs, NOW + 10)).toEqual([refund, settle(2), settle(3), settle(5), settle(6)]);
   });
 
-  it("signs only the escrow's own refund and settle of this budget, at the gas the Contractor sets", () => {
-    expect(refundRefusal([refund, settle(3)], ESCROW_ID, BUDGET_KEY)).toBeUndefined();
-    expect(refundRefusal([{ ...refund, contractId: "0.0.9999" }], ESCROW_ID, BUDGET_KEY)).toContain("not the escrow");
-    expect(refundRefusal([{ ...settle(3), data: settleData(customer, "cd".repeat(32), 3) }], ESCROW_ID, BUDGET_KEY)).toContain("not for this budget");
-    expect(refundRefusal([{ ...refund, gas: 5_000_000 }], ESCROW_ID, BUDGET_KEY)).toContain("gas");
-    expect(refundRefusal([{ ...refund, data: getJobData(7n) }], ESCROW_ID, BUDGET_KEY)).toContain("other than the escrow's refundUncommitted or settle");
+  it("signs only the client account's own refund and settle of this budget, at the gas the Contractor sets", () => {
+    expect(refundRefusal([refund, settle(3)], ACCOUNT_ID, BUDGET_KEY)).toBeUndefined();
+    expect(refundRefusal([{ ...refund, contractId: "0.0.9999" }], ACCOUNT_ID, BUDGET_KEY)).toContain("not the client account");
+    expect(refundRefusal([{ ...settle(3), data: settleData(customer, "cd".repeat(32), 3) }], ACCOUNT_ID, BUDGET_KEY)).toContain("not for this budget");
+    expect(refundRefusal([{ ...refund, gas: 5_000_000 }], ACCOUNT_ID, BUDGET_KEY)).toContain("gas");
+    expect(refundRefusal([{ ...refund, data: getJobData(7n) }], ACCOUNT_ID, BUDGET_KEY)).toContain("other than the client account's refundUncommitted or settle");
   });
 });

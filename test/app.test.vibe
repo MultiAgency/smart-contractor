@@ -50,9 +50,9 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
     try send("B1", { type: "merge", job: 3 }, "Customer", "ana")
     const starter = try send("B1", { type: "release", job: 3, tx: "t0" }, "Contractor", "op")
     try send("B1", { type: "fund", amount: 10000, periodEnd: 30 }, "Customer", "ana")
-    // spec/index.md, "Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers; a starter job also before the budget is funded, with a deadline within a week"; spec/index.md, "MultiAgency can always pay the write and starter fees it committed: they never exceed the retainer less the write and starter fees it paid"; spec/index.md, "Jobs are numbered from one to 255"
+    // spec/index.md, "Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers; a starter job also before the budget is funded, with a deadline within a week"; spec/index.md, "MultiAgency can always pay the write and starter fees it committed: they never exceed the retainer less the write and starter fees it paid"; spec/index.md, "Jobs are numbered from one to 4,294,967,295"
     const hiring = [
-      try refusal("B1", { type: "commit", job: 256, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }, "Contractor", "op"),
+      try refusal("B1", { type: "commit", job: 4_294_967_296, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 31 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 1, kind: "Build", fee: 6000, agent: "cy", deadline: 10 }, "Contractor", "op"),
       try refusal("B1", { type: "commit", job: 2, kind: "Build", fee: 5000, agent: "dee", deadline: 10 }, "Contractor", "op"),

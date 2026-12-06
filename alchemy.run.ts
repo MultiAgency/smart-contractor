@@ -66,9 +66,10 @@ const SmartContractor = (
       ...(Option.isSome(operatorKey) ? { OPERATOR_KEY: operatorKey.value } : {}),
       ...(process.env.HEDERA_NODE ? { HEDERA_NODE: process.env.HEDERA_NODE } : {}),
       ...(process.env.MIRROR_NODE ? { MIRROR_NODE: process.env.MIRROR_NODE } : {}),
-      ...(process.env.ESCROW_CONTRACT ? { ESCROW_CONTRACT: process.env.ESCROW_CONTRACT } : {}),
-      ...(process.env.ESCROW_ADDRESS ? { ESCROW_ADDRESS: process.env.ESCROW_ADDRESS } : {}),
+      ...(process.env.CLIENT_ACCOUNT_CONTRACT ? { CLIENT_ACCOUNT_CONTRACT: process.env.CLIENT_ACCOUNT_CONTRACT } : {}),
+      ...(process.env.CLIENT_ACCOUNT_ADDRESS ? { CLIENT_ACCOUNT_ADDRESS: process.env.CLIENT_ACCOUNT_ADDRESS } : {}),
       ...(process.env.COMMERCE_CONTRACT ? { COMMERCE_CONTRACT: process.env.COMMERCE_CONTRACT } : {}),
+      ...(process.env.RETIRED_CLIENT_ACCOUNTS ? { RETIRED_CLIENT_ACCOUNTS: process.env.RETIRED_CLIENT_ACCOUNTS } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       GITHUB_APP_ID: GITHUB_APP.id,
       GITHUB_APP_SLUG: GITHUB_APP.slug,
@@ -142,7 +143,7 @@ const VerifyDeploy = Alchemy.Action(
     url: string;
     workerName: string;
     readOnly: boolean;
-    escrow: boolean;
+    clientAccount: boolean;
     customer: Redacted.Redacted<string>;
   }) =>
     Effect.gen(function* () {
@@ -167,12 +168,12 @@ const VerifyDeploy = Alchemy.Action(
         return { verified: true, healthStatus: health.status, budgetId, finalStatus: "read only", buildPaid: 0 };
       }
       const claimed = yield* requestJson(`${base}/api/budgets/${budgetId}/fund`, "POST", { amount: 10000, periodEnd: 30 }, input.customer);
-      if (!input.escrow) {
+      if (!input.clientAccount) {
         const error = (claimed.data as { readonly error?: unknown }).error;
-        if (claimed.status !== 503 || error !== "escrow_not_configured") {
-          return yield* Effect.fail(new Error(`fund without an escrow: expected 503 escrow_not_configured, got ${claimed.status} ${JSON.stringify(claimed.data)}`));
+        if (claimed.status !== 503 || error !== "client_account_not_configured") {
+          return yield* Effect.fail(new Error(`fund without a client account: expected 503 client_account_not_configured, got ${claimed.status} ${JSON.stringify(claimed.data)}`));
         }
-        return { verified: true, healthStatus: health.status, budgetId, finalStatus: "escrow not configured", buildPaid: 0 };
+        return { verified: true, healthStatus: health.status, budgetId, finalStatus: "client account not configured", buildPaid: 0 };
       }
       yield* expectStatus("fund claimed by a token", 400)(claimed);
       return { verified: true, healthStatus: health.status, budgetId, finalStatus: "Unfunded", buildPaid: 0 };
@@ -221,7 +222,7 @@ export default Alchemy.Stack(
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       readOnly: stageTarget.kind === "production",
-      escrow: Boolean(process.env.ESCROW_CONTRACT && process.env.COMMERCE_CONTRACT),
+      clientAccount: Boolean(process.env.CLIENT_ACCOUNT_CONTRACT && process.env.COMMERCE_CONTRACT),
       customer: bearerTokens.Customer,
     });
     return {

@@ -234,7 +234,7 @@ export function Setup() {
 
   return (
     <>
-      <PageTitle title="Setup" hint="One retainer a week per repository; the work budget is held at cost in escrow." action={<span className="text-sm text-muted-foreground tabular-nums">{done} of {steps.length} done</span>} />
+      <PageTitle title="Setup" hint="One retainer a week per repository; the work budget is held at cost in a smart contract." action={<span className="text-sm text-muted-foreground tabular-nums">{done} of {steps.length} done</span>} />
       <div className="h-1.5 overflow-clip rounded-full bg-muted" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}>
         <div className="fill-bar h-full rounded-full bg-foreground" style={{ width: `${Math.max(4, (done / steps.length) * 100)}%` }} />
       </div>
@@ -257,7 +257,7 @@ export function Setup() {
               <dd className="flex items-center gap-2">{retaining.kind === "done" ? <>{retainerTx !== undefined && <a className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" href={hashscan.transaction(retainerTx)} target="_blank" rel="noreferrer">HashScan</a>}<Done>Paid</Done></> : <span className="font-mono"><Money usdc={config.retainer.usdc} /></span>}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-muted-foreground">Work budget, in escrow, refunded if unspent</dt>
+              <dt className="text-muted-foreground">Work budget, in a smart contract, refunded if unspent</dt>
               <dd>{funding.kind === "done" ? <Done>Funded</Done> : <span className="font-mono"><Money usdc={amountValid ? amount : 0} /></span>}</dd>
             </div>
             <div className="flex justify-between gap-4 border-t border-border pt-2 font-medium">
@@ -321,12 +321,12 @@ export function Setup() {
             n={5}
             icon="budget"
             title="Fund budget"
-            hint="Two signatures: one lets the escrow take this amount of USDC, the other moves it in."
+            hint="Two signatures: one approves this amount of USDC for the budget, the other moves it in."
             state={fundState}
             current={current === 3}
             after="After step 4"
             action={<button type="button" className="action px-4 py-2" onClick={fund} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Fund" : "Record"}</button>}
-            outcome="Funded and held in escrow."
+            outcome="Funded and held in a smart contract."
           >
             <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
               Budget, USDC
@@ -356,7 +356,7 @@ export function Setup() {
           <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm text-muted-foreground">
             <li>The Contractor reads the repository and writes agent-ready issues in it.</li>
             <li>Agents claim them by comment and open pull requests.</li>
-            <li>A fee leaves the escrow only when its pull request merges with the check passing.</li>
+            <li>A build fee leaves the budget only when its pull request merges with the check passing.</li>
             <li>Whatever isn't spent by the end of the {config.retainer.per} comes back to your wallet.</li>
           </ol>
           <div className="flex flex-wrap gap-2">
