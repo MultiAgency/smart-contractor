@@ -273,12 +273,19 @@ pnpm demo    # two scripted budgets
 | `pnpm cli deploy-client-account --contractor <0x…> --owner <0x…>` | Compiles `contracts/AgenticCommerce.sol` and `contracts/ClientAccount.sol`, deploys the kernel and then the client account to testnet through `https://testnet.hashio.io/api` with that Contractor, that owner and the caps above, has each associate itself with USDC, and prints their addresses and transactions. Signs with `CLIENT_ACCOUNT_DEPLOYER_KEY` from `.env`, the ECDSA key of a funded testnet account; if associating fails it prints the address, to call `associate()` on rather than deploying again |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
-| `pnpm run deploy --stage production` | Deploys production, served at https://multiagency.services |
+
+Production, served at https://multiagency.services, deploys from CI: `.github/workflows/deploy.yml` runs
+`pnpm run deploy --stage production` after `check` passes on a push to `main`, one deploy at a time and only for the
+commit still at the tip of `main`. The deploy ends with `VerifyDeploy` in `alchemy.run.ts`, the smoke checks run
+against each new version of the Worker (health, the page, an unpaid retainer answering 402), and fails if any fails.
+Production's Alchemy state, including the generated session secret, budget key secret and bearer tokens, lives in
+Cloudflare's state store (`ALCHEMY_STATE_STORE=cloudflare`, the `alchemy-state-store` Worker in the account), so a
+deploy from CI and one from a laptop see the same stack; a production deploy without it stops before touching
+anything. The workflow sets every setting below: public ones in the workflow or as repository variables, the keys
+and secrets as repository secrets.
 
 A deploy writes to HCS and pays agents only when its environment holds `HCS_TOPIC`, `OPERATOR_ACCOUNT` and
-`OPERATOR_KEY`, the operator's private key (ECDSA), which Alchemy binds to the Worker as a secret. Keep them in an
-ignored file outside the repository and load it for the deploy:
-`(set -a; . ~/.config/smart-contractor/operator.env; pnpm run deploy --stage production)`. The operator is never
+`OPERATOR_KEY`, the operator's private key (ECDSA), which Alchemy binds to the Worker as a secret. The operator is never
 `CONTRACTOR_ACCOUNT`, which takes the retainers. `CUSTOMER_ACCOUNT` is the Hedera account the Customer bearer token
 signs in as (`customer` unless set), so that MultiAgency can also record a merge by hand on a
 budget that account retained. `CLIENT_ACCOUNT_CONTRACT` is the client account's contract id (`0.0.x`), and `CLIENT_ACCOUNT_ADDRESS` its EVM address: `POST /api/budgets/:id/fund`
@@ -287,8 +294,10 @@ event for the budget, read from the mirror node, sent by the account that funded
 token or a GitHub sign-in linked to it. Without it, `fund` answers 503
 `client_account_not_configured`. `COMMERCE_CONTRACT` is the ERC-8183 kernel's contract id: without both, build fees wait.
 `RETIRED_CLIENT_ACCOUNTS` lists earlier client accounts as JSON, `[{"contract", "address", "commerce"}]`, so their
-budgets still settle and refund. The site reads `VITE_CLIENT_ACCOUNT_CONTRACT`, `VITE_CLIENT_ACCOUNT_ADDRESS` and
-`VITE_RETIRED_CLIENT_ACCOUNTS` (contract ids, comma-separated).
+budgets still settle and refund. The site reads `VITE_CLIENT_ACCOUNT_CONTRACT`, `VITE_CLIENT_ACCOUNT_ADDRESS`,
+`VITE_RETIRED_CLIENT_ACCOUNTS` (contract ids, comma-separated), `VITE_WALLETCONNECT_PROJECT_ID`, without which no
+wallet connects, `VITE_HCS_TOPIC` and `VITE_MULTIAGENCY_ACCOUNT`, the account retainers are paid to, all built into
+the page.
 
 ## Contributing
 
