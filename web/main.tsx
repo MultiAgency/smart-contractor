@@ -1,7 +1,7 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { config, hashscan } from "./config.ts";
-import { budgetId, fundBudget, parseRepository, payRetainer, recordFunding } from "./contractor.ts";
+import { budgetId, currentBudgetId, fundBudget, parseRepository, payRetainer, recordFunding } from "./contractor.ts";
 import type { Wallet } from "./hedera.ts";
 import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow, Shape } from "./art.tsx";
 import { Button, Money, Shell, Step, type StepState, Steps, type Transaction, errorText } from "./ui.tsx";
@@ -182,7 +182,7 @@ function Start() {
   const [repository, setRepository] = useState("");
   const [budget, setBudget] = useState("100");
   const [goal, setGoal] = useState("");
-  const [fundedFor, setFundedFor] = useState<{ readonly id: string; readonly transaction: string }>();
+  const [fundedFor, setFundedFor] = useState<{ readonly repository: string; readonly transaction: string }>();
   const [wallet, setWallet] = useState<Wallet>();
   const [connecting, setConnecting] = useState<StepState>(ready);
   const [retaining, setRetaining] = useState<StepState>(ready);
@@ -192,7 +192,7 @@ function Start() {
   const id = repo === undefined ? undefined : budgetId(repo, new Date());
   const amount = Number(budget);
   const amountValid = Number.isFinite(amount) && amount > 0;
-  const fundedIn = fundedFor !== undefined && fundedFor.id === id ? fundedFor.transaction : undefined;
+  const fundedIn = fundedFor !== undefined && fundedFor.repository === repository ? fundedFor.transaction : undefined;
 
   const connect = async () => {
     setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
@@ -206,10 +206,10 @@ function Start() {
   };
 
   const retain = async () => {
-    if (wallet === undefined || id === undefined) return;
+    if (wallet === undefined || repo === undefined) return;
     setRetaining({ kind: "busy", doing: "Sign the retainer in your wallet" });
     try {
-      const transactionId = await payRetainer(wallet, id);
+      const transactionId = await payRetainer(wallet, await currentBudgetId(repo, new Date()));
       setRetaining({ kind: "done", transactions: [{ label: "Retainer", id: transactionId }] });
     } catch (error) {
       setRetaining({ kind: "failed", error: errorText(error), transactions: [] });
@@ -217,12 +217,13 @@ function Start() {
   };
 
   const fund = async () => {
-    if (wallet === undefined || id === undefined) return;
+    if (wallet === undefined || repo === undefined) return;
+    const id = await currentBudgetId(repo, new Date());
     const signed: Transaction[] = fundedIn === undefined ? [] : [{ label: "Fund the budget", id: fundedIn }];
     setFunding({ kind: "busy", doing: fundedIn === undefined ? "Sign the approval, then the funding, in your wallet" : "Recording the funding" });
     try {
       const transaction = fundedIn ?? (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })));
-      setFundedFor({ id, transaction });
+      setFundedFor({ repository, transaction });
       await recordFunding(id, transaction);
       setFunding({ kind: "done", transactions: signed });
     } catch (error) {

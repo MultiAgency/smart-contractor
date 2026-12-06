@@ -8,7 +8,7 @@ import type { Sent } from "../src/ledger.ts";
 import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
 import { type EscrowCall, type EscrowConfig, type EscrowWriter, type Funding, type SignedCall, hederaEscrow, hederaEscrowWriter } from "../src/hedera/escrow.vibe";
 import { COMMIT_GAS, type MergeEvidence, RELEASE_GAS, commitData, evidenceOf, evmAddress, fundingCalls, parseEvidence, releaseData, weekEnd } from "../src/hedera/calls.ts";
-import { budgetId, parseRepository } from "../src/github/repository.ts";
+import { budgetId, legacyBudgetId, parseRepository } from "../src/github/repository.ts";
 import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
 import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } from "@x402/hedera";
 import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe";
@@ -1054,7 +1054,7 @@ const escrowRoute = async (request: Request, url: URL, env: SmartContractorEnv):
   const body = fundingBody(read);
   if (body === undefined) return jsonResponse({ ok: false, error: FUNDING_BODY }, 400);
   const expected = budgetId(body.repository, new Date());
-  if (expected !== id) return jsonResponse({ ok: false, error: `this week, ${body.repository.owner}/${body.repository.name} funds budget ${expected}` }, 409);
+  if (expected !== id && legacyBudgetId(body.repository, new Date()) !== id) return jsonResponse({ ok: false, error: `this week, ${body.repository.owner}/${body.repository.name} funds budget ${expected}` }, 409);
   if (!(await env.LINKS.getByName("links").linked(body.account))) return jsonResponse({ ok: false, error: NOT_LINKED }, 403);
   const periodEnd = weekEnd(id)!;
   const refused = await budget.fundingRefused(body.account, Number(body.units / UNITS_PER_CENT), periodEnd);

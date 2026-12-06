@@ -8,6 +8,18 @@ import { type ContractCall, fundingRefusal } from "../src/hedera/calls.ts";
 
 export type { ContractCall } from "../src/hedera/calls.ts";
 export { budgetId, isoWeek, parseRepository, type Repository } from "../src/github/repository.ts";
+import { type Repository, budgetId, legacyBudgetId } from "../src/github/repository.ts";
+
+/** The repository's budget this week: under its name before `<owner>.<repo>` if it was retained under that name this week, else under its own. */
+export async function currentBudgetId(repository: Repository, date: Date): Promise<string> {
+  const legacy = legacyBudgetId(repository, date);
+  if (legacy !== undefined) {
+    const read = await fetch(`/api/budgets/${encodeURIComponent(legacy)}`, { credentials: "same-origin" }).catch(() => undefined);
+    const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly budget?: { readonly retainer?: number } } | undefined) : undefined;
+    if ((body?.budget?.retainer ?? 0) > 0) return legacy;
+  }
+  return budgetId(repository, date);
+}
 
 const budgetPath = (id: string, step: string) => `/api/budgets/${encodeURIComponent(id)}/${step}`;
 

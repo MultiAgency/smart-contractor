@@ -5,6 +5,7 @@ import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
 import { commitData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, parseEvidence, releaseData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
+import { legacyBudgetId } from "../src/github/repository.ts";
 
 const repository = (input: string) => {
   const parsed = parseRepository(input);
@@ -37,6 +38,11 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
     expect(ids.every((id) => id.length <= 64 && /^[a-z0-9._-]+$/.test(id))).toBe(true);
     expect(new Set(ids).size).toBe(ids.length);
     expect([parseRepository("foo.bar/baz"), parseRepository("-foo/baz"), parseRepository("foo/..")]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("keeps a budget named <owner>-<repo> only in the last week budgets were named so", () => {
+    expect(legacyBudgetId(repository("acme/app"), new Date("2026-12-04T12:00:00Z"))).toBe("acme-app-2026-49");
+    expect(legacyBudgetId(repository("acme/app"), new Date("2026-12-11T12:00:00Z"))).toBeUndefined();
   });
 
   it("has the wallet sign exactly the bytes the Hedera SDK submits", () => {

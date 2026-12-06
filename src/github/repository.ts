@@ -26,6 +26,24 @@ const maxBudgetId = 64;
 /** The first 96 bits of the SHA-256 of a repository's full name, as 24 hex digits. */
 const digest = (text: string) => bytesToHex(sha256(new TextEncoder().encode(text))).slice(0, 24);
 
+/** The last week budgets were named `<owner>-<repo>-<yyyy-ww>`: a budget retained under that name keeps it until the week ends. */
+const LEGACY_WEEK = "2026-49";
+
+const fnv1a = (text: string) => {
+  let hash = 0x811c9dc5;
+  for (const char of text) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+  return hash.toString(16).padStart(8, "0");
+};
+
+/** The budget's id as named before `<owner>.<repo>`, for the last week it was named so; undefined in any other week. */
+export function legacyBudgetId(repository: Repository, date: Date): string | undefined {
+  if (isoWeek(date) !== LEGACY_WEEK) return undefined;
+  const week = `-${LEGACY_WEEK}`;
+  const name = `${repository.owner}-${repository.name}`.toLowerCase();
+  const room = maxBudgetId - week.length;
+  return `${name.length <= room ? name : `${name.slice(0, room - 9)}-${fnv1a(name)}`}${week}`;
+}
+
 /**
  * One customer's retainer and budget for a week share this id: `<owner>.<repo>-<yyyy-ww>` (#8). An owner holds no
  * `.`, so the first `.` ends it and no two repositories share an id. The week is never cut: a repository too long to
