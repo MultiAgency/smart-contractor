@@ -167,9 +167,13 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
   const { paymentPayload: payload, paymentRequirements: requirements } = result;
   const identity = await identify(payload);
   const debited = payerOf(payload, requirements);
-  const payer = debited === undefined ? undefined : await accountOf(env, debited);
-  if (identity === undefined || payer === undefined) {
+  if (identity === undefined || debited === undefined) {
     return { kind: "answer", response: answer({ error: "the payment must be one transfer of the retainer, in USDC, from the customer's account to MultiAgency" }, 400) };
+  }
+  const payer = await accountOf(env, debited).catch(() => null);
+  if (payer === null) return { kind: "answer", response: answer({ error: "mirror_unreachable", message: "The mirror node could not resolve the paying EVM alias. Retry the same payment: it is not charged." }, 503) };
+  if (payer === undefined) {
+    return { kind: "answer", response: answer({ error: "alias_not_found", message: `The mirror node has no account for ${debited} yet. Retry the same payment once it does: it is not charged.` }, 400) };
   }
   return { kind: "held", held: { payload, requirements, payer, identity } };
 };
