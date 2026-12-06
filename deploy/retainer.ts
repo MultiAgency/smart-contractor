@@ -25,6 +25,15 @@ export const RETAINER_CENTS = 800;
 const RETAIN_ROUTE = "POST /api/budgets/:id/retain";
 const PAYMENT_WINDOW_SECONDS = 60;
 const MIRROR_DELAY_MS = 1_500;
+const EVM_ALIAS = /^\d+\.\d+\.([0-9a-fA-F]{40})$/;
+
+const mirrorFor = (env: RetainerEnv) => mirrorNode(env.MIRROR_NODE ?? mirrorNodeUrlForNetwork(env.NETWORK as Network));
+
+/** The payer's account as `0.0.N`, the form the escrow's funder is read in: an EVM alias resolved through the mirror node. */
+const accountOf = async (env: RetainerEnv, payer: string): Promise<string | undefined> => {
+  const alias = EVM_ALIAS.exec(payer);
+  return alias === null ? payer : mirrorFor(env).accountAt(`0x${alias[1].toLowerCase()}`);
+};
 
 export interface PaymentIdentity {
   readonly transaction: string;
@@ -157,9 +166,14 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
   }
   const { paymentPayload: payload, paymentRequirements: requirements } = result;
   const identity = await identify(payload);
-  const payer = payerOf(payload, requirements);
-  if (identity === undefined || payer === undefined) {
+  const debited = payerOf(payload, requirements);
+  if (identity === undefined || debited === undefined) {
     return { kind: "answer", response: answer({ error: "the payment must be one transfer of the retainer, in USDC, from the customer's account to MultiAgency" }, 400) };
+  }
+  const payer = await accountOf(env, debited).catch(() => null);
+  if (payer === null) return { kind: "answer", response: answer({ error: "mirror_unreachable", message: "The mirror node could not resolve the paying EVM alias. Retry the same payment: it is not charged." }, 503) };
+  if (payer === undefined) {
+    return { kind: "answer", response: answer({ error: "alias_not_found", message: `The mirror node has no account for ${debited} yet. Retry the same payment once it does: it is not charged.` }, 400) };
   }
   return { kind: "held", held: { payload, requirements, payer, identity } };
 };
@@ -172,7 +186,7 @@ export const refusedBeforeSubmitting = (settlement: ProcessSettleResultResponse 
 
 export const credited = async (env: RetainerEnv, held: Held, attempts: number): Promise<boolean | undefined> => {
   const { payTo, asset, amount } = held.requirements;
-  const mirror = mirrorNode(env.MIRROR_NODE ?? mirrorNodeUrlForNetwork(env.NETWORK as Network));
+  const mirror = mirrorFor(env);
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, MIRROR_DELAY_MS));
     const credits = await mirror.credits(held.identity.transaction);

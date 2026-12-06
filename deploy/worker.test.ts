@@ -207,6 +207,17 @@ const fund = (base: string, budget: string, body: unknown, headers: Record<strin
     Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json }))),
   );
 
+const retainAsCustomer = (base: string, budget: string, payer = CUSTOMER) =>
+  Effect.gen(function* () {
+    const retain = (headers: Record<string, string> = {}) => HttpClient.post(`${base}/api/budgets/${budget}/retain`, { body: HttpBody.jsonUnsafe({}), headers });
+    const unpaid = yield* retain();
+    const [requirements] = decodePaymentRequiredHeader(unpaid.headers["payment-required"]).accepts;
+    yield* unpaid.text;
+    const paid = yield* retain({ "payment-signature": yield* Effect.promise(() => pay(requirements, payer)) });
+    expect(paid.status).toBe(200);
+    expect(yield* paid.json).toMatchObject({ budget: { customer: CUSTOMER } });
+  });
+
 test(
   'takes the retainer over x402, once, and only from the budget\'s customer, hires its one starter job before any funding, and pays it once it is merged, once, from MultiAgency\'s account through the allowance, to an agent that can hold USDC (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")',
   Effect.gen(function* () {
@@ -443,13 +454,19 @@ test(
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded" }, log: [] });
 
     fundInEscrow({ budget: id, units, periodEnd, transaction });
+    const unretained = yield* fund(base, id, { transaction });
+    expect(unretained).toMatchObject({ status: 409, body: { ok: false, budget: { status: "Unfunded", customer: "" } } });
+    expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", customer: "", retainer: 0 }, log: [] });
+    yield* retainAsCustomer(base, id, `0.0.${CUSTOMER_EVM.slice(2)}`);
+    const retained = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { log: Sent[] };
+
     const before = Date.now();
     const funded = yield* fund(base, id, { transaction });
     const after = Date.now();
     expect(funded.status).toBe(200);
     const fundedBody = funded.body as unknown as { transaction: string; budget: Budget; log: Sent[] };
     expect(fundedBody).toMatchObject({ ok: true, transaction, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
-    expect(fundedBody.log).toEqual([{ event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
+    expect(fundedBody.log).toEqual([...retained.log, { event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
     expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.floor((periodEnd * 1000 - after) / 1000));
     expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - before) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
@@ -531,6 +548,7 @@ test(
     );
 
     yield* Effect.sleep(`${1000 - (Date.now() % 1000)} millis`);
+    yield* retainAsCustomer(base, id);
     const periodEnd = Math.floor(Date.now() / 1000) + 5;
     const before = Date.now();
     const funded = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units: 10000n * UNITS_PER_CENT, periodEnd }) });

@@ -44,14 +44,14 @@
       "## Story: Fund a budget": [
         "22f4b9e89ae8"
       ],
-      "Story: Fund a budget / Only a customer funds a budget, once, a positive amount for a period that ends after today, and the funder is the budget's customer": [
-        "e3b0c44298fc",
-        "b538553e2825",
-        "910296d7bf28"
+      "Story: Fund a budget / Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today": [
+        "9fd23a91be86",
+        "439c82ec96e2",
+        "1744a37e7957"
       ],
-      "Story: Fund a budget / An unfunded budget holds nothing and has no jobs but a starter job; a funded one has its funder as its customer": [
+      "Story: Fund a budget / A budget has a customer exactly when its retainer is paid; an unfunded budget holds nothing and has no jobs but a starter job; a funded one has its funder as its customer": [
         "e3b0c44298fc",
-        "2363f99c2ef8",
+        "3902334666fb",
         "3527dd6c0c42"
       ],
       "Story: Fund a budget / The customer never changes once named, and what was funded never changes once funded": [
@@ -135,7 +135,7 @@
       ],
       "Story: Pay what is owed / A build job can be paid from the budget": [
         "e3b0c44298fc",
-        "335c6f5dc020",
+        "bbf730e70bd2",
         "3527dd6c0c42"
       ],
       "Story: Pay what is owed / A write job can be paid from MultiAgency's own account": [
@@ -193,12 +193,12 @@
       ],
       "Story: Get back what is not spent / A budget can be stopped and a job hired before still paid": [
         "e3b0c44298fc",
-        "b29d38ebb3bc",
-        "98422b927475"
+        "7704c1f91330",
+        "9ddbe64addea"
       ],
       "Story: Get back what is not spent / A build job not merged by its deadline can be refunded": [
         "e3b0c44298fc",
-        "16ac2317faeb",
+        "60a3468b5691",
         "3527dd6c0c42"
       ],
       "## Story: Trust the money": [
