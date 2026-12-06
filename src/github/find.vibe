@@ -1,7 +1,7 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "An open issue someone is assigned to is not found"
 import { type Candidate, type Job, isNew, unassigned } from "../../gen/work.effect.vibe"
 import semver from "semver"
-import { type Advised, type Advisory, type Issue, type Published, type Release, type Snapshot, within } from "./github.vibe"
+import { type Advised, type Advisory, type Issue, type Published, type Release, type Slug, type Snapshot, advisoriesOf, publishedVersions, readRepository, within } from "./github.vibe"
 
 /** A piece of work the repository shows: its source and link, and what a writer needs to know of it. */
 export interface Found extends Candidate {
@@ -171,9 +171,10 @@ function patchedReleases(installed: string, advised: Advised): Release[] {
  * fixes, and each other outdated dependency whose latest version every other dependency's installed release accepts,
  * leaving out an issue any posted issue links, and a workflow or package an open posted issue links. A candidate links
  * the work, not one occurrence of it: the failing workflow, not its run, and the package, not its version or advisory.
- * An upgrade another dependency blocks is a warning naming what blocks it. Nothing is written.
+ * An upgrade another dependency blocks is a warning naming what blocks it, and so is every upgrade and patch while
+ * `unread` dependencies are not read, since any of them may block it. Nothing is written.
  */
-export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Published>, advised: ReadonlyMap<string, Advised>, steer: Steer): { candidates: Found[]; warnings: string[] } {
+export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Published>, advised: ReadonlyMap<string, Advised>, steer: Steer, unread: number): { candidates: Found[]; warnings: string[] } {
   const repo = `https://github.com/${snapshot.slug}`
   const failing: Found[] = snapshot.runs.filter((run) => run.failed).map((run) => ({
     source: "FailingRun",
@@ -199,18 +200,23 @@ export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Publ
     const release = published.get(dependency.name)?.latest
     return release !== undefined && !vulnerable.has(dependency.name) && isOutdated(dependency.range, release.version) ? [{ ...dependency, latest: release.version, blockedBy: blockers(dependency.name, release, published) }] : []
   })
+  const unconfirmed = (name: string, version: string) => `Not proposing ${name} ${version}: ${unread} of the repository's dependencies were not read, and any of them may ask for another version.`
   const warnings = [
     ...upgrades.filter((upgrade) => upgrade.blockedBy.length > 0).map((upgrade) => blockedWarning(upgrade.name, upgrade.latest, upgrade.blockedBy)),
     ...patches.flatMap((patch) => patch.target === undefined && patch.lowest !== undefined ? [blockedWarning(patch.name, patch.lowest.version, blockers(patch.name, patch.lowest, published))] : []),
+    ...(unread === 0 ? [] : [
+      ...patches.flatMap((patch) => patch.target === undefined ? [] : [unconfirmed(patch.name, patch.target.version)]),
+      ...upgrades.filter((upgrade) => upgrade.blockedBy.length === 0).map((upgrade) => unconfirmed(upgrade.name, upgrade.latest)),
+    ]),
   ]
-  const fixes: Found[] = patches.flatMap((patch) => patch.target === undefined ? [] : [{
+  const fixes: Found[] = patches.flatMap((patch) => patch.target === undefined || unread > 0 ? [] : [{
     source: "Advisory",
     link: `https://www.npmjs.com/package/${patch.name}`,
     title: `Patch ${patch.name}: ${highestSeverity(patch.advisories)} advisory`,
     detail: `${repo}/blob/${snapshot.branch}/package.json pins ${patch.name} at ${patch.range}, which installs ${patch.installed}, within the vulnerable range of ${patch.advisories.map((advisory) => `${advisory.id} (${advisory.severity}, vulnerable ${advisory.range}, first patched in ${advisory.patched})`).join("; ")}. The lowest release outside every advisory of ${patch.name} that every other dependency accepts is ${patch.target.version}.`,
   }])
   const outdated: Found[] = upgrades
-    .filter((upgrade) => upgrade.blockedBy.length === 0)
+    .filter((upgrade) => upgrade.blockedBy.length === 0 && unread === 0)
     .map((upgrade) => ({
       source: "OutdatedDependency",
       link: `https://www.npmjs.com/package/${upgrade.name}`,
@@ -226,4 +232,28 @@ export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Publ
     ...outdated.filter((found) => isNew(found, stillPosted)),
   ]
   return { candidates, warnings }
+}
+
+/**
+ * The dependencies whose releases and advisories are read: every one the manifest names, or the first `most` of them,
+ * the single bound on every read made per dependency; how many are not read, and a warning saying so.
+ */
+export function dependenciesRead(snapshot: Snapshot, most: number | undefined): { read: Dependency[]; unread: number; warnings: string[] } {
+  const named = dependencies(snapshot)
+  const read = most === undefined ? named : named.slice(0, most)
+  const unread = named.length - read.length
+  return { read, unread, warnings: unread > 0 ? [`Showing work from the first ${read.length} of ${named.length} dependencies.`] : [] }
+}
+
+/**
+ * The repository's signals, read on its default branch, as candidates not already posted, `contractor` being the
+ * Contractor's account, and the releases and advisories of every dependency or, with `most`, of the first `most` only.
+ */
+export effect function found(slug: Slug, labels: readonly string[], contractor: string | undefined, most: number | undefined) {
+  const snapshot = try readRepository(slug, contractor)
+  const named = dependenciesRead(snapshot, most)
+  const published = try publishedVersions(named.read)
+  const advisories = try advisoriesOf(published)
+  const work = findWork(snapshot, published, advisories.advised, { labels }, named.unread)
+  return { snapshot, candidates: work.candidates, warnings: [...snapshot.warnings, ...named.warnings, ...advisories.warnings, ...work.warnings] }
 }

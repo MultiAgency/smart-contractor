@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type JobKind, type JobPost, claimFee, claimed, claimedKind, claimedPost, enabled, grace, instances, jobAt, mergedPosts } from "../gen/index.ts";
+import { type Budget, type JobKind, type JobPost, claimFee, claimed, claimedKind, claimedPost, enabled, grace, instances, jobAt, mergedPosts, previewed } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
@@ -16,7 +16,8 @@ import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } fro
 import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe";
 import { type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
 import { type Logged, type Outbox, type Topic, hederaTopic, publish } from "../src/hedera/topic.vibe";
-import { GitHubAccess, commentOn, slugOf as repositorySlug } from "../src/github/github.vibe";
+import { GitHubAccess, NpmRegistry, type Slug, commentOn, slugOf as repositorySlug } from "../src/github/github.vibe";
+import { found as findWorkIn } from "../src/github/find.vibe";
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
 import { posted } from "../src/routes.vibe";
@@ -954,7 +955,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   async retain(id: string, pathname: string, held: Held, repository: Retained | undefined): Promise<Answer> {
     const floor = Date.now() + REFUSAL_FLOOR_MS;
     const answer = await this.retaining(id, pathname, held, repository);
-    if (answer === NOT_RETAINER) await Effect.runPromise(Effect.sleep(`${Math.max(0, floor - Date.now())} millis`));
+    if (answer === NOT_RETAINER) await notBefore(floor);
     return answer;
   }
 
@@ -1798,7 +1799,7 @@ const NOT_RETAINER: Answer = {
   headers: {},
 };
 
-/** How soon after a payment is held a refusal to retain is answered at the earliest: longer than asking GitHub whether a payer is an admin takes. */
+/** How soon a refusal to retain, after the payment is held, or to preview, after it is asked for, is answered at the earliest: longer than asking GitHub whether a login is an admin takes. */
 const REFUSAL_FLOOR_MS = 2_000;
 
 // spec/index.md, "Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one"
@@ -1809,21 +1810,128 @@ const REFUSAL_FLOOR_MS = 2_000;
  * payer never learns whether the App is installed on a repository it is not an admin of.
  */
 const notRetainer = async (env: RetainerVetting, repository: Retained | undefined, payer: string): Promise<Answer | undefined> => {
-  if (repository === undefined) return NOT_RETAINER;
-  const { slug, installation } = repository;
-  const users = await env.LINKS.getByName("links").users(payer);
-  if (users.length === 0) return NOT_RETAINER;
-  const minted = await installationToken(env, installation);
-  if (minted.kind === "unconfigured") return { status: 503, body: { error: "github_not_configured" }, headers: {} };
-  if (minted.kind === "refused") return NOT_RETAINER;
+  const users = repository === undefined ? [] : await env.LINKS.getByName("links").users(payer);
+  const admin = await anAdmin(env, repository, users);
+  return admin === "unconfigured" ? GITHUB_NOT_CONFIGURED : admin ? undefined : NOT_RETAINER;
+};
+
+const GITHUB_NOT_CONFIGURED: Answer = { status: 503, body: { error: "github_not_configured" }, headers: {} };
+
+/**
+ * Whether one of the GitHub users `users`, by id, is an admin of `repository`, one the App is installed on, as GitHub
+ * says now, trying each in turn: one GitHub could not be asked about is not confirmed, and the next is tried.
+ */
+const anAdmin = async (env: RetainerVetting, repository: Retained | undefined, users: readonly string[]): Promise<boolean | "unconfigured"> => {
+  if (repository === undefined || users.length === 0) return false;
+  const minted = await installationToken(env, repository.installation);
+  if (minted.kind === "unconfigured") return "unconfigured";
+  if (minted.kind === "refused") return false;
   for (const user of users) {
-    const admin = await isAdmin(env, minted.token, slug, user).catch((error: unknown) => {
+    const admin = await isAdmin(env, minted.token, repository.slug, user).catch((error: unknown) => {
       console.error("github", error);
       return false;
     });
-    if (admin) return undefined;
+    if (admin) return true;
   }
-  return NOT_RETAINER;
+  return false;
+};
+
+/** Waits until `floor`, a time in milliseconds, has passed. */
+const notBefore = (floor: number): Promise<void> => Effect.runPromise(Effect.sleep(`${Math.max(0, floor - Date.now())} millis`));
+
+const PREVIEW_PATH = /^\/api\/github\/repos\/([^/]+)\/([^/]+)\/preview$/;
+
+const NOT_PREVIEWED: Handled = {
+  status: 403,
+  body: { ok: false, error: "only a GitHub login signed in here with admin rights on a repository the App is installed on sees its preview" },
+};
+
+/** The work find-work would find in a repository now: each candidate's source, link and title, and the warnings. */
+interface Preview {
+  readonly repository: string;
+  readonly candidates: readonly { readonly source: string; readonly link: string; readonly title: string }[];
+  readonly warnings: readonly string[];
+}
+
+const PREVIEW_MS = 600_000;
+
+/**
+ * The most dependencies a preview reads. A Worker on Cloudflare's free plan makes at most 50 subrequests per invocation
+ * (https://developers.cloudflare.com/workers/platform/limits/, "Subrequests per invocation"). A preview spends about ten
+ * on minting two installation tokens, asking whether the caller is an admin and one page each of the repository's runs,
+ * issues, comments, tree and manifest, one more per workflow file, and about three per dependency: its latest release,
+ * the release its range installs, and its advisories. Ten dependencies leave about ten for workflows and further pages.
+ */
+const PREVIEW_DEPENDENCIES = 10;
+
+/** A repository's preview as read through one installation of the App, and the GitHub users found to be its admins, each kept for {@link PREVIEW_MS}, then forgotten. */
+export class PreviewsDO extends DurableObject {
+  private async kept<T>(key: string): Promise<T | undefined> {
+    const found = await this.ctx.storage.get<{ until: number; value: T }>(key);
+    return found !== undefined && found.until > Date.now() ? found.value : undefined;
+  }
+
+  private async keep(key: string, value: unknown): Promise<void> {
+    const until = Date.now() + PREVIEW_MS;
+    await this.ctx.storage.put(key, { until, value });
+    await this.ctx.storage.setAlarm(until);
+  }
+
+  /** Whether the GitHub user `user` was found to be an admin of the repository within {@link PREVIEW_MS}. */
+  admin(user: string): Promise<boolean> {
+    return this.kept<true>(`admin:${user}`).then((admin) => admin === true);
+  }
+
+  admitted(user: string): Promise<void> {
+    return this.keep(`admin:${user}`, true);
+  }
+
+  /** The repository's preview, when it was read within {@link PREVIEW_MS}. */
+  preview(): Promise<Preview | undefined> {
+    return this.kept<Preview>("preview");
+  }
+
+  previewed(preview: Preview): Promise<void> {
+    return this.keep("preview", preview);
+  }
+
+  override async alarm(): Promise<void> {
+    await this.ctx.storage.deleteAll();
+  }
+}
+
+// spec/index.md, "A preview is answered only to an admin of a repository the App is installed on, and changes nothing"
+/**
+ * The work find-work would find in the repository now, read through the App's installation on it and written nowhere,
+ * and kept for {@link PREVIEW_MS} for that installation. Every refusal answers alike, a GitHub failure while asking
+ * whether the caller is an admin included, and no sooner than {@link REFUSAL_FLOOR_MS} after it is asked for, so a caller
+ * never learns whether the App is installed on a repository they are not an admin of, or whether it exists.
+ */
+const preview = async (request: Request, match: RegExpExecArray, env: SmartContractorEnv): Promise<Handled> => {
+  const floor = Date.now() + REFUSAL_FLOOR_MS;
+  const slug = slugOf(match[1] ?? "", match[2] ?? "");
+  if (slug === undefined) return { status: 400, body: { ok: false, error: "not a repository: /api/github/repos/<owner>/<name>/preview" } };
+  const user = await sessionUser(env, request);
+  const found = user === undefined ? undefined : await env.INSTALLATIONS.getByName("installations").installation(slug);
+  const repository = found && { slug, installation: found.installation };
+  const kept = repository && env.PREVIEWS.getByName(`${repository.installation}/${slug}`);
+  const known = user !== undefined && kept !== undefined && (await kept.admin(user.id));
+  const admin = known || (user !== undefined && (await anAdmin(env, repository, [user.id])));
+  if (admin === "unconfigured") return GITHUB_NOT_CONFIGURED;
+  if (!previewed(user !== undefined, admin, repository !== undefined) || repository === undefined || kept === undefined || user === undefined) {
+    await notBefore(floor);
+    return NOT_PREVIEWED;
+  }
+  if (!known) await kept.admitted(user.id);
+  const cached = await kept.preview();
+  if (cached !== undefined) return { status: 200, body: cached };
+  const work = Effect.provide(findWorkIn(slug as Slug, [], env.CONTRACTOR_LOGIN ?? `${env.GITHUB_APP_SLUG}[bot]`, PREVIEW_DEPENDENCIES), NpmRegistry);
+  const read = await readGitHub(env, repository.installation, work);
+  if (!read.ok) return read.answer;
+  const candidates = read.value.candidates.map(({ source, link, title }) => ({ source, link, title }));
+  const answered: Preview = { repository: slug, candidates, warnings: read.value.warnings };
+  await kept.previewed(answered);
+  return { status: 200, body: answered };
 };
 
 const worker = {
@@ -1835,6 +1943,12 @@ const worker = {
     if (url.pathname === "/api/github/webhook") {
       if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
       const { status, body } = await webhook(request, env);
+      return jsonResponse(body, status);
+    }
+    const previewing = PREVIEW_PATH.exec(url.pathname);
+    if (previewing !== null) {
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      const { status, body } = await preview(request, previewing, env);
       return jsonResponse(body, status);
     }
     const repository = REPOSITORY_PATH.exec(url.pathname);

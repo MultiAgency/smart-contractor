@@ -6,9 +6,9 @@ import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
 import { checker, merger, signedIn } from "../src/sign-in.auth.vibe"
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe"
-import { type WriteOptions, findWorkReport, found, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
-import { isPosted, postedJobs, postedLinks } from "../src/github/find.vibe"
-import { GitHubAccess, NpmRegistry, RateLimited, slugOf } from "../src/github/github.vibe"
+import { type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
+import { found, isPosted, postedJobs, postedLinks } from "../src/github/find.vibe"
+import { GitHubAccess, NpmRegistry, RateLimited, slugOf, tokenAccount } from "../src/github/github.vibe"
 import { Model, ModelFromEnv, NoModel, receiptLink } from "../src/github/write.vibe"
 import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
 import { ed25519, x25519 } from "@noble/curves/ed25519.js"
@@ -262,7 +262,7 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
   provide layer {
     const all = try findWorkReport("acme/widgets", [])
     const docs = try findWorkReport("acme/widgets", ["docs"])
-    const zod = (try found(try slugOf("acme/widgets"), [])).candidates.find((candidate) => candidate.link === "https://www.npmjs.com/package/zod")
+    const zod = (try found(try slugOf("acme/widgets"), [], try tokenAccount(), undefined)).candidates.find((candidate) => candidate.link === "https://www.npmjs.com/package/zod")
     const refused = findWorkReport("acme/../widgets", []) catch (error) => error._tag
     try Effect.try(() => assert.deepStrictEqual(
       [
@@ -303,6 +303,29 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
       ],
     ))
   }
+  const manifest = { dependencies: { "left-pad": "^1.0.0", zod: "^3.22.0" }, devDependencies: Object.fromEntries(Array.from({ length: 21 }, (_, n) => [`filler-${n + 1}`, "^1.0.0"])) }
+  const registryNames = (asked: readonly { url: string }[]) => [...new Set(asked.filter((request) => request.url.startsWith("https://registry.npmjs.org/")).map((request) => request.url.slice("https://registry.npmjs.org/".length).split("/")[0]))]
+  const many = () => widgetsRecorded("test-token", { "GET https://api.github.com/repos/acme/widgets/contents/package.json?ref=main": [{ body: JSON.stringify(manifest) }] })
+  const everything = many()
+  const all = try effect { provide everything.layer { return try findWorkReport("acme/widgets", []) } }
+  const preview = many()
+  const bounded = try effect { provide preview.layer { return try found(try slugOf("acme/widgets"), [], try tokenAccount(), 2) } }
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      all.candidates.at(-1)?.link,
+      registryNames(everything.asked).length,
+      bounded.candidates.map((candidate) => candidate.source),
+      bounded.warnings.filter((warning) => warning.startsWith("Showing") || warning.includes("were not read")),
+      registryNames(preview.asked),
+    ],
+    [
+      "https://www.npmjs.com/package/zod",
+      23,
+      ["FailingRun", "OpenIssue", "OpenIssue"],
+      ["Showing work from the first 2 of 23 dependencies.", "Not proposing zod 4.1.12: 21 of the repository's dependencies were not read, and any of them may ask for another version."],
+      ["left-pad", "zod"],
+    ],
+  ))
 })
 
 // spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"

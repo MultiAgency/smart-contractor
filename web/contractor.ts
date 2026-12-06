@@ -164,3 +164,17 @@ export async function linkAccount(wallet: Wallet): Promise<void> {
   const linked = await postJson("/api/link", { account: wallet.account, challenge, ...signed });
   if (!linked.ok) throw await refusal(linked, "The link was refused");
 }
+
+/** The work find-work would find in the repository now, as the Contractor shows only to an admin of it signed in with GitHub. */
+export interface WorkPreview {
+  readonly candidates: readonly { readonly source: string; readonly link: string; readonly title: string }[];
+  readonly warnings: readonly string[];
+}
+
+/** The repository's preview, or undefined where the Contractor shows none to this browser's GitHub login. */
+export async function workPreview(repository: Repository): Promise<WorkPreview | undefined> {
+  const answer = await fetch(`/api/github/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/preview`, { credentials: "same-origin" });
+  if (answer.status === 403) return undefined;
+  if (!answer.ok) throw await refusal(answer, "The Contractor could not read the repository");
+  return (await answer.json()) as WorkPreview;
+}

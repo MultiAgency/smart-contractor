@@ -89,6 +89,11 @@ take, as for an outdated dependency; when it can take none, the lowest is
 reported as a warning naming what blocks it. A dependency that is both
 outdated and has an advisory is the advisory's work alone.
 
+A preview reads only the first dependencies the manifest names, as many as
+one request to the Contractor can afford, and says how many of how many it
+read. Since a dependency not read may block any upgrade, no upgrade or patch is
+a candidate then: each one found is reported as a warning instead.
+
 ### Work already posted is never found again
 
 A posted issue links the source it was written from; a candidate whose
