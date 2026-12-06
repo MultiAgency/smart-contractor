@@ -76,9 +76,9 @@ function Footer() {
               <ul className="flex flex-col gap-2.5">
                 {links.map(([label, href]) => (
                   <li key={label}>
-                    <a className="group inline-flex items-center gap-1 text-foreground/80 transition-colors hover:text-foreground" href={href} {...(external(href) ? { target: "_blank", rel: "noreferrer" } : {})}>
+                    <a className="group text-foreground/80 transition-colors hover:text-foreground" href={href} {...(external(href) ? { target: "_blank", rel: "noreferrer" } : {})}>
                       {label}
-                      {external(href) && <span aria-hidden="true" className="text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5">↗</span>}
+                      {external(href) && <span aria-hidden="true" className="ml-1 inline-block text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5">↗</span>}
                     </a>
                   </li>
                 ))}
