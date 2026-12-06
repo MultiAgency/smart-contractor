@@ -36,7 +36,7 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
     expect(ids.slice(0, 3)).toEqual(["foo.bar-baz-2026-49", "foo-bar.baz-2026-49", "a.b.c-2026-49"]);
     expect(ids.every((id) => id.length <= 64 && /^[a-z0-9._-]+$/.test(id))).toBe(true);
     expect(new Set(ids).size).toBe(ids.length);
-    expect([parseRepository("foo.bar/baz"), parseRepository("-foo/baz")]).toEqual([undefined, undefined]);
+    expect([parseRepository("foo.bar/baz"), parseRepository("-foo/baz"), parseRepository("foo/..")]).toEqual([undefined, undefined, undefined]);
   });
 
   it("has the wallet sign exactly the bytes the Hedera SDK submits", () => {

@@ -1,4 +1,7 @@
 // spec/index.md, "Story: Pay the retainer"; spec/index.md, "Story: Fund a budget"
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+
 export type Repository = { readonly owner: string; readonly name: string } & { readonly __brand: "Repository" };
 
 const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -6,7 +9,7 @@ const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
 export function parseRepository(input: string): Repository | undefined {
   const [owner, name, ...rest] = input.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, "").split("/");
-  return owner && name && rest.length === 0 && OWNER.test(owner) && NAME.test(name) ? ({ owner, name } as Repository) : undefined;
+  return owner && name && rest.length === 0 && OWNER.test(owner) && NAME.test(name) && !/^\.+$/.test(name) ? ({ owner, name } as Repository) : undefined;
 }
 
 /** The ISO week a date falls in, as `yyyy-ww`. */
@@ -20,21 +23,18 @@ export function isoWeek(date: Date): string {
 
 const maxBudgetId = 64;
 
-const fnv1a = (text: string) => {
-  let hash = 0x811c9dc5;
-  for (const char of text) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
-  return hash.toString(16).padStart(8, "0");
-};
+/** The first 96 bits of the SHA-256 of a repository's full name, as 24 hex digits. */
+const digest = (text: string) => bytesToHex(sha256(new TextEncoder().encode(text))).slice(0, 24);
 
 /**
  * One customer's retainer and budget for a week share this id: `<owner>.<repo>-<yyyy-ww>` (#8). An owner holds no
  * `.`, so the first `.` ends it and no two repositories share an id. The week is never cut: a repository too long to
- * fit is `_<hash of its full name>.<its prefix>`, which no owner starts with.
+ * fit is `_<96 bits of the SHA-256 of its full name>.<its prefix>`, which no owner starts with.
  */
 export function budgetId(repository: Repository, date: Date): string {
   const week = `-${isoWeek(date)}`;
   const name = `${repository.owner}.${repository.name}`.toLowerCase();
   const room = maxBudgetId - week.length;
-  const fitted = name.length <= room ? name : `_${fnv1a(name)}.${name.slice(0, room - 10)}`;
+  const fitted = name.length <= room ? name : `_${digest(name)}.${name.slice(0, room - 26)}`;
   return `${fitted}${week}`;
 }
