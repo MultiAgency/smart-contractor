@@ -21,6 +21,21 @@ export async function currentBudgetId(repository: Repository, date: Date): Promi
   return budgetId(repository, date);
 }
 
+/** What the Contractor holds for the budget so far, in USDC (the books keep cents): the retainer paid and the amount funded; zero for a budget it has never seen. */
+export async function budgetStanding(id: string): Promise<{ readonly retainer: number; readonly funded: number }> {
+  const read = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin" }).catch(() => undefined);
+  const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly budget?: { readonly retainer?: number; readonly funded?: number } } | undefined) : undefined;
+  return { retainer: (body?.budget?.retainer ?? 0) / 100, funded: (body?.budget?.funded ?? 0) / 100 };
+}
+
+/** The account's USDC from the mirror node: undefined when it has not associated USDC or the mirror node could not say. */
+export async function usdcBalance(account: string): Promise<number | undefined> {
+  const read = await fetch(`${config.network.mirror}/api/v1/accounts/${encodeURIComponent(account)}/tokens?token.id=${config.network.usdc}`).catch(() => undefined);
+  const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly tokens?: readonly { readonly balance?: number }[] } | undefined) : undefined;
+  const balance = body?.tokens?.[0]?.balance;
+  return balance === undefined ? undefined : balance / 10 ** config.usdcDecimals;
+}
+
 const budgetPath = (id: string, step: string) => `/api/budgets/${encodeURIComponent(id)}/${step}`;
 
 async function refusal(response: Response, what: string): Promise<Error> {
@@ -80,7 +95,7 @@ export async function fundBudget(wallet: Wallet, id: string, repository: string,
   const answer = await postJson(budgetPath(id, "funding"), { repository, account: wallet.account, amount: units.toString(), ...(goal.trim() === "" ? {} : { goal: goal.trim() }) });
   if (!answer.ok) throw await refusal(answer, "The Contractor has no funding calls for this budget");
   const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
-  const expected = { usdc: config.network.usdc, escrow: config.escrowContract, budget: await budgetKey(id), units };
+  const expected = { usdc: config.network.usdc, escrow: config.escrowContract, ...(config.escrowAddress === "" ? {} : { escrowAddress: config.escrowAddress }), budget: await budgetKey(id), units };
   const refused = fundingRefusal(calls, expected, Math.floor(Date.now() / 1000));
   if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
   let funded = "";
@@ -98,6 +113,16 @@ export async function recordFunding(id: string, transaction: string): Promise<vo
 }
 
 export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/link")}`;
+
+export const checkoutSignIn = `/api/github/login?return=${encodeURIComponent("/#start")}`;
+
+/** The signed-in GitHub login and the Hedera account it is linked to, or undefined when signed out. */
+export async function githubLink(): Promise<{ readonly login: string; readonly account: string | undefined } | undefined> {
+  const answer = await fetch("/api/github/session", { credentials: "same-origin" }).catch(() => undefined);
+  if (answer === undefined || !answer.ok) return undefined;
+  const body = (await answer.json().catch(() => undefined)) as { readonly login?: unknown; readonly account?: unknown } | undefined;
+  return typeof body?.login === "string" ? { login: body.login, account: typeof body.account === "string" ? body.account : undefined } : undefined;
+}
 
 /** The GitHub login of this browser's session, from the App's sign-in (#24), or undefined when signed out. */
 export async function githubSession(): Promise<string | undefined> {

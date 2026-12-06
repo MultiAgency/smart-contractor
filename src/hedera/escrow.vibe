@@ -33,6 +33,7 @@ export interface Escrow {
 export interface EscrowConfig {
   readonly NETWORK: string
   readonly ESCROW_CONTRACT?: string
+  readonly ESCROW_ADDRESS?: string
   readonly MIRROR_NODE?: string
 }
 

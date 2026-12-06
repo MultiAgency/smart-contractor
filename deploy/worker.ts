@@ -775,7 +775,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const budget = await this.settle();
       const accepted = Date.now();
       const origin = this.store.origin(budget.now);
-      const periodEnd = Math.floor((funding.periodEnd * 1000 - (origin ?? accepted)) / this.dayMs);
+      const periodEnd = Math.ceil((funding.periodEnd * 1000 - (origin ?? accepted)) / this.dayMs);
       const outcome = await this.step(pathname, Effect.succeed({ amount: funding.cents, periodEnd }), funder(funding.funder));
       if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
       if (outcome.status !== 200) throw new Error(`fund answered ${outcome.status}: ${outcome.error}`);
@@ -792,7 +792,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return this.gated(async () => {
       const budget = await this.settle();
       const origin = this.store.origin(budget.now) ?? Date.now();
-      const day = Math.floor((periodEnd * 1000 - origin) / this.dayMs);
+      const day = Math.ceil((periodEnd * 1000 - origin) / this.dayMs);
       return enabled(budget, { type: "fund", amount: cents, periodEnd: day, who: account }, "Customer") ? undefined : `fund is not allowed for this ${budget.status} budget from ${account}`;
     });
   }
@@ -1060,7 +1060,7 @@ const escrowRoute = async (request: Request, url: URL, env: SmartContractorEnv):
   const refused = await budget.fundingRefused(body.account, Number(body.units / UNITS_PER_CENT), periodEnd);
   if (refused !== undefined) return jsonResponse({ ok: false, error: refused }, 409);
   const usdc = env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
-  const calls = fundingCalls({ usdc, escrow: env.ESCROW_CONTRACT, budget: await sha256(id), units: body.units, periodEnd });
+  const calls = fundingCalls({ usdc, escrow: env.ESCROW_CONTRACT, ...(env.ESCROW_ADDRESS ? { escrowAddress: env.ESCROW_ADDRESS } : {}), budget: await sha256(id), units: body.units, periodEnd });
   return jsonResponse({ calls, periodEnd, ...(body.goal === undefined ? {} : { goal: body.goal }) });
 };
 

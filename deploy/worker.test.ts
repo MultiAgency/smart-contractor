@@ -468,8 +468,8 @@ test(
     const fundedBody = funded.body as unknown as { transaction: string; budget: Budget; log: Sent[] };
     expect(fundedBody).toMatchObject({ ok: true, transaction, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
     expect(fundedBody.log).toEqual([{ event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
-    expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.floor((periodEnd * 1000 - after) / 1000));
-    expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - before) / 1000));
+    expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.ceil((periodEnd * 1000 - after) / 1000));
+    expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.ceil((periodEnd * 1000 - before) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
     const twice = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd }) });
     expect(twice).toMatchObject({ status: 409, body: { ok: false, budget: { funded: 10000 } } });
@@ -556,7 +556,7 @@ test(
     const after = Date.now();
     expect(funded).toMatchObject({ status: 200, body: { budget: { now: 0 } } });
     const endDay = (funded.body as { budget: { periodEnd: number } }).budget.periodEnd;
-    const dayAt = (accepted: number) => Math.floor((periodEnd * 1000 - accepted) / 1000);
+    const dayAt = (accepted: number) => Math.ceil((periodEnd * 1000 - accepted) / 1000);
     expect(endDay).toBeGreaterThanOrEqual(dayAt(after));
     expect(endDay).toBeLessThanOrEqual(dayAt(before));
     expect(endDay).toBeGreaterThanOrEqual(3);

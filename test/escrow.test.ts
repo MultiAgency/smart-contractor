@@ -5,7 +5,7 @@ import { createEVM } from "@ethereumjs/evm";
 import { bytesToHex, createAddressFromString, hexToBytes } from "@ethereumjs/util";
 import { AbiCoder, Interface, getAddress, sha256, toUtf8Bytes } from "ethers";
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/hedera/escrow.ts";
+import { compile } from "../src/hedera/solidity.ts";
 
 const compiled = compile({
   "Escrow.sol": readFileSync(new URL("../contracts/Escrow.sol", import.meta.url), "utf8"),

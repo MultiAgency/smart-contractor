@@ -29,7 +29,7 @@ export interface Wallet {
 
 let connector: DAppConnector | undefined;
 
-export async function connectWallet(projectId: string): Promise<Wallet> {
+async function ready(projectId: string): Promise<DAppConnector> {
   if (projectId === "") throw new Error("No WalletConnect project id is configured");
   const mainnet = config.networkName === "mainnet";
   connector ??= new DAppConnector(
@@ -41,11 +41,25 @@ export async function connectWallet(projectId: string): Promise<Wallet> {
     [mainnet ? HederaChainId.Mainnet : HederaChainId.Testnet],
   );
   if (connector.walletConnectClient === undefined) await connector.init({ logger: "error" });
-  if (connector.signers.length === 0) await connector.openModal(undefined, true);
-  const signer = connector.signers[0];
-  if (signer === undefined) throw new Error(`The wallet connected no Hedera ${config.networkName} account`);
-  const live = connector;
-  return { account: signer.getAccountId().toString(), signer, disconnect: () => live.disconnectAll() };
+  return connector;
+}
+
+function walletOf(live: DAppConnector): Wallet | undefined {
+  const signer = live.signers[0];
+  return signer === undefined ? undefined : { account: signer.getAccountId().toString(), signer, disconnect: () => live.disconnectAll() };
+}
+
+export async function connectWallet(projectId: string): Promise<Wallet> {
+  const live = await ready(projectId);
+  if (live.signers.length === 0) await live.openModal(undefined, true);
+  const wallet = walletOf(live);
+  if (wallet === undefined) throw new Error(`The wallet connected no Hedera ${config.networkName} account`);
+  return wallet;
+}
+
+/** The wallet this browser already connected, from its saved WalletConnect session, without asking again; undefined when there is none. */
+export async function restoreWallet(projectId: string): Promise<Wallet | undefined> {
+  return walletOf(await ready(projectId));
 }
 
 /** The x402 `exact` payload for Hedera: a transfer whose fee the facilitator pays, signed by the payer's wallet. */
@@ -68,15 +82,22 @@ export async function signPayment(wallet: Wallet, requirements: PaymentRequireme
 }
 
 /** Signs and submits one contract call the Contractor handed back, and waits for its receipt. */
-export async function executeCall(wallet: Wallet, call: ContractCall): Promise<string> {
-  const transaction = await new ContractExecuteTransaction()
+export async function executeCall(wallet: Wallet, call: ContractCall, attempt = 0): Promise<string> {
+  const transaction = new ContractExecuteTransaction()
     .setContractId(ContractId.fromString(call.contractId))
     .setGas(call.gas)
     .setFunctionParameters(hexToBytes(call.data))
-    .freezeWithSigner(wallet.signer);
-  const response = await transaction.executeWithSigner(wallet.signer);
-  await response.getReceiptWithSigner(wallet.signer);
-  return response.transactionId.toString();
+    .setTransactionId(TransactionId.generate(AccountId.fromString(wallet.account)))
+    .setNodeAccountIds([submitNode])
+    .freeze();
+  try {
+    const response = await transaction.executeWithSigner(wallet.signer);
+    await response.getReceiptWithSigner(wallet.signer);
+    return response.transactionId.toString();
+  } catch (error) {
+    if (attempt === 0 && /TRANSACTION_EXPIRED/.test(String(error instanceof Error ? error.message : JSON.stringify(error)))) return executeCall(wallet, call, 1);
+    throw error;
+  }
 }
 
 /** Signs a challenge with the account's key, as the wallet's `hedera_signMessage`. */

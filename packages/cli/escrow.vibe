@@ -1,6 +1,6 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
 import { Contract, ContractFactory, JsonRpcProvider, Wallet, isAddress } from "ethers"
-import { compile, testnetEscrow } from "../../src/hedera/escrow.ts"
+import { compile, testnetEscrow } from "../../src/hedera/solidity.ts"
 
 export error NoDeployerKey {}
 

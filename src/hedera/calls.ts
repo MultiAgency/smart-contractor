@@ -21,6 +21,12 @@ export const evmAddress = (entity: string): string | undefined => {
   return num > 2n ** 64n - 1n ? undefined : `0x${num.toString(16).padStart(40, "0")}`;
 };
 
+const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+
+/** The address the escrow approves as spender: its EVM address when given, else its long-zero address. */
+const spenderOf = (escrow: string, escrowAddress: string | undefined): string | undefined =>
+  escrowAddress !== undefined && escrowAddress !== "" ? (EVM_ADDRESS.test(escrowAddress) ? escrowAddress.toLowerCase() : undefined) : evmAddress(escrow);
+
 const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 const selector = (signature: string) => hex(keccak_256(new TextEncoder().encode(signature))).slice(0, 8);
 const word = (value: bigint) => value.toString(16).padStart(64, "0");
@@ -42,18 +48,19 @@ export const RELEASE_GAS = 300_000;
 /** A budget's key in the escrow, its hash, as 64 hex digits with no prefix. */
 export type BudgetKey = string;
 
-/** What funding a budget takes: USDC's and the escrow's ids, the budget's key, the amount in USDC units, and when the period ends, in seconds since the epoch. */
+/** What funding a budget takes: USDC's and the escrow's ids (and the escrow's EVM address when it was created through the EVM, as Hedera names it as a spender only by that address), the budget's key, the amount in USDC units, and when the period ends, in seconds since the epoch. */
 export interface Funding {
   readonly usdc: string;
   readonly escrow: string;
+  readonly escrowAddress?: string;
   readonly budget: BudgetKey;
   readonly units: bigint;
   readonly periodEnd: number;
 }
 
 /** The two calls the customer signs, in order, to fund a budget: USDC's approval of the escrow for the amount, then the escrow's `fund`. */
-export const fundingCalls = ({ usdc, escrow, budget, units, periodEnd }: Funding): readonly ContractCall[] => {
-  const spender = evmAddress(escrow);
+export const fundingCalls = ({ usdc, escrow, escrowAddress, budget, units, periodEnd }: Funding): readonly ContractCall[] => {
+  const spender = spenderOf(escrow, escrowAddress);
   if (spender === undefined || evmAddress(usdc) === undefined) throw new Error(`not Hedera entities: ${usdc}, ${escrow}`);
   if (!HEX_WORD.test(budget) || units <= 0n || units > UINT64_MAX) throw new Error("a budget key of 32 bytes and an amount within uint64");
   return [
@@ -85,7 +92,7 @@ const ARITY: Record<Fn, number> = { approve: 2, fund: 3, commit: 5, release: 3 }
  * exactly USDC's `approve(escrow, amount)` and then the escrow's `fund(budget, amount, …)` for a period not yet over.
  */
 export const fundingRefusal = (calls: readonly ContractCall[], expected: Omit<Funding, "periodEnd">, now: number): string | undefined => {
-  const spender = evmAddress(expected.escrow);
+  const spender = spenderOf(expected.escrow, expected.escrowAddress);
   if (calls.length !== 2) return `expected two calls, the approval and the funding, not ${calls.length}`;
   const [approval, funding] = calls.map((call) => ({ call, decoded: decodeCall(call.data) }));
   for (const { call, decoded } of [approval, funding]) {
