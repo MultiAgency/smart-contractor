@@ -772,7 +772,7 @@ test(
     const relayed = yield* relay(merge, "Contractor");
     const evidence = createHash("sha256").update(`${merge.pullRequest}\n${merge.mergeCommit}\n${merge.mergedAt}`).digest("hex");
     expect(relayed).toMatchObject({ status: 200, body: { ok: true, job: 3, evidence } });
-    expect((yield* relay({ ...merge, mergeCommit: "4".repeat(40) }, "Contractor")).body).toMatchObject({ evidence });
+    expect((yield* relay({ ...merge, job: 1 }, "Contractor"))).toMatchObject({ status: 409, body: { ok: false } });
 
     const built = yield* call(`/api/budgets/${id}`).pipe(
       Effect.map(({ body }) => (body as { budget: Budget }).budget),
@@ -786,5 +786,6 @@ test(
     yield* Effect.sleep("1500 millis");
     expect(onChain("release")).toHaveLength(1);
     expect(onChain("commit")).toHaveLength(1);
+    expect((yield* relay({ ...merge, mergeCommit: "4".repeat(40) }, "Contractor")).status).toBe(409);
   }),
 );

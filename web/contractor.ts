@@ -58,10 +58,10 @@ async function budgetKey(id: string): Promise<string> {
 
 /**
  * Funds the budget: the Contractor returns USDC's approval and the escrow's `fund` for the repository and amount, the
- * page refuses them unless they are exactly that, then each is signed and submitted in order, and the funding is
- * recorded from its transaction (#19).
+ * page refuses them unless they are exactly that, then each is signed and submitted in order (#19). The funding is
+ * recorded by `recordFunding`, which `onSigned` is given the funding's transaction to retry on its own.
  */
-export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number, goal: string, onSigned: (call: ContractCall, transactionId: string) => void): Promise<void> {
+export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number, goal: string, onSigned: (call: ContractCall, transactionId: string) => void): Promise<string> {
   const { executeCall } = await import("./hedera.ts");
   if (config.escrowContract === "") throw new Error("No escrow contract is configured to fund");
   const units = toUnits(usdc);
@@ -76,8 +76,13 @@ export async function fundBudget(wallet: Wallet, id: string, repository: string,
     funded = await executeCall(wallet, call);
     onSigned(call, funded);
   }
-  const recorded = await postJson(budgetPath(id, "fund"), { transaction: funded });
-  if (!recorded.ok) throw await refusal(recorded, `Funded in ${funded}, but the Contractor has not recorded it yet; retry with that transaction`);
+  return funded;
+}
+
+/** Records the funding of the budget from the escrow transaction that made it; safe to retry with the same transaction. */
+export async function recordFunding(id: string, transaction: string): Promise<void> {
+  const recorded = await postJson(budgetPath(id, "fund"), { transaction });
+  if (!recorded.ok) throw await refusal(recorded, `Funded in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);
 }
 
 export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/link")}`;

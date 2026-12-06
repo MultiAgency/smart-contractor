@@ -1,7 +1,7 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { config, hashscan } from "./config.ts";
-import { budgetId, fundBudget, parseRepository, payRetainer } from "./contractor.ts";
+import { budgetId, fundBudget, parseRepository, payRetainer, recordFunding } from "./contractor.ts";
 import type { Wallet } from "./hedera.ts";
 import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow, Shape } from "./art.tsx";
 import { Button, Money, Shell, Step, type StepState, Steps, type Transaction, errorText } from "./ui.tsx";
@@ -182,6 +182,7 @@ function Start() {
   const [repository, setRepository] = useState("");
   const [budget, setBudget] = useState("100");
   const [goal, setGoal] = useState("");
+  const [fundedIn, setFundedIn] = useState<string>();
   const [wallet, setWallet] = useState<Wallet>();
   const [connecting, setConnecting] = useState<StepState>(ready);
   const [retaining, setRetaining] = useState<StepState>(ready);
@@ -216,10 +217,12 @@ function Start() {
 
   const fund = async () => {
     if (wallet === undefined || id === undefined) return;
-    const signed: Transaction[] = [];
-    setFunding({ kind: "busy", doing: "Sign the approval, then the funding, in your wallet" });
+    const signed: Transaction[] = fundedIn === undefined ? [] : [{ label: "Fund the budget", id: fundedIn }];
+    setFunding({ kind: "busy", doing: fundedIn === undefined ? "Sign the approval, then the funding, in your wallet" : "Recording the funding" });
     try {
-      await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId }));
+      const transaction = fundedIn ?? (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })));
+      setFundedIn(transaction);
+      await recordFunding(id, transaction);
       setFunding({ kind: "done", transactions: signed });
     } catch (error) {
       setFunding({ kind: "failed", error: errorText(error), transactions: signed });
@@ -283,7 +286,7 @@ function Start() {
               Goal for the period, optional
               <textarea className="field" rows={2} maxLength={500} value={goal} onChange={(e) => setGoal(e.target.value)} />
             </label>
-            <Button onClick={fund} disabled={!amountValid || funding.kind === "busy"}>Approve and fund</Button>
+            <Button onClick={fund} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Approve and fund" : "Record the funding"}</Button>
           </Step>
         </Steps>
       </div>

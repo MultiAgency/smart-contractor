@@ -98,8 +98,11 @@ export interface SignedCall extends EscrowCall {
   readonly expires: number
 }
 
-/** Done: the call ran and succeeded. Failed: it never will, so a new one may be signed. Pending: not known yet; send it again later. */
-export type CallOutcome = "done" | "failed" | "pending"
+/**
+ * Done: the call ran and succeeded. Reverted: it ran and the escrow refused it, so sending it again changes nothing.
+ * Failed: it never ran and never will, so a new one may be signed. Pending: not known yet; send it again later.
+ */
+export type CallOutcome = "done" | "reverted" | "failed" | "pending"
 
 /** The network could not be asked, or the transaction not signed: nothing is known, and the call is tried again later. */
 export error Unsent { reason: string }
@@ -119,7 +122,7 @@ export function hederaEscrowWriter(config: EscrowConfig, operator: Operator | un
   const mirror = mirrorNode(MIRROR_NODE ?? mirrorNodeUrlForNetwork(NETWORK))
   const settled = async ({ transaction, expires }: SignedCall): Promise<CallOutcome> => {
     const called = await mirror.contractResult(transaction)
-    if (called !== undefined) return called.result === "SUCCESS" ? "done" : "failed"
+    if (called !== undefined) return called.result === "SUCCESS" ? "done" : "reverted"
     return Date.now() > expires && (await mirror.caughtUp(expires)) ? "failed" : "pending"
   }
   return {
@@ -156,7 +159,7 @@ export function hederaEscrowWriter(config: EscrowConfig, operator: Operator | un
               return "done" as const
             } catch (error) {
               const duplicate = error instanceof StatusError && error.status === Status.DuplicateTransaction
-              if (error instanceof ReceiptStatusError && !duplicate) return "failed" as const
+              if (error instanceof ReceiptStatusError && !duplicate) return "reverted" as const
             } finally {
               client.close()
             }
