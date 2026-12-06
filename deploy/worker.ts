@@ -3,7 +3,7 @@ import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import { type Budget, type JobKind, claimFee, claimed, claimedKind, enabled, grace, instances, jobAt } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
-import { claimIn } from "../src/github/claim.ts";
+import { type Claim, type NotAClaim, claimIn } from "../src/github/claim.ts";
 import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
@@ -16,23 +16,25 @@ import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } fro
 import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe";
 import { type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
 import { type Logged, type Outbox, type Topic, hederaTopic, publish } from "../src/hedera/topic.vibe";
-import { GitHubAccess } from "../src/github/github.vibe";
+import { GitHubAccess, commentOn, slugOf as repositorySlug } from "../src/github/github.vibe";
 import { checkPassed, jobsMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
 import { posted } from "../src/routes.vibe";
-import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster } from "../src/sign-in.auth.vibe";
+import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster, relayer } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { SAFE_ID, answer } from "./mcp.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold, refusedBeforeSubmitting } from "./retainer.ts";
 import {
   type Checked,
   type Closed,
+  type Commented,
   type GitHubEnv,
   MAX_WEBHOOK_BYTES,
   deliveryOf,
   finishSignIn,
   installUrl,
   installationToken,
+  isAdmin,
   sessionUser,
   signInConfigured,
   signedBy as signedByGitHub,
@@ -177,7 +179,8 @@ const nextDueDay = (budget: Budget): number | undefined => {
 type BudgetEnv = RetainerEnv &
   EscrowConfig &
   OperatorConfig &
-  PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
+  PayerConfig &
+  RetainerVetting & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
 
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 300_000;
@@ -863,10 +866,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     await this.afterwards();
   }
 
-  async retain(id: string, pathname: string, held: Held): Promise<Answer> {
+  async retain(id: string, pathname: string, held: Held, repository: Retained | undefined): Promise<Answer> {
     return this.gated(async () => {
       const seen = this.store.payment(held.identity);
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
+      const refused = seen === undefined ? await notRetainer(this.env, repository, held.payer) : undefined;
+      if (refused !== undefined) return { ...refused, headers: {} };
       const budget = await this.settle();
       if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
         const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
@@ -935,7 +940,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   // spec/index.md, "Only the Contractor records that its check of a hired job's pull request passed"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"
   /** Records that the check of a job's merged pull request passed, once the budget took its merge: unmerged until then, so a read whose merge never landed records nothing. */
-  async passMergedCheck(job: number, app: string): Promise<"passed" | "refused" | "unmerged"> {
+  async passMergedCheck(job: number, app: string): Promise<PassOutcome> {
     return this.gated(async () => {
       await this.settle();
       if (!jobAt(await this.current(), job).merged) return "unmerged";
@@ -944,11 +949,21 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Story: Claim a job"
-  /** Hires the account `agent` that `login` is linked to for the job it claimed, on the terms of its kind, if the budget can hire it, as the Contractor relaying the claim. */
-  async claim(id: string, authorization: string | null, { job, asked, agent, login }: Hire): Promise<Answer> {
+  /** Hires for a claim the Contractor relays, signed in by its bearer token. */
+  async claim(id: string, authorization: string | null, hire: Hire): Promise<Answer> {
     const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
     if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
     if (caller.by !== "Contractor") return { status: 403, body: { ok: false, error: "a claim is relayed as the Contractor" }, headers: {} };
+    return this.hire(id, { ...caller, by: caller.by }, hire);
+  }
+
+  /** Hires for a claim the App relays from the comment GitHub delivered, in the App's name. */
+  async claimCommented(id: string, app: string, hire: Hire): Promise<Answer> {
+    return this.hire(id, relayer(app), hire);
+  }
+
+  /** Hires the account `agent` that `login` is linked to for the job it claimed, on the terms of its kind, if the budget can hire it, as the Contractor relaying the claim. */
+  private hire(id: string, caller: Caller<"Contractor">, { job, asked, agent, login }: Hire): Promise<Answer> {
     return this.gated(async () => {
       const budget = await this.settle();
       const terms = claimed(budget, job, asked, agent, caller.who);
@@ -1056,7 +1071,20 @@ type Handled = { readonly status: number; readonly body: unknown };
 type Read<A> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly answer: Handled };
 
 /** What `read` reads of an installation's repositories, with a token for that installation. */
-const readGitHub = async <A, E>(env: SmartContractorEnv, installation: number, read: Effect.Effect<A, E, GitHubAccess | HttpClient.HttpClient>): Promise<Read<A>> => {
+/** What recording a merged job's passing check came to: recorded, refused by the budget, or not merged yet. */
+type PassOutcome = "passed" | "refused" | "unmerged";
+
+/** What reading GitHub as an installation of the App needs of the Worker's env. */
+type GitHubReader = Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API">;
+
+/** What reading a merge's check and recording its pass needs of the Worker's env. */
+type MergesEnv = GitHubReader &
+  Pick<GitHubEnv, "GITHUB_APP_SLUG"> & {
+    readonly DAY_LENGTH_MS: string;
+    readonly BUDGETS: { getByName(name: string): { passMergedCheck(job: number, app: string): Promise<PassOutcome> } };
+  };
+
+const readGitHub = async <A, E>(env: GitHubReader, installation: number, read: Effect.Effect<A, E, GitHubAccess | HttpClient.HttpClient>): Promise<Read<A>> => {
   const minted = await installationToken(env, installation);
   if (minted.kind === "unconfigured") return { ok: false, answer: { status: 503, body: { error: "github_not_configured" } } };
   if (minted.kind === "refused") return { ok: false, answer: { status: 502, body: { error: "github_token_refused", status: minted.status } } };
@@ -1072,7 +1100,7 @@ const contractors = (env: SmartContractorEnv): string[] => [`${env.GITHUB_APP_SL
 
 /** Reads the check of commit `sha` for the jobs whose merges wait on it, and records a pass for each such job once it passes and its budget took the merge; a job whose budget refuses the pass is settled and never read again, and one whose merge it has not taken is read again until it expires. */
 const readPasses = async (
-  env: SmartContractorEnv,
+  env: MergesEnv,
   { installation, slug, sha }: { readonly installation: number; readonly slug: string; readonly sha: string },
   awaiting: readonly Awaiting[],
   settled: (budget: string, job: number) => Promise<void>,
@@ -1162,11 +1190,11 @@ const RETRY_COLUMNS = [
  * hour of it, until it passes, the budget refuses the pass, or the job expires: a read that failed is never the last
  * one.
  */
-export class MergesDO extends DurableObject<SmartContractorEnv> {
+export class MergesDO extends DurableObject<MergesEnv> {
   private readonly firstRetryMs: number;
   private readonly lastRetryMs: number;
 
-  constructor(ctx: DurableObjectState, env: SmartContractorEnv) {
+  constructor(ctx: DurableObjectState, env: MergesEnv) {
     super(ctx, env);
     if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
     this.firstRetryMs = Math.ceil(Number(env.DAY_LENGTH_MS) / 1440);
@@ -1255,10 +1283,44 @@ export class MergesDO extends DurableObject<SmartContractorEnv> {
   }
 }
 
+// spec/index.md, "Story: Claim a job"
+/** Hires the Hedera account a claim's login linked by `claim` on the claim's budget, with the reply for its issue: a comment that claims nothing records nothing. */
+const hireClaimant = async (
+  env: SmartContractorEnv,
+  found: Claim | NotAClaim,
+  claim: (budget: DurableObjectStub<BudgetDO>, id: string, hire: Hire) => Promise<Answer>,
+): Promise<Handled> => {
+  if ("ignored" in found) return { status: 202, body: { ok: true, recorded: false, ignored: found.ignored } };
+  if (!SAFE_ID.test(found.budget)) return { status: 202, body: { ok: true, recorded: false, ignored: "the issue names no budget of the Contractor's" } };
+  const agent = await env.LINKS.getByName("links").account(found.user);
+  if (agent === undefined) {
+    const reply = `@${found.login} has no Hedera account linked: link one at /link, then claim again.`;
+    return { status: 409, body: { ok: false, recorded: false, error: "the login is linked to no Hedera account", reply } };
+  }
+  const usdcToken = env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
+  const holds = await mirrorOf(env).canHold(agent, usdcToken).catch(() => undefined);
+  const { status, body } = await claim(env.BUDGETS.getByName(found.budget), found.budget, { job: found.job, asked: found.asked, agent, login: found.login });
+  const hired: unknown = body;
+  if (status !== 200 || holds === true || !isRecord(hired)) return { status, body: hired };
+  const warning = holds === false ? `${agent} cannot hold USDC yet` : `whether ${agent} can hold USDC could not be checked`;
+  return { status, body: { ...hired, associated: holds ?? null, reply: `${String(hired.reply)} ${warning}: associate it with ${usdcToken} before the merge, or nothing is sent.` } };
+};
+
+// spec/index.md, "Story: Claim a job"
+/** A new comment on an issue: a claim it makes is hired on in the App's name, and the reply is commented on the issue. */
+const commented = async (env: SmartContractorEnv, comment: Commented): Promise<Handled> => {
+  const found = claimIn(comment.delivery, contractors(env));
+  const { status, body } = await hireClaimant(env, found, (budget, id, hire) => budget.claimCommented(id, env.GITHUB_APP_SLUG, hire));
+  if (!isRecord(body) || typeof body.reply !== "string") return { status, body };
+  const reply = body.reply;
+  const posted = await readGitHub(env, comment.installation, Effect.flatMap(repositorySlug(comment.repository.fullName), (slug) => commentOn(slug, comment.issue, reply)));
+  return { status, body: { ...body, replied: posted.ok ? posted.value : null } };
+};
+
 /**
  * A delivery from the App: refused unless GitHub signed exactly these bytes with the webhook secret. Installation and
  * repository events update which repositories the Contractor may work on; pull request, check suite and status events
- * record merges and passing checks.
+ * record merges and passing checks; issue comments hire on claims.
  */
 const webhook = async (request: Request, env: SmartContractorEnv): Promise<Handled> => {
   if (env.GITHUB_WEBHOOK_SECRET === undefined) return { status: 503, body: { error: "github_not_configured" } };
@@ -1273,6 +1335,7 @@ const webhook = async (request: Request, env: SmartContractorEnv): Promise<Handl
   if (delivery === undefined) return { status: 400, body: { ok: false, error: `not what GitHub sends for ${event || "an event"}` } };
   if (delivery.kind === "ignored") return { status: 202, body: { ok: true, ignored: delivery.event } };
   if (delivery.kind === "closed") return closedPull(env, delivery.pull);
+  if (delivery.kind === "commented") return commented(env, delivery.comment);
   if (delivery.kind === "checked") {
     const passed = await checkCommit(env, delivery.commit);
     return passed.ok ? { status: 200, body: { ok: true, passed: passed.value } } : passed.answer;
@@ -1342,6 +1405,11 @@ export class LinksDO extends DurableObject {
   /** Whether some GitHub user is linked to `account`. */
   linked(account: string): boolean {
     return this.ctx.storage.sql.exec("SELECT 1 FROM links WHERE account = ? LIMIT 1", account).toArray().length > 0;
+  }
+
+  /** The GitHub users linked to `account`. */
+  users(account: string): string[] {
+    return this.ctx.storage.sql.exec<{ user_id: string }>("SELECT user_id FROM links WHERE account = ?", account).toArray().map((row) => row.user_id);
   }
 
   /** The account the user `user` is linked to, if it is. */
@@ -1456,21 +1524,9 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     if (caller?.by !== "Contractor") return jsonResponse({ ok: false, error: "a claim is relayed as the Contractor" }, caller === undefined ? 401 : 403);
     if (!env.CONTRACTOR_LOGIN) return jsonResponse({ error: "claims_not_configured" }, 503);
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
-    const found = claimIn(read.ok ? read.data : undefined, env.CONTRACTOR_LOGIN);
-    if ("ignored" in found) return jsonResponse({ ok: true, recorded: false, ignored: found.ignored }, 202);
-    if (!SAFE_ID.test(found.budget)) return jsonResponse({ ok: true, recorded: false, ignored: "the issue names no budget of the Contractor's" }, 202);
-    const agent = await links().account(found.user);
-    if (agent === undefined) {
-      const reply = `@${found.login} has no Hedera account linked: link one at /link, then claim again.`;
-      return jsonResponse({ ok: false, recorded: false, error: "the login is linked to no Hedera account", reply }, 409);
-    }
-    const usdcToken = env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
-    const holds = await mirrorOf(env).canHold(agent, usdcToken).catch(() => undefined);
-    const { status, body } = await env.BUDGETS.getByName(found.budget).claim(found.budget, authorization, { job: found.job, asked: found.asked, agent, login: found.login });
-    const hired: unknown = body;
-    if (status !== 200 || holds === true || !isRecord(hired)) return jsonResponse(hired, status);
-    const warning = holds === false ? `${agent} cannot hold USDC yet` : `whether ${agent} can hold USDC could not be checked`;
-    return jsonResponse({ ...hired, associated: holds ?? null, reply: `${String(hired.reply)} ${warning}: associate it with ${usdcToken} before the merge, or nothing is sent.` }, status);
+    const found = claimIn(read.ok ? read.data : undefined, contractors(env));
+    const { status, body } = await hireClaimant(env, found, (budget, id, hire) => budget.claim(id, authorization, hire));
+    return jsonResponse(body, status);
   }
   return undefined;
 };
@@ -1535,6 +1591,52 @@ const escrowRoute = async (request: Request, url: URL, env: SmartContractorEnv):
   return jsonResponse({ calls, periodEnd, ...(body.goal === undefined ? {} : { goal: body.goal }) });
 };
 
+type RetainerVetting = Pick<SmartContractorEnv, "LINKS" | "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API">;
+
+interface Retained {
+  readonly slug: string;
+  readonly installation: number;
+}
+
+/** The repository the App is installed on whose budget this week, or in the week budgets were named so before, is `id`. */
+const retainedRepository = async (env: SmartContractorEnv, id: string): Promise<Retained | undefined> => {
+  const now = new Date();
+  return (await env.INSTALLATIONS.getByName("installations").installed()).find(({ slug }) => {
+    const repository = parseRepository(slug);
+    return repository !== undefined && (budgetId(repository, now) === id || legacyBudgetId(repository, now) === id);
+  });
+};
+
+const NOT_RETAINER: Handled = {
+  status: 403,
+  body: { ok: false, error: "only an admin of a repository the App is installed on, paying from a Hedera account linked to their GitHub login at /link, retains the Contractor for it: nothing was charged" },
+};
+
+// spec/index.md, "Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one"
+/**
+ * Why `payer` may not retain the Contractor for `repository`, before the payment is settled: undefined when a GitHub
+ * login linked to it is the admin of a repository the App is installed on. Every such refusal answers alike, so a payer
+ * never learns whether the App is installed on a repository it is not an admin of.
+ */
+const notRetainer = async (env: RetainerVetting, repository: Retained | undefined, payer: string): Promise<Handled | undefined> => {
+  if (repository === undefined) return NOT_RETAINER;
+  const { slug, installation } = repository;
+  const users = await env.LINKS.getByName("links").users(payer);
+  if (users.length === 0) return NOT_RETAINER;
+  const minted = await installationToken(env, installation);
+  if (minted.kind === "unconfigured") return { status: 503, body: { error: "github_not_configured" } };
+  if (minted.kind === "refused") return { status: 502, body: { error: "github_token_refused", status: minted.status, message: "Retry the same payment: it is not charged." } };
+  for (const user of users) {
+    const admin = await isAdmin(env, minted.token, slug, user).catch((error: unknown) => {
+      console.error("github", error);
+      return null;
+    });
+    if (admin === null) return { status: 502, body: { error: "github_unavailable", message: "Retry the same payment: it is not charged." } };
+    if (admin) return undefined;
+  }
+  return NOT_RETAINER;
+};
+
 const worker = {
   async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -1587,7 +1689,7 @@ const worker = {
       if (owner !== id) {
         return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
       }
-      const { status, body, headers } = await stub.retain(id, url.pathname, held.held);
+      const { status, body, headers } = await stub.retain(id, url.pathname, held.held, await retainedRepository(env, id));
       return jsonResponse(body, status, headers);
     }
     const read = await readJsonBounded(request, MAX_BODY_BYTES);

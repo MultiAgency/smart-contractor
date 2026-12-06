@@ -18,9 +18,9 @@
         "4cfe82dfcb64",
         "03059f5851d4"
       ],
-      "Domain / Jobs are numbered from one": [
-        "8b989113fc03",
-        "2efbf41ace6a",
+      "Domain / Jobs are numbered from one to 255": [
+        "0651f9fa3942",
+        "2afcd945bd3b",
         "1744a37e7957"
       ],
       "Domain / What a budget's jobs hold": [
@@ -37,7 +37,7 @@
         "1744a37e7957"
       ],
       "Story: Pay the retainer / Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one": [
-        "2ee91a93ca6a",
+        "9f1e1cffa95c",
         "b68927f3a896",
         "1744a37e7957"
       ],
@@ -52,7 +52,7 @@
       "Story: Fund a budget / A budget has a customer exactly when its retainer is paid; an unfunded budget holds nothing and has no jobs but a starter job; a funded one has its funder as its customer": [
         "e3b0c44298fc",
         "3902334666fb",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Fund a budget / The customer never changes once named, and what was funded never changes once funded": [
         "64451a591555",
@@ -65,32 +65,32 @@
       "Story: Hire agents for jobs / Only the Contractor hires an agent for a job on an active budget, with a deadline no later than the period's end, at a fee the money for its kind covers; a starter job also before the budget is funded, with a deadline within a week": [
         "ecb752bac9cc",
         "eb97128dc8fd",
-        "35e8d3e89357"
+        "fb2e3b796909"
       ],
       "Story: Hire agents for jobs / A job not hired holds nothing; a hired one has an agent, a fee and, unless it is a starter job, a deadline within the period": [
         "cb3c465c4970",
         "c018c6fb8b59",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Hire agents for jobs / A job's kind, agent, fee and deadline are fixed when it is hired and never change": [
         "e3b0c44298fc",
         "83bd2f802101",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Hire agents for jobs / Nothing is hired once the budget is stopped, closed or ended, and nothing but a starter job before it is funded": [
         "e3b0c44298fc",
         "c1857c2372df",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Hire agents for jobs / A budget has at most one starter job": [
         "92419a67d93e",
         "fe70831b2553",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Hire agents for jobs / A starter job's fee is at most 1 USDC": [
         "e3b0c44298fc",
         "c9f33f8a314c",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Hire agents for jobs / A budget can hold more than three jobs": [
         "e3b0c44298fc",
@@ -103,22 +103,22 @@
       "Story: Claim a job / A claim is hired at the fee and deadline of its kind: a write job 1 USDC within two days, a build job 2 USDC within five, and a build job claimed before the budget is funded is its starter job, 1 USDC within a week": [
         "b1079da2c88d",
         "d729a07f874e",
-        "7b58284144a7"
+        "0753409e17f7"
       ],
       "Story: Claim a job / A login linked to no account is never hired": [
         "e3b0c44298fc",
         "8cf798c44b17",
-        "0968efe0df2c"
+        "b417872e9393"
       ],
       "Story: Claim a job / Only the first claim of a job is hired": [
         "d70fa8b88fee",
         "b89ba69b2e43",
-        "0968efe0df2c"
+        "b417872e9393"
       ],
       "Story: Claim a job / A claim is hired only as the Contractor may hire: never past the period's end, and never for more than the money of its kind left uncommitted": [
         "75e15a192288",
         "68da6c3ffb8e",
-        "0968efe0df2c"
+        "b417872e9393"
       ],
       "## Story: Check and merge": [
         "426e404e8454"
@@ -126,17 +126,17 @@
       "Story: Check and merge / Only the Contractor records that its check of a hired job's pull request passed": [
         "81e8e57253d8",
         "8d1393bf24ef",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Check and merge / Only the budget's customer merges a hired job's pull request, by the job's deadline": [
         "e3b0c44298fc",
         "fd0df96183d0",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Check and merge / A merge counts only by the job's deadline": [
         "e3b0c44298fc",
         "04aefb8ac8ee",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "## Story: Pay what is owed": [
         "becec3fbfd66"
@@ -144,37 +144,37 @@
       "Story: Pay what is owed / Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget": [
         "1882e39b79b3",
         "c38111cab982",
-        "35e8d3e89357"
+        "fb2e3b796909"
       ],
       "Story: Pay what is owed / A paid job's check passed and the customer merged it, and only a paid job has a transaction id": [
         "e3b0c44298fc",
         "1b36ed54d509",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Pay what is owed / A job is paid once, by the Contractor's release, only once its check passed and it was merged, under a transaction id not used before": [
         "61a53566498a",
         "dfc434017234",
-        "15bd641329a1"
+        "e2ecbcd3fcba"
       ],
       "Story: Pay what is owed / A build job can be paid from the budget": [
         "e3b0c44298fc",
         "bbf730e70bd2",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Pay what is owed / A write job can be paid from MultiAgency's own account": [
         "e3b0c44298fc",
         "ea220c11314b",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Pay what is owed / A starter job can be paid from MultiAgency's own account before any budget is funded": [
         "e3b0c44298fc",
         "25b0858fe02d",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "Story: Pay what is owed / What is owed is released or refunded": [
         "685984bf5541",
         "0549d674971a",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "## Story: Get back what is not spent": [
         "f47c0ab9ba1b"
@@ -187,7 +187,7 @@
       "Story: Get back what is not spent / Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer": [
         "49514f3b442c",
         "17d3b794dcaa",
-        "35e8d3e89357"
+        "fb2e3b796909"
       ],
       "Story: Get back what is not spent / Only the budget's customer stops an active budget, and what is uncommitted is refunded to them at once": [
         "e3b0c44298fc",
@@ -217,12 +217,12 @@
       "Story: Get back what is not spent / A budget can be stopped and a job hired before still paid": [
         "e3b0c44298fc",
         "7704c1f91330",
-        "9ddbe64addea"
+        "9f48669611b7"
       ],
       "Story: Get back what is not spent / A build job not merged by its deadline can be refunded": [
         "e3b0c44298fc",
         "60a3468b5691",
-        "3527dd6c0c42"
+        "badf2a5c5ce8"
       ],
       "## Story: Trust the money": [
         "275f2df81ab8"
@@ -309,9 +309,9 @@
       "## Story: Post issues": [
         "ff9ce88a0f42"
       ],
-      "Story: Post issues / Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them": [
-        "2a4da923f6cc",
-        "6fe68a4f62d6",
+      "Story: Post issues / Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them": [
+        "21e11bc8fda5",
+        "9470f1293e6e",
         "f5ae508043fb"
       ],
       "## Story: Approve an issue": [

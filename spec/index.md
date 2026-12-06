@@ -120,13 +120,16 @@ type Job = {
 pure val noJob: Job = { kind: Write, status: Unhired, agent: "", fee: 0, deadline: 0, passed: false, merged: false, tx: "" }
 ```
 
-### Jobs are numbered from one
+### Jobs are numbered from one to 255
 
 An event names the job it is about by its number. A number not hired names
-no job yet.
+no job yet. The escrow keys a budget's build jobs by a byte, so no budget has
+a job numbered above 255.
 
 ```quint
-pure def isJob(job: int): bool = 1 <= job
+pure val maxJob = 255
+
+pure def isJob(job: int): bool = 1 <= job and job <= maxJob
 
 pure def jobAt(b: Budget, job: int): Job =
   if (b.hired.includes(job)) (if (b.jobs.keys().contains(job)) b.jobs.get(job) else noJob) else noJob
@@ -169,7 +172,11 @@ pure val initial: Budget = {
 ### Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one
 
 The retainer is MultiAgency's at once; the spec records it and holds none of
-it.
+it. A budget is one repository's for one period, and its customer is an admin
+of that repository: a payment signs in as the customer only for a repository
+the Contractor's App is installed on, and only from a Hedera account linked to
+a GitHub login with admin rights on it, checked before the payment is taken.
+Anyone else is answered alike, whatever the reason, and nothing is charged.
 
 ```quint
 pure def samePerson(b: Budget, who: PersonId): bool = not(named(b.customer)) or who == b.customer

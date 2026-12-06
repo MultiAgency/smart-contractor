@@ -26,6 +26,7 @@ import { installationToken } from "./github.ts";
 import { type Budget, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/hedera/topic.vibe";
 import { signedBytes } from "../src/hedera/link.ts";
+import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
 import { type ContractCall, decodeCall, evmAddress, fundingRefusal, submitData } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../src/github/repository.ts";
 import { type Sent, replay } from "../src/ledger.ts";
@@ -180,6 +181,8 @@ const AGENT_EVM = `0x${"a9".repeat(20)}`;
 const CUSTOMER = "0.0.11716642";
 process.env.CUSTOMER_ACCOUNT = CUSTOMER;
 const CUSTOMER_EVM = `0x${"c1".repeat(20)}`;
+const UNLINKED = "0.0.11716643";
+const UNLINKED_EVM = `0x${"c2".repeat(20)}`;
 const ESCROW = "0.0.6006";
 process.env.ESCROW_CONTRACT = ESCROW;
 const COMMERCE = "0.0.6007";
@@ -201,6 +204,8 @@ accountKeys.set(ECDSA_ACCOUNT, { _type: "ECDSA_SECP256K1", key: ECDSA_AGENT.publ
 accountKeys.set(UNASSOCIATED, { _type: "ProtobufEncoded", key: "0a00" });
 const CUSTOMER_KEY = PrivateKey.generateED25519();
 accountKeys.set(CUSTOMER, { _type: "ED25519", key: CUSTOMER_KEY.publicKey.toStringRaw() });
+const ADMINS = new Map(["0.0.4001", "0.0.4002", "0.0.4003"].map((account) => [account, PrivateKey.generateED25519()]));
+for (const [account, key] of ADMINS) accountKeys.set(account, { _type: "ED25519", key: key.publicKey.toStringRaw() });
 
 const CONTRACTOR_LOGIN = "general-contractor[bot]";
 process.env.CONTRACTOR_LOGIN = CONTRACTOR_LOGIN;
@@ -212,7 +217,29 @@ const gitHubClosing = new Map<string, unknown[]>();
 const gitHubRuns = new Map<string, { name: string; status: string; conclusion: string | null }[]>();
 const gitHubFailing = new Set<string>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
-const githubIds = new Map([["ana-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104]]);
+const gitHubComments: { path: string; body: string; token: string | undefined }[] = [];
+const githubIds = new Map([["ana-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107]]);
+const repositoryAdmins = new Map<string, readonly string[]>();
+const backfilled = `backfilled-${Date.now()}`;
+const installedOnGitHub = new Map<number, string>();
+const reconciling = Promise.withResolvers<void>();
+const listedInstallations = () => [
+  [{ id: 900_001, account: { login: backfilled }, suspended_at: null }],
+  [
+    { id: 900_002, account: { login: backfilled }, suspended_at: "2026-12-01T00:00:00Z" },
+    ...[...installedOnGitHub].map(([id, login]) => ({ id, account: { login }, suspended_at: null })),
+  ],
+];
+const listedRepositories = new Map([
+  ["ghs_installation_900001", [[{ id: 9001, full_name: `${backfilled}/tools`, private: false }], [{ id: 9002, full_name: `${backfilled}/vault`, private: true }]]],
+  ["ghs_installation_900002", [[{ id: 9003, full_name: `${backfilled}/frozen`, private: false }]]],
+]);
+const appSigned = (authorization: string | undefined) => {
+  const [header, payload, signature] = (authorization ?? "").replace(/^Bearer /, "").split(".");
+  const signed =
+    header !== undefined && payload !== undefined && signature !== undefined && verify("sha256", Buffer.from(`${header}.${payload}`), githubApp.publicKey, Buffer.from(signature, "base64url"));
+  return signed ? (JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: unknown; iat: number; exp: number }) : undefined;
+};
 const github = createServer((request, response) => {
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
@@ -225,21 +252,38 @@ const github = createServer((request, response) => {
     }
     const minting = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(request.url ?? "");
     if (request.method === "POST" && minting) {
-      const [header, payload, signature] = (request.headers.authorization ?? "").replace(/^Bearer /, "").split(".");
-      const signed =
-        header !== undefined &&
-        payload !== undefined &&
-        signature !== undefined &&
-        verify("sha256", Buffer.from(`${header}.${payload}`), githubApp.publicKey, Buffer.from(signature, "base64url"));
-      if (!signed) return reply(401, {});
-      const claims = JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: unknown; iat: number; exp: number };
+      const claims = appSigned(request.headers.authorization);
+      if (claims === undefined) return reply(401, {});
       minted.push({ installation: minting[1] ?? "", iss: claims.iss, lifetime: claims.exp - claims.iat });
-      return reply(201, { token: "ghs_installation", expires_at: "2026-12-05T13:00:00Z" });
+      const token = listedRepositories.has(`ghs_installation_${minting[1]}`) ? `ghs_installation_${minting[1]}` : "ghs_installation";
+      return reply(201, { token, expires_at: "2026-12-05T13:00:00Z" });
+    }
+    const listing = /^\/(app\/installations|installation\/repositories)\?per_page=100(?:&page=(\d+))?$/.exec(request.url ?? "");
+    if (request.method === "GET" && listing) {
+      const page = Number(listing[2] ?? "1");
+      const answer = () => {
+        const pages =
+          listing[1] === "app/installations"
+            ? appSigned(request.headers.authorization) && listedInstallations()
+            : listedRepositories.get((request.headers.authorization ?? "").replace(/^Bearer /, ""));
+        if (pages === undefined) return reply(401, { message: "Bad credentials" });
+        const next = page < pages.length ? { link: `<${process.env.GITHUB_API}/${listing[1]}?per_page=100&page=${page + 1}>; rel="next"` } : {};
+        const entries = pages[page - 1] ?? [];
+        response.writeHead(200, { "content-type": "application/json", ...next });
+        return response.end(JSON.stringify(listing[1] === "app/installations" ? entries : { total_count: entries.length, repositories: entries }));
+      };
+      if (listing[1] === "app/installations" && page === 1) return void reconciling.promise.then(answer);
+      return answer();
     }
     if (request.method === "POST" && request.url === "/graphql") {
       const { owner, name, number } = (JSON.parse(raw) as { variables: { owner: string; name: string; number: number } }).variables;
       const nodes = gitHubClosing.get(`${owner}/${name}#${number}`);
       return reply(200, { data: { repository: { pullRequest: nodes === undefined ? null : { closingIssuesReferences: { nodes } } } } });
+    }
+    const commenting = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(request.url ?? "");
+    if (request.method === "POST" && commenting) {
+      gitHubComments.push({ path: request.url ?? "", body: (JSON.parse(raw) as { body: string }).body, token: request.headers.authorization });
+      return reply(201, { html_url: `https://github.com${request.url?.replace("/repos", "").replace("/comments", "")}#issuecomment-${gitHubComments.length}` });
     }
     const ci = /^\/repos\/[^/]+\/[^/]+\/(?:commits\/([0-9a-f]{40})\/(check-runs|status)|rules\/branches\/main|branches\/main)(?:\?per_page=100)?$/.exec(request.url ?? "");
     if (request.method === "GET" && ci) {
@@ -247,6 +291,19 @@ const github = createServer((request, response) => {
       if (ci[2] === "check-runs") return reply(200, { total_count: gitHubRuns.get(ci[1] ?? "")?.length ?? 0, check_runs: gitHubRuns.get(ci[1] ?? "") ?? [] });
       if (ci[2] === "status") return reply(200, { state: "pending", total_count: 0, statuses: [] });
       return reply(200, request.url?.includes("/rules/") ? [] : { name: "main" });
+    }
+    const installed = request.method === "GET" && request.headers.authorization === "Bearer ghs_installation";
+    const byId = /^\/user\/(\d+)$/.exec(request.url ?? "");
+    if (installed && byId) {
+      const login = [...githubIds].find(([, id]) => String(id) === byId[1])?.[0];
+      return login === undefined ? reply(404, { message: "Not Found" }) : reply(200, { login, id: Number(byId[1]) });
+    }
+    const permission = /^\/repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(request.url ?? "");
+    if (installed && permission) {
+      const id = githubIds.get(permission[2] ?? "");
+      if (id === undefined) return reply(404, { message: "Not Found" });
+      const admin = repositoryAdmins.get(permission[1] ?? "")?.includes(permission[2] ?? "") === true;
+      return reply(200, { permission: admin ? "admin" : "write", role_name: admin ? "admin" : "write", user: { login: permission[2], id } });
     }
     const token = /^Bearer token-(\S+)$/.exec(request.headers.authorization ?? "");
     if (request.url === "/user" && token) return reply(200, { login: token[1], id: githubIds.get(token[1]) });
@@ -275,8 +332,9 @@ const fundInEscrow = ({
   contract = ESCROW,
   funds = hashOf(budget),
   transaction = escrowTransaction(),
-}: { budget: string; units: bigint; periodEnd: number; contract?: string; funds?: string; transaction?: string }) => {
-  const topics = [FUNDED, `0x${funds}`, `0x${"0".repeat(24)}${CUSTOMER_EVM.slice(2)}`];
+  funder = CUSTOMER_EVM,
+}: { budget: string; units: bigint; periodEnd: number; contract?: string; funds?: string; transaction?: string; funder?: string }) => {
+  const topics = [FUNDED, `0x${funds}`, `0x${"0".repeat(24)}${funder.slice(2)}`];
   const logs = [{ contract_id: contract, address: `0x${"0".repeat(36)}1776`, topics, data: `0x${word(units)}${word(BigInt(periodEnd))}` }];
   escrowCalls.set(mirrorId(transaction), { contract_id: contract, result: "SUCCESS", logs });
   return transaction;
@@ -313,6 +371,7 @@ const mirrorNode = createServer((request, response) => {
   const lagging = (id: string) => [...reachedConsensus].some(([transaction, at]) => mirrorId(transaction) === id && Date.now() - at <= MIRROR_LAG_MS);
   if (contractCall) return escrowCalls.has(contractCall[1]) && !lagging(contractCall[1]) ? reply(200, escrowCalls.get(contractCall[1])) : reply(404, {});
   if (url.pathname === `/api/v1/accounts/${CUSTOMER_EVM}`) return reply(200, { account: CUSTOMER, evm_address: CUSTOMER_EVM });
+  if (url.pathname === `/api/v1/accounts/${UNLINKED_EVM}`) return reply(200, { account: UNLINKED, evm_address: UNLINKED_EVM });
   const account = /^\/api\/v1\/accounts\/([\d.]+)(\/tokens)?$/.exec(url.pathname);
   if (account?.[2]) return reply(200, { tokens: account[1] === AGENT ? [{ token_id: "0.0.429274" }] : [] });
   if (account) return reply(200, { max_automatic_token_associations: 0, key: accountKeys.get(account[1]) ?? null, evm_address: account[1] === AGENT ? AGENT_EVM : evmAddress(account[1]) });
@@ -357,19 +416,38 @@ afterAll(Effect.sync(() => void consensusNode.close()));
 afterAll(Effect.sync(() => void mirrorNode.close()));
 afterAll(Effect.sync(() => void github.close()));
 
-/** Links the customer's account to its GitHub login, as the link page does: sign in with GitHub, then sign the challenge with the account's key. */
-const linkCustomer = (base: string) =>
+/** Links an account to a GitHub login, as the link page does: sign in with GitHub, then sign the challenge with the account's key. */
+const linkAs = (base: string, login: string, account: string, key: PrivateKey) =>
   Effect.promise(async () => {
     const started = await fetch(`${base}/api/github/login?return=/link`, { redirect: "manual" });
     const state = new URL(started.headers.get("location") ?? "").searchParams.get("state") ?? "";
     const cookie = (headers: Headers, name: string) => headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`)) ?? "";
-    const done = await fetch(`${base}/api/github/callback?code=code-acme-owner&state=${state}`, { redirect: "manual", headers: { cookie: cookie(started.headers, "sc_oauth") } });
+    const done = await fetch(`${base}/api/github/callback?code=code-${login}&state=${state}`, { redirect: "manual", headers: { cookie: cookie(started.headers, "sc_oauth") } });
     const session = cookie(done.headers, "sc_session");
     const json = { "content-type": "application/json", cookie: session };
-    const asked = (await (await fetch(`${base}/api/link/challenge`, { method: "POST", headers: json, body: JSON.stringify({ account: CUSTOMER }) })).json()) as { challenge: string };
-    const signature = Buffer.from(CUSTOMER_KEY.sign(signedBytes(asked.challenge))).toString("base64");
-    const linked = await fetch(`${base}/api/link`, { method: "POST", headers: json, body: JSON.stringify({ account: CUSTOMER, challenge: asked.challenge, signature }) });
+    const asked = (await (await fetch(`${base}/api/link/challenge`, { method: "POST", headers: json, body: JSON.stringify({ account }) })).json()) as { challenge: string };
+    const signature = Buffer.from(key.sign(signedBytes(asked.challenge))).toString("base64");
+    const linked = await fetch(`${base}/api/link`, { method: "POST", headers: json, body: JSON.stringify({ account, challenge: asked.challenge, signature }) });
     expect(linked.status).toBe(200);
+  });
+
+const linkCustomer = (base: string) => linkAs(base, "acme-owner", CUSTOMER, CUSTOMER_KEY);
+
+let installations = 0;
+/** Installs the App on the repository `slug`, whose admins are `admins`, as GitHub's signed delivery says, and answers its budget's id this week. */
+const installRepository = (base: string, slug: string, admins: readonly string[] = ["acme-owner"]) =>
+  Effect.promise(async () => {
+    repositoryAdmins.set(slug, admins);
+    const id = Date.now() * 100 + (installations++ % 100);
+    const body = JSON.stringify({ action: "created", installation: { id, account: { login: slug.split("/")[0] } }, repositories: [{ id, full_name: slug, private: false }] });
+    const delivered = await fetch(`${base}/api/github/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-github-event": "installation", "x-hub-signature-256": hmac(WEBHOOK_SECRET, body) },
+      body,
+    });
+    expect(delivered.status).toBe(200);
+    installedOnGitHub.set(id, slug.split("/")[0]!);
+    return budgetId(parseRepository(slug)!, new Date());
   });
 
 const fund = (base: string, budget: string, body: unknown, headers: Record<string, string> = {}) =>
@@ -392,17 +470,49 @@ test(
   'takes the retainer over x402, once, and only from the budget\'s customer, hires its one starter job before any funding, and pays it once it is merged, once, from MultiAgency\'s account through the allowance, to an agent that can hold USDC (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")',
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
-    const id = `acme-app-${Date.now()}`;
-    const retain = `${url.replace(/\/$/, "")}/api/budgets/${id}/retain`;
+    const base = url.replace(/\/$/, "");
+    const stamp = Date.now();
+    const retainAt = (budget: string, headers: Record<string, string> = {}) =>
+      HttpClient.post(`${base}/api/budgets/${budget}/retain`, { body: HttpBody.jsonUnsafe({}), headers }).pipe(
+        Effect.flatMap((answer) => Effect.map(answer.json, (json) => ({ status: answer.status, headers: answer.headers, body: json }))),
+      );
+
+    const uninstalled = budgetId(parseRepository(`acme/app-${stamp}`)!, new Date());
+    const notInstalled = yield* retainAt(uninstalled);
+
+    const admins = ["acme-owner", ...[...ADMINS.keys()].map((account) => `acme-admin-${account.slice(4)}`)];
+    const id = yield* installRepository(base, `acme/app-${stamp}`, admins);
+    expect(id).toBe(uninstalled);
+    const other = yield* installRepository(base, `acme/tool-${stamp}`);
+    const locked = yield* installRepository(base, `acme/locked-${stamp}`, ["acme-admin-4001"]);
+    yield* linkCustomer(base);
+    for (const [account, key] of ADMINS) yield* linkAs(base, `acme-admin-${account.slice(4)}`, account, key);
+    const retain = `${base}/api/budgets/${id}/retain`;
     const post = (headers: Record<string, string> = {}) => HttpClient.post(retain, { body: HttpBody.jsonUnsafe({}), headers });
 
     const unpaid = yield* post();
     expect(unpaid.status).toBe(402);
     const [requirements] = decodePaymentRequiredHeader(unpaid.headers["payment-required"]).accepts;
+    const nowhere = budgetId(parseRepository(`acme/nowhere-${stamp}`)!, new Date());
+    for (const asked of [notInstalled, yield* retainAt(nowhere)]) {
+      expect(asked.status).toBe(402);
+      expect(decodePaymentRequiredHeader(asked.headers["payment-required"]).accepts).toEqual([requirements]);
+    }
     yield* unpaid.text;
     expect(requirements).toMatchObject({ network: "hedera:testnet", asset: "0.0.429274", amount: "8000000", payTo: "0.0.11716572" });
 
     const customer = CUSTOMER;
+    const refusal = (budget: string, payer: string) =>
+      Effect.gen(function* () {
+        const { status, body } = yield* retainAt(budget, { "payment-signature": yield* Effect.promise(() => pay(requirements, payer)) });
+        return { status, body };
+      });
+    const notAdminAnywhere = yield* refusal(nowhere, customer);
+    expect(notAdminAnywhere).toMatchObject({ status: 403, body: { ok: false } });
+    expect(yield* refusal(locked, customer)).toEqual(notAdminAnywhere);
+    expect(yield* refusal(id, "0.0.9999999")).toEqual(notAdminAnywhere);
+    expect(settlements).toHaveLength(0);
+
     const payment = yield* Effect.promise(() => pay(requirements, customer));
     const paid = yield* post({ "payment-signature": payment });
     expect(paid.status).toBe(200);
@@ -415,8 +525,8 @@ test(
     expect(yield* again.json).toEqual(body);
     expect(settlements).toHaveLength(1);
 
-    const stranger = yield* Effect.promise(() => pay(requirements, "0.0.9999999"));
-    const refused = yield* post({ "payment-signature": stranger });
+    const anotherAdmin = yield* Effect.promise(() => pay(requirements, "0.0.4002"));
+    const refused = yield* post({ "payment-signature": anotherAdmin });
     expect(refused.status).toBe(409);
     yield* refused.text;
     expect(settlements).toHaveLength(1);
@@ -427,7 +537,7 @@ test(
     yield* underpaid.text;
     expect(settlements).toHaveLength(1);
 
-    const elsewhere = yield* HttpClient.post(retain.replace("acme-app-", "other-app-"), {
+    const elsewhere = yield* HttpClient.post(`${base}/api/budgets/${other}/retain`, {
       body: HttpBody.jsonUnsafe({}),
       headers: { "payment-signature": payment },
     });
@@ -486,7 +596,6 @@ test(
       },
     ]);
 
-    const other = `acme-tool-${Date.now()}`;
     const otherPayment = yield* Effect.promise(() => pay(requirements, customer));
     const otherRetained = yield* HttpClient.post(`${url.replace(/\/$/, "")}/api/budgets/${other}/retain`, {
       body: HttpBody.jsonUnsafe({}),
@@ -517,7 +626,7 @@ test(
         return { payment, transaction };
       });
 
-    const expired = `acme-expired-${Date.now()}`;
+    const expired = yield* installRepository(base, `acme/expired-${stamp}`, admins);
     const collectedBefore = settlements.length;
     const lost = yield* heldAfterLostReply(expired, "0.0.4001");
     facilitatorFaults.set(lost.transaction, "expire");
@@ -533,7 +642,7 @@ test(
     );
     expect(retainsOnTopic).toHaveLength(1);
 
-    const contested = `acme-contested-${Date.now()}`;
+    const contested = yield* installRepository(base, `acme/contested-${stamp}`, admins);
     const landedFirst = yield* heldAfterLostReply(contested, "0.0.4002");
     const failedFirst = yield* heldAfterLostReply(contested, "0.0.4002");
     failedAtConsensus.add(failedFirst.transaction);
@@ -586,7 +695,7 @@ test(
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
-    const id = `acme-private-repo-2026-49-${Date.now()}`;
+    const id = yield* installRepository(base, `acme/private-repo-${Date.now()}`);
     topic.refuseNextFor = createHash("sha256").update(id).digest("hex");
 
     const post = (step: string, body: unknown, headers: Record<string, string> = {}) =>
@@ -626,7 +735,7 @@ test(
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded" }, log: [] });
 
     fundInEscrow({ budget: id, units, periodEnd, transaction });
-    const unlinked = yield* fund(base, id, { transaction });
+    const unlinked = yield* fund(base, id, { transaction: fundInEscrow({ budget: id, units, periodEnd, funder: UNLINKED_EVM }) });
     expect(unlinked).toMatchObject({ status: 403, body: { ok: false, error: "link the funding account to a GitHub login at /link first" } });
     yield* linkCustomer(base);
     const unretained = yield* fund(base, id, { transaction });
@@ -711,7 +820,7 @@ test(
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
-    const id = `clock-${Date.now()}`;
+    const id = yield* installRepository(base, `acme/clock-${Date.now()}`);
     const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
       HttpClient.post(`${base}/api/budgets/${id}/${type}`, {
         body: HttpBody.jsonUnsafe(carried),
@@ -828,7 +937,7 @@ const awaitWithoutMerge = (row: { budget: string; job: number; repository: numbe
 const hmac = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
 test(
-  "refuses a webhook GitHub did not sign, records which repositories each installation of the App grants, as its signed deliveries say, follows a repository renamed, transferred, made private or public, or deleted, and never confirms a private repository to anyone who asks",
+  "refuses a webhook GitHub did not sign, records which repositories each installation of the App grants, as its signed deliveries say and as GitHub lists them, follows a repository renamed, transferred, made private or public, or deleted, and never confirms a private repository to anyone who asks",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -838,7 +947,17 @@ test(
       HttpClient.post(`${base}/api/github/webhook`, {
         body: HttpBody.text(JSON.stringify(payload), "application/json"),
         headers: { "x-github-event": event, ...(signature === "" ? {} : { "x-hub-signature-256": signature }) },
-      }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+      }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))),
+        Effect.tap(({ status }) =>
+          Effect.sync(() => {
+            const { action, installation: at } = payload as { action?: unknown; installation?: { id: number; account?: { login: string } } };
+            if (event !== "installation" || status !== 200 || at === undefined) return;
+            if (action === "created") installedOnGitHub.set(at.id, at.account?.login ?? "");
+            if (action === "deleted") installedOnGitHub.delete(at.id);
+          }),
+        ),
+      );
     const answer = (slug: string) => HttpClient.get(`${base}/api/github/repos/${slug}`).pipe(Effect.flatMap((response) => response.json));
     const installed = (name: string) => answer(`${owner}/${name}`).pipe(Effect.map((body) => (body as { installed: boolean }).installed));
     const repo = (id: number, name: string, secret = false) => ({ id, full_name: `${owner}/${name}`, private: secret });
@@ -904,6 +1023,18 @@ test(
     expect([yield* answer(elsewhere), yield* installed("secret")]).toEqual([unknown(elsewhere), false]);
     expect(yield* deliver("installation", created)).toEqual({ status: 200, body: { ok: true, applied: false } });
     expect(yield* installed("widgets")).toBe(false);
+
+    const stale = { action: "created", installation: { id: installation + 1, account: { login: owner } }, repositories: [repo(8, "stale")] };
+    expect(yield* deliver("installation", stale)).toEqual({ status: 200, body: { ok: true, applied: true } });
+    expect(yield* installed("stale")).toBe(true);
+    installedOnGitHub.delete(stale.installation.id);
+    reconciling.resolve();
+    const backfill = (name: string) => answer(`${backfilled}/${name}`).pipe(Effect.map((body) => (body as { installed: boolean }).installed));
+    yield* backfill("tools").pipe(
+      Effect.filterOrFail((found) => found, () => new Error("the installation GitHub lists is not reconciled yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    expect([yield* backfill("vault"), yield* backfill("frozen"), yield* installed("stale")]).toEqual([false, false, false]);
 
     expect(yield* deliver("ping", { zen: "Keep it logically awesome." })).toEqual({ status: 202, body: { ok: true, ignored: "ping" } });
     expect((yield* deliver("installation", { action: "created", repositories: [] })).status).toBe(400);
@@ -978,8 +1109,8 @@ test(
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
-    const id = `acme-late-${Date.now()}`;
     const repository = `acme-${Date.now()}/late`;
+    const id = yield* installRepository(base, repository);
     const repositoryId = 8_000 + (Date.now() % 1_000);
     const head = "d".repeat(40);
     const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
@@ -1086,7 +1217,7 @@ test(
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
-    const id = `acme-legacy-${Date.now()}`;
+    const id = yield* installRepository(base, `acme/legacy-${Date.now()}`);
     const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof bearerTokens) =>
       HttpClient.post(`${base}/api/budgets/${id}/${type}`, {
         body: HttpBody.jsonUnsafe(carried),
@@ -1183,7 +1314,8 @@ test(
     expect(cyLinked).toMatchObject({ status: 200, body: { account: ECDSA_ACCOUNT } });
 
     const repository = `acme/claims-${Date.now()}`;
-    const id = budgetId(parseRepository(repository)!, new Date());
+    const id = yield* installRepository(base, repository);
+    yield* linkCustomer(base);
     const retain = `${base}/api/budgets/${id}/retain`;
     const asked = yield* HttpClient.post(retain, { body: HttpBody.jsonUnsafe({}) });
     const [requirements] = decodePaymentRequiredHeader(asked.headers["payment-required"]).accepts;
@@ -1194,14 +1326,15 @@ test(
     yield* retained.text;
 
     const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };
-    const delivery = (login: string, comment: string, job: number, issue: { labels?: string[]; author?: string; state?: string; kind?: string } = {}) => ({
+    const delivery = (login: string, comment: string, job: number, issue: { labels?: string[]; author?: string; state?: string; kind?: string; budget?: string } = {}) => ({
       action: "created",
       issue: {
         state: issue.state ?? "open",
         labels: (issue.labels ?? ["proposed", "agent-ready"]).map((name) => ({ name })),
         user: { login: issue.author ?? CONTRACTOR_LOGIN },
-        body: `## Goal\nShip it.\n\nContractor budget ${id} ${issue.kind ?? ""}job ${job}`,
-        html_url: `https://github.com/acme/app/issues/${job}`,
+        body: `## Goal\nShip it.\n\nContractor budget ${issue.budget ?? id} ${issue.kind ?? ""}job ${job}`,
+        number: job,
+        html_url: `https://github.com/${repository}/issues/${job}`,
       },
       comment: { body: comment, user: { login, id: githubIds.get(login), type: "User" } },
     });
@@ -1216,8 +1349,10 @@ test(
       yield* claim(delivery("ana-agent", "I'd like to /claim build this", 1)),
       yield* claim(delivery("ana-agent", "/claim write", 1)),
       yield* claim(delivery("ana-agent", "/claim build", 2, { kind: "write " })),
+      yield* claim(delivery("ana-agent", "/claim build", 1, { budget: budgetId(parseRepository("acme/elsewhere")!, new Date()) })),
     ];
-    expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
+    expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
+    expect(ignored.at(-1)?.body?.ignored).toBe("the issue's job line names a budget of another repository");
     const recycled = { ...delivery("ana-agent", "/claim build", 1), comment: { body: "/claim build", user: { login: "ana-agent", id: 999, type: "User" } } };
     expect((yield* claim(recycled))).toMatchObject({ status: 409, body: { recorded: false } });
     const unlinked = yield* claim(delivery("eve-agent", "/claim build", 1));
@@ -1270,8 +1405,20 @@ test(
     const writeBudget = (writer.body as { budget: Budget }).budget;
     expect(writer.body).toMatchObject({ associated: false, hired: { job: 2, kind: "Write", fee: 100, agent: ECDSA_ACCOUNT, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
     expect(String(writer.body?.reply)).toContain(`${ECDSA_ACCOUNT} cannot hold USDC yet`);
-    const builder = yield* claim(delivery("ana-agent", "/claim build", 3));
-    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT } } });
+    const repositoryId = 7_000 + (Date.now() % 1_000);
+    const webhook = (event: string, payload: unknown) =>
+      post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
+    const onRepository = { installation: { id: 4243 }, repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" } };
+    const commentedClaim = { ...delivery("ana-agent", "/claim build", 3), ...onRepository };
+    expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
+    expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });
+    expect(gitHubComments).toEqual([]);
+    const builder = yield* webhook("issue_comment", commentedClaim);
+    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
+    expect(gitHubComments).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
+    expect(String(builder.body?.reply)).toContain("@ana-agent is hired for build job 3");
+    expect(yield* webhook("issue_comment", { ...delivery("cy-agent", "/claim build", 3), ...onRepository })).toMatchObject({ status: 409, body: { error: "job 3 is already claimed" } });
+    expect(gitHubComments).toHaveLength(1);
 
     const onChain = (fn: string) => escrow.calls.filter((call) => call.budget === hashOf(id) && call.job === 3 && call.fn === fn);
     const committed = yield* Effect.sync(() => onChain("commit")).pipe(
@@ -1285,7 +1432,6 @@ test(
 
     const merge = { job: 3, pullRequest: `https://github.com/${repository}/pull/3`, mergeCommit: "3".repeat(40), mergedAt: "2026-12-06T10:00:00Z" };
     const head = "c".repeat(40);
-    const repositoryId = 7_000 + (Date.now() % 1_000);
     gitHubClosing.set(`${repository}#3`, [{
       number: 3,
       url: `https://github.com/${repository}/issues/3`,
@@ -1298,12 +1444,9 @@ test(
     gitHubRuns.set(head, [{ name: "ci", status: "completed", conclusion: "success" }]);
     const mergedOnGitHub = {
       action: "closed",
-      installation: { id: 4243 },
-      repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" },
+      ...onRepository,
       pull_request: { number: 3, merged: true, merged_by: { id: githubIds.get("acme-owner"), login: "acme-owner" }, head: { sha: head }, base: { ref: "main" }, html_url: merge.pullRequest, merge_commit_sha: merge.mergeCommit, merged_at: merge.mergedAt },
     };
-    const webhook = (event: string, payload: unknown) =>
-      post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
     escrow.refuseNext = "release job 3";
     gitHubFailing.add(head);
     expect(yield* webhook("pull_request", mergedOnGitHub)).toMatchObject({ status: 502, body: { error: "github_unavailable" } });
@@ -1411,7 +1554,10 @@ test(
     const commit = listed.find(({ name }) => name === "commit")!;
     expect(Object.keys(commit.inputSchema.properties).sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
     expect([...commit.inputSchema.required].sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
-    expect(Object.keys(listed.find(({ name }) => name === "fund")!.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
+    const fund = listed.find(({ name }) => name === "fund")!;
+    expect(Object.keys(fund.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
+    expect(fund.inputSchema.properties.transaction).toMatchObject({ type: "string", pattern: TRANSACTION_ID.source });
+    for (const { inputSchema } of listed) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
 
     const read = yield* call("read", { id });
     expect(read).toMatchObject({ isError: false, structuredContent: { status: 200, body: yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json } });

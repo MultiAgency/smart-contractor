@@ -35,13 +35,16 @@ const fnv1a = (text: string) => {
   return hash.toString(16).padStart(8, "0");
 };
 
-/** The budget's id as named before `<owner>.<repo>`, for the last week it was named so; undefined in any other week. */
-export function legacyBudgetId(repository: Repository, date: Date): string | undefined {
-  if (isoWeek(date) !== LEGACY_WEEK) return undefined;
+const legacyId = (repository: Repository): string => {
   const week = `-${LEGACY_WEEK}`;
   const name = `${repository.owner}-${repository.name}`.toLowerCase();
   const room = maxBudgetId - week.length;
   return `${name.length <= room ? name : `${name.slice(0, room - 9)}-${fnv1a(name)}`}${week}`;
+};
+
+/** The budget's id as named before `<owner>.<repo>`, for the last week it was named so; undefined in any other week. */
+export function legacyBudgetId(repository: Repository, date: Date): string | undefined {
+  return isoWeek(date) === LEGACY_WEEK ? legacyId(repository) : undefined;
 }
 
 /**
@@ -50,7 +53,17 @@ export function legacyBudgetId(repository: Repository, date: Date): string | und
  * fit is `_<96 bits of the SHA-256 of its full name>.<its prefix>`, which no owner starts with.
  */
 export function budgetId(repository: Repository, date: Date): string {
-  const week = `-${isoWeek(date)}`;
+  return idIn(repository, isoWeek(date));
+}
+
+/** Whether `id` names a budget of `repository`, for the week it ends with, by the name it had that week. */
+export function isBudgetOf(repository: Repository, id: string): boolean {
+  const week = /-(\d{4}-\d{2})$/.exec(id)?.[1];
+  return week !== undefined && (idIn(repository, week) === id || (week === LEGACY_WEEK && legacyId(repository) === id));
+}
+
+const idIn = (repository: Repository, yearWeek: string): string => {
+  const week = `-${yearWeek}`;
   const name = `${repository.owner}.${repository.name}`.toLowerCase();
   const room = maxBudgetId - week.length;
   const fitted = name.length <= room ? name : `_${digest(name)}.${name.slice(0, room - 26)}`;

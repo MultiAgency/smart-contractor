@@ -30,9 +30,8 @@ const base64url = (bytes: Uint8Array): string => Buffer.from(bytes).toString("ba
 const hmacKey = (secret: string, usage: "sign" | "verify"): Promise<CryptoKey> =>
   crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 
-/** A call to GitHub's REST API, as `token` (a user's, or the App's JWT). */
-const api = (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, method: "GET" | "POST" = "GET"): Promise<Response> =>
-  fetch(`${env.GITHUB_API ?? API}${path}`, {
+const request = (url: string, token: string, method: "GET" | "POST" = "GET"): Promise<Response> =>
+  fetch(url, {
     method,
     headers: {
       accept: "application/vnd.github+json",
@@ -41,6 +40,28 @@ const api = (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, me
       "x-github-api-version": "2022-11-28",
     },
   });
+
+/** A call to GitHub's REST API, as `token` (a user's, the App's JWT, or an installation's). */
+const api = (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, method: "GET" | "POST" = "GET"): Promise<Response> =>
+  request(`${env.GITHUB_API ?? API}${path}`, token, method);
+
+const NEXT = /<([^>]+)>;\s*rel="next"/;
+
+/** Every entry of a listing GitHub pages, following its `Link` header only to GitHub's own API, or undefined when a page is refused or malformed. */
+const listing = async (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, key?: string): Promise<unknown[] | undefined> => {
+  const root = env.GITHUB_API ?? API;
+  const entries: unknown[] = [];
+  for (let next: string | undefined = `${root}${path}`; next !== undefined; ) {
+    const response = await request(next, token);
+    const body: unknown = await response.json().catch(() => undefined);
+    const page = key === undefined ? body : isRecord(body) ? body[key] : undefined;
+    if (!response.ok || !Array.isArray(page)) return undefined;
+    entries.push(...page);
+    next = NEXT.exec(response.headers.get("link") ?? "")?.[1];
+    if (next !== undefined && !next.startsWith(`${root}/`)) return undefined;
+  }
+  return entries;
+};
 
 export const MAX_WEBHOOK_BYTES = 4_194_304;
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/;
@@ -83,8 +104,17 @@ export interface Checked {
   readonly sha: string;
 }
 
+/** A new comment GitHub says was written on an issue or pull request: where to answer it, and the delivery as GitHub sent it, which a claim is read from. */
+export interface Commented {
+  readonly installation: number;
+  readonly repository: Repository;
+  readonly issue: number;
+  readonly delivery: Record<string, unknown>;
+}
+
 export type Delivery =
   | { readonly kind: "change"; readonly change: Change }
+  | { readonly kind: "commented"; readonly comment: Commented }
   | { readonly kind: "closed"; readonly pull: Closed }
   | { readonly kind: "checked"; readonly commit: Checked }
   | { readonly kind: "ignored"; readonly event: string };
@@ -156,12 +186,23 @@ const closedIn = (payload: Record<string, unknown>): Delivery | undefined => {
   return { kind: "closed", pull: { installation: installation.id, repository, number: number as number, merged, intoDefaultBranch, mergedBy, head, base, evidence } };
 };
 
+/** A comment on an issue of a repository the App is installed on, as an `issue_comment` delivery names it: only a new one is read. */
+const commentedIn = (payload: Record<string, unknown>): Delivery | undefined => {
+  if (payload.action !== "created") return { kind: "ignored", event: `issue_comment.${String(payload.action)}` };
+  const installation = installationIn(payload);
+  const [repository] = repositoriesIn([payload.repository]) ?? [];
+  const issue = isRecord(payload.issue) ? payload.issue.number : undefined;
+  if (installation === undefined || repository === undefined || !Number.isSafeInteger(issue) || (issue as number) <= 0) return undefined;
+  return { kind: "commented", comment: { installation: installation.id, repository, issue: issue as number, delivery: payload } };
+};
+
 /** What a delivery GitHub signed asks of the Contractor, or undefined when its payload is not what GitHub sends for its event. */
 export const deliveryOf = (event: string, payload: unknown): Delivery | undefined => {
-  if (!["installation", "installation_repositories", "repository", "pull_request", "check_suite", "status"].includes(event)) return { kind: "ignored", event };
+  if (!["installation", "installation_repositories", "repository", "pull_request", "check_suite", "status", "issue_comment"].includes(event)) return { kind: "ignored", event };
   if (!isRecord(payload)) return undefined;
   if (event === "status") return checkedIn(payload, payload.sha);
   if (typeof payload.action !== "string") return undefined;
+  if (event === "issue_comment") return commentedIn(payload);
   if (event === "pull_request") return payload.action === "closed" ? closedIn(payload) : { kind: "ignored", event: `${event}.${payload.action}` };
   if (event === "check_suite") {
     if (payload.action !== "completed") return { kind: "ignored", event: `${event}.${payload.action}` };
@@ -244,6 +285,50 @@ export const installationToken = async (
     return { kind: "refused", status: response.status };
   }
   return { kind: "token", token: body.token, expiresAt: body.expires_at };
+};
+
+/**
+ * Whether the GitHub user with id `user` has admin rights on the repository `slug`, read with an installation's token:
+ * the login is looked up by the id a link is kept under, and the permission counts only while that login is still the id's.
+ */
+export const isAdmin = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<boolean> => {
+  const found = await api(env, `/user/${user}`, token);
+  if (found.status === 404) return false;
+  if (!found.ok) throw new Error(`GitHub answered ${found.status} for user ${user}`);
+  const { login } = (await found.json()) as { login?: unknown };
+  if (typeof login !== "string" || !LOGIN.test(login)) return false;
+  const asked = await api(env, `/repos/${slug}/collaborators/${login}/permission`, token);
+  if (asked.status === 404) return false;
+  if (!asked.ok) throw new Error(`GitHub answered ${asked.status} for ${login}'s permission on ${slug}`);
+  const body: unknown = await asked.json();
+  return isRecord(body) && body.permission === "admin" && isRecord(body.user) && String(body.user.id) === user;
+};
+
+/** An installation of the App as GitHub lists it now: the repositories it grants, undefined where GitHub would not list them. */
+export interface Listed {
+  readonly installation: number;
+  readonly account: string;
+  readonly suspended: boolean;
+  readonly repositories: readonly Repository[] | undefined;
+}
+
+/** Every installation of the App and the repositories each grants, as GitHub says now; a suspended one is not asked, since it grants nothing. */
+export const installationsOf = async (
+  env: Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API">,
+): Promise<Listed[] | undefined> => {
+  if (env.GITHUB_APP_PRIVATE_KEY === undefined) return undefined;
+  const entries = await listing(env, "/app/installations?per_page=100", await appJwt(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY));
+  if (entries === undefined) return undefined;
+  const listed: Listed[] = [];
+  for (const entry of entries) {
+    const found = installationIn({ installation: entry });
+    if (found === undefined || !isRecord(entry)) continue;
+    const suspended = entry.suspended_at !== null && entry.suspended_at !== undefined;
+    const minted = suspended ? undefined : await installationToken(env, found.id);
+    const page = minted?.kind === "token" ? await listing(env, "/installation/repositories?per_page=100", minted.token, "repositories") : undefined;
+    listed.push({ installation: found.id, account: found.account, suspended, repositories: page && repositoriesIn(page) });
+  }
+  return listed;
 };
 
 export const installUrl = (env: Pick<GitHubEnv, "GITHUB_APP_SLUG">): string => `${WEB}/apps/${env.GITHUB_APP_SLUG}/installations/new`;

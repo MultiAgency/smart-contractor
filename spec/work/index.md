@@ -168,7 +168,15 @@ pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
 > repository once their retainer is paid, so that the retainer buys work the
 > customer can see and approve.
 
-### Issues are posted only for a budget whose retainer is paid, and at most the run's limit of them
+### Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them
+
+The Contractor works on a repository only while its retainer is paid and its
+budget is funded for the period, while the budget is active. Before it is
+funded, the one issue posted is for the starter job a customer can hire
+before funding, so a budget with an issue already posted gets no other until
+it is funded; an issue counts as posted for the budget once a job line of its
+budget is among the jobs the posted issues are for. A budget stopped, closed
+or ended gets nothing posted.
 
 A run that may post nothing posts nothing and says why. An open issue is
 posted in place: its write-up as the Contractor's comment on it, and the issue
@@ -177,12 +185,25 @@ labelled `proposed`. Other work is posted as a new issue.
 ```quint
 pure def retained(retainer: int): bool = retainer > 0
 
-pure def postCount(retainer: int, limit: int, checkable: int): int =
-  if (not(retained(retainer)) or limit < 1 or checkable < 1) 0 else if (checkable < limit) checkable else limit
+pure def postedFor(budget: str, posted: List[Job]): bool = posted.some(j => j.budget == budget)
 
-pure def lawPostsOnlyForAPaidRetainerWithinTheLimit(retainer: int, limit: int, checkable: int): bool =
-  val n = postCount(retainer, limit, checkable)
-  n >= 0 and (n > 0 implies (retained(retainer) and n <= limit and n <= checkable))
+pure def postLimit(status: str, budget: str, posted: List[Job], limit: int): int =
+  if (status == "Active") limit
+  else if (status == "Unfunded" and not(postedFor(budget, posted))) (if (limit < 1) limit else 1)
+  else 0
+
+pure def postCount(retainer: int, status: str, budget: str, posted: List[Job], limit: int, checkable: int): int =
+  val cap = postLimit(status, budget, posted, limit)
+  if (not(retained(retainer)) or cap < 1 or checkable < 1) 0 else if (checkable < cap) checkable else cap
+
+pure def lawPostsOnlyForAPaidRetainerOneInAllBeforeFundingWithinTheLimit(retainer: int, status: str, budget: str, posted: List[Job], limit: int, checkable: int): bool =
+  val n = postCount(retainer, status, budget, posted, limit, checkable)
+  n >= 0 and (n > 0 implies (retained(retainer) and n <= limit and n <= checkable
+    and (status == "Active" or (status == "Unfunded" and not(postedFor(budget, posted)) and n == 1))))
+
+pure val statusValues = Set("Unfunded", "Active", "Stopped", "Closed", "Ended")
+pure val budgetValues = Set("B1", "B2")
+pure val postedValues: Set[List[Job]] = Set(List(), List({ budget: "B1", number: 1 }), List({ budget: "B2", number: 3 }, { budget: "B1", number: 4 }))
 ```
 
 ## Story: Approve an issue
