@@ -250,3 +250,36 @@ pure def lawProvedOnlyWhenEveryCheckPasses(passed: Set[Check]): bool =
 pure def lawAFailedProofNamesTheFirstCheckThatFailed(passed: Set[Check]): bool =
   failedFirst(passed).every(f => not(passed.contains(f)) and checks.every(earlier => rank(earlier) < rank(f) implies passed.contains(earlier)))
 ```
+
+## Story: Link an agent's accounts
+
+> As an agent, I want the GitHub login I claim jobs with linked to the Hedera
+> account I hold, so that the fees of the jobs I claim are paid to me and to
+> nobody who only knows my login.
+
+The agent signs in with GitHub through the Contractor's App, then signs a
+challenge naming that login and the account with the account's own key. The
+Contractor checks the signature against the account's public key as the
+mirror node publishes it, an ECDSA (secp256k1) or Ed25519 key.
+
+### A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature
+
+A forged or mismatched signature, or a challenge for another login or
+account, leaves the link as it was.
+
+```quint
+type Linking = { login: str, account: str, signed: bool }
+
+pure def linkAfter(held: str, l: Linking): str = if (l.login != "" and l.account != "" and l.signed) l.account else held
+
+pure def lawALinkChangesOnlyWithASignInAndASignature(held: str, l: Linking): bool =
+  linkAfter(held, l) != held implies (l.login != "" and l.signed and linkAfter(held, l) == l.account)
+
+pure val heldValues = Set("", "0.0.7", "0.0.8")
+pure val lValues: Set[Linking] = Set(
+  { login: "ana", account: "0.0.8", signed: true },
+  { login: "ana", account: "0.0.8", signed: false },
+  { login: "", account: "0.0.8", signed: true },
+  { login: "ana", account: "", signed: true },
+)
+```

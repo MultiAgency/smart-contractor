@@ -1,10 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
-import { type Budget, enabled, grace, instances, jobAt } from "../gen/index.ts";
+import { type Budget, type JobKind, claimFee, claimed, claimedKind, enabled, grace, instances, jobAt } from "../gen/index.ts";
+import { linkAfter } from "../gen/work.ts";
+import { claimIn } from "../src/github/claim.ts";
+import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import { Budgets, type Kept, type Logs, budgetsIn, reason } from "../src/app.vibe";
 import { type EscrowConfig, type Funding, hederaEscrow } from "../src/hedera/escrow.vibe";
-import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
+import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
+import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } from "@x402/hedera";
 import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe";
 import { type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
 import { type Logged, type Outbox, type Topic, hederaTopic, publish } from "../src/hedera/topic.vibe";
@@ -13,6 +17,7 @@ import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, clock, funder, payer, paymaster } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold } from "./retainer.ts";
+import { finishSignIn, sessionUser, signInConfigured, startSignIn } from "./github.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
@@ -560,6 +565,29 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     });
   }
 
+  // spec/index.md, "Story: Claim a job"
+  /** Hires the account `agent` that `login` is linked to for the job it claimed, on the terms of its kind, if the budget can hire it, as the Contractor relaying the claim. */
+  async claim(id: string, authorization: string | null, { job, asked, agent, login }: Hire): Promise<Answer> {
+    const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
+    if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
+    if (caller.by !== "Contractor") return { status: 403, body: { ok: false, error: "a claim is relayed as the Contractor" }, headers: {} };
+    return this.gated(async () => {
+      const budget = await this.settle();
+      const terms = claimed(budget, job, asked, agent, caller.who);
+      if (terms.status !== "Committed") {
+        const kind = claimedKind(budget, asked);
+        const error = budget.hired.includes(job) ? `job ${job} is already claimed` : `this ${budget.status} budget cannot hire a ${kind} job ${job} at ${usdc(claimFee(kind))} USDC now`;
+        return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
+      }
+      const { kind, fee, deadline } = terms;
+      const outcome = await this.step(`/api/budgets/${id}/commit`, Effect.succeed({ job, kind, fee, agent, deadline }), caller);
+      if (outcome.status !== 200) return { status: outcome.status, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
+      const due = new Date((this.store.origin(budget.now) ?? Date.now()) + (deadline + 1) * this.dayMs).toISOString();
+      const reply = `@${login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. The fee is paid to ${agent} once the work merges after a passing check.`;
+      return { status: 200, body: { ok: true, hired: { job, kind, fee, deadline, due, agent }, reply, ...(await this.snapshot(id)) }, headers: {} };
+    });
+  }
+
   // spec/index.md, "Story: Fund a budget"
   async fund(id: string, pathname: string, funding: Funding): Promise<Answer> {
     return this.gated(async () => {
@@ -597,6 +625,70 @@ export class PaymentsDO extends DurableObject {
   }
 }
 
+// spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"
+/** Each GitHub user's link to the Hedera account it is paid at, and the one challenge it may sign next, kept under the user's id: a login can change hands, an id never does. */
+export class LinksDO extends DurableObject {
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS links (user_id TEXT PRIMARY KEY, account TEXT NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS challenges (user_id TEXT PRIMARY KEY, account TEXT NOT NULL, challenge TEXT NOT NULL, expires INTEGER NOT NULL)");
+  }
+
+  /** A new challenge for the user `user`, signed in as `login`, to sign with `account`'s key, in place of any it was given before. */
+  challenge(user: string, login: string, account: string): string {
+    const expires = Date.now() + CHALLENGE_MS;
+    const challenge = challengeText(login, account, crypto.randomUUID(), expires);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO challenges (user_id, account, challenge, expires) VALUES (?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET account = excluded.account, challenge = excluded.challenge, expires = excluded.expires",
+      user,
+      account,
+      challenge,
+      expires,
+    );
+    return challenge;
+  }
+
+  /** The challenge the user `user` was given for `account`, while it can still be signed. */
+  pending(user: string, account: string): string | undefined {
+    const [row] = this.ctx.storage.sql
+      .exec<{ challenge: string; expires: number }>("SELECT challenge, expires FROM challenges WHERE user_id = ? AND account = ?", user, account)
+      .toArray();
+    return row !== undefined && row.expires > Date.now() ? row.challenge : undefined;
+  }
+
+  /** Links the user `user` to `account` as the spec allows, using up the challenge signed: true when the link is now `account`. */
+  link(user: string, account: string, challenge: string, signed: boolean): boolean {
+    return this.ctx.storage.transactionSync(() => {
+      const fresh = signed && this.pending(user, account) === challenge;
+      if (fresh) this.ctx.storage.sql.exec("DELETE FROM challenges WHERE user_id = ?", user);
+      const current = this.account(user) ?? "";
+      const after = linkAfter(current, { login: user, account, signed: fresh });
+      if (after !== current) {
+        this.ctx.storage.sql.exec("INSERT INTO links (user_id, account) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET account = excluded.account", user, after);
+      }
+      return fresh && after === account;
+    });
+  }
+
+  /** The account the user `user` is linked to, if it is. */
+  account(user: string): string | undefined {
+    const [row] = this.ctx.storage.sql.exec<{ account: string }>("SELECT account FROM links WHERE user_id = ?", user).toArray();
+    return row?.account;
+  }
+}
+
+/** A claim the Contractor hires on: the job, the kind asked for, the account the claimant's login is linked to, and the login. */
+interface Hire {
+  readonly job: number;
+  readonly asked: JobKind;
+  readonly agent: string;
+  readonly login: string;
+}
+
+const usdc = (cents: number): string => (cents / 100).toFixed(2);
+
+const LINK_BODY = 'the body is { "account": "0.0.1234", "challenge": "<the challenge>", "signature": "<base64>" }';
+
 type Endpoint = (typeof instances.Endpoint)[number];
 
 type BudgetRoute =
@@ -624,12 +716,99 @@ const parseBudgetPath = (method: string, pathname: string): BudgetRoute => {
   return found;
 };
 
+const secured = (response: Response): Response => {
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(securityHeaders)) headers.set(name, value);
+  headers.set("cache-control", "no-store");
+  return new Response(response.body, { status: response.status, headers });
+};
+
+const mirrorOf = (env: SmartContractorEnv) => mirrorNode(env.MIRROR_NODE ?? mirrorNodeUrlForNetwork(env.NETWORK));
+
+const linkedBody = (read: BodyRead) => {
+  if (!read.ok || !isRecord(read.data)) return undefined;
+  const { account, challenge, signature } = read.data;
+  if (typeof account !== "string" || !ACCOUNT.test(account) || typeof challenge !== "string" || typeof signature !== "string") return undefined;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(signature)) return undefined;
+  return { account, challenge, signature: Uint8Array.from(Buffer.from(signature, "base64")) };
+};
+
+/** GitHub sign-in, an agent's link from its login to its Hedera account, and the claims agents comment, relayed as the Contractor; undefined for any other path. */
+const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): Promise<Response | undefined> => {
+  const route = `${request.method} ${url.pathname}`;
+  const links = () => env.LINKS.getByName("links");
+  const signInFirst = () => jsonResponse({ ok: false, error: "sign in with GitHub first" }, 401);
+  if (route === "GET /api/github/login" || route === "GET /api/github/callback") {
+    if (!signInConfigured(env)) return jsonResponse({ error: "github_sign_in_not_configured" }, 503);
+    return secured(route === "GET /api/github/login" ? startSignIn(env, url) : await finishSignIn(env, request, url));
+  }
+  if (route === "GET /api/github/session") {
+    const user = await sessionUser(env, request);
+    return user === undefined ? signInFirst() : jsonResponse({ login: user.login, account: (await links().account(user.id)) ?? null });
+  }
+  if (route === "POST /api/link/challenge") {
+    const user = await sessionUser(env, request);
+    if (user === undefined) return signInFirst();
+    const read = await readJsonBounded(request, MAX_BODY_BYTES);
+    const account = read.ok && isRecord(read.data) && typeof read.data.account === "string" && ACCOUNT.test(read.data.account) ? read.data.account : undefined;
+    if (account === undefined) return jsonResponse({ ok: false, error: 'the body is { "account": "0.0.1234" }' }, 400);
+    return jsonResponse({ challenge: await links().challenge(user.id, user.login, account) });
+  }
+  if (route === "POST /api/link") {
+    const user = await sessionUser(env, request);
+    if (user === undefined) return signInFirst();
+    const body = linkedBody(await readJsonBounded(request, MAX_BODY_BYTES));
+    if (body === undefined) return jsonResponse({ ok: false, error: LINK_BODY }, 400);
+    const { account, challenge, signature } = body;
+    if ((await links().pending(user.id, account)) !== challenge) {
+      return jsonResponse({ ok: false, error: "ask for a new challenge: this one was not given to you for this account, or is used or expired" }, 409);
+    }
+    const key = await mirrorOf(env).accountKey(account).catch((error: unknown) => {
+      console.error("mirror", error);
+      return null;
+    });
+    if (key === null) return jsonResponse({ error: "mirror_unavailable" }, 502);
+    if (key === undefined) return jsonResponse({ ok: false, error: `${account} has no single Ed25519 or ECDSA key on the mirror node` }, 400);
+    const signed = signedBy(key, challenge, signature);
+    if (!signed) return jsonResponse({ ok: false, error: `the signature is not ${account}'s signature of the challenge` }, 401);
+    if (!(await links().link(user.id, account, challenge, signed))) {
+      return jsonResponse({ ok: false, error: "ask for a new challenge: this one was used or expired before it was signed" }, 409);
+    }
+    return jsonResponse({ ok: true, login: user.login, account });
+  }
+  if (route === "POST /api/claims") {
+    const authorization = request.headers.get("authorization");
+    const caller = await Effect.runPromise(bearer(env.BEARER_TOKENS, authorization));
+    if (caller?.by !== "Contractor") return jsonResponse({ ok: false, error: "a claim is relayed as the Contractor" }, caller === undefined ? 401 : 403);
+    if (!env.CONTRACTOR_LOGIN) return jsonResponse({ error: "claims_not_configured" }, 503);
+    const read = await readJsonBounded(request, MAX_BODY_BYTES);
+    const found = claimIn(read.ok ? read.data : undefined, env.CONTRACTOR_LOGIN);
+    if ("ignored" in found) return jsonResponse({ ok: true, recorded: false, ignored: found.ignored }, 202);
+    if (!SAFE_ID.test(found.budget)) return jsonResponse({ ok: true, recorded: false, ignored: "the issue names no budget of the Contractor's" }, 202);
+    const agent = await links().account(found.user);
+    if (agent === undefined) {
+      const reply = `@${found.login} has no Hedera account linked: link one at /link, then claim again.`;
+      return jsonResponse({ ok: false, recorded: false, error: "the login is linked to no Hedera account", reply }, 409);
+    }
+    const usdcToken = env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
+    const holds = await mirrorOf(env).canHold(agent, usdcToken).catch(() => undefined);
+    const { status, body } = await env.BUDGETS.getByName(found.budget).claim(found.budget, authorization, { job: found.job, asked: found.asked, agent, login: found.login });
+    const hired: unknown = body;
+    if (status !== 200 || holds === true || !isRecord(hired)) return jsonResponse(hired, status);
+    const warning = holds === false ? `${agent} cannot hold USDC yet` : `whether ${agent} can hold USDC could not be checked`;
+    return jsonResponse({ ...hired, associated: holds ?? null, reply: `${String(hired.reply)} ${warning}: associate it with ${usdcToken} before the merge, or nothing is sent.` }, status);
+  }
+  return undefined;
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true });
     }
+    const agents = await agentRoute(request, url, env);
+    if (agents !== undefined) return agents;
     const route = parseBudgetPath(request.method, url.pathname);
     if (route.kind === "invalid") {
       return jsonResponse({ ok: false, error: "invalid budget id" }, 400);

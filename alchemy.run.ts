@@ -17,7 +17,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { BudgetDO, PaymentsDO } from "./deploy/worker.ts";
+import type { BudgetDO, LinksDO, PaymentsDO } from "./deploy/worker.ts";
 
 const FACILITATORS = {
   "hedera:testnet": "https://api.testnet.blocky402.com",
@@ -39,7 +39,9 @@ const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } 
 
 const SmartContractor = (
   tokens: Effect.Success<typeof BearerTokens>,
+  sessionSecret: Effect.Success<ReturnType<typeof Alchemy.makeRandom>>,
   operatorKey: Option.Option<Redacted.Redacted<string>>,
+  githubClientSecret: Option.Option<Redacted.Redacted<string>>,
   dayMs: number,
   production: boolean,
 ) =>
@@ -58,11 +60,20 @@ const SmartContractor = (
       ...(process.env.MIRROR_NODE ? { MIRROR_NODE: process.env.MIRROR_NODE } : {}),
       ...(process.env.ESCROW_CONTRACT ? { ESCROW_CONTRACT: process.env.ESCROW_CONTRACT } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
+      ...(process.env.GITHUB_CLIENT_ID ? { GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID } : {}),
+      ...(Option.isSome(githubClientSecret) ? { GITHUB_CLIENT_SECRET: githubClientSecret.value } : {}),
+      ...(process.env.GITHUB_WEB ? { GITHUB_WEB: process.env.GITHUB_WEB } : {}),
+      ...(process.env.GITHUB_API ? { GITHUB_API: process.env.GITHUB_API } : {}),
+      ...(process.env.CONTRACTOR_LOGIN ? { CONTRACTOR_LOGIN: process.env.CONTRACTOR_LOGIN } : {}),
+      SESSION_SECRET: sessionSecret,
       BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
         className: "BudgetDO",
       }),
       PAYMENTS: Workers.DurableObject<PaymentsDO>("PaymentsDO", {
         className: "PaymentsDO",
+      }),
+      LINKS: Workers.DurableObject<LinksDO>("LinksDO", {
+        className: "LinksDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
       BEARER_TOKENS: Output.map(
@@ -163,7 +174,9 @@ export default Alchemy.Stack(
     const bearerTokens = yield* BearerTokens;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
     const operatorKey = yield* Config.option(Config.Redacted("OPERATOR_KEY"));
-    const worker = yield* SmartContractor(bearerTokens, operatorKey, dayMs, stageTarget.kind === "production").pipe(
+    const githubClientSecret = yield* Config.option(Config.Redacted("GITHUB_CLIENT_SECRET"));
+    const sessionSecret = yield* Alchemy.makeRandom("SessionSecret");
+    const worker = yield* SmartContractor(bearerTokens, sessionSecret, operatorKey, githubClientSecret, dayMs, stageTarget.kind === "production").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {

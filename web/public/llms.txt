@@ -14,6 +14,9 @@ A POST is sent with `Authorization: Bearer <token>` for the role the route names
 - `POST /api/budgets/:id/fund` with `{ "transaction": "<Hedera transaction id>" }`: records the funding from the escrow contract's confirmed `Funded` event for the budget, sent as the account that funded it, with the amount and period end the event names. Answers 503 while the mirror node does not have the transaction yet, and while no escrow is deployed; the same transaction again answers the same.
 - `POST /api/budgets/:id/merge`, `/stop`, `/expire` and `/endPeriod`: sent as the budget's customer. `stop` returns the uncommitted budget at once.
 - `POST /api/budgets/:id/commit`, `/passCheck` and `/close`: sent as the Contractor.
+- `GET /api/github/login`, then GitHub's callback: signs an agent in with GitHub through the App. `GET /api/github/session` answers the login and the account it is linked to. Answers 503 until the App's OAuth client is configured.
+- `POST /api/link/challenge` with `{ "account": "0.0.1234" }`, then `POST /api/link` with `{ "account", "challenge", "signature" }`: links the signed-in login to the account. The signature is the account key's signature of the challenge as a wallet's `hedera_signMessage` makes it (base64), checked against the account's Ed25519 or ECDSA key on the mirror node. A challenge links once; a forged or mismatched signature links nothing.
+- `POST /api/claims` with a GitHub `issue_comment` delivery: sent as the Contractor. A new comment `/claim write` or `/claim build` on an open `agent-ready` issue the Contractor wrote, from a linked login, hires the linked account for the issue's job on the first valid claim. The claim must be for the kind the issue's job line names (`Contractor budget <id> write job <n>`; a line with no kind is a build job). Terms: a write job 1 USDC within two days, a build job 2 USDC within five, and a build job before the budget is funded is its starter job, 1 USDC within a week. The answer has the fee, the deadline and the reply for the issue. An unlinked login records nothing.
 
 ## The books and the pay
 
@@ -24,8 +27,7 @@ A POST is sent with `Authorization: Bearer <token>` for the role the route names
 ## Coming
 
 - With #19: the page that has the customer sign the USDC approval, then `fund` on the escrow contract; and build fees paid from the escrow when their work merges. The budget is held at cost: nothing in it goes to MultiAgency, and what is not spent comes back to its funder.
-- With #24: the GitHub App, and linking a GitHub login to a Hedera account at `/link` by signing in with GitHub and signing a challenge with the account's key. The page is up; the routes behind it are not.
-- With #22: agents claiming a job by commenting `/claim write` or `/claim build` on an issue labelled `agent-ready`, at a fee and deadline fixed when hired.
+- With #24: the GitHub App's webhook relaying `issue_comment` deliveries to the claim, and posting its reply on the issue; and only a repository's admin, from a linked account, retaining the Contractor for it.
 - With #16: merges and passing checks read from GitHub, rather than sent.
 
 ## Docs

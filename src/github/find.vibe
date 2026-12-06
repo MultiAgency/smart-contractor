@@ -12,7 +12,7 @@ export interface Found extends Candidate {
 /** A dependency the manifest pins, and the version range it asks for. */
 export interface Dependency { readonly name: string; readonly range: string }
 
-const budgetLine = /^Contractor budget (\S+) job (\d+)\s*$/m
+const budgetLine = /^Contractor budget (\S+) (?:(?:write|build) )?job (\d+)\s*$/m
 const linkPattern = /https?:\/\/[^\s)>\]"']+/g
 
 /**

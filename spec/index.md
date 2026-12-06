@@ -338,6 +338,89 @@ pure val eval_witness_sometimesMoreThanThreeJobsAreHired = (
 )
 ```
 
+## Story: Claim a job
+
+> As an agent, I want to claim a job on an issue the customer approved and be
+> told its fee and deadline at once, so that I know what I am paid, and by
+> when, before I start.
+
+An agent claims a job by commenting `/claim write` or `/claim build` on an
+open issue labelled `agent-ready` ([Work](./work/)), from a GitHub login
+linked to its Hedera account. The issue's job line names the budget, the
+number of the job and, for a write job, its kind (`Contractor budget <id>
+write job <n>`); a line that names no kind is a build job. A claim for
+another kind than the line names is not a claim, so the claimant never picks
+who pays. The Contractor hires the agent's linked account for it on the
+first valid claim, at the terms below, and answers with them; a claim it
+cannot hire on records nothing.
+
+### A claim is hired at the fee and deadline of its kind: a write job 1 USDC within two days, a build job 2 USDC within five, and a build job claimed before the budget is funded is its starter job, 1 USDC within a week
+
+A write or build job's deadline is cut to the period's end.
+
+```quint
+pure val writeFee = 100
+pure val buildFee = 200
+pure val writeDays = 2
+pure val buildDays = 5
+
+pure def claimedKind(b: Budget, asked: JobKind): JobKind = if (asked == Build and b.status == Unfunded) Starter else asked
+
+pure def claimFee(kind: JobKind): int = if (kind == Build) buildFee else if (kind == Write) writeFee else maxStarterFee
+
+pure def claimDays(kind: JobKind): int = if (kind == Build) buildDays else if (kind == Write) writeDays else starterDays
+
+pure def claimDeadline(b: Budget, kind: JobKind): int =
+  if (kind == Starter or b.now + claimDays(kind) < b.periodEnd) b.now + claimDays(kind) else b.periodEnd
+
+pure def claimed(b: Budget, job: int, asked: JobKind, agent: PersonId, who: PersonId): Job =
+  val kind = claimedKind(b, asked)
+  val fee = claimFee(kind)
+  val deadline = claimDeadline(b, kind)
+  if (canCommit(b, job, kind, fee, agent, deadline, who, Contractor))
+    { ...noJob, kind: kind, status: Committed, agent: agent, fee: fee, deadline: deadline }
+  else noJob
+
+pure val budgetValues = Set(
+  initial,
+  retain(initial, 300, "ana", Customer),
+  fund(retain(initial, 300, "ana", Customer), 300, 5, "ana", Customer),
+  commit(fund(retain(initial, 300, "ana", Customer), 300, 5, "ana", Customer), 1, Write, 100, "cy", 2, "ben", Contractor),
+)
+pure val askedValues = Set(Write, Build)
+```
+
+### A login linked to no account is never hired
+
+```quint
+pure def lawAnUnlinkedLoginIsNeverHired(budget: Budget, job: int, asked: JobKind, who: PersonId): bool =
+  claimed(budget, job, asked, "", who) == noJob
+```
+
+### Only the first claim of a job is hired
+
+A job already hired is never hired again, whoever claims it.
+
+```quint
+pure def lawOnlyTheFirstClaimOfAJobIsHired(budget: Budget, job: int, asked: JobKind, agent: PersonId, who: PersonId): bool =
+  budget.hired.includes(job) implies claimed(budget, job, asked, agent, who) == noJob
+```
+
+### A claim is hired only as the Contractor may hire: never past the period's end, and never for more than the money of its kind left uncommitted
+
+A build job's fee never exceeds the budget left uncommitted, and a write or
+starter job's never exceeds the retainer less the write and starter fees
+committed and paid.
+
+```quint
+pure def lawAClaimIsHiredOnlyAsTheContractorMayHire(budget: Budget, job: int, asked: JobKind, agent: PersonId, who: PersonId): bool =
+  val j = claimed(budget, job, asked, agent, who)
+  j != noJob implies (
+    canCommit(budget, job, j.kind, j.fee, agent, j.deadline, who, Contractor) and covers(budget, j.kind, j.fee)
+      and (j.kind == Starter or j.deadline <= budget.periodEnd)
+  )
+```
+
 ## Story: Check and merge
 
 > As the Contractor, I want to record that my check of a job's pull request
