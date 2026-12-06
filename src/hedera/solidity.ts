@@ -5,9 +5,8 @@ export const testnetEscrow = {
   usdc: "0x0000000000000000000000000000000000068cda",
   rpc: "https://testnet.hashio.io/api",
   chainId: 296,
-  maxJobs: 3,
-  maxReleasePerCall: 100_000_000n,
-  maxReleasePerDay: 500_000_000n,
+  maxFeePerJob: 100_000_000n,
+  maxCommitPerDay: 500_000_000n,
 } as const;
 
 export interface Compiled {

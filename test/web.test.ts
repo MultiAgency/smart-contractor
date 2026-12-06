@@ -3,7 +3,7 @@ import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hiero-l
 import { createHash } from "node:crypto";
 import { Interface } from "ethers";
 import { describe, expect, it } from "vitest";
-import { commitData, evidenceOf, evmAddress, fundingCalls, fundingRefusal, parseEvidence, releaseData, weekEnd } from "../src/hedera/calls.ts";
+import { EXPIRY_MARGIN_MS, commitData, completable, completeData, escrowSettledOf, evidenceOf, evmAddress, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
 import { budgetPage, repositoryOfBudget } from "../web/books.ts";
 import { currentBudget } from "../web/contractor.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
@@ -98,20 +98,36 @@ const expected = { usdc: USDC_ID, escrow: ESCROW_ID, budget: BUDGET_KEY, units: 
 describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a budget")', () => {
   const escrowAbi = new Interface([
     "function fund(bytes32 budget, uint64 amount, uint64 periodEnd)",
-    "function commit(bytes32 budget, uint8 job, address agent, uint64 fee, uint64 deadline)",
-    "function release(bytes32 budget, uint8 job, bytes32 evidence)",
+    "function commit(address customer, bytes32 budget, uint8 job, address agent, uint64 fee, uint64 deadline, string description)",
+    "function complete(uint256 jobId, bytes32 reason, bytes optParams)",
+    "function settle(address customer, bytes32 budget, uint8 job)",
+    "function submit(uint256 jobId, bytes32 deliverable, bytes optParams)",
+    "function jobs(address customer, bytes32 budget, uint8 job) view returns (uint256 jobId, uint8 status, uint64 fee)",
+    "function getJob(uint256 jobId) view returns ((uint256 id, address client, address provider, address evaluator, string description, uint256 budget, uint256 expiredAt, uint8 status, address hook))",
     "function approve(address spender, uint256 amount)",
   ]);
 
-  it("encodes the approval, the funding, the commit and the release as the escrow's ABI does", () => {
+  it("encodes the approval, the funding, the commit, the ERC-8183 submit and complete, and the job views as the contracts' ABIs do", () => {
     const [approve, fund] = signable();
     const escrow = `0x${"0".repeat(36)}1776`;
     expect(evmAddress(ESCROW_ID)).toBe(escrow);
     expect(approve).toMatchObject({ contractId: USDC_ID, data: escrowAbi.encodeFunctionData("approve", [escrow, 5_000_000n]) });
     expect(fund).toMatchObject({ contractId: ESCROW_ID, data: escrowAbi.encodeFunctionData("fund", [`0x${BUDGET_KEY}`, 5_000_000n, NOW + 86_400]) });
     const agent = evmAddress("0.0.7777")!;
-    expect(commitData(BUDGET_KEY, 3, agent, 2_000_000n, NOW)).toBe(escrowAbi.encodeFunctionData("commit", [`0x${BUDGET_KEY}`, 3, agent, 2_000_000n, NOW]));
-    expect(releaseData(BUDGET_KEY, 3, "cd".repeat(32))).toBe(escrowAbi.encodeFunctionData("release", [`0x${BUDGET_KEY}`, 3, `0x${"cd".repeat(32)}`]));
+    const customer = `0x${"c1".repeat(20)}`;
+    for (const description of ["", "Smart Contractor budget acme-app-2026-49 job 3", "x".repeat(32), "é".repeat(40)]) {
+      expect(commitData(customer, BUDGET_KEY, 3, agent, 2_000_000n, NOW, description)).toBe(escrowAbi.encodeFunctionData("commit", [customer, `0x${BUDGET_KEY}`, 3, agent, 2_000_000n, NOW, description]));
+    }
+    expect(completeData(7n, "cd".repeat(32))).toBe(escrowAbi.encodeFunctionData("complete", [7n, `0x${"cd".repeat(32)}`, "0x"]));
+    expect(submitData(7n, "ef".repeat(32))).toBe(escrowAbi.encodeFunctionData("submit", [7n, `0x${"ef".repeat(32)}`, "0x"]));
+    expect(settleData(customer, BUDGET_KEY, 3)).toBe(escrowAbi.encodeFunctionData("settle", [customer, `0x${BUDGET_KEY}`, 3]));
+    expect(jobsData(customer, BUDGET_KEY, 3)).toBe(escrowAbi.encodeFunctionData("jobs", [customer, `0x${BUDGET_KEY}`, 3]));
+    expect(getJobData(7n)).toBe(escrowAbi.encodeFunctionData("getJob", [7n]));
+    const answered = escrowAbi.encodeFunctionResult("getJob", [[7n, customer, agent, customer, "a job", 2_000_000n, NOW, 2, `0x${"00".repeat(20)}`]]);
+    expect(jobStatusOf(answered)).toBe(2);
+    expect(jobStatusOf("0x")).toBeUndefined();
+    expect([1, 2, 3].map((status) => escrowSettledOf(escrowAbi.encodeFunctionResult("jobs", [7n, status, 2_000_000n])))).toEqual([false, true, true]);
+    expect(escrowSettledOf("0x")).toBeUndefined();
   });
 
   it("signs the approval and the funding exactly as the customer entered them", () => {
@@ -164,5 +180,10 @@ describe('Release a build fee with the evidence of its merge (spec/index.md, "St
       parseEvidence({ ...merge, mergeCommit: "abc" }),
       parseEvidence({ ...merge, mergedAt: "yesterday" }),
     ]).toEqual([undefined, undefined, undefined]);
+  });
+  it("completes a job only while a call signed now, valid 180 seconds, still lands before its ERC-8183 job expires", () => {
+    const expiresAt = 1_800_000_000_000;
+    expect(EXPIRY_MARGIN_MS).toBeGreaterThan(180_000);
+    expect([expiresAt - EXPIRY_MARGIN_MS - 1, expiresAt - EXPIRY_MARGIN_MS, expiresAt - 180_000, expiresAt].map((now) => completable(now, expiresAt))).toEqual([true, false, false, false]);
   });
 });
