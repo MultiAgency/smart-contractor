@@ -1,0 +1,151 @@
+// spec/index.md, "Story: See where each job stands"; spec/index.md, "A job's card is in one column by the job's status: proposed until hired, hired until merged, merged until paid, then paid or expired"
+import type { Column } from "../../gen/index.effect.vibe"
+import { type Slug, Unreadable, graphql } from "./github.vibe"
+
+/** Each column's name on the board, in the board's order. */
+export const columns: Record<Column, string> = {
+  ColumnProposed: "Proposed",
+  ColumnHired: "Hired",
+  ColumnMerged: "Merged",
+  ColumnPaid: "Paid",
+  ColumnExpired: "Expired",
+}
+
+/** A repository's board: the project, where it is, and the fields its cards are placed by. */
+export interface Board {
+  readonly id: string
+  readonly url: string
+  /** The single-select field the columns are the options of. */
+  readonly status: string
+  /** Each column's option, by its name. */
+  readonly options: Record<string, string>
+  /** The text field naming a card's budget and job. */
+  readonly job: string
+}
+
+/** What a card's job field holds: the week of the budget the job is paid from, its number and its kind, and nothing that names the repository. */
+export function cardOf(budget: string, job: number, kind: string): string {
+  return `${/-(\d{4}-\d{2})$/.exec(budget)?.[1] ?? ""} #${job} ${kind.toLowerCase()}`
+}
+
+/** The title of a repository's board among its organization's projects, by the repository's id, which names nothing and survives a rename or transfer. */
+export function titleOf(repository: number): string {
+  return `Contractor jobs ${repository}`
+}
+
+schema OptionNode { id: string; name: string; color?: string; description?: string }
+schema FieldNode { id?: string; name?: string; options?: OptionNode[] }
+schema ProjectNode { id: string; title: string; url: string; public: boolean; fields: { nodes: FieldNode[] } }
+schema Projects { pageInfo: { hasNextPage: boolean; endCursor?: string | null }; nodes: ProjectNode[] }
+schema Owner { repository: { isPrivate: boolean } | null; repositoryOwner: { __typename: string; id?: string; projectsV2?: Projects } | null }
+schema Created { createProjectV2: { projectV2: ProjectNode } }
+schema OptionsSet { updateProjectV2Field: { projectV2Field: { options: OptionNode[] } } }
+schema FieldMade { createProjectV2Field: { projectV2Field: { id: string } } }
+schema ItemAdded { addProjectV2ItemById: { item: { id: string } } }
+
+const projectFields = "id title url public fields(first: 50) { nodes { ... on ProjectV2Field { id name } ... on ProjectV2SingleSelectField { id name options { id name color description } } } }"
+
+/**
+ * The columns as the board's status options: in place of GitHub's own on a board just made, and after the customer's
+ * on one that lacks any, which keeps each of the customer's options as it is, its cards in it.
+ */
+effect function columnOptions(project: ProjectNode, made: boolean) {
+  const status = project.fields.nodes.find((field) => field.name === "Status")
+  if (status?.id === undefined) throw new Unreadable({ url: project.url, reason: "the board has no Status field" })
+  const current = status.options ?? []
+  const missing = Object.values(columns)
+    .filter((name) => !current.some((option) => option.name === name))
+    .map((name) => ({ name, color: "GRAY", description: "" }))
+  if (missing.length === 0) return { status: status.id, options: current }
+  const kept = current.map(({ id, name, color, description }) => ({ id, name, color: color ?? "GRAY", description: description ?? "" }))
+  const reply = try graphql(
+    "mutation($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]!) { updateProjectV2Field(input: { fieldId: $field, singleSelectOptions: $options }) { projectV2Field { ... on ProjectV2SingleSelectField { options { id name } } } } }",
+    { field: status.id, options: made ? missing : [...kept, ...missing] },
+    OptionsSet,
+  )
+  return { status: status.id, options: reply.updateProjectV2Field.projectV2Field.options }
+}
+
+/** The board's job field, made where it has none. */
+effect function jobField(project: ProjectNode) {
+  const field = project.fields.nodes.find((node) => node.name === "Job" && node.options === undefined)
+  if (field?.id !== undefined) return field.id
+  const reply = try graphql(
+    `mutation($project: ID!) { createProjectV2Field(input: { projectId: $project, dataType: TEXT, name: "Job" }) { projectV2Field { ... on ProjectV2Field { id } } } }`,
+    { project: project.id },
+    FieldMade,
+  )
+  return reply.createProjectV2Field.projectV2Field.id
+}
+
+/** Makes the board private: seen only by those its organization lets see private projects. */
+export effect function makePrivate(board: string) {
+  try graphql("mutation($project: ID!) { updateProjectV2(input: { projectId: $project, public: false }) { projectV2 { id } } }", { project: board }, Schema.Unknown)
+}
+
+/**
+ * The board of the repository `slug`, GitHub's repository `repository`, in the organization that owns it, found by its
+ * title among every project GitHub's search matches, or else made, with the columns and the job field; undefined when
+ * a person owns the repository, as the App keeps no person's projects. A board is made private, and one found public is
+ * made private while the repository is. A board whose customer added, reordered or removed columns keeps theirs, and
+ * gets back ours.
+ */
+export effect function ensureBoard(slug: Slug, repository: number) {
+  const [owner, name] = slug.split("/")
+  const title = titleOf(repository)
+  let after: string | null | undefined = null
+  let organization: string | undefined = undefined
+  let existing: ProjectNode | undefined = undefined
+  let hidden = true
+  for (;;) {
+    const found: Owner = try graphql(
+      `query($owner: String!, $name: String!, $title: String!, $after: String) { repository(owner: $owner, name: $name) { isPrivate } repositoryOwner(login: $owner) { __typename ... on Organization { id projectsV2(first: 100, after: $after, query: $title) { pageInfo { hasNextPage endCursor } nodes { ${projectFields} } } } } }`,
+      { owner, name, title, after },
+      Owner,
+    )
+    const projects = found.repositoryOwner
+    if (projects?.__typename !== "Organization" || projects.id === undefined || projects.projectsV2 === undefined) return undefined
+    hidden = found.repository?.isPrivate ?? true
+    organization = projects.id
+    existing = projects.projectsV2.nodes.find((node) => node.title === title)
+    if (existing !== undefined || !projects.projectsV2.pageInfo.hasNextPage) break
+    after = projects.projectsV2.pageInfo.endCursor
+  }
+  const project = existing ?? (try graphql(
+    `mutation($owner: ID!, $title: String!) { createProjectV2(input: { ownerId: $owner, title: $title }) { projectV2 { ${projectFields} } } }`,
+    { owner: organization, title },
+    Created,
+  )).createProjectV2.projectV2
+  if (existing === undefined || (project.public && hidden)) try makePrivate(project.id)
+  const { status, options } = try columnOptions(project, existing === undefined)
+  const job = try jobField(project)
+  const board: Board = { id: project.id, url: project.url, status, options: Object.fromEntries(options.map((option) => [option.name, option.id])), job }
+  return board
+}
+
+/** Moves the card `item` to `column`. */
+export effect function setColumn(board: Board, item: string, column: Column) {
+  const option = board.options[columns[column]]
+  if (option === undefined) throw new Unreadable({ url: board.url, reason: `the board has no ${columns[column]} column` })
+  try graphql(
+    "mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) { updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { singleSelectOptionId: $option } }) { projectV2Item { id } } }",
+    { project: board.id, item, field: board.status, option },
+    Schema.Unknown,
+  )
+}
+
+/** Puts the issue `content` on the board as the card of a job, in the job's column, and answers the card; putting it there again changes nothing else. */
+export effect function placeCard(board: Board, content: string, card: string, column: Column) {
+  const item = (try graphql(
+    "mutation($project: ID!, $content: ID!) { addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } } }",
+    { project: board.id, content },
+    ItemAdded,
+  )).addProjectV2ItemById.item.id
+  try graphql(
+    "mutation($project: ID!, $item: ID!, $field: ID!, $text: String!) { updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { text: $text } }) { projectV2Item { id } } }",
+    { project: board.id, item, field: board.job, text: card },
+    Schema.Unknown,
+  )
+  try setColumn(board, item, column)
+  return item
+}

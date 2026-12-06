@@ -815,6 +815,88 @@ pure def fundedBy(b: Budget, who: PersonId): int = if (b.customer == who) b.fund
 pure def refundedTo(b: Budget, who: PersonId): int = if (b.customer == who) b.refunded else 0
 ```
 
+## Story: See where each job stands
+
+> As a customer, I want a page that shows each of my repository's jobs, and a
+> board in my organization if I want one, so that I can see where each job
+> stands without asking.
+
+The Contractor's site has a page for each repository the App is installed on,
+listing every job the Contractor posted for it, in any period: its kind, its
+column, the issue it was posted on, the pull request whose merge counted for
+it, and the payment of its fee. Anyone may read a public repository's page. A
+private repository's page is shown only to someone signed in with GitHub whose
+login GitHub says can read the repository; to anyone else it answers as a
+repository the App is not installed on, so it never confirms that a guessed
+private name exists.
+
+Once a budget's retainer is paid, the Contractor also keeps one board for its
+repository, a private project of the organization that owns the repository,
+made through the App's installation there. Neither the board's title nor a
+card's label names the repository: the title holds only GitHub's id for it,
+and a card's label only its budget's week, its job's number and its kind. A
+board stays private while the repository is, and is made private again when
+the repository is. Every period's budget of the repository shows on the same
+board, and the budget gives its link. A repository a person owns, not an
+organization, has no board: the App cannot keep a person's projects. Each issue
+the Contractor posts a job on is a card in its job's column, and the card moves
+as the job does.
+
+### A private repository's jobs are shown only to a signed-in GitHub login that can read the repository
+
+A job's agent account and the transaction that paid it lead on chain to its budget's key, so they are shown only
+where the budget is: for a public repository, and to the budget's customer and the Contractor.
+
+```quint
+pure def jobsShown(isPrivate: bool, signedIn: bool, canRead: bool): bool = not(isPrivate) or (signedIn and canRead)
+
+pure def jobLinksShown(isPrivate: bool, contractor: bool, customer: bool): bool = budgetShown(not(isPrivate), contractor, customer)
+
+pure def lawAPrivateRepositorysReaderIsNotLedToItsBudget(canRead: bool): bool =
+  jobsShown(true, true, canRead) implies not(jobLinksShown(true, false, false))
+
+pure def lawAPrivateRepositoryShowsNoJobToAStranger(signedIn: bool, canRead: bool): bool =
+  jobsShown(true, signedIn, canRead) == (signedIn and canRead)
+
+pure def lawAPublicRepositoryShowsItsJobsToAnyone(signedIn: bool, canRead: bool): bool = jobsShown(false, signedIn, canRead)
+```
+
+### A budget has a board only once its retainer is paid
+
+A retainer is never negative, so paying one gives the budget its board.
+
+```quint
+pure def boarded(b: Budget): bool = b.retainer > 0
+
+pure def lawABoardFollowsTheRetainer(b: Budget, amount: int, who: PersonId, by: Role): bool =
+  (0 <= b.retainer and canRetain(b, amount, who, by)) implies boarded(retain(b, amount, who, by))
+```
+
+### A job's card is in one column by the job's status: proposed until hired, hired until merged, merged until paid, then paid or expired
+
+```quint
+type Column = ColumnProposed | ColumnHired | ColumnMerged | ColumnPaid | ColumnExpired
+
+pure def column(j: Job): Column =
+  if (j.status == Paid) ColumnPaid
+  else if (j.status == Expired) ColumnExpired
+  else if (j.status == Committed) (if (j.merged) ColumnMerged else ColumnHired)
+  else ColumnProposed
+
+pure def lawACardShowsPaidOnlyForAPaidJob(j: Job): bool = (column(j) == ColumnPaid) == (j.status == Paid)
+
+pure def lawACardShowsMergedOnlyForAHiredJobTheCustomerMerged(j: Job): bool =
+  (column(j) == ColumnMerged) == (j.status == Committed and j.merged)
+
+pure val jValues: Set[Job] = Set(
+  noJob,
+  { ...noJob, status: Committed },
+  { ...noJob, status: Committed, passed: true, merged: true },
+  { ...noJob, status: Paid, passed: true, merged: true, tx: "t1" },
+  { ...noJob, status: Expired, merged: true },
+)
+```
+
 ## Story: Reach the Contractor over HTTP
 
 > As a customer, the Contractor or an agent, I want one address for each thing

@@ -2,9 +2,9 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { JobKind } from "../gen/index.ts";
 import { CountMoney, Coin, Check, Icon, type IconName, LiveDot, LostCrate, Timeline } from "./alive.tsx";
 import { Chips, Empty, EventList, Failed, ListSkeleton, StagePill, TestnetBar } from "./app.tsx";
-import { type Books, type Budget, budgetPage, cents, untouched, useBooks } from "./books.ts";
+import { type Books, type ShownJob, budgetPage, cents, repositoryJobs, repositoryOfBudget, untouched, useBooks } from "./books.ts";
 import { config, hashscan } from "./config.ts";
-import { parseRepository } from "./contractor.ts";
+import { type Repository, parseRepository } from "./contractor.ts";
 import { type Issue, bullets, jobOf, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
 import { Refunds, Stop, useHeld } from "./refunds.tsx";
 import { Link, navigate } from "./router.tsx";
@@ -28,7 +28,13 @@ const statusTone: Record<string, string> = {
   Ended: "bg-muted text-foreground",
 };
 
-const jobTone: Record<string, string> = { Unhired: "text-muted-foreground", Committed: "text-foreground", Paid: "text-ok", Expired: "text-destructive" };
+const columns = [
+  ["Proposed", "text-muted-foreground"],
+  ["Hired", "text-foreground"],
+  ["Merged", "text-foreground"],
+  ["Paid", "text-ok"],
+  ["Expired", "text-destructive"],
+] as const;
 
 function Stat({ label, usdc }: { readonly label: string; readonly usdc: number }) {
   return (
@@ -84,7 +90,6 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
           <Stat label="Refunded" usdc={cents(budget.refunded)} />
         </dl>
       )}
-      {Object.keys(budget.jobs).length > 0 && <Jobs budget={budget} />}
       <section className="flex flex-col gap-3" aria-labelledby="activity">
         <div className="flex items-center justify-between gap-3">
           <h2 id="activity" className="font-medium">Activity</h2>
@@ -96,34 +101,58 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
   );
 }
 
-function Jobs({ budget }: { readonly budget: Budget }) {
-  const jobs = Object.entries(budget.jobs);
+// spec/index.md, "Story: See where each job stands"
+/** Every job the Contractor posted on `repository`, in any week, by its column: its issue, the pull request whose merge counted for it, and the payment of its fee. */
+export function RepositoryJobsView({ repository }: { readonly repository: Repository }) {
+  const read = useRead(() => repositoryJobs(repository), `jobs:${repository.owner}/${repository.name}`);
   return (
     <section className="flex flex-col gap-3" aria-labelledby="jobs">
-      <h2 id="jobs" className="font-medium">Jobs</h2>
-      {jobs.length === 0 ? (
-        <Empty scene="jobs" title="No jobs yet" hint="Each agent-ready issue an agent claims becomes a job here." action={<Link className="action px-4 py-2" to="/jobs">See open jobs</Link>} />
-      ) : (
-        <ul className="stagger flex flex-col divide-y divide-border rounded-2xl border border-border bg-card">
-          {jobs.map(([n, job]) => (
-            <li key={n} className="flex flex-wrap items-center justify-between gap-4 p-4">
-              <div className="flex flex-col gap-1">
-                <span className="font-medium">Job {n} · {job.kind}</span>
-                <span className="text-sm text-muted-foreground">
-                  {job.agent === "" ? "Not hired yet" : <>Agent <a className="font-mono underline underline-offset-4" href={hashscan.account(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></>}
-                  {job.status === "Committed" && <> · check {job.passed ? "passed" : "pending"} · {job.merged ? "merged" : "not merged"}</>}
-                </span>
-              </div>
-              <div className="flex items-center gap-4">
-                <span className="font-mono"><Money usdc={cents(job.fee)} /> USDC</span>
-                <span className={`text-sm font-medium ${jobTone[job.status] ?? ""}`}>{job.status}</span>
-                {job.tx !== "" && <a className="text-sm underline underline-offset-4" href={hashscan.transaction(job.tx)} target="_blank" rel="noreferrer">HashScan</a>}
-              </div>
-            </li>
-          ))}
-        </ul>
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="jobs" className="font-medium">Jobs</h2>
+        <span className="text-sm text-muted-foreground">Every {config.retainer.per}</span>
+      </div>
+      {(read === undefined || read.kind === "loading") && <ListSkeleton rows={3} />}
+      {read?.kind === "failed" && <Failed error={read.error} retry={read.retry} />}
+      {read?.kind === "found" && read.value.kind === "sign in" && (
+        <Empty scene="jobs" title="No jobs to show yet" hint="The Contractor may not be installed here. If this repository is private, sign in with GitHub: its jobs are shown only to someone GitHub says can read it." action={<a className="action px-4 py-2" href={read.value.signIn}>Sign in with GitHub</a>} />
       )}
+      {read?.kind === "found" && read.value.kind === "hidden" && <Empty scene="jobs" title="No jobs to show" hint="The Contractor isn't installed on this repository, or your GitHub login can't read it." />}
+      {read?.kind === "found" && read.value.kind === "shown" && (read.value.jobs.length === 0 ? (
+        <Empty scene="jobs" title="No jobs yet" hint="Each issue the Contractor posts a job on shows up here." action={<Link className="action px-4 py-2" to="/jobs">See open jobs</Link>} />
+      ) : (
+        <div className="flex flex-col gap-4">
+          {columns.map(([column, tone]) => {
+            const inColumn = read.value.kind === "shown" ? read.value.jobs.filter((job) => job.column === column) : [];
+            return inColumn.length === 0 ? null : (
+              <div key={column} className="flex flex-col gap-2">
+                <h3 className={`text-sm font-medium ${tone}`}>{column} · {inColumn.length}</h3>
+                <ul className="stagger flex flex-col divide-y divide-border rounded-2xl border border-border bg-card">{inColumn.map((job) => <ShownJobRow key={`${job.budget}#${job.job}`} job={job} />)}</ul>
+              </div>
+            );
+          })}
+        </div>
+      ))}
     </section>
+  );
+}
+
+function ShownJobRow({ job }: { readonly job: ShownJob }) {
+  const link = "underline underline-offset-4";
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-4 p-4">
+      <div className="flex flex-col gap-1">
+        <span className="font-medium">Job {job.job} · {job.kind} <span className="font-mono text-xs font-normal text-muted-foreground">{job.budget.slice(-7)}</span></span>
+        <span className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
+          <a className={link} href={job.issue} target="_blank" rel="noreferrer">Issue #{job.issue.split("/").at(-1)}</a>
+          {job.pullRequest !== null && <a className={link} href={job.pullRequest} target="_blank" rel="noreferrer">Pull request #{job.pullRequest.split("/").at(-1)}</a>}
+          {job.agent === "" ? <span>Not hired yet</span> : job.agent !== null && <span>Agent <a className={`font-mono ${link}`} href={hashscan.account(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></span>}
+        </span>
+      </div>
+      <div className="flex items-center gap-4">
+        {job.fee > 0 && <span className="font-mono"><Money usdc={cents(job.fee)} /> USDC</span>}
+        {job.paid !== null && <a className={`text-sm ${link}`} href={hashscan.transaction(job.paid)} target="_blank" rel="noreferrer">Paid on HashScan</a>}
+      </div>
+    </li>
   );
 }
 
@@ -134,6 +163,7 @@ export function RepoPage({ owner, repo }: { readonly owner?: string; readonly re
   const [typed, setTyped] = useState("");
   const picked = parseRepository(typed);
   const title = repository !== undefined ? `${repository.owner}/${repository.name}` : id;
+  const listed = repository ?? (books.kind === "found" ? repositoryOfBudget(books.id) : undefined);
   return (
     <Page>
       <div className="flex flex-col gap-3">
@@ -155,6 +185,7 @@ export function RepoPage({ owner, repo }: { readonly owner?: string; readonly re
         {books.kind === "found" && <p className="text-sm text-muted-foreground">Budget <span className="break-all font-mono">{books.id}</span></p>}
         <p className="max-w-2xl text-muted-foreground">Every number here comes from the Contractor's books, and every fee paid links to its transaction on HashScan.</p>
       </div>
+      {listed !== undefined && <RepositoryJobsView repository={listed} />}
       <BudgetView books={books} />
     </Page>
   );

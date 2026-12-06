@@ -6,7 +6,7 @@ import { type Issue, openJobIssues, prefetch, repositoryIssues, stage, useRead }
 import type { Wallet } from "./hedera.ts";
 import { CountMoney, CountNumber, Icon, type IconName, LiveDot, Scene, type SceneName } from "./alive.tsx";
 import { Link, usePath } from "./router.tsx";
-import { BudgetView } from "./public.tsx";
+import { BudgetView, RepositoryJobsView } from "./public.tsx";
 import { Setup } from "./setup.tsx";
 import { Logo, Money, type StepState, errorText } from "./ui.tsx";
 import { CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable, agentColumn, byUrgency, checkColumn, rewardColumn, statusColumn, updatedColumn, workOf } from "./work.tsx";
@@ -316,7 +316,7 @@ function Overview() {
       <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Card title="Retainer" icon="wallet" to="/app/setup" loading={reading} failed={booksFailed}>
           {budget !== undefined && budget.retainer > 0 ? (
-            <><Big><CountMoney usdc={cents(budget.retainer)} /></Big><Quiet title="Paid this week" hint={`USDC, for ${config.retainer.usdc}.00 a ${config.retainer.per}`} /></>
+            <><Big><CountMoney usdc={cents(budget.retainer)} /></Big><Quiet title="Paid this week" hint={`USDC, for ${config.retainer.usdc}.00 a ${config.retainer.per}`} />{books.kind === "found" && books.board !== null && <a className="inline-flex items-center gap-1 self-start text-sm underline underline-offset-4" href={books.board} target="_blank" rel="noreferrer">Your board<Icon name="external" className="size-3" /></a>}</>
           ) : (
             <Quiet title="Not retained yet" hint={`Pay ${config.retainer.usdc}.00 USDC to start the ${config.retainer.per}.`} />
           )}
@@ -449,6 +449,7 @@ function BudgetPage() {
   return (
     <>
       <PageTitle title="Budget" hint="Held at cost in a smart contract. A fee leaves only on merge with the check passing." action={<span className="flex items-center gap-3"><Updating on={books.kind === "found" && books.updating} /><Link to={`/r/${repo.owner}/${repo.name}`} className="ghost px-4 py-2">Public page</Link></span>} />
+      <RepositoryJobsView repository={repo} />
       <BudgetView books={books} owned />
     </>
   );
