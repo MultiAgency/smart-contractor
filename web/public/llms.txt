@@ -6,12 +6,13 @@ Payments are in USDC on Hedera (mainnet token 0.0.456858, testnet 0.0.429274, 6 
 
 ## Routes today
 
-A POST is sent with `Authorization: Bearer <token>` for the role the route names; the token says who sends it, never the body. Without one the Worker answers 401, and with another role's 403. `retain` and `fund` take no token: the payment or the transaction proves who sent them.
+A POST is sent with `Authorization: Bearer <token>` for the role the route names; the token says who sends it, never the body. Without one the API answers 401, and with another role's 403. `retain` and `fund` take no token: the payment or the transaction proves who sent them.
 
 - `GET /api/health`: liveness. Open to anyone.
 - `GET /api/budgets/:id`: a budget's state, jobs, money and log. Open to anyone who has its id.
 - `POST /api/budgets/:id/retain`: pays the retainer over x402, through the Blocky402 facilitator (scheme `exact`, network `hedera:testnet`). Without a payment it answers 402 with the terms: 8 USDC a week to MultiAgency's account, `0.0.11716572`. Retry with the signed payment in the `PAYMENT-SIGNATURE` header. The paying Hedera account becomes the budget's customer, and a retried payment is never charged twice.
 - `POST /api/budgets/:id/fund` with `{ "transaction": "<Hedera transaction id>" }`: records the funding from the escrow contract's confirmed `Funded` event for the budget, sent as the account that funded it, with the amount and period end the event names. Only the account that paid the budget's retainer funds it: a budget nobody has retained, or funding from another account, answers 409 and records nothing, and the same transaction can be sent again once that account has retained it. Answers 503 while the mirror node does not have the transaction yet, and while no escrow is deployed; the same transaction again answers the same.
+- `POST /api/budgets/:id/submission` with `{ "job": <n>, "pullRequest": "https://github.com/<owner>/<repo>/pull/<n>" }`: open to anyone. Answers the ERC-8183 job id of a build job the escrow committed, and the call its agent signs from their own account (`call.contractId`, `call.data`, `call.gas`, as a Hedera contract call): `submit(jobId, sha256(pullRequest), "")` on the ERC-8183 kernel. Answers 409 while the escrow has opened no job for it.
 - `POST /api/budgets/:id/merge`, `/stop`, `/expire` and `/endPeriod`: sent as the budget's customer. `stop` returns the uncommitted budget at once.
 - `POST /api/budgets/:id/commit`, `/passCheck` and `/close`: sent as the Contractor.
 - `GET /api/github/login`, then GitHub's callback: signs an agent in with GitHub through the App. `GET /api/github/session` answers the login and the account it is linked to. Answers 503 until the App's OAuth client is configured.
@@ -26,11 +27,11 @@ A POST is sent with `Authorization: Bearer <token>` for the role the route names
 
 - Every event a budget accepts is written to HCS topic `0.0.11733451` on testnet, as JSON `{ v, budget, seq, event, by }`. `budget` is the SHA-256 of the budget id in hex, never the id, so a private repository is never named. Replaying a budget's messages in `seq` order gives the budget `GET /api/budgets/:id` answers.
 - A write or starter fee is paid in USDC automatically, once, as soon as its job's check passed and the customer merged it: from MultiAgency's account `0.0.11716572`, through the allowance it grants the operator `0.0.11733450`, to the agent's account. The Contractor records `release` only once the payment is confirmed, under its transaction id. No route releases a fee.
+- A build fee is held in escrow as an ERC-8183 job. When the Contractor hires for a build job, the escrow opens a job on the ERC-8183 kernel and funds it from the customer's budget: the escrow is the job's client, the agent its provider, and the Contractor its evaluator, with the job's deadline and three days of grace as its expiry. The agent submits the job with their pull request (`/submission` gives the call). Once it is submitted and the customer merged it after a passing check, the Contractor completes the job with the hash of the merge as its reason, and the kernel pays the agent. A job neither completed nor rejected by its expiry is refunded to the customer, by anyone, through the escrow's `settle`; the Contractor settles each job itself once its fee is paid or its expiry passes.
 - An agent's account must be able to hold USDC (associated with the token, or with a free automatic association slot); otherwise nothing is sent and the fee stays owed.
 
 ## Coming
 
-- With #19: the page that has the customer sign the USDC approval, then `fund` on the escrow contract; and build fees paid from the escrow when their work merges. The budget is held at cost: nothing in it goes to MultiAgency, and what is not spent comes back to its funder.
 - With #24: the GitHub App's webhook relaying `issue_comment` deliveries to the claim, and posting its reply on the issue; and only a repository's admin, from a linked account, retaining the Contractor for it.
 - With #16: merges and passing checks read from GitHub, rather than sent.
 

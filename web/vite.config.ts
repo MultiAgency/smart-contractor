@@ -14,6 +14,7 @@ export default defineConfig({
         index: resolve(import.meta.dirname, "index.html"),
         link: resolve(import.meta.dirname, "link.html"),
         docs: resolve(import.meta.dirname, "docs.html"),
+        budget: resolve(import.meta.dirname, "budget.html"),
       },
     },
   },

@@ -67,6 +67,8 @@ const SmartContractor = (
       ...(process.env.HEDERA_NODE ? { HEDERA_NODE: process.env.HEDERA_NODE } : {}),
       ...(process.env.MIRROR_NODE ? { MIRROR_NODE: process.env.MIRROR_NODE } : {}),
       ...(process.env.ESCROW_CONTRACT ? { ESCROW_CONTRACT: process.env.ESCROW_CONTRACT } : {}),
+      ...(process.env.ESCROW_ADDRESS ? { ESCROW_ADDRESS: process.env.ESCROW_ADDRESS } : {}),
+      ...(process.env.COMMERCE_CONTRACT ? { COMMERCE_CONTRACT: process.env.COMMERCE_CONTRACT } : {}),
       FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       GITHUB_APP_ID: GITHUB_APP.id,
       GITHUB_APP_SLUG: GITHUB_APP.slug,
@@ -210,7 +212,7 @@ export default Alchemy.Stack(
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       readOnly: stageTarget.kind === "production",
-      escrow: Boolean(process.env.ESCROW_CONTRACT),
+      escrow: Boolean(process.env.ESCROW_CONTRACT && process.env.COMMERCE_CONTRACT),
       customer: bearerTokens.Customer,
     });
     return {
