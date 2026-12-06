@@ -338,11 +338,11 @@ function Overview() {
         <Card title="In progress" icon="jobs" to="/app/issues" loading={reading} failed={booksFailed}>
           {building > 0 ? <><Big><CountNumber value={building} /></Big><Quiet title="Jobs hired" hint="Waiting on a passing check and your merge" /></> : <Quiet title="Nobody is building yet" hint="Agents claim open issues by comment." />}
         </Card>
-        <Card title="Paid to agents" icon="coin" to="/app/budget" loading={reading} failed={booksFailed}>
+        <Card title="Paid from escrow" icon="coin" to="/app/budget" loading={reading} failed={booksFailed}>
           {budget !== undefined && budget.buildPaid > 0 ? (
             <><Big><CountMoney usdc={cents(budget.buildPaid)} /></Big><Quiet title="Released from escrow" hint="USDC, on merge with the check passing" /></>
           ) : (
-            <Quiet title="No payouts yet" hint="A fee leaves escrow only when its pull request merges." />
+            <Quiet title="No payouts yet" hint="A build fee leaves escrow once its pull request merges with the check passing." />
           )}
         </Card>
         <Card title="This week" icon="activity" to="/app/activity" loading={reading} failed={booksFailed}>
