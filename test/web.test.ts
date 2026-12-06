@@ -245,7 +245,7 @@ describe(`Read GitHub for the public pages through the Contractor (spec/index.md
   it("never asks GitHub's API from the browser", () => {
     const pages = readdirSync(new URL("../web/", import.meta.url), { recursive: true, encoding: "utf8" }).filter((file) => /\.(tsx?|html)$/.test(file));
     expect(pages.length).toBeGreaterThan(0);
-    expect(pages.filter((file) => readFileSync(new URL(`../web/${file}`, import.meta.url), "utf8").includes("api.github.com"))).toEqual([]);
+    expect(pages.filter((file) => readFileSync(new URL(`../web/${file}`, import.meta.url), "utf8").match(/api\.github\.com/) !== null)).toEqual([]);
   });
 
   it("shows an issue as GitHub answers it, never a pull request, and an open job only while it is open and agent-ready", () => {
