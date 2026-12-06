@@ -181,6 +181,9 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
 export const collect = async (env: RetainerEnv, held: Held): Promise<ProcessSettleResultResponse> =>
   (await paywall(env)).processSettlement(held.payload, held.requirements);
 
+export const refusedBeforeSubmitting = (settlement: ProcessSettleResultResponse | undefined): boolean =>
+  settlement !== undefined && !settlement.success && settlement.errorReason.startsWith("invalid_");
+
 export const credited = async (env: RetainerEnv, held: Held, attempts: number): Promise<boolean | undefined> => {
   const { payTo, asset, amount } = held.requirements;
   const mirror = mirrorFor(env);
