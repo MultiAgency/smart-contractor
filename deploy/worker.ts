@@ -34,6 +34,7 @@ import {
   finishSignIn,
   installUrl,
   installationToken,
+  isAdmin,
   sessionUser,
   signInConfigured,
   signedBy as signedByGitHub,
@@ -179,7 +180,8 @@ const nextDueDay = (budget: Budget): number | undefined => {
 type BudgetEnv = RetainerEnv &
   EscrowConfig &
   OperatorConfig &
-  PayerConfig & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
+  PayerConfig &
+  RetainerVetting & { readonly HCS_TOPIC?: string; readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
 
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 300_000;
@@ -865,10 +867,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     await this.afterwards();
   }
 
-  async retain(id: string, pathname: string, held: Held): Promise<Answer> {
+  async retain(id: string, pathname: string, held: Held, repository: Retained | undefined): Promise<Answer> {
     return this.gated(async () => {
       const seen = this.store.payment(held.identity);
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
+      const refused = seen === undefined ? await notRetainer(this.env, repository, held.payer) : undefined;
+      if (refused !== undefined) return { ...refused, headers: {} };
       const budget = await this.settle();
       if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
         const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
@@ -1232,6 +1236,11 @@ export class LinksDO extends DurableObject {
     return this.ctx.storage.sql.exec("SELECT 1 FROM links WHERE account = ? LIMIT 1", account).toArray().length > 0;
   }
 
+  /** The GitHub users linked to `account`. */
+  users(account: string): string[] {
+    return this.ctx.storage.sql.exec<{ user_id: string }>("SELECT user_id FROM links WHERE account = ?", account).toArray().map((row) => row.user_id);
+  }
+
   /** The account the user `user` is linked to, if it is. */
   account(user: string): string | undefined {
     const [row] = this.ctx.storage.sql.exec<{ account: string }>("SELECT account FROM links WHERE user_id = ?", user).toArray();
@@ -1411,6 +1420,52 @@ const escrowRoute = async (request: Request, url: URL, env: SmartContractorEnv):
   return jsonResponse({ calls, periodEnd, ...(body.goal === undefined ? {} : { goal: body.goal }) });
 };
 
+type RetainerVetting = Pick<SmartContractorEnv, "LINKS" | "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API">;
+
+interface Retained {
+  readonly slug: string;
+  readonly installation: number;
+}
+
+/** The repository the App is installed on whose budget this week, or in the week budgets were named so before, is `id`. */
+const retainedRepository = async (env: SmartContractorEnv, id: string): Promise<Retained | undefined> => {
+  const now = new Date();
+  return (await env.INSTALLATIONS.getByName("installations").installed()).find(({ slug }) => {
+    const repository = parseRepository(slug);
+    return repository !== undefined && (budgetId(repository, now) === id || legacyBudgetId(repository, now) === id);
+  });
+};
+
+const NOT_RETAINER: Handled = {
+  status: 403,
+  body: { ok: false, error: "only an admin of a repository the App is installed on, paying from a Hedera account linked to their GitHub login at /link, retains the Contractor for it: nothing was charged" },
+};
+
+// spec/index.md, "Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one"
+/**
+ * Why `payer` may not retain the Contractor for `repository`, before the payment is settled: undefined when a GitHub
+ * login linked to it is the admin of a repository the App is installed on. Every such refusal answers alike, so a payer
+ * never learns whether the App is installed on a repository it is not an admin of.
+ */
+const notRetainer = async (env: RetainerVetting, repository: Retained | undefined, payer: string): Promise<Handled | undefined> => {
+  if (repository === undefined) return NOT_RETAINER;
+  const { slug, installation } = repository;
+  const users = await env.LINKS.getByName("links").users(payer);
+  if (users.length === 0) return NOT_RETAINER;
+  const minted = await installationToken(env, installation);
+  if (minted.kind === "unconfigured") return { status: 503, body: { error: "github_not_configured" } };
+  if (minted.kind === "refused") return { status: 502, body: { error: "github_token_refused", status: minted.status, message: "Retry the same payment: it is not charged." } };
+  for (const user of users) {
+    const admin = await isAdmin(env, minted.token, slug, user).catch((error: unknown) => {
+      console.error("github", error);
+      return null;
+    });
+    if (admin === null) return { status: 502, body: { error: "github_unavailable", message: "Retry the same payment: it is not charged." } };
+    if (admin) return undefined;
+  }
+  return NOT_RETAINER;
+};
+
 const worker = {
   async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -1463,7 +1518,7 @@ const worker = {
       if (owner !== id) {
         return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
       }
-      const { status, body, headers } = await stub.retain(id, url.pathname, held.held);
+      const { status, body, headers } = await stub.retain(id, url.pathname, held.held, await retainedRepository(env, id));
       return jsonResponse(body, status, headers);
     }
     const read = await readJsonBounded(request, MAX_BODY_BYTES);

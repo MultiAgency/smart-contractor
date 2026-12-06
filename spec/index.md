@@ -172,7 +172,11 @@ pure val initial: Budget = {
 ### Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one
 
 The retainer is MultiAgency's at once; the spec records it and holds none of
-it.
+it. A budget is one repository's for one period, and its customer is an admin
+of that repository: a payment signs in as the customer only for a repository
+the Contractor's App is installed on, and only from a Hedera account linked to
+a GitHub login with admin rights on it, checked before the payment is taken.
+Anyone else is answered alike, whatever the reason, and nothing is charged.
 
 ```quint
 pure def samePerson(b: Budget, who: PersonId): bool = not(named(b.customer)) or who == b.customer
