@@ -26,6 +26,7 @@ import { installationToken } from "./github.ts";
 import { type Budget, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/hedera/topic.vibe";
 import { signedBytes } from "../src/hedera/link.ts";
+import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
 import { type ContractCall, decodeCall, evmAddress, fundingRefusal, submitData } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../src/github/repository.ts";
 import { type Sent, replay } from "../src/ledger.ts";
@@ -1280,7 +1281,10 @@ test(
     const commit = listed.find(({ name }) => name === "commit")!;
     expect(Object.keys(commit.inputSchema.properties).sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
     expect([...commit.inputSchema.required].sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
-    expect(Object.keys(listed.find(({ name }) => name === "fund")!.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
+    const fund = listed.find(({ name }) => name === "fund")!;
+    expect(Object.keys(fund.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
+    expect(fund.inputSchema.properties.transaction).toMatchObject({ type: "string", pattern: TRANSACTION_ID.source });
+    for (const { inputSchema } of listed) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
 
     const read = yield* call("read", { id });
     expect(read).toMatchObject({ isError: false, structuredContent: { status: 200, body: yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json } });
