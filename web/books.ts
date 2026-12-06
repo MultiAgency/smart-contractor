@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { legacyBudgetId } from "../src/github/repository.ts";
-import { type Repository, budgetId, currentBudgetId, parseRepository } from "./contractor.ts";
+import { type Repository, budgetId, currentBudget, parseRepository } from "./contractor.ts";
+import { keep } from "./github.ts";
 
 export interface Job {
   readonly kind: string;
@@ -34,8 +35,8 @@ export interface Sent {
 export type Books =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly id: string; readonly budget: Budget; readonly log: readonly Sent[] }
-  | { readonly kind: "failed"; readonly error: string };
+  | { readonly kind: "found"; readonly id: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly updating: boolean }
+  | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
 
 export const cents = (value: number) => value / 100;
 
@@ -69,31 +70,67 @@ export function describe({ event, by }: Sent): string {
   }
 }
 
-async function readBooks(id: string): Promise<Books> {
-  const answer = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin" });
-  if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
-  const body = (await answer.json()) as { readonly budget: Budget; readonly log: readonly Sent[] };
-  return { kind: "found", id, budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick") };
+export const patience = 8000;
+
+interface Page {
+  readonly budget: Budget;
+  readonly log: readonly Sent[];
 }
 
+async function readPage(id: string): Promise<Page> {
+  const answer = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin", signal: AbortSignal.timeout(patience) }).catch((error: unknown) => {
+    throw new Error(error instanceof DOMException && error.name === "TimeoutError" ? `The Contractor's books didn't answer within ${patience / 1000} seconds` : "Couldn't reach the Contractor's books");
+  });
+  if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
+  const body = (await answer.json()) as Page;
+  return { budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick") };
+}
+
+type Found = Extract<Books, { kind: "found" }>;
+
+const asking = new Map<string, Promise<Found>>();
+
+const remembered = (key: string): Found | undefined => {
+  const saved = sessionStorage.getItem(`books:${key}`);
+  return saved === null ? undefined : { ...(JSON.parse(saved) as Found), updating: true };
+};
+
+function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found> {
+  const known = asking.get(key);
+  if (known !== undefined) return known;
+  const asked = (source.id !== undefined ? readPage(source.id).then((page) => ({ id: source.id!, page })) : currentBudget(source.repository!, new Date(), readPage).then(({ id, body }) => ({ id, page: body! })))
+    .then(({ id, page }): Found => ({ kind: "found", id, budget: page.budget, log: page.log, updating: false }))
+    .finally(() => asking.delete(key));
+  asking.set(key, asked);
+  asked.then((found) => keep(`books:${key}`, found)).catch(() => undefined);
+  return asked;
+}
+
+const keyOf = (source: { readonly repository?: Repository; readonly id?: string }) => source.id ?? (source.repository === undefined ? undefined : `${source.repository.owner}/${source.repository.name}`);
+
+export const prefetchBooks = (repository: Repository | undefined) => {
+  const key = keyOf({ repository });
+  if (key !== undefined && remembered(key) === undefined) lookUp(key, { repository }).catch(() => undefined);
+};
+
 export function useBooks(source: { readonly repository?: Repository; readonly id?: string }, refresh: unknown = undefined): Books {
-  const [books, setBooks] = useState<Books>({ kind: "none" });
-  const key = source.id ?? (source.repository === undefined ? undefined : `${source.repository.owner}/${source.repository.name}`);
+  const key = keyOf(source);
+  const [attempt, setAttempt] = useState(0);
+  const [books, setBooks] = useState<Books>(() => (key === undefined ? { kind: "none" } : remembered(key) ?? { kind: "loading" }));
   useEffect(() => {
     if (key === undefined) {
       setBooks({ kind: "none" });
       return;
     }
     let live = true;
-    setBooks({ kind: "loading" });
-    const id = source.id !== undefined ? Promise.resolve(source.id) : currentBudgetId(source.repository!, new Date());
-    id.then(readBooks)
+    setBooks(remembered(key) ?? { kind: "loading" });
+    lookUp(key, source)
       .then((found) => live && setBooks(found))
-      .catch((error: unknown) => live && setBooks({ kind: "failed", error: error instanceof Error ? error.message : String(error) }));
+      .catch((error: unknown) => live && setBooks((shown) => (shown.kind === "found" ? { ...shown, updating: false } : { kind: "failed", error: error instanceof Error ? error.message : String(error), retry: () => setAttempt((n) => n + 1) })));
     return () => {
       live = false;
     };
-  }, [key, refresh]);
+  }, [key, refresh, attempt]);
   return books;
 }
 

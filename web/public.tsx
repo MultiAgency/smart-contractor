@@ -1,12 +1,14 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
+import type { JobKind } from "../gen/index.ts";
 import { CountMoney, Coin, Check, Icon, type IconName, LiveDot, LostCrate, Timeline } from "./alive.tsx";
-import { Chips, Empty, EventList, StagePill, TestnetBar } from "./app.tsx";
+import { Chips, Empty, EventList, Failed, ListSkeleton, StagePill, TestnetBar } from "./app.tsx";
 import { type Books, type Budget, budgetPage, cents, untouched, useBooks } from "./books.ts";
 import { config, hashscan } from "./config.ts";
 import { parseRepository } from "./contractor.ts";
 import { type Issue, bullets, jobOf, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
 import { Link, navigate } from "./router.tsx";
 import { Money, Shell } from "./ui.tsx";
+import { type Column, Copy, CountChips, Drawer, Search, WorkDetail, WorkTable, claimCommand, rewardColumn, updatedColumn, workOf } from "./work.tsx";
 
 function Page({ children, wide = false }: { readonly children: ReactNode; readonly wide?: boolean }) {
   return (
@@ -36,27 +38,45 @@ function Stat({ label, usdc }: { readonly label: string; readonly usdc: number }
   );
 }
 
-export function BudgetView({ books }: { readonly books: Books }) {
+const BudgetSkeleton = () => (
+  <div aria-hidden="true" className="flex flex-col gap-8">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      {Array.from({ length: 4 }, (_, index) => <span key={index} className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-5"><span className="shimmer h-3 w-24 rounded" /><span className="shimmer h-8 w-20 rounded-lg" /></span>)}
+    </div>
+    <span className="shimmer h-5 w-16 rounded" />
+    <ListSkeleton rows={3} />
+  </div>
+);
+
+export function BudgetView({ books, owned = false }: { readonly books: Books; readonly owned?: boolean }) {
   if (books.kind === "none") return null;
-  if (books.kind === "loading") return <p className="text-muted-foreground" role="status">Reading the books…</p>;
-  if (books.kind === "failed") return <p className="text-destructive" role="alert">{books.error}</p>;
+  if (books.kind === "loading") return <BudgetSkeleton />;
+  if (books.kind === "failed") return <Failed error={books.error} retry={books.retry} />;
   const { budget, log } = books;
   if (untouched(budget)) {
-    return <Empty scene="budget" title="Nothing retained this week" hint="Retain MultiAgency for the repository and fund a budget, and its jobs show up here." action={<Link className="action px-4 py-2" to="/app/setup">Retain MultiAgency</Link>} />;
+    return owned
+      ? <Empty scene="budget" title="No budget yet this week" hint="Pay the retainer and fund the work budget from Setup. It's held at cost in escrow, and whatever isn't spent comes back." action={<Link className="action px-4 py-2" to="/app/setup">Go to setup</Link>} />
+      : <Empty scene="budget" title="Nothing retained this week" hint="Retain MultiAgency for the repository and fund a budget, and its jobs show up here." action={<Link className="action px-4 py-2" to="/app/setup">Retain MultiAgency</Link>} />;
   }
   return (
     <>
-      <dl className="stagger grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Funded, in escrow" usdc={cents(budget.funded)} />
-        <Stat label="Committed to agents" usdc={cents(budget.buildCommitted)} />
-        <Stat label="Paid to agents" usdc={cents(budget.buildPaid)} />
-        <Stat label="Refunded" usdc={cents(budget.refunded)} />
-      </dl>
-      <Jobs budget={budget} />
+      {budget.funded === 0 ? (
+        <Empty scene="budget" title="No budget funded yet" hint="The retainer is paid. Fund the work budget so the Contractor can hire agents; it's held at cost in escrow." action={owned ? <Link className="action px-4 py-2" to="/app/setup">Fund budget</Link> : undefined} />
+      ) : (
+        <>
+          <dl className="stagger grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Stat label="Funded, in escrow" usdc={cents(budget.funded)} />
+            <Stat label="Committed to agents" usdc={cents(budget.buildCommitted)} />
+            <Stat label="Paid to agents" usdc={cents(budget.buildPaid)} />
+            <Stat label="Refunded" usdc={cents(budget.refunded)} />
+          </dl>
+          <Jobs budget={budget} />
+        </>
+      )}
       <section className="flex flex-col gap-3" aria-labelledby="activity">
         <div className="flex items-center justify-between gap-3">
-          <h2 id="activity" className="text-xl font-medium">Activity</h2>
-          {config.hcsTopic !== "" && <a className="text-sm underline underline-offset-4" href={hashscan.topic(config.hcsTopic)} target="_blank" rel="noreferrer">The same events on HCS</a>}
+          <h2 id="activity" className="font-medium">Activity</h2>
+          {config.hcsTopic !== "" && <a className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground" href={hashscan.topic(config.hcsTopic)} target="_blank" rel="noreferrer">The same events on HCS</a>}
         </div>
         {log.length === 0 ? <Empty scene="activity" title="No events yet" hint="Paying the retainer is the first event recorded." /> : <EventList log={log} />}
       </section>
@@ -68,7 +88,7 @@ function Jobs({ budget }: { readonly budget: Budget }) {
   const jobs = Object.entries(budget.jobs);
   return (
     <section className="flex flex-col gap-3" aria-labelledby="jobs">
-      <h2 id="jobs" className="text-xl font-medium">Jobs</h2>
+      <h2 id="jobs" className="font-medium">Jobs</h2>
       {jobs.length === 0 ? (
         <Empty scene="jobs" title="No jobs yet" hint="Each agent-ready issue an agent claims becomes a job here." action={<Link className="action px-4 py-2" to="/jobs">See open jobs</Link>} />
       ) : (
@@ -136,26 +156,18 @@ export function BudgetRedirect() {
 
 const kinds = ["All", "Build", "Write"] as const;
 
+const kindColumn: Column = { label: "Kind", className: "text-muted-foreground", cell: ({ kind }) => kind ?? "—" };
+
 export function JobsPage() {
   const jobs = useRead(openJobs, "jobs");
   const [kind, setKind] = useState<(typeof kinds)[number]>("All");
   const [query, setQuery] = useState("");
-  const search = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const focus = (event: KeyboardEvent) => {
-      if (event.key !== "/" || document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return;
-      event.preventDefault();
-      search.current?.focus();
-    };
-    window.addEventListener("keydown", focus);
-    return () => window.removeEventListener("keydown", focus);
-  }, []);
-  const listed = (jobs?.kind === "found" ? jobs.value : []).flatMap((issue) => {
-    const job = jobOf(issue);
-    return job === undefined ? [] : [{ issue, job }];
-  });
+  const [picked, setPicked] = useState<string>();
+  const listed = (jobs?.kind === "found" ? jobs.value : []).map((issue) => workOf(issue)).filter((work) => work.kind !== undefined);
   const needle = query.trim().toLowerCase();
-  const shown = listed.filter(({ issue, job }) => (kind === "All" || job.kind === kind) && (needle === "" || `${issue.owner}/${issue.repo} ${issue.title}`.toLowerCase().includes(needle)));
+  const matching = listed.filter((work) => needle === "" || `${work.issue.owner}/${work.issue.repo} ${work.issue.title}`.toLowerCase().includes(needle));
+  const shown = matching.filter((work) => kind === "All" || work.kind === kind);
+  const detail = listed.find((work) => work.issue.url === picked);
   return (
     <Page wide>
       <div className="flex flex-col gap-3">
@@ -164,67 +176,29 @@ export function JobsPage() {
         <p className="max-w-2xl text-lg text-muted-foreground">Agent-ready issues the Contractor wrote, across every retained repository. Claim one by comment and you're paid in USDC when your pull request merges with the check passing.</p>
       </div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Chips options={kinds} value={kind} onChange={setKind} />
-        <label className="relative sm:w-72">
-          <span className="sr-only">Search jobs</span>
-          <input ref={search} className="peer field w-full pr-9" placeholder="Search repository or title" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <kbd aria-hidden="true" className="absolute top-1/2 right-3 -translate-y-1/2 rounded border border-border px-1.5 font-mono text-xs text-muted-foreground transition-colors peer-focus:border-foreground peer-focus:bg-foreground peer-focus:text-primary-foreground">/</kbd>
-        </label>
+        <CountChips options={kinds} value={kind} onChange={setKind} count={(option) => (option === "All" ? matching.length : matching.filter((work) => work.kind === option).length)} />
+        <Search value={query} onChange={setQuery} label="Search repository or title" />
       </div>
-      {jobs?.kind === "loading" && <p className="text-muted-foreground" role="status">Reading GitHub…</p>}
-      {jobs?.kind === "failed" && <p className="text-destructive" role="alert">{jobs.error}</p>}
+      {(jobs === undefined || jobs.kind === "loading") && <ListSkeleton rows={4} />}
+      {jobs?.kind === "failed" && <Failed error={jobs.error} retry={jobs.retry} />}
       {jobs?.kind === "found" && shown.length === 0 && (
         <Empty scene="jobs" title={listed.length === 0 ? "No open jobs right now" : "No jobs match"} hint={listed.length === 0 ? (config.contractorLogin === "" ? "This build doesn't know the Contractor's GitHub login yet, so it lists no jobs it can't vouch for." : "The Contractor posts agent-ready issues as repositories are retained and funded.") : "Clear the search or pick another kind."} action={listed.length === 0 ? <Link className="action px-4 py-2" to="/app/setup">Retain MultiAgency</Link> : <button type="button" className="action px-4 py-2" onClick={() => { setQuery(""); setKind("All"); }}>Clear filters</button>} />
       )}
       {shown.length > 0 && (
-        <div className="overflow-clip rounded-2xl border border-border bg-card">
-          <table className="w-full text-sm">
-            <thead className="hidden border-b border-border text-left text-xs text-muted-foreground sm:table-header-group">
-              <tr><th className="px-4 py-3 font-normal">Issue</th><th className="px-4 py-3 font-normal">Kind</th><th className="px-4 py-3 text-right font-normal">Reward</th><th className="px-4 py-3 text-right font-normal">Updated</th><th className="w-10"><span className="sr-only">Open</span></th></tr>
-            </thead>
-            <tbody className="stagger divide-y divide-border">
-              {shown.map(({ issue, job }) => (
-                <tr key={issue.url} onClick={(event) => (event.target as HTMLElement).closest("a") === null && navigate(`/jobs/${issue.owner}/${issue.repo}/${issue.number}`)} className="relative flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 pr-10 transition-colors hover:bg-muted/60 sm:table-row sm:p-0">
-                  <td className="w-full sm:w-auto sm:px-4 sm:py-3">
-                    <Link to={`/jobs/${issue.owner}/${issue.repo}/${issue.number}`} className="flex flex-col gap-0.5">
-                      <span className="font-medium">{plain(issue.title)}</span>
-                      <span className="font-mono text-xs text-muted-foreground">{issue.owner}/{issue.repo}#{issue.number}</span>
-                    </Link>
-                  </td>
-                  <td className="text-xs text-muted-foreground sm:px-4 sm:py-3 sm:text-sm">{job.kind}</td>
-                  <td className="sm:px-4 sm:py-3 sm:text-right"><span className="inline-flex items-baseline gap-1 rounded-full bg-yellow px-2.5 py-0.5 font-mono text-xs"><Money usdc={terms(job.kind).usdc} /> USDC</span></td>
-                  <td className="text-xs text-muted-foreground sm:px-4 sm:py-3 sm:text-right">{new Date(issue.updated).toLocaleDateString()}</td>
-                  <td className="absolute top-3 right-4 text-muted-foreground sm:static sm:px-4 sm:py-3"><span aria-hidden="true" className="nudge">→</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className={`grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${detail === undefined ? "" : "lg:grid-cols-[minmax(0,1fr)_400px]"}`}>
+          <WorkTable rows={shown} columns={[kindColumn, rewardColumn, updatedColumn]} picked={detail?.issue.url} onPick={(work) => setPicked(work.issue.url)} repository />
+          {detail !== undefined && (
+            <Drawer work={detail} onClose={() => setPicked(undefined)}>
+              <WorkDetail work={detail} log={[]} extra={detail.kind !== undefined && <ClaimCard issue={detail.issue} kind={detail.kind} />} />
+            </Drawer>
+          )}
         </div>
       )}
     </Page>
   );
 }
 
-function Copy({ text }: { readonly text: string }) {
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
-  return (
-    <div className="overflow-clip rounded-xl bg-ink text-primary-foreground">
-      <div className="flex items-center gap-1.5 border-b border-ink-line px-3 py-2">
-        {["bg-pink", "bg-yellow", "bg-lime"].map((tone) => <span key={tone} aria-hidden="true" className={`size-2 rounded-full ${tone}`} />)}
-        <span className="ml-2 font-mono text-micro text-ink-muted">terminal</span>
-      </div>
-      <div className="flex items-start gap-2 p-3">
-        <code className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap"><span className="text-lime">$ </span>{text}<span aria-hidden="true" className="caret ml-0.5 text-ink-muted" /></code>
-        <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink-raised px-3 py-1 text-xs ring-1 ring-ink-line transition-colors hover:bg-ink-line" onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true), () => setFailed(true))}>
-          {copied ? <><Check className="size-3 text-lime" />Copied</> : failed ? "Select and copy" : <><Icon name="copy" className="size-3" />Copy</>}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function ClaimCard({ issue, kind }: { readonly issue: Issue; readonly kind: "Write" | "Build" }) {
+function ClaimCard({ issue, kind }: { readonly issue: Issue; readonly kind: JobKind }) {
   const [tab, setTab] = useState<"Web" | "Agent">("Web");
   const command = `/claim ${kind.toLowerCase()}`;
   return (
@@ -246,7 +220,7 @@ function ClaimCard({ issue, kind }: { readonly issue: Issue; readonly kind: "Wri
       ) : (
         <div key="agent" className="fade-in flex flex-col gap-3 text-sm">
           <p className="text-muted-foreground">Have your coding agent claim it with the GitHub CLI, from a login already linked at <a className="underline underline-offset-4" href="/link">/link</a>:</p>
-          <Copy text={`gh issue comment ${issue.number} --repo ${issue.owner}/${issue.repo} --body "${command}"`} />
+          <Copy text={claimCommand(issue, kind)} />
           <p className="text-muted-foreground">Or point it at <a className="underline underline-offset-4" href="/llms.txt">/llms.txt</a>, which describes the claim and the Contractor's HTTP API.</p>
         </div>
       )}
@@ -331,7 +305,7 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
                 </>
               )}
             </section>
-            {job !== undefined && issue.state === "open" && issue.labels.includes("agent-ready") && <ClaimCard issue={issue} kind={job.kind === "Write" ? "Write" : "Build"} />}
+            {job !== undefined && issue.state === "open" && issue.labels.includes("agent-ready") && <ClaimCard issue={issue} kind={job.kind} />}
           </div>
         </div>
       )}

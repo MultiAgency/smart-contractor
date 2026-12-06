@@ -2,7 +2,8 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, Coin, Icon, type IconName } from "./alive.tsx";
 import { PageTitle, useAccount } from "./app.tsx";
 import { config, hashscan } from "./config.ts";
-import { budgetId, budgetStanding, checkoutSignIn, currentBudgetId, fundBudget, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance } from "./contractor.ts";
+import { budgetId, checkoutSignIn, currentBudgetId, fundBudget, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance } from "./contractor.ts";
+import { useBooks } from "./books.ts";
 import { openJobIssues, stage } from "./github.ts";
 import { Link } from "./router.tsx";
 import { Money, type StepState, type Transaction, errorText } from "./ui.tsx";
@@ -12,17 +13,17 @@ const waiting: StepState = { kind: "waiting" };
 
 const stateName: Record<StepState["kind"], string> = { waiting: "not yet", ready: "to do", busy: "in progress", done: "done", failed: "failed" };
 
-function Row({ n, icon, title, hint, state, action, outcome, children }: { readonly n: number; readonly icon: IconName; readonly title: string; readonly hint: ReactNode; readonly state: StepState; readonly action?: ReactNode; readonly outcome?: ReactNode; readonly children?: ReactNode }) {
+function Row({ n, icon, title, hint, state, current, after, action, outcome, children }: { readonly n: number; readonly icon: IconName; readonly title: string; readonly hint: ReactNode; readonly state: StepState; readonly current: boolean; readonly after?: string; readonly action?: ReactNode; readonly outcome?: ReactNode; readonly children?: ReactNode }) {
   const transactions = state.kind === "done" || state.kind === "failed" ? state.transactions : [];
   const open = state.kind === "ready" || state.kind === "busy" || state.kind === "failed";
   return (
-    <li className={`ico-host relative flex flex-col gap-3 px-5 py-4 transition-[opacity,background-color] duration-300 ${state.kind === "waiting" ? "opacity-55" : ""} ${open ? "bg-background/60 shadow-[inset_3px_0_0_var(--color-foreground)]" : ""}`} data-proto-id={`setup-${n}`}>
+    <li className={`ico-host relative flex flex-col gap-3 px-5 py-4 transition-[background-color] duration-300 ${current ? "bg-background/60 shadow-[inset_3px_0_0_var(--color-foreground)]" : ""}`} data-proto-id={`setup-${n}`}>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <span aria-label={`Step ${n}, ${stateName[state.kind]}`} className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs transition-colors duration-300 ${state.kind === "done" ? "pop border-foreground bg-lime text-foreground" : state.kind === "failed" ? "border-destructive text-destructive" : state.kind === "waiting" ? "border-border text-muted-foreground" : "border-foreground"} ${state.kind === "busy" ? "motion-safe:animate-pulse" : ""}`}>
           {state.kind === "done" ? <Check /> : n}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h3 className="flex items-center gap-2 font-medium"><Icon name={icon} className="size-4 text-muted-foreground" />{title}</h3>
+          <h3 className="flex flex-wrap items-center gap-2 font-medium"><Icon name={icon} className="size-4 text-muted-foreground" />{title}{state.kind === "waiting" && after !== undefined && <span className="rounded-full bg-muted px-2 py-0.5 text-micro font-normal text-muted-foreground">{after}</span>}</h3>
           <div className="text-sm text-muted-foreground">{state.kind === "done" && outcome !== undefined ? outcome : hint}</div>
         </div>
         {open && action !== undefined && <div className="basis-full pl-11 sm:basis-auto sm:pl-0">{action}</div>}
@@ -72,6 +73,22 @@ function PaySheet({ open, onClose, onPay, busy, repository }: { readonly open: b
   );
 }
 
+const Done = ({ children }: { readonly children: ReactNode }) => <span className="inline-flex items-center gap-1 rounded-full bg-lime px-2 py-0.5 text-xs font-medium text-foreground"><Check className="size-3" />{children}</span>;
+
+function BudgetId({ id }: { readonly id: string }) {
+  const [copied, setCopied] = useState(false);
+  const head = id.length > 26 ? `${id.slice(0, 14)}…${id.slice(-9)}` : id;
+  return (
+    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+      Budget
+      <span className="min-w-0 truncate font-mono text-foreground" title={id}>{head}</span>
+      <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-muted" onClick={() => navigator.clipboard.writeText(id).then(() => setCopied(true), () => undefined)}>
+        {copied ? <><Check className="size-3 text-ok" />Copied</> : <><Icon name="copy" className="size-3" />Copy</>}
+      </button>
+    </p>
+  );
+}
+
 export function Setup() {
   const { repository, setRepository, repo, wallet, connecting, connect } = useAccount();
   const [budget, setBudget] = useState("100");
@@ -84,7 +101,9 @@ export function Setup() {
   const [linking, setLinking] = useState<StepState>(ready);
   const [paying, setPaying] = useState(false);
   const [approved, setApproved] = useState<number>();
-  const [resolved, setResolved] = useState<string>();
+  const books = useBooks({ repository: repo });
+  const resolved = books.kind === "found" ? books.id : undefined;
+  const retainerTx = books.kind === "found" ? books.log.find((sent) => sent.event.type === "retain")?.event.tx : undefined;
 
   const id = repo === undefined ? undefined : budgetId(repo, new Date());
   const amount = Number(budget);
@@ -112,26 +131,15 @@ export function Setup() {
   }, [linking.kind]);
 
   useEffect(() => {
-    if (repo === undefined) return;
-    let live = true;
     setRetaining(ready);
     setFunding(ready);
-    setResolved(undefined);
-    currentBudgetId(repo, new Date())
-      .then((current) => {
-        if (live) setResolved(current);
-        return budgetStanding(current);
-      })
-      .then((standing) => {
-        if (!live) return;
-        if (standing.retainer > 0) setRetaining({ kind: "done", transactions: [] });
-        if (standing.funded > 0) setFunding({ kind: "done", transactions: [] });
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
   }, [repo?.owner, repo?.name]);
+
+  useEffect(() => {
+    if (books.kind !== "found") return;
+    if (books.budget.retainer > 0) setRetaining((shown) => (shown.kind === "done" ? shown : { kind: "done", transactions: [] }));
+    if (books.budget.funded > 0) setFunding((shown) => (shown.kind === "done" ? shown : { kind: "done", transactions: [] }));
+  }, [books]);
 
   useEffect(() => {
     if (repo === undefined || funding.kind !== "done") return;
@@ -190,14 +198,15 @@ export function Setup() {
   const finished = retaining.kind === "done" && funding.kind === "done" && repo !== undefined;
   const steps = [connecting, retainState, linkState, fundState, reviewState];
   const done = steps.filter((step) => step.kind === "done").length;
+  const current = steps.findIndex((step) => step.kind !== "done");
 
   return (
     <>
-      <PageTitle title="Setup" hint="One retainer a week per repository. The work budget is separate, held at cost in escrow." action={<span className="text-sm text-muted-foreground tabular-nums">{done} of {steps.length} done</span>} />
+      <PageTitle title="Setup" hint="One retainer a week per repository; the work budget is held at cost in escrow." action={<span className="text-sm text-muted-foreground tabular-nums">{done} of {steps.length} done</span>} />
       <div className="h-1.5 overflow-clip rounded-full bg-muted" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}>
         <div className="fill-bar h-full rounded-full bg-foreground" style={{ width: `${Math.max(4, (done / steps.length) * 100)}%` }} />
       </div>
-      <div className="grid items-start gap-6 lg:grid-cols-[1fr_1.4fr]">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <section className="flex flex-col gap-5 rounded-2xl border border-border bg-card p-5 lg:sticky lg:top-6" aria-labelledby="checkout" data-proto-id="start">
           <h2 id="checkout" className="sr-only">Retain MultiAgency</h2>
           <p className="flex items-baseline gap-2">
@@ -208,16 +217,16 @@ export function Setup() {
             Repository
             <input className="field font-mono" placeholder="acme/widgets" autoComplete="off" spellCheck={false} value={repository} onChange={(e) => setRepository(e.target.value)} aria-invalid={repository !== "" && repo === undefined} />
           </label>
-          {id !== undefined && <p className="text-sm text-muted-foreground">Budget <span className="break-all font-mono text-foreground">{resolved ?? id}</span></p>}
+          {id !== undefined && <BudgetId id={resolved ?? id} />}
           {repository !== "" && repo === undefined && <p className="text-sm text-destructive">Enter it as owner/repo</p>}
           <dl className="flex flex-col gap-2 border-t border-border pt-5 text-sm" aria-label="Order summary">
             <div className="flex justify-between gap-4">
               <dt className="text-muted-foreground">Retainer, this {config.retainer.per}</dt>
-              <dd className="font-mono">{retaining.kind === "done" ? "paid" : <Money usdc={config.retainer.usdc} />}</dd>
+              <dd className="flex items-center gap-2">{retaining.kind === "done" ? <>{retainerTx !== undefined && <a className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" href={hashscan.transaction(retainerTx)} target="_blank" rel="noreferrer">HashScan</a>}<Done>Paid</Done></> : <span className="font-mono"><Money usdc={config.retainer.usdc} /></span>}</dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-muted-foreground">Work budget, in escrow, refunded if unspent</dt>
-              <dd className="font-mono">{funding.kind === "done" ? "funded" : <Money usdc={amountValid ? amount : 0} />}</dd>
+              <dd>{funding.kind === "done" ? <Done>Funded</Done> : <span className="font-mono"><Money usdc={amountValid ? amount : 0} /></span>}</dd>
             </div>
             <div className="flex justify-between gap-4 border-t border-border pt-2 font-medium">
               <dt>Due now</dt>
@@ -231,8 +240,9 @@ export function Setup() {
             n={1}
             icon="wallet"
             title="Connect wallet"
-            hint="A Hedera wallet such as HashPack, over WalletConnect."
+            hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : "A Hedera wallet such as HashPack, over WalletConnect."}
             state={connecting}
+            current={current === 0}
             action={<button type="button" className="action px-4 py-2" onClick={connect} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={wallet && (
               <span className="flex flex-wrap items-baseline gap-x-3">
@@ -247,6 +257,8 @@ export function Setup() {
             title="Pay retainer"
             hint={id === undefined ? "Enter the repository first." : `${config.retainer.usdc}.00 USDC for this ${config.retainer.per}, over x402.`}
             state={retainState}
+            current={current === 1}
+            after="After step 1"
             action={<button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={id === undefined || retaining.kind === "busy"}>Pay <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={retaining.kind === "done" && retaining.transactions.length === 0 ? `Already paid for this ${config.retainer.per}.` : `Paid for this ${config.retainer.per}.`}
           />
@@ -256,6 +268,8 @@ export function Setup() {
             title="Link GitHub repo"
             hint="Funds can only come from a wallet a GitHub login has signed for, so refunds and the books name a real person."
             state={linkState}
+            current={current === 2}
+            after={retaining.kind === "done" ? "After step 1" : "After step 2"}
             action={github === null || github === undefined ? <a className="action px-4 py-2" href={checkoutSignIn}>Link <span aria-hidden="true" className="nudge">→</span></a> : <button type="button" className="action px-4 py-2" onClick={link} disabled={linking.kind === "busy"}>Link <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={github && `@${github.login} funds from ${github.account}`}
           >
@@ -267,6 +281,8 @@ export function Setup() {
             title="Fund budget"
             hint="Two signatures: one lets the escrow take this amount of USDC, the other moves it in."
             state={fundState}
+            current={current === 3}
+            after="After step 3"
             action={<button type="button" className="action px-4 py-2" onClick={fund} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Fund" : "Record"}</button>}
             outcome="Funded and held in escrow."
           >
@@ -285,6 +301,8 @@ export function Setup() {
             title="Approve first issues"
             hint="The Contractor writes drafts labelled proposed. Label one agent-ready on GitHub to open it to agents."
             state={reviewState}
+            current={current === 4}
+            after="After step 4"
             action={<Link to="/app/issues" className="action px-4 py-2">Review <span aria-hidden="true" className="nudge">→</span></Link>}
             outcome={`${approved} open to agents.`}
           />

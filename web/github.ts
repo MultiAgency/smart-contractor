@@ -19,7 +19,7 @@ export interface Issue {
   readonly comments: number;
 }
 
-export type Read<T> = { readonly kind: "loading" } | { readonly kind: "found"; readonly value: T } | { readonly kind: "failed"; readonly error: string };
+export type Read<T> = { readonly kind: "loading" } | { readonly kind: "found"; readonly value: T; readonly updating: boolean } | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
 
 interface RawIssue {
   readonly number: number;
@@ -52,12 +52,22 @@ const issueOf = (raw: RawIssue): Issue => {
   };
 };
 
+export const keep = (key: string, value: unknown) => {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    sessionStorage.removeItem(key);
+  }
+};
+
 const cache = new Map<string, Promise<unknown>>();
 
 const get = <T,>(path: string): Promise<T> => {
   const known = cache.get(path);
   if (known !== undefined) return known as Promise<T>;
-  const asked = fetch(`${API}${path}`, { headers: { accept: "application/vnd.github+json" } }).then(async (answer) => {
+  const asked = fetch(`${API}${path}`, { headers: { accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(8000) }).catch(() => {
+    throw new Error("Couldn't reach GitHub within 8 seconds");
+  }).then(async (answer) => {
     if (answer.status === 403 || answer.status === 429) throw new Error("GitHub's public rate limit is used up for now; try again in a minute");
     if (answer.status === 404) throw new Error("GitHub has no such issue or repository");
     if (!answer.ok) throw new Error(`GitHub answered ${answer.status}`);
@@ -85,22 +95,35 @@ export const openJobIssues = (owner: string, repo: string) => repositoryIssues(o
 export const oneIssue = (owner: string, repo: string, number: number) =>
   get<RawIssue>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${number}`).then((raw) => issueOf({ ...raw, repository_url: `${API}/repos/${owner}/${repo}` }));
 
+const recalled = <T,>(key: string): Read<T> | undefined => {
+  const saved = sessionStorage.getItem(`read:${key}`);
+  return saved === null ? undefined : { kind: "found", value: JSON.parse(saved) as T, updating: true };
+};
+
+export const prefetch = (key: string, load: () => Promise<unknown>) => {
+  if (recalled(key) === undefined) load().then((value) => keep(`read:${key}`, value)).catch(() => undefined);
+};
+
 export function useRead<T>(load: (() => Promise<T>) | undefined, key: string): Read<T> | undefined {
-  const [read, setRead] = useState<Read<T>>();
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<Read<T> | undefined>(() => (load === undefined ? undefined : recalled<T>(key) ?? { kind: "loading" }));
   useEffect(() => {
     if (load === undefined) {
       setRead(undefined);
       return;
     }
     let live = true;
-    setRead({ kind: "loading" });
+    setRead(recalled<T>(key) ?? { kind: "loading" });
     load()
-      .then((value) => live && setRead({ kind: "found", value }))
-      .catch((error: unknown) => live && setRead({ kind: "failed", error: error instanceof Error ? error.message : String(error) }));
+      .then((value) => {
+        keep(`read:${key}`, value);
+        if (live) setRead({ kind: "found", value, updating: false });
+      })
+      .catch((error: unknown) => live && setRead((shown) => (shown?.kind === "found" ? { ...shown, updating: false } : { kind: "failed", error: error instanceof Error ? error.message : String(error), retry: () => setAttempt((n) => n + 1) })));
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [key, attempt]);
   return read;
 }
 
