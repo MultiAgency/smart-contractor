@@ -116,9 +116,9 @@ with, wrote, ending in a job line for a budget of the issue's own repository, re
 issue's text is never read again for it, so an edit cannot move a job.
 
 Claims come from the same webhook. A new `/claim write` or `/claim build` comment is hired on in the App's name, for
-the job recorded on its issue, as
-`POST /api/claims` hires on one the Contractor relays by hand, and the reply is commented on the issue with the
-installation's token.
+the job recorded on its issue, as `POST /api/claims` hires on one the Contractor relays by hand, and the reply is
+commented on the issue with the installation's token. Every such comment a person writes is answered: a hire with what
+to do next, or the reason nothing was hired, each reason once per claimant and issue, so retrying never floods it.
 
 The deployed Worker advances each budget's day from its own clock: day 0 is when the budget accepts its first event.
 Before a budget takes any event, or is read, it is sent `tick` for the whole days elapsed since its last one, and its
@@ -150,7 +150,7 @@ event, as JSON:
 { "v": 1, "budget": "<sha256 of the budget id, hex>", "seq": 3, "event": { "type": "commit", "job": 1, "kind": "Build", "fee": 7000, "agent": "0.0.1234", "deadline": 10, "who": "0.0.5678" }, "by": "Contractor" }
 ```
 
-- `budget` is the SHA-256 of the budget's id in lowercase hex, never the id: an id is `<owner>-<repo>-<yyyy-ww>`, and
+- `budget` is the SHA-256 of the budget's id in lowercase hex, never the id: an id is `<owner>.<repo>-<yyyy-ww>`, and
   would name a private repository. The hash is unsalted, so anyone who can guess a repository's name can hash its
   ids week by week and confirm which messages are its.
 - `seq` is the event's position in the budget's log, from 1. Order a budget's messages by `seq` and keep the first of

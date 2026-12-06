@@ -282,6 +282,7 @@ const github = createServer((request, response) => {
     }
     const commenting = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(request.url ?? "");
     if (request.method === "POST" && commenting) {
+      if (gitHubFailing.has(request.url ?? "")) return reply(502, { message: "Server Error" });
       gitHubComments.push({ path: request.url ?? "", body: (JSON.parse(raw) as { body: string }).body, token: request.headers.authorization });
       return reply(201, { html_url: `https://github.com${request.url?.replace("/repos", "").replace("/comments", "")}#issuecomment-${gitHubComments.length}` });
     }
@@ -1250,7 +1251,7 @@ test(
 );
 
 test(
-  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, at the terms of its kind, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")`,
+  `links a GitHub login to a Hedera account only with a GitHub sign-in and the account's own Ed25519 or ECDSA signature, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, answering every claim a person comments with what to do next or, once per reason, why nobody was hired, at the terms of its kind, and pays it once merged (spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1371,24 +1372,35 @@ test(
       yield* claim(delivery("ana-agent", "/claim build", 9)),
     ];
     expect(ignored.map(({ status, body }) => [status, body?.recorded])).toEqual([[202, false], [202, false], [202, false], [202, false], [202, false], [202, false]]);
-    expect(ignored.slice(3).map(({ body }) => body?.ignored)).toEqual(["the Contractor posted no write job on this issue", "the Contractor posted no build job on this issue", "the Contractor posted no build job on this issue"]);
+    const notApproved = "only an open issue labelled agent-ready is claimed";
+    expect(ignored.map(({ body }) => [body?.ignored, body?.reply])).toEqual([
+      [notApproved, `@ana-agent: ${notApproved}.`],
+      [notApproved, undefined],
+      ["not a /claim write or /claim build comment", undefined],
+      ["this issue's job is a build job: comment /claim build to claim it", "@ana-agent: this issue's job is a build job: comment /claim build to claim it."],
+      ["this issue's job is a write job: comment /claim write to claim it", "@ana-agent: this issue's job is a write job: comment /claim write to claim it."],
+      ["the Contractor posted no job on this issue", "@ana-agent: the Contractor posted no job on this issue."],
+    ]);
     const recycled = { ...delivery("ana-agent", "/claim build", 1), comment: { body: "/claim build", user: { login: "ana-agent", id: 999, type: "User" } } };
     expect((yield* claim(recycled))).toMatchObject({ status: 409, body: { recorded: false } });
     const unlinked = yield* claim(delivery("eve-agent", "/claim build", 1));
     expect(unlinked).toMatchObject({ status: 409, body: { recorded: false } });
-    expect(String(unlinked.body?.reply)).toContain("/link");
+    expect(unlinked.body?.reply).toBe(`@eve-agent: no Hedera account is linked to your login: link one at ${new URL(base).origin}/link, then claim again.`);
+    expect((yield* claim(delivery("eve-agent", "/claim build", 1))).body?.reply).toBeUndefined();
     expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ budget: { hired: [] } });
 
     const writeBeforeFunding = yield* claim(delivery("cy-agent", "/claim write", 2));
     expect(writeBeforeFunding.status).toBe(409);
+    expect(writeBeforeFunding.body?.reply).toBe(`@cy-agent: ${String(writeBeforeFunding.body?.error)}.`);
     const starter = yield* claim(delivery("ana-agent", "/claim build", 1, { body: `Contractor budget ${id} build job 3` }));
     expect(starter.status).toBe(200);
     const hiredOn = (starter.body as { budget: Budget }).budget;
     expect(starter.body).toMatchObject({ hired: { job: 1, kind: "Starter", fee: 100, agent: AGENT, deadline: hiredOn.now + 7 } });
     expect(String(starter.body?.reply)).toContain("@ana-agent is hired for starter job 1");
+    expect(String(starter.body?.reply)).toContain('Open a pull request whose description says "Closes #1"');
     expect(starter.body?.associated).toBeUndefined();
     const second = yield* claim(delivery("cy-agent", "/claim build", 1));
-    expect(second).toMatchObject({ status: 409, body: { error: "job 1 is already claimed" } });
+    expect(second).toMatchObject({ status: 409, body: { error: "job 1 is already claimed", reply: "@cy-agent: job 1 is already claimed." } });
     expect(jobAt((second.body as { budget: Budget }).budget, 1)).toMatchObject({ agent: AGENT, fee: 100, deadline: hiredOn.now + 7 });
 
     const step = (type: string, body: unknown, by: "Contractor" | "Customer") =>
@@ -1432,8 +1444,14 @@ test(
     expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
     expect(gitHubComments).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
     expect(String(builder.body?.reply)).toContain("@ana-agent is hired for build job 3");
-    expect(yield* webhook("issue_comment", { ...delivery("cy-agent", "/claim build", 3), ...onRepository })).toMatchObject({ status: 409, body: { error: "job 3 is already claimed" } });
-    expect(gitHubComments).toHaveLength(1);
+    expect(String(builder.body?.reply)).toContain(`POST ${new URL(base).origin}/api/budgets/${id}/submission with {"job": 3, "pullRequest": "<its link>"}`);
+    const taken = { ...delivery("cy-agent", "/claim build", 3), ...onRepository };
+    gitHubFailing.add(`/repos/${repository}/issues/3/comments`);
+    expect(yield* webhook("issue_comment", taken)).toMatchObject({ status: 409, body: { error: "job 3 is already claimed", replied: null } });
+    gitHubFailing.delete(`/repos/${repository}/issues/3/comments`);
+    expect(yield* webhook("issue_comment", taken)).toMatchObject({ status: 409, body: { error: "job 3 is already claimed", replied: `https://github.com/${repository}/issues/3#issuecomment-2` } });
+    expect(yield* webhook("issue_comment", taken)).toMatchObject({ status: 409, body: { error: "job 3 is already claimed" } });
+    expect(gitHubComments.map(({ body }) => body)).toEqual([String(builder.body?.reply), "@cy-agent: job 3 is already claimed."]);
 
     const onChain = (fn: string) => escrow.calls.filter((call) => call.budget === hashOf(id) && call.job === 3 && call.fn === fn);
     const committed = yield* Effect.sync(() => onChain("commit")).pipe(

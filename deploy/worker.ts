@@ -3,7 +3,7 @@ import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import { type Budget, type JobKind, type JobPost, claimFee, claimed, claimedKind, claimedPost, enabled, grace, instances, jobAt, mergedPosts } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
-import { type Claim, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
+import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
@@ -962,8 +962,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return this.hire(id, relayer(app), hire);
   }
 
-  /** Hires the account `agent` that `login` is linked to for the job it claimed, on the terms of its kind, if the budget can hire it, as the Contractor relaying the claim. */
-  private hire(id: string, caller: Caller<"Contractor">, { job, asked, agent, login }: Hire): Promise<Answer> {
+  /** Hires the account `agent` a claimant linked for the job it claimed, on the terms of its kind, if the budget can hire it, as the Contractor relaying the claim. */
+  private hire(id: string, caller: Caller<"Contractor">, { job, asked, agent }: Hire): Promise<Answer> {
     return this.gated(async () => {
       const budget = await this.settle();
       const terms = claimed(budget, job, asked, agent, caller.who);
@@ -980,8 +980,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const outcome = await this.step(`/api/budgets/${id}/commit`, Effect.succeed({ job, kind, fee, agent, deadline }), caller);
       if (outcome.status !== 200) return { status: outcome.status, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
       const due = new Date((this.store.origin(budget.now) ?? Date.now()) + (deadline + 1) * this.dayMs).toISOString();
-      const reply = `@${login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. The fee is paid to ${agent} once the work merges after a passing check${kind === "Build" ? `, from its ERC-8183 job in the escrow, which ${agent} submits with the pull request: POST /api/budgets/${id}/submission gives the call to sign` : ""}.`;
-      return { status: 200, body: { ok: true, hired: { job, kind, fee, deadline, due, agent }, reply, ...(await this.snapshot(id)) }, headers: {} };
+      return { status: 200, body: { ok: true, hired: { job, kind, fee, deadline, due, agent }, ...(await this.snapshot(id)) }, headers: {} };
     });
   }
 
@@ -1284,34 +1283,60 @@ export class MergesDO extends DurableObject<MergesEnv> {
   }
 }
 
+/** A claim answered, and the reason it was given, for its issue: what a reply that could not be posted gives back. */
+type Claimed = Handled & { readonly answered?: { readonly from: Claimant; readonly reason: string } };
+
+/** The answer to a claim that hires nobody, as the reply for its issue the first time the claimant is given this reason there: a claimant retrying never floods the issue. */
+const refused = async (env: SmartContractorEnv, from: Claimant, status: number, body: Record<string, unknown>, reason: string): Promise<Claimed> => {
+  if (!(await env.POSTS.getByName("posts").answerOnce(from.repository, from.issue, from.user, reason))) return { status, body: { ...body, recorded: false } };
+  return { status, body: { ...body, recorded: false, reply: `@${from.login}: ${reason}.` }, answered: { from, reason } };
+};
+
+/** What a hired agent does next, for the reply on the claimed issue: the pull request that closes it, and for a build job the submission its account signs. */
+const hiredReply = (origin: string, claim: Claim, id: string, { job, kind, fee, due, agent }: { job: number; kind: JobKind; fee: number; due: string; agent: string }): string => {
+  const submit = kind === "Build" ? ` Once it is open, POST ${origin}/api/budgets/${id}/submission with {"job": ${job}, "pullRequest": "<its link>"} for the call ${agent} signs to submit it to its ERC-8183 job in the escrow.` : "";
+  return `@${claim.login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. Open a pull request whose description says "Closes #${claim.issue}"; the fee is paid to ${agent} once the customer merges it after a passing check.${submit}`;
+};
+
 // spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
-/** Hires the Hedera account a claim's login linked by `claim` for the job the Contractor recorded posting on the claim's issue, with the reply for its issue: a comment that claims nothing records nothing. */
+/**
+ * Hires the Hedera account a claim's login linked by `claim` for the job the Contractor recorded posting on the claim's
+ * issue, with the reply for its issue, which links to `origin`: every `/claim` a person comments is answered, and a
+ * comment that claims nothing records nothing.
+ */
 const hireClaimant = async (
   env: SmartContractorEnv,
+  origin: string,
   found: Claim | NotAClaim,
   claim: (budget: DurableObjectStub<BudgetDO>, id: string, hire: Hire) => Promise<Answer>,
-): Promise<Handled> => {
-  if ("ignored" in found) return { status: 202, body: { ok: true, recorded: false, ignored: found.ignored } };
-  const post = claimedPost(await env.POSTS.getByName("posts").on(found.repository, [found.issue]), found.issue, found.asked);
-  const kind = found.asked.toLowerCase();
-  if (post.issue !== found.issue || !SAFE_ID.test(post.budget)) return { status: 202, body: { ok: true, recorded: false, ignored: `the Contractor posted no ${kind} job on this issue` } };
-  const agent = await env.LINKS.getByName("links").account(found.user);
-  if (agent === undefined) {
-    const reply = `@${found.login} has no Hedera account linked: link one at /link, then claim again.`;
-    return { status: 409, body: { ok: false, recorded: false, error: "the login is linked to no Hedera account", reply } };
+): Promise<Claimed> => {
+  if ("ignored" in found) {
+    const ignored = { ok: true, ignored: found.ignored };
+    return found.from === undefined ? { status: 202, body: { ...ignored, recorded: false } } : refused(env, found.from, 202, ignored, found.ignored);
   }
+  const posts = await env.POSTS.getByName("posts").on(found.repository, [found.issue]);
+  const post = claimedPost(posts, found.issue, found.asked);
+  if (post.issue !== found.issue || !SAFE_ID.test(post.budget)) {
+    const other = claimedPost(posts, found.issue, found.asked === "Write" ? "Build" : "Write");
+    const reason = other.issue === found.issue ? `this issue's job is a ${other.kind.toLowerCase()} job: comment /claim ${other.kind.toLowerCase()} to claim it` : "the Contractor posted no job on this issue";
+    return refused(env, found, 202, { ok: true, ignored: reason }, reason);
+  }
+  const agent = await env.LINKS.getByName("links").account(found.user);
+  if (agent === undefined) return refused(env, found, 409, { ok: false, error: "the login is linked to no Hedera account" }, `no Hedera account is linked to your login: link one at ${origin}/link, then claim again`);
   const usdcToken = env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
   const holds = await mirrorOf(env).canHold(agent, usdcToken).catch(() => undefined);
-  const { status, body } = await claim(env.BUDGETS.getByName(post.budget), post.budget, { job: post.job, asked: found.asked, agent, login: found.login });
-  const hired: unknown = body;
-  if (status !== 200 || holds === true || !isRecord(hired)) return { status, body: hired };
+  const { status, body } = await claim(env.BUDGETS.getByName(post.budget), post.budget, { job: post.job, asked: found.asked, agent });
+  if (!isRecord(body)) return { status, body };
+  if (status !== 200 || !isRecord(body.hired)) return typeof body.error === "string" ? refused(env, found, status, body, body.error) : { status, body };
+  const reply = hiredReply(origin, found, post.budget, body.hired as { job: number; kind: JobKind; fee: number; due: string; agent: string });
+  if (holds === true) return { status, body: { ...body, reply } };
   const warning = holds === false ? `${agent} cannot hold USDC yet` : `whether ${agent} can hold USDC could not be checked`;
-  return { status, body: { ...hired, associated: holds ?? null, reply: `${String(hired.reply)} ${warning}: associate it with ${usdcToken} before the merge, or nothing is sent.` } };
+  return { status, body: { ...body, associated: holds ?? null, reply: `${reply} ${warning}: associate it with ${usdcToken} before the merge, or nothing is sent.` } };
 };
 
 // spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
 /** A new issue or comment: a job the Contractor posts in it is recorded; a claim it makes is hired on in the App's name, and the reply is commented on the issue. */
-const commented = async (env: SmartContractorEnv, comment: Commented): Promise<Handled> => {
+const commented = async (env: SmartContractorEnv, origin: string, comment: Commented): Promise<Handled> => {
   const posting = postedIn(comment.delivery, contractors(env));
   if (posting !== undefined) {
     const recorded = await env.POSTS.getByName("posts").record(comment.repository.id, posting);
@@ -1319,10 +1344,11 @@ const commented = async (env: SmartContractorEnv, comment: Commented): Promise<H
     return { status: 200, body: { ok: true, posted: { issue, budget, job, kind }, recorded } };
   }
   const found = claimIn(comment.delivery);
-  const { status, body } = await hireClaimant(env, found, (budget, id, hire) => budget.claimCommented(id, env.GITHUB_APP_SLUG, hire));
+  const { status, body, answered } = await hireClaimant(env, origin, found, (budget, id, hire) => budget.claimCommented(id, env.GITHUB_APP_SLUG, hire));
   if (!isRecord(body) || typeof body.reply !== "string") return { status, body };
   const reply = body.reply;
   const posted = await readGitHub(env, comment.installation, Effect.flatMap(repositorySlug(comment.repository.fullName), (slug) => commentOn(slug, comment.issue, reply)));
+  if (!posted.ok && answered !== undefined) await env.POSTS.getByName("posts").forget(answered.from.repository, answered.from.issue, answered.from.user, answered.reason);
   return { status, body: { ...body, replied: posted.ok ? posted.value : null } };
 };
 
@@ -1344,7 +1370,7 @@ const webhook = async (request: Request, env: SmartContractorEnv): Promise<Handl
   if (delivery === undefined) return { status: 400, body: { ok: false, error: `not what GitHub sends for ${event || "an event"}` } };
   if (delivery.kind === "ignored") return { status: 202, body: { ok: true, ignored: delivery.event } };
   if (delivery.kind === "closed") return closedPull(env, delivery.pull);
-  if (delivery.kind === "commented") return commented(env, delivery.comment);
+  if (delivery.kind === "commented") return commented(env, new URL(request.url).origin, delivery.comment);
   if (delivery.kind === "checked") {
     const passed = await checkCommit(env, delivery.commit);
     return passed.ok ? { status: 200, body: { ok: true, passed: passed.value } } : passed.answer;
@@ -1375,11 +1401,22 @@ export class PostsDO extends DurableObject {
       "CREATE TABLE IF NOT EXISTS posts (budget TEXT NOT NULL, job INTEGER NOT NULL, repository INTEGER NOT NULL, issue INTEGER NOT NULL, content TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (budget, job))",
     );
     ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS posts_by_issue ON posts (repository, issue)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS answers (repository INTEGER NOT NULL, issue INTEGER NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (repository, issue, user_id, reason))");
   }
 
   /** Records `posting` on the repository `repository`, unless its job was posted before: whether it was recorded now. */
   record(repository: number, { budget, job, issue, content, kind }: Posting): boolean {
     return this.ctx.storage.sql.exec("INSERT INTO posts (budget, job, repository, issue, content, kind) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", budget, job, repository, issue, content, kind).rowsWritten > 0;
+  }
+
+  /** Whether the user `user` was not yet answered `reason` on the issue `issue` of the repository `repository`, recording that it now is. */
+  answerOnce(repository: number, issue: number, user: string, reason: string): boolean {
+    return this.ctx.storage.sql.exec("INSERT INTO answers (repository, issue, user_id, reason) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", repository, issue, user, reason).rowsWritten > 0;
+  }
+
+  /** The user `user` was not given `reason` on the issue `issue` of the repository `repository` after all: the reply could not be posted. */
+  forget(repository: number, issue: number, user: string, reason: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM answers WHERE repository = ? AND issue = ? AND user_id = ? AND reason = ?", repository, issue, user, reason);
   }
 
   /** The jobs posted on the issues `issues` of the repository `repository`, in the order they were posted. */
@@ -1458,12 +1495,11 @@ export class LinksDO extends DurableObject {
   }
 }
 
-/** A claim the Contractor hires on: the job, the kind asked for, the account the claimant's login is linked to, and the login. */
+/** A claim the Contractor hires on: the job, the kind asked for, and the account the claimant's login is linked to. */
 interface Hire {
   readonly job: number;
   readonly asked: JobKind;
   readonly agent: string;
-  readonly login: string;
 }
 
 const usdc = (cents: number): string => (cents / 100).toFixed(2);
@@ -1563,7 +1599,7 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     if (caller?.by !== "Contractor") return jsonResponse({ ok: false, error: "a claim is relayed as the Contractor" }, caller === undefined ? 401 : 403);
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
     const found = claimIn(read.ok ? read.data : undefined);
-    const { status, body } = await hireClaimant(env, found, (budget, id, hire) => budget.claim(id, authorization, hire));
+    const { status, body } = await hireClaimant(env, url.origin, found, (budget, id, hire) => budget.claim(id, authorization, hire));
     return jsonResponse(body, status);
   }
   return undefined;
