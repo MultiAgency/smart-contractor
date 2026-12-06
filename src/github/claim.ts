@@ -27,10 +27,10 @@ const loginOf = (value: unknown): string => (isRecord(value) ? text(value.login)
 /**
  * The claim a GitHub `issue_comment` delivery makes, as the Contractor reads it: a new comment `/claim write` or
  * `/claim build` on an issue, not a pull request. The budget and job are read only from a body the Contractor wrote, by
- * its login `contractor`: anyone else can write a job line. The issue must be open and labelled `agent-ready`, and the
+ * one of its logins `contractors`: anyone else can write a job line. The issue must be open and labelled `agent-ready`, and the
  * claim must be for the kind of job the line names, a build where it names none: the claimant never picks who pays.
  */
-export const claimIn = (delivery: unknown, contractor: string): Claim | NotAClaim => {
+export const claimIn = (delivery: unknown, contractors: readonly string[]): Claim | NotAClaim => {
   if (!isRecord(delivery) || !isRecord(delivery.issue) || !isRecord(delivery.comment)) return { ignored: "not an issue_comment delivery" };
   const { issue, comment } = delivery;
   if (delivery.action !== "created") return { ignored: "only a new comment claims" };
@@ -43,7 +43,7 @@ export const claimIn = (delivery: unknown, contractor: string): Claim | NotAClai
   const labels = Array.isArray(issue.labels) ? issue.labels.map((label) => (isRecord(label) ? text(label.name) : text(label))) : [];
   const posted: Posted = { labels: labels.flatMap((label) => (label === "proposed" ? ["Proposed" as const] : label === "agent-ready" ? ["AgentReady" as const] : [])), open: issue.state === "open" };
   if (!claimable(posted)) return { ignored: "only an open issue labelled agent-ready is claimed" };
-  const line = contractor !== "" && loginOf(issue.user) === contractor ? jobLineOf(text(issue.body)) : undefined;
+  const line = contractors.includes(loginOf(issue.user)) ? jobLineOf(text(issue.body)) : undefined;
   if (line === undefined) return { ignored: "the issue names no job of the Contractor's" };
   const asked = command[1].toLowerCase();
   const kind = line.kind ?? "build";

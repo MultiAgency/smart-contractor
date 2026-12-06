@@ -211,6 +211,7 @@ process.env.GITHUB_APP_PRIVATE_KEY = githubApp.privateKey.export({ type: "pkcs1"
 const gitHubClosing = new Map<string, unknown[]>();
 const gitHubRuns = new Map<string, { name: string; status: string; conclusion: string | null }[]>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
+const gitHubComments: { path: string; body: string; token: string | undefined }[] = [];
 const githubIds = new Map([["ana-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104]]);
 const github = createServer((request, response) => {
   let raw = "";
@@ -239,6 +240,11 @@ const github = createServer((request, response) => {
       const { owner, name, number } = (JSON.parse(raw) as { variables: { owner: string; name: string; number: number } }).variables;
       const nodes = gitHubClosing.get(`${owner}/${name}#${number}`);
       return reply(200, { data: { repository: { pullRequest: nodes === undefined ? null : { closingIssuesReferences: { nodes } } } } });
+    }
+    const commenting = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(request.url ?? "");
+    if (request.method === "POST" && commenting) {
+      gitHubComments.push({ path: request.url ?? "", body: (JSON.parse(raw) as { body: string }).body, token: request.headers.authorization });
+      return reply(201, { html_url: `https://github.com${request.url?.replace("/repos", "").replace("/comments", "")}#issuecomment-${gitHubComments.length}` });
     }
     const ci = /^\/repos\/[^/]+\/[^/]+\/(?:commits\/([0-9a-f]{40})\/(check-runs|status)|rules\/branches\/main|branches\/main)(?:\?per_page=100)?$/.exec(request.url ?? "");
     if (request.method === "GET" && ci) {
@@ -1059,6 +1065,7 @@ test(
         labels: (issue.labels ?? ["proposed", "agent-ready"]).map((name) => ({ name })),
         user: { login: issue.author ?? CONTRACTOR_LOGIN },
         body: `## Goal\nShip it.\n\nContractor budget ${id} ${issue.kind ?? ""}job ${job}`,
+        number: job,
         html_url: `https://github.com/acme/app/issues/${job}`,
       },
       comment: { body: comment, user: { login, id: githubIds.get(login), type: "User" } },
@@ -1128,8 +1135,20 @@ test(
     const writeBudget = (writer.body as { budget: Budget }).budget;
     expect(writer.body).toMatchObject({ associated: false, hired: { job: 2, kind: "Write", fee: 100, agent: ECDSA_ACCOUNT, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
     expect(String(writer.body?.reply)).toContain(`${ECDSA_ACCOUNT} cannot hold USDC yet`);
-    const builder = yield* claim(delivery("ana-agent", "/claim build", 3));
-    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT } } });
+    const repositoryId = 7_000 + (Date.now() % 1_000);
+    const webhook = (event: string, payload: unknown) =>
+      post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
+    const onRepository = { installation: { id: 4243 }, repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" } };
+    const commentedClaim = { ...delivery("ana-agent", "/claim build", 3), ...onRepository };
+    expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
+    expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });
+    expect(gitHubComments).toEqual([]);
+    const builder = yield* webhook("issue_comment", commentedClaim);
+    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
+    expect(gitHubComments).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
+    expect(String(builder.body?.reply)).toContain("@ana-agent is hired for build job 3");
+    expect(yield* webhook("issue_comment", { ...delivery("cy-agent", "/claim build", 3), ...onRepository })).toMatchObject({ status: 409, body: { error: "job 3 is already claimed" } });
+    expect(gitHubComments).toHaveLength(1);
 
     const onChain = (fn: string) => escrow.calls.filter((call) => call.budget === hashOf(id) && call.job === 3 && call.fn === fn);
     const committed = yield* Effect.sync(() => onChain("commit")).pipe(
@@ -1143,7 +1162,6 @@ test(
 
     const merge = { job: 3, pullRequest: `https://github.com/${repository}/pull/3`, mergeCommit: "3".repeat(40), mergedAt: "2026-12-06T10:00:00Z" };
     const head = "c".repeat(40);
-    const repositoryId = 7_000 + (Date.now() % 1_000);
     gitHubClosing.set(`${repository}#3`, [{
       number: 3,
       url: `https://github.com/${repository}/issues/3`,
@@ -1156,12 +1174,9 @@ test(
     gitHubRuns.set(head, [{ name: "ci", status: "completed", conclusion: "success" }]);
     const mergedOnGitHub = {
       action: "closed",
-      installation: { id: 4243 },
-      repository: { id: repositoryId, full_name: repository, private: false, default_branch: "main" },
+      ...onRepository,
       pull_request: { number: 3, merged: true, merged_by: { id: githubIds.get("acme-owner"), login: "acme-owner" }, head: { sha: head }, base: { ref: "main" }, html_url: merge.pullRequest, merge_commit_sha: merge.mergeCommit, merged_at: merge.mergedAt },
     };
-    const webhook = (event: string, payload: unknown) =>
-      post("/api/github/webhook", payload, { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) });
     escrow.refuseNext = "release job 3";
     expect(yield* webhook("pull_request", mergedOnGitHub)).toMatchObject({ status: 200, body: { ok: true, merged: [{ budget: id, job: 3 }], passed: [{ budget: id, job: 3 }] } });
     const evidence = createHash("sha256").update(`${merge.pullRequest}\n${merge.mergeCommit}\n${merge.mergedAt}`).digest("hex");
