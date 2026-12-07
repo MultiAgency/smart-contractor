@@ -109,6 +109,15 @@ export const bullets = (text: string) =>
     .map((line) => line.replace(/^\s*[-*]\s+/, "").trim())
     .filter((line) => line !== "");
 
+export const keyedLines = (lines: readonly string[]) => {
+  const seen = new Map<string, number>();
+  return lines.map((line) => {
+    const count = (seen.get(line) ?? 0) + 1;
+    seen.set(line, count);
+    return { line, key: `${count}:${line}` };
+  });
+};
+
 export const stage = (issue: Issue) => (issue.state === "closed" ? "Closed" : issue.labels.includes("agent-ready") ? "Open" : issue.labels.includes("proposed") ? "Draft" : "Other");
 
 export const plain = (text: string) => text.replace(/\*\*|`/g, "");

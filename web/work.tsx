@@ -2,7 +2,7 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 import { Check, Icon } from "./alive.tsx";
 import { type Sent, describe } from "./books.ts";
 import { hashscan } from "./config.ts";
-import { bullets, plain, section, terms } from "./github.ts";
+import { bullets, keyedLines, plain, section, terms } from "./github.ts";
 import { Link } from "./router.tsx";
 import { Money } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
@@ -147,8 +147,8 @@ export function Criteria({ body }: { readonly body: string }) {
   return (
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col gap-2.5 text-sm text-foreground/90">
-        {shown.map((line, index) => (
-          <li key={line} className="flex gap-3">
+        {keyedLines(shown).map(({ line, key }, index) => (
+          <li key={key} className="flex gap-3">
             <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-micro text-muted-foreground">{index + 1}</span>
             <span className="text-pretty">{plain(line)}</span>
           </li>

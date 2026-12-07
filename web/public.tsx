@@ -5,7 +5,7 @@ import { Empty, EventList, Failed, ListSkeleton, StagePill, TestnetBar } from ".
 import { type Books, type ShownJob, budgetPage, cents, repositoryJobs, repositoryOfBudget, untouched, useBooks, useHeld } from "./books.ts";
 import { config, hashscan } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
-import { type Issue, bullets, jobOf, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
+import { type Issue, bullets, jobOf, keyedLines, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
 import { Refunds, Stop } from "./refunds.tsx";
 import { navigate } from "./navigation.ts";
 import { Link } from "./router.tsx";
@@ -288,8 +288,8 @@ function Checks({ lines }: { readonly lines: readonly string[] }) {
         {ticked.size} of {lines.length} · a self-check, kept in this tab
       </div>
       <ul className="stagger flex flex-col divide-y divide-border rounded-2xl border border-border bg-card">
-        {lines.map((line, index) => (
-          <li key={line}>
+        {keyedLines(lines).map(({ line, key }, index) => (
+          <li key={key}>
             <label className="flex cursor-pointer gap-3 p-4 text-sm transition-colors hover:bg-muted/50">
               <Checkbox checked={ticked.has(index)} onChange={() => toggle(index)} />
               <span className={ticked.has(index) ? "text-muted-foreground line-through decoration-border" : ""}>{plain(line)}</span>
