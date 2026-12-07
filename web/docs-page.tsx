@@ -229,7 +229,7 @@ const pages: readonly Page[] = [
         title: "Who sees a budget",
         body: (
           <P>
-            A public repository's work and money are public, like its code, and anyone can replay its books from HCS. A private repository is never shown to be a customer: its records are published under a key only the Contractor can make, and its budget is read only by its customer and the Contractor. Amounts still move on a public ledger; what is hidden is whose they are, not how much.
+            A public repository's work and money are public, like its code, and anyone can replay its books from HCS. For a private repository, only people who can read it can tell which repository a budget pays for: its records are published under a key only the Contractor can make. Amounts, the funding account and the agents paid are recorded on a public ledger, and anyone who can read the repository, including agents you hire, can follow them there. To keep your spending from being linked to you, fund from an account you don't use publicly.
           </P>
         ),
       },
