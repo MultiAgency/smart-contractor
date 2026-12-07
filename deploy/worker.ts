@@ -2278,7 +2278,7 @@ const fundingBody = (read: BodyRead) => {
   return { repository: parsed, account, units, goal };
 };
 
-// spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"
+// spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
 const SUBMISSION_BODY = 'send { "job": <job number>, "pullRequest": "https://github.com/<owner>/<repo>/pull/<n>" }';
 
 const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv): Promise<Response | undefined> => {

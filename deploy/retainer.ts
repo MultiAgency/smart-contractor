@@ -1,5 +1,4 @@
 import "./window.ts";
-import { decodePaymentSignatureHeader } from "@x402/core/http";
 import {
   HTTPFacilitatorClient,
   type HTTPAdapter,
@@ -138,16 +137,6 @@ const payerOf = (payload: PaymentPayload, { asset, payTo, amount }: PaymentRequi
   const credited = transfers.filter((t) => t.accountId === payTo).reduce((sum, t) => sum + BigInt(t.amount), 0n);
   const debited = transfers.filter((t) => BigInt(t.amount) < 0n).map((t) => t.accountId);
   return credited >= BigInt(amount) && debited.length === 1 ? debited[0] : undefined;
-};
-
-export const offered = (request: Request): PaymentPayload | undefined => {
-  const header = request.headers.get("payment-signature") || request.headers.get("x-payment");
-  if (!header) return undefined;
-  try {
-    return decodePaymentSignatureHeader(header);
-  } catch {
-    return undefined;
-  }
 };
 
 export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> => {

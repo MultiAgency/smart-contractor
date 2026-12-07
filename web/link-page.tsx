@@ -1,11 +1,11 @@
 import { Suspense, use, useState } from "react";
 import { config, hashscan } from "./config.ts";
-import { githubSession, githubSignIn, linkAccount } from "./contractor.ts";
+import { githubLink, githubSignIn, linkAccount } from "./contractor.ts";
 import type { Wallet } from "./hedera.ts";
 import { errorText } from "./errors.ts";
 import { Button, Shell, Step, type StepState, Steps } from "./ui.tsx";
 
-const session = githubSession();
+const session = githubLink().then((found) => found?.login);
 
 function LinkAccount() {
   const login = use(session);
