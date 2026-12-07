@@ -94,7 +94,8 @@
         "properties": {
           "script": {
             "type": "string",
-            "description": "the script name, such as check"
+            "description": "the script name, such as check",
+            "pattern": "^\\S+$"
           }
         },
         "required": [
