@@ -1,16 +1,10 @@
 import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-/** One recorded answer: its status, 200 unless said, its headers, and its body, JSON unless it is already text. */
 export interface Reply { status?: number; headers?: Partial<Record<string, string>>; body: unknown }
 
-/** A request the recorded client was asked, with the body it carried. */
 export interface Asked { method: string; url: string; body: string }
 
-/**
- * An HTTP client that answers each request with the next reply recorded for its method and URL, the last one again once
- * they are used up, and 404 for one not recorded, keeping every request it was asked.
- */
 export function recorded(replies: Record<string, Reply[]>): { layer: Layer.Layer<HttpClient.HttpClient>; asked: Asked[] } {
   const queues = new Map(Object.entries(replies).map(([key, list]) => [key, [...list]]));
   const asked: Asked[] = [];

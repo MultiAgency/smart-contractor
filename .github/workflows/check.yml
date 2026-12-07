@@ -53,6 +53,8 @@ jobs:
 
       - run: pnpm check
 
+      - run: pnpm lint
+
       - run: pnpm typecheck
 
       - run: pnpm test:deploy

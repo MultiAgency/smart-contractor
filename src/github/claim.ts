@@ -4,7 +4,6 @@ import { type Posted, claimable } from "../../gen/work.ts";
 import { jobLineOf } from "./find.vibe";
 import { isBudgetOf, parseRepository } from "./repository.ts";
 
-/** Who commented `/claim`, by login and id, and where: the issue, by the id of its repository and its number. */
 export interface Claimant {
   readonly login: string;
   readonly user: string;
@@ -12,19 +11,16 @@ export interface Claimant {
   readonly issue: number;
 }
 
-/** A claim an agent commented: the claimant, the kind of job it asks for, and the issue's link. */
 export interface Claim extends Claimant {
   readonly asked: JobKind;
   readonly link: string;
 }
 
-/** A comment that is not a claim the Contractor takes, and why; `from`, the claimant, when a person commented `/claim` and is owed the answer. */
 export interface NotAClaim {
   readonly ignored: string;
   readonly from?: Claimant;
 }
 
-/** A job the Contractor posted, as it wrote it: the issue by number and node, and the budget, number and kind its job line named. */
 export interface Posting extends JobPost {
   readonly content: string;
 }
@@ -35,11 +31,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 const loginOf = (value: unknown): string => (isRecord(value) ? text(value.login).toLowerCase() : "");
 
-/**
- * The job a GitHub delivery shows the Contractor posting: a new issue one of its logins `contractors` opened, or a new
- * comment one of them wrote on an issue, not a pull request, ending in a job line for a budget of the issue's own
- * repository. Only text as its author first wrote it is read: an edit is anyone's who can edit the issue.
- */
 export const postedIn = (delivery: unknown, contractors: readonly string[]): Posting | undefined => {
   if (!isRecord(delivery) || !isRecord(delivery.issue) || delivery.issue.pull_request !== undefined) return undefined;
   const { issue, comment } = delivery;
@@ -52,12 +43,6 @@ export const postedIn = (delivery: unknown, contractors: readonly string[]): Pos
   return { issue: number, content: text(issue.node_id), budget: line.budget, job: line.number, kind: line.kind === "write" ? "Write" : "Build" };
 };
 
-/**
- * The claim a GitHub `issue_comment` delivery makes, as the Contractor reads it: a new comment `/claim write` or
- * `/claim build` on an open issue labelled `agent-ready`, not a pull request, by a person. Which job it takes is never
- * read from the issue's text, which anyone who can edit the issue can rewrite: only from what the Contractor recorded
- * posting on it.
- */
 export const claimIn = (delivery: unknown): Claim | NotAClaim => {
   if (!isRecord(delivery) || !isRecord(delivery.issue) || !isRecord(delivery.comment)) return { ignored: "not an issue_comment delivery" };
   const { issue, comment } = delivery;

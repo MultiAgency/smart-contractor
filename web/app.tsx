@@ -1,32 +1,21 @@
-import { type ReactNode, createContext, use, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { type Books, type Sent, cents, describe, prefetchBooks, useBooks } from "./books.ts";
 import { config, hashscan } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
 import { type Issue, openJobIssues, prefetch, repositoryIssues, stage, useRead } from "./github.ts";
 import type { Wallet } from "./hedera.ts";
 import { CountMoney, CountNumber, Icon, type IconName, LiveDot, Scene, type SceneName } from "./alive.tsx";
-import { Link, usePath } from "./router.tsx";
+import { usePath } from "./navigation.ts";
+import { Link } from "./router.tsx";
 import { BudgetView, RepositoryJobsView } from "./public.tsx";
 import { Setup } from "./setup.tsx";
-import { Logo, Money, type StepState, errorText } from "./ui.tsx";
-import { CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable, agentColumn, byUrgency, checkColumn, rewardColumn, statusColumn, updatedColumn, workOf } from "./work.tsx";
-
-interface Account {
-  readonly repository: string;
-  readonly setRepository: (value: string) => void;
-  readonly repo: Repository | undefined;
-  readonly wallet: Wallet | undefined;
-  readonly connecting: StepState;
-  readonly connect: () => Promise<void>;
-}
-
-const AccountContext = createContext<Account | undefined>(undefined);
-
-export const useAccount = () => {
-  const account = use(AccountContext);
-  if (account === undefined) throw new Error("useAccount outside the app");
-  return account;
-};
+import { AccountContext, useAccount } from "./account.ts";
+import { errorText } from "./errors.ts";
+import { Logo, Money, type StepState } from "./ui.tsx";
+import { Input } from "./ui/fields.tsx";
+import { CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable } from "./work.tsx";
+import { agentColumn, checkColumn, rewardColumn, statusColumn, updatedColumn } from "./columns.tsx";
+import { byUrgency, workOf } from "./work-items.ts";
 
 const savedWalletSession = async (): Promise<boolean> => {
   if (Object.keys(localStorage).some((key) => key.startsWith("wc@"))) return true;
@@ -130,7 +119,7 @@ function WalletChip() {
     <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 text-sm">
       {repo !== undefined && <span className="truncate font-mono text-xs text-muted-foreground">{repo.owner}/{repo.name}</span>}
       {wallet === undefined ? (
-        <button type="button" className="action w-full px-3 py-2" onClick={connect} disabled={connecting.kind === "busy"}>
+        <button type="button" className="action w-full px-3 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>
           <Icon name="wallet" />
           {connecting.kind === "busy" ? "Waiting for wallet…" : "Connect wallet"}
         </button>
@@ -239,7 +228,7 @@ function Gate({ what }: { readonly what: string }) {
       <Scene name="setup" />
       <h2 className="font-medium">Choose a repository to see its {what}</h2>
       <form className="flex w-full flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (picked !== undefined) setRepository(typed.trim()); }}>
-        <input className="field flex-1 font-mono" placeholder="acme/widgets" aria-label="Repository" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <Input className="flex-1 font-mono" placeholder="acme/widgets" aria-label="Repository" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
         <button type="submit" className="action px-4 py-2" disabled={picked === undefined}>Show</button>
       </form>
       <p className="text-xs text-muted-foreground">A repository's books are public, so reading them needs no wallet. You connect one only to pay.</p>
@@ -278,9 +267,9 @@ const Quiet = ({ title, hint }: { readonly title: string; readonly hint: string 
 
 const failure = (read: { readonly kind: string; readonly error?: string; readonly retry?: () => void } | undefined) => (read?.kind === "failed" && read.error !== undefined && read.retry !== undefined ? { error: read.error, retry: read.retry } : undefined);
 
-export const issuesKey = (repo: Repository) => `${repo.owner}/${repo.name}`;
+const issuesKey = (repo: Repository) => `${repo.owner}/${repo.name}`;
 
-export const openIssuesKey = (repo: Repository) => `open:${repo.owner}/${repo.name}`;
+const openIssuesKey = (repo: Repository) => `open:${repo.owner}/${repo.name}`;
 
 function nextStep(books: Books, open: number | undefined): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
   if (books.kind !== "found") return undefined;
@@ -474,11 +463,11 @@ function Activity() {
 const eventTone: Record<string, string> = { retain: "bg-yellow", fund: "bg-yellow", commit: "bg-pink", passCheck: "bg-lime", merge: "bg-merged", release: "bg-lime", expire: "bg-destructive", stop: "bg-muted-foreground", close: "bg-muted-foreground", endPeriod: "bg-muted-foreground" };
 
 export function EventList({ log, limit }: { readonly log: readonly Sent[]; readonly limit?: number }) {
-  const newest = [...log].reverse().slice(0, limit);
+  const newest = log.map((sent, position) => ({ sent, position })).reverse().slice(0, limit);
   return (
     <ol className="stagger relative flex flex-col gap-1 rounded-2xl border border-border bg-card p-4 text-sm before:absolute before:top-7 before:bottom-7 before:left-[1.4rem] before:w-px before:bg-border">
-      {newest.map((sent, index) => (
-        <li key={index} className="relative flex gap-3 rounded-lg px-1 py-2 transition-colors hover:bg-muted/60">
+      {newest.map(({ sent, position }, index) => (
+        <li key={position} className="relative flex gap-3 rounded-lg px-1 py-2 transition-colors hover:bg-muted/60">
           <span aria-hidden="true" className={`relative z-10 mt-1 size-3 shrink-0 rounded-full ring-4 ring-card ${eventTone[sent.event.type] ?? "bg-foreground"} ${index === 0 ? "pop" : ""}`} />
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
             <span>{describe(sent)}</span>
@@ -500,7 +489,7 @@ function Settings() {
         <h2 className="font-medium">Repository</h2>
         <label className="flex max-w-md flex-col gap-1.5 text-sm">
           <span className="text-muted-foreground">The repository this browser works on</span>
-          <input className="field font-mono" placeholder="acme/widgets" value={repository} onChange={(e) => setRepository(e.target.value)} aria-invalid={repository !== "" && repo === undefined} />
+          <Input className="font-mono" placeholder="acme/widgets" value={repository} onChange={(e) => setRepository(e.target.value)} aria-invalid={repository !== "" && repo === undefined} />
         </label>
       </section>
       <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5 text-sm">
@@ -515,7 +504,7 @@ function Settings() {
   );
 }
 
-export const appRoutes: Record<string, () => ReactNode> = {
+const appRoutes: Record<string, () => ReactNode> = {
   "/app": () => <Overview />,
   "/app/setup": () => <Setup />,
   "/app/issues": () => <Issues />,

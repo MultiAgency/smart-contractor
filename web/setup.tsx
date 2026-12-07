@@ -1,12 +1,15 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, Coin, Icon, type IconName } from "./alive.tsx";
-import { PageTitle, useAccount } from "./app.tsx";
+import { useAccount } from "./account.ts";
+import { PageTitle } from "./app.tsx";
 import { config, hashscan } from "./config.ts";
 import { type Repository, type WorkPreview, budgetId, checkoutSignIn, currentBudgetId, fundBudget, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
 import { openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
-import { Money, type StepState, type Transaction, errorText } from "./ui.tsx";
+import { errorText } from "./errors.ts";
+import { Money, type StepState, type Transaction } from "./ui.tsx";
+import { Input, Textarea } from "./ui/fields.tsx";
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
 const VISIBILITY = "A public repository's work and money are public, like its code, and anyone can replay its books. A private repository is never shown to be a customer, and its budget is read only by you and the Contractor. Amounts still move on a public ledger: what is hidden is whose they are, not how much.";
@@ -46,13 +49,13 @@ function Row({ n, icon, title, hint, state, current, after, action, outcome, chi
 }
 
 function PaySheet({ open, onClose, onPay, busy, repository }: { readonly open: boolean; readonly onClose: () => void; readonly onPay: () => void; readonly busy: boolean; readonly repository: string }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (open && dialog.current?.open === false) dialog.current.showModal();
-    if (!open && dialog.current?.open === true) dialog.current.close();
+    if (open && dialogRef.current?.open === false) dialogRef.current.showModal();
+    if (!open && dialogRef.current?.open === true) dialogRef.current.close();
   }, [open]);
   return (
-    <dialog ref={dialog} onClose={onClose} aria-labelledby="pay-title" className="sheet m-auto w-[min(26rem,calc(100vw-2rem))] rounded-3xl border border-border bg-card p-0 text-foreground shadow-2xl">
+    <dialog ref={dialogRef} onClose={onClose} aria-labelledby="pay-title" className="sheet m-auto w-[min(26rem,calc(100vw-2rem))] rounded-3xl border border-border bg-card p-0 text-foreground shadow-2xl">
       <div className="flex flex-col gap-6 p-6">
         <div className="flex items-center justify-between">
           <p id="pay-title" className="flex items-center gap-2 text-sm font-medium">{open && <Coin className="size-8" spin />}Pay with x402</p>
@@ -116,7 +119,7 @@ function BudgetId({ id }: { readonly id: string }) {
     <p className="flex items-center gap-2 text-sm text-muted-foreground">
       Budget
       <span className="min-w-0 truncate font-mono text-foreground" title={id}>{head}</span>
-      <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-muted" onClick={() => navigator.clipboard.writeText(id).then(() => setCopied(true), () => undefined)}>
+      <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-muted" onClick={() => void navigator.clipboard.writeText(id).then(() => setCopied(true), () => undefined)}>
         {copied ? <><Check className="size-3 text-ok" />Copied</> : <><Icon name="copy" className="size-3" />Copy</>}
       </button>
     </p>
@@ -139,7 +142,10 @@ export function Setup() {
   const resolved = books.kind === "found" ? books.id : undefined;
   const retainerTx = books.kind === "found" ? books.log.find((sent) => sent.event.type === "retain")?.event.tx : undefined;
 
-  const id = repo === undefined ? undefined : budgetId(repo, new Date());
+  const [today] = useState(() => new Date());
+  const owner = repo?.owner;
+  const name = repo?.name;
+  const id = repo === undefined ? undefined : budgetId(repo, today);
   const amount = Number(budget);
   const amountValid = Number.isFinite(amount) && amount > 0;
   const fundedIn = fundedFor !== undefined && fundedFor.repository === repository ? fundedFor.transaction : undefined;
@@ -150,7 +156,7 @@ export function Setup() {
   useEffect(() => {
     if (wallet === undefined) return;
     let live = true;
-    usdcBalance(wallet.account).then((usdc) => live && setBalance(usdc ?? null));
+    void usdcBalance(wallet.account).then((usdc) => live && setBalance(usdc ?? null));
     return () => {
       live = false;
     };
@@ -158,7 +164,7 @@ export function Setup() {
 
   useEffect(() => {
     let live = true;
-    githubLink().then((found) => live && setGithub(found ?? null));
+    void githubLink().then((found) => live && setGithub(found ?? null));
     return () => {
       live = false;
     };
@@ -167,7 +173,7 @@ export function Setup() {
   useEffect(() => {
     setRetaining(ready);
     setFunding(ready);
-  }, [repo?.owner, repo?.name]);
+  }, [owner, name]);
 
   useEffect(() => {
     if (books.kind !== "found") return;
@@ -177,15 +183,15 @@ export function Setup() {
   }, [books]);
 
   useEffect(() => {
-    if (repo === undefined || funding.kind !== "done") return;
+    if (owner === undefined || name === undefined || funding.kind !== "done") return;
     let live = true;
-    openJobIssues(repo.owner, repo.name)
+    openJobIssues(owner, name)
       .then((issues) => live && setApproved(issues.filter((issue) => stage(issue) === "Open").length))
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [repo?.owner, repo?.name, funding.kind]);
+  }, [owner, name, funding.kind]);
 
   const retain = async () => {
     if (wallet === undefined || repo === undefined) return;
@@ -250,7 +256,7 @@ export function Setup() {
           </p>
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Repository
-            <input className="field font-mono" placeholder="acme/widgets" autoComplete="off" spellCheck={false} value={repository} onChange={(e) => setRepository(e.target.value)} aria-invalid={repository !== "" && repo === undefined} />
+            <Input className="font-mono" placeholder="acme/widgets" autoComplete="off" spellCheck={false} value={repository} onChange={(e) => setRepository(e.target.value)} aria-invalid={repository !== "" && repo === undefined} />
           </label>
           {id !== undefined && <BudgetId id={resolved ?? id} />}
           {repository !== "" && repo === undefined && <p className="text-sm text-destructive">Enter it as owner/repo</p>}
@@ -288,7 +294,7 @@ export function Setup() {
             hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : "A Hedera wallet such as HashPack, over WalletConnect."}
             state={connecting}
             current={current === 0}
-            action={<button type="button" className="action px-4 py-2" onClick={connect} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button>}
+            action={<button type="button" className="action px-4 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={wallet && (
               <span className="flex flex-wrap items-baseline gap-x-3">
                 <a className="font-mono text-foreground underline underline-offset-4" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>
@@ -316,7 +322,7 @@ export function Setup() {
             state={linkState}
             current={current === 2}
             after={retaining.kind === "done" ? "After step 2" : "After step 3"}
-            action={github === null || github === undefined ? <a className="action px-4 py-2" href={checkoutSignIn}>Link <span aria-hidden="true" className="nudge">→</span></a> : <button type="button" className="action px-4 py-2" onClick={link} disabled={linking.kind === "busy"}>Link <span aria-hidden="true" className="nudge">→</span></button>}
+            action={github === null || github === undefined ? <a className="action px-4 py-2" href={checkoutSignIn}>Link <span aria-hidden="true" className="nudge">→</span></a> : <button type="button" className="action px-4 py-2" onClick={() => void link()} disabled={linking.kind === "busy"}>Link <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={github && `@${github.login} funds from ${github.account}`}
           >
             {github !== null && github !== undefined && <p className="text-sm text-muted-foreground">Signs a message linking @{github.login} to {wallet?.account}.</p>}
@@ -329,16 +335,16 @@ export function Setup() {
             state={fundState}
             current={current === 3}
             after="After step 4"
-            action={<button type="button" className="action px-4 py-2" onClick={fund} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Fund" : "Record"}</button>}
+            action={<button type="button" className="action px-4 py-2" onClick={() => void fund()} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Fund" : "Record"}</button>}
             outcome="Funded and held in a smart contract."
           >
             <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">
               Budget, USDC
-              <input className="field" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} aria-invalid={!amountValid} />
+              <Input inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} aria-invalid={!amountValid} />
             </label>
             <label className="flex flex-col gap-1 text-sm font-medium">
               Goal for the period, optional
-              <textarea className="field" rows={2} maxLength={500} value={goal} onChange={(e) => setGoal(e.target.value)} />
+              <Textarea rows={2} maxLength={500} value={goal} onChange={(e) => setGoal(e.target.value)} />
             </label>
           </Row>
           <Row
@@ -370,7 +376,7 @@ export function Setup() {
           </div>
         </section>
       )}
-      <PaySheet open={paying} onClose={() => setPaying(false)} onPay={retain} busy={retaining.kind === "busy"} repository={repository} />
+      <PaySheet open={paying} onClose={() => setPaying(false)} onPay={() => void retain()} busy={retaining.kind === "busy"} repository={repository} />
     </>
   );
 }

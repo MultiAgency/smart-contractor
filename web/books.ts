@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { legacyBudgetId } from "../src/github/repository.ts";
-import { type Repository, budgetId, currentBudget, parseRepository } from "./contractor.ts";
-import { keep, stored } from "./github.ts";
+import { type Held, type Repository, budgetId, currentBudget, heldFor, parseRepository } from "./contractor.ts";
+import { type Read, keep, stored, useRead } from "./github.ts";
 
 export interface Job {
   readonly kind: string;
@@ -77,12 +77,10 @@ export const patience = 8000;
 interface Page {
   readonly budget: Budget;
   readonly log: readonly Sent[];
-  /** The link to the repository's board, once the Contractor made one. */
   readonly board: string | null;
 }
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
-/** A budget not shown to whoever asked, as a repository the App is not installed on is not: with the link to sign in while nobody is. */
 export interface Hidden {
   readonly kind: "hidden";
   readonly signIn: string | undefined;
@@ -162,7 +160,6 @@ export function budgetPage(id: string | null, now: Date): string {
   return repository !== undefined && id === budgetId(repository, now) && legacyBudgetId(repository, now) === undefined ? `/r/${repository.owner}/${repository.name}` : `/r?id=${encodeURIComponent(id)}`;
 }
 
-/** A job the Contractor posted on a repository, where it stands, as the repository's page shows it. */
 export interface ShownJob {
   readonly budget: string;
   readonly job: number;
@@ -176,7 +173,6 @@ export interface ShownJob {
   readonly paid: string | null;
 }
 
-/** A repository's jobs: shown, or to be signed in for, or not shown to whoever is signed in. */
 export type RepositoryJobs = { readonly kind: "shown"; readonly jobs: readonly ShownJob[] } | { readonly kind: "sign in"; readonly signIn: string } | { readonly kind: "hidden" };
 
 // spec/index.md, "Story: See where each job stands"
@@ -190,3 +186,5 @@ export async function repositoryJobs(repository: Repository): Promise<Repository
   if (!answer.ok || body.jobs === undefined) throw new Error(`The Contractor answered ${answer.status}`);
   return { kind: "shown", jobs: body.jobs };
 }
+
+export const useHeld = (id: string | undefined): Read<Held> | undefined => useRead(id === undefined ? undefined : () => heldFor(id), `refunds:${id ?? ""}`);

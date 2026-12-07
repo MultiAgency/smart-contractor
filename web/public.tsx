@@ -1,15 +1,19 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { JobKind } from "../gen/index.ts";
-import { CountMoney, Coin, Check, Icon, type IconName, LiveDot, LostCrate, Timeline } from "./alive.tsx";
-import { Chips, Empty, EventList, Failed, ListSkeleton, StagePill, TestnetBar } from "./app.tsx";
-import { type Books, type ShownJob, budgetPage, cents, repositoryJobs, repositoryOfBudget, untouched, useBooks } from "./books.ts";
+import { CountMoney, Coin, Icon, type IconName, LiveDot, LostCrate, Timeline } from "./alive.tsx";
+import { Empty, EventList, Failed, ListSkeleton, StagePill, TestnetBar } from "./app.tsx";
+import { type Books, type ShownJob, budgetPage, cents, repositoryJobs, repositoryOfBudget, untouched, useBooks, useHeld } from "./books.ts";
 import { config, hashscan } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
 import { type Issue, bullets, jobOf, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
-import { Refunds, Stop, useHeld } from "./refunds.tsx";
-import { Link, navigate } from "./router.tsx";
+import { Refunds, Stop } from "./refunds.tsx";
+import { navigate } from "./navigation.ts";
+import { Link } from "./router.tsx";
 import { Money, Shell } from "./ui.tsx";
-import { type Column, Copy, CountChips, Drawer, Search, WorkDetail, WorkTable, claimCommand, rewardColumn, updatedColumn, workOf } from "./work.tsx";
+import { Checkbox, Input } from "./ui/fields.tsx";
+import { type Column, Copy, CountChips, Drawer, Search, WorkDetail, WorkTable } from "./work.tsx";
+import { rewardColumn, updatedColumn } from "./columns.tsx";
+import { claimCommand, workOf } from "./work-items.ts";
 
 function Page({ children, wide = false }: { readonly children: ReactNode; readonly wide?: boolean }) {
   return (
@@ -102,7 +106,6 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
 }
 
 // spec/index.md, "Story: See where each job stands"
-/** Every job the Contractor posted on `repository`, in any week, by its column: its issue, the pull request whose merge counted for it, and the payment of its fee. */
 export function RepositoryJobsView({ repository }: { readonly repository: Repository }) {
   const read = useRead(() => repositoryJobs(repository), `jobs:${repository.owner}/${repository.name}`);
   return (
@@ -172,7 +175,7 @@ export function RepoPage({ owner, repo }: { readonly owner?: string; readonly re
           <>
             <h1 className="text-title font-light tracking-display">Find a repository</h1>
             <form className="flex flex-col gap-3 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (picked !== undefined) navigate(`/r/${picked.owner}/${picked.name}`); }}>
-              <input className="field font-mono sm:w-80" placeholder="acme/widgets" aria-label="Repository" value={typed} onChange={(e) => setTyped(e.target.value)} />
+              <Input className="font-mono sm:w-80" placeholder="acme/widgets" aria-label="Repository" value={typed} onChange={(e) => setTyped(e.target.value)} />
               <button type="submit" className="action self-start px-4 py-2" disabled={picked === undefined}>Show this week's budget</button>
             </form>
           </>
@@ -272,7 +275,7 @@ function ClaimCard({ issue, kind }: { readonly issue: Issue; readonly kind: JobK
 }
 
 function Checks({ lines }: { readonly lines: readonly string[] }) {
-  const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
+  const [ticked, setTicked] = useState<ReadonlySet<number>>(() => new Set());
   const toggle = (index: number) => setTicked((current) => {
     const next = new Set(current);
     if (!next.delete(index)) next.add(index);
@@ -286,10 +289,9 @@ function Checks({ lines }: { readonly lines: readonly string[] }) {
       </div>
       <ul className="stagger flex flex-col divide-y divide-border rounded-2xl border border-border bg-card">
         {lines.map((line, index) => (
-          <li key={index}>
+          <li key={line}>
             <label className="flex cursor-pointer gap-3 p-4 text-sm transition-colors hover:bg-muted/50">
-              <input type="checkbox" className="peer sr-only" checked={ticked.has(index)} onChange={() => toggle(index)} />
-              <span aria-hidden="true" className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border transition-colors peer-focus-visible:outline-2 ${ticked.has(index) ? "border-foreground bg-lime" : "border-border"}`}>{ticked.has(index) && <Check className="size-3" />}</span>
+              <Checkbox checked={ticked.has(index)} onChange={() => toggle(index)} />
               <span className={ticked.has(index) ? "text-muted-foreground line-through decoration-border" : ""}>{plain(line)}</span>
             </label>
           </li>

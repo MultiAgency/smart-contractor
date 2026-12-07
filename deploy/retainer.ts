@@ -29,7 +29,6 @@ const EVM_ALIAS = /^\d+\.\d+\.([0-9a-fA-F]{40})$/;
 
 const mirrorFor = (env: RetainerEnv) => mirrorNode(env.MIRROR_NODE ?? mirrorNodeUrlForNetwork(env.NETWORK as Network));
 
-/** The payer's account as `0.0.N`, the form the client account's funder is read in: an EVM alias resolved through the mirror node. */
 const accountOf = async (env: RetainerEnv, payer: string): Promise<string | undefined> => {
   const alias = EVM_ALIAS.exec(payer);
   return alias === null ? payer : mirrorFor(env).accountAt(`0x${alias[1].toLowerCase()}`);

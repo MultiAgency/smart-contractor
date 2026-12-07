@@ -10,14 +10,12 @@ function brief(candidate: Found) {
   return { source: candidate.source, link: candidate.link, title: candidate.title }
 }
 
-/** `find-work`'s answer: one candidate per signal, each with its source and link. */
 export effect function findWorkReport(input: string, labels: readonly string[]) {
   const slug = try slugOf(input)
   const { snapshot, candidates, warnings } = try found(slug, labels, try tokenAccount(), undefined)
   return { repository: slug, branch: snapshot.branch, candidates: candidates.map(brief), warnings }
 }
 
-/** The options `write-issues` takes. */
 export interface WriteOptions {
   readonly labels: readonly string[]
   readonly goal: string
@@ -28,10 +26,8 @@ export interface WriteOptions {
   readonly bundles: string
 }
 
-/** The bundles could not be saved in their directory, so no issue is posted. */
 export error Unsaved { dir: string; reason: string }
 
-/** Saves each issue's bundle in `dir`, named by its completion ID and readable by its owner alone, and answers where. */
 effect function saveBundles(dir: string, issues: readonly Issue[]) {
   const fs = try FileSystem.FileSystem
   const path = try Path.Path
@@ -47,11 +43,6 @@ effect function saveBundles(dir: string, issues: readonly Issue[]) {
   return saved
 }
 
-/**
- * `write-issues`' answer: the issues written, those posted with their number and link, where each issue's bundle is
- * saved, and the candidates reported instead. With `post`, nothing is read or written before a token to post with and
- * the budget's paid retainer are found, and each bundle is saved before any issue is posted.
- */
 export effect function writeIssuesReport(input: string, options: WriteOptions) {
   const slug = try slugOf(input)
   const standing = options.post ? try readyToPost(slug, options.budget) : { retainer: 0, status: "" }
@@ -70,7 +61,6 @@ export effect function writeIssuesReport(input: string, options: WriteOptions) {
   }
 }
 
-/** `write-issues`' answer as Markdown: each issue posted by its number and link, or each written in full, then what was reported instead. */
 export function markdown(report: {
   readonly posted: readonly { readonly number: number; readonly link: string; readonly title: string }[]
   readonly issues: readonly { readonly title: string; readonly labels: readonly string[]; readonly body: string }[]
@@ -83,10 +73,8 @@ export function markdown(report: {
   return [...written, refused.length > 0 ? `# Reported, not written\n\n${refused.join("\n")}` : ""].filter((part) => part !== "").join("\n\n---\n\n")
 }
 
-/** The file named is not a bundle `write-issues` saved: it cannot be read, or does not hold one. */
 export error NoBundle { file: string; reason: string }
 
-/** `verify-issue`'s answer: whether the bundle proves the issue a GitHub link names, and if not, the first check that failed. */
 export effect function verifyIssueReport(link: string, file: string) {
   const fs = try FileSystem.FileSystem
   const text = try Effect.mapError(fs.readFileString(file), (error) => new NoBundle({ file, reason: error.message }))

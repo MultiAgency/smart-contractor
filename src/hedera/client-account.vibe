@@ -5,71 +5,46 @@ import { type ContractLog, fromBase64, mirrorNode, toBase64 } from "./mirror.ts"
 import type { Operator } from "./operator.vibe"
 import { type AccountAt, type AccountBudget, type ClientAccountSettings, budgetsData, clientAccountsIn, accountBudgetOf, accountSettledOf, evmAddress, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
 
-/** The topic of a client account's `Funded(bytes32 indexed budgetKey, address indexed customer, uint64 amount, uint64 periodEnd)`: the keccak-256 of that signature. */
 export const FUNDED = "0x42f714e74dfd5b4c6381a5b2fcd57cee62b8cf60405b37c44c64d73674f55c3b"
 
-/** The topic of a client account's `Stopped(bytes32 indexed budgetKey, address indexed customer)`: the keccak-256 of that signature. */
 export const STOPPED = "0xc167316d53fbdff5ab2c8e45514426acd104c84efb1e239fe4b517ebb32ba88e"
 
-/** A budget stopped in a known client account, as its confirmed `Stopped` event says: in which account, by which account and from which EVM address. */
 export interface Stopping {
   readonly transaction: string
   readonly account: string
   readonly stopper: string
-  /** The EVM address the stopper called the client account from: only the budget it funded from there is stopped. */
   readonly stopperAddress: string
 }
 
-/** A budget funded in the current client account, as its confirmed `Funded` event says: by which account, how many cents, until which moment, in seconds since the epoch. */
 export interface Funding {
   readonly transaction: string
-  /** The client account funded: the current one. */
   readonly account: string
   readonly funder: string
-  /** The EVM address the funder called the client account from, which keys the budget there. */
   readonly funderAddress: string
   readonly cents: number
   readonly periodEnd: number
 }
 
-/** The mirror node does not have the transaction yet: it may still reach consensus. */
 export error Unconfirmed { transaction: string }
 
-/**
- * The transaction is not one that funded the budget in the current client account, in whole cents, from an account Hedera knows;
- * `ofBudget` when it did emit the budget's `Funded` event, so that the reason tells of the budget's own funding.
- */
 export error NotFunding { reason: string; ofBudget: boolean }
 
-/** The transaction is not one that stopped the budget in a known client account, from an account Hedera knows. */
 export error NotStopping { reason: string }
 
-/** The mirror node could not be asked: nothing is known. */
 export error Unreachable { reason: string }
 
-/** Reads, from the mirror node, the client accounts the Contractor knows: the current one, which new budgets fund, and each retired one still holding budgets. */
 export interface ClientAccounts {
-  /** The current client account, then the retired ones. */
   readonly known: readonly AccountAt[]
-  /** How a transaction funded the budget keyed `budget` in the current client account. */
   funding(budget: string, transaction: string): Funding!(Unconfirmed | NotFunding | Unreachable)
-  /** How a transaction stopped the budget keyed `budget` in a known client account. */
   stopping(budget: string, transaction: string): Stopping!(Unconfirmed | NotStopping | Unreachable)
-  /** The known client account that holds the customer's budget, funded at any time, or undefined where none does. */
   holding(customer: string, budget: string): (AccountAt | undefined)!Unreachable
-  /** The ERC-8183 job the client account opened for a job of the customer's budget, or 0 where it opened none. */
   jobId(at: AccountAt, customer: string, budget: string, job: number): bigint!Unreachable
-  /** Whether the client account has settled a job of the customer's budget, booking its fee released or refunded, whoever settled it. */
   settled(at: AccountAt, customer: string, budget: string, job: number): boolean!Unreachable
-  /** The customer's budget as the client account holds it now, whoever last changed it. */
   budget(at: AccountAt, customer: string, budget: string): AccountBudget!Unreachable
-  /** The ERC-8183 status of a job, and when it expires, in seconds since the epoch, as the account's kernel answers `getJob`. */
   kernelJob(at: AccountAt, jobId: bigint): { readonly status: number; readonly expiredAt: number }!Unreachable
-  /** The address an agent's account calls a contract from, which an ERC-8183 job must name as its provider for the agent to submit it; undefined for an account Hedera does not know. */
   addressOf(account: string): (string | undefined)!Unreachable
 }
 
-/** What reading the client accounts takes: the network, the accounts, and a mirror node in place of the network's own. */
 export interface ClientAccountConfig extends ClientAccountSettings {
   readonly NETWORK: string
   readonly MIRROR_NODE?: string
@@ -81,17 +56,14 @@ const DATA = /^0x([0-9a-f]{64})([0-9a-f]{64})$/i
 const ADDRESS_TOPIC = /^0x0{24}([0-9a-f]{40})$/i
 const UNFUNDED = 0
 
-/** The event `topic` of client account `account` for the budget keyed `budget`, among the events of a transaction, if it emitted one. */
 function eventOf(logs: readonly ContractLog[], topic: string, account: string, budget: string): ContractLog | undefined {
   return logs.find((log) => log.contract_id === account && log.topics[0]?.toLowerCase() === topic && log.topics[1]?.toLowerCase() === `0x${budget}`)
 }
 
-/** A 32-byte word of an event's data, as a number: `hex` is 64 hex digits, so it always is one. */
 function word(hex: string) {
   return orDie(Effect.try(() => BigInt(`0x${hex}`)))
 }
 
-/** MultiAgency's client accounts on Hedera, read through the mirror node, or undefined where none is configured. */
 export function hederaClientAccounts(config: ClientAccountConfig): ClientAccounts | undefined {
   const known = clientAccountsIn(config)
   const current = known[0]
@@ -175,37 +147,23 @@ export function hederaClientAccounts(config: ClientAccountConfig): ClientAccount
   }
 }
 
-/** A call the Contractor makes as its operator on the client account holding a budget: `commit`, `complete`, `settle` or `refundUncommitted`. */
 export interface AccountCall {
   readonly label: string
-  /** The client account called. */
   readonly contract: string
   readonly data: string
   readonly gas: number
 }
 
-/**
- * A client account call signed under a transaction id fixed from now on, kept before it is first sent: sending it again can
- * never run it twice, because Hedera runs a transaction id at most once.
- */
 export interface SignedCall extends AccountCall {
   readonly transaction: string
-  /** The signed transaction, base64. */
   readonly bytes: string
-  /** When the transaction can no longer reach consensus, in ms since the epoch. */
   readonly expires: number
 }
 
-/**
- * Done: the call ran and succeeded. Reverted: it ran and the client account refused it, so sending it again changes nothing.
- * Failed: it never ran and never will, so a new one may be signed. Pending: not known yet; send it again later.
- */
 export type CallOutcome = "done" | "reverted" | "failed" | "pending"
 
-/** The network could not be asked, or the transaction not signed: nothing is known, and the call is tried again later. */
 export error Unsent { reason: string }
 
-/** Calls a client account as its Contractor, the operator. */
 export interface AccountWriter {
   sign(call: AccountCall): SignedCall!Unsent
   send(signed: SignedCall): CallOutcome!Unsent
@@ -213,7 +171,6 @@ export interface AccountWriter {
 
 const VALID_SECONDS = 180
 
-/** The client accounts, called as the operator, or undefined where `CLIENT_ACCOUNT_CONTRACT`, `COMMERCE_CONTRACT` or the operator is not configured: build fees then wait. */
 export function hederaAccountWriter(config: ClientAccountConfig, operator: Operator | undefined): AccountWriter | undefined {
   const { NETWORK, MIRROR_NODE } = config
   if (clientAccountsIn(config).length === 0 || operator === undefined) return undefined

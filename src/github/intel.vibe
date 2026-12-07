@@ -3,7 +3,6 @@ import type { TdxQuoteVerificationResult } from "@nearai/inference-sdk/node"
 import { getCollateralFromPcs, verify } from "@phala/dcap-qvl"
 import { hexToBytes } from "@noble/hashes/utils.js"
 
-/** What Intel's PCS gave to verify a TDX quote: its certificate chains, revocation lists, TCB info and QE identity, as fetched. */
 export schema Collateral {
   pck_crl_issuer_chain: string
   root_ca_crl: number[] | string
@@ -16,10 +15,8 @@ export schema Collateral {
   qe_identity_signature: number[] | string
 }
 
-/** Intel's PCS gave no collateral for a quote. */
 export error NoCollateral { reason: string }
 
-/** The collateral Intel's PCS gives now for a TDX quote, as the SDK fetches it to verify the quote now. */
 export effect function collateralOf(quote: string) {
   const bytes = try Effect.try({ try: () => hexToBytes(quote), catch: () => new NoCollateral({ reason: "the quote is not hex" }) })
   return try tryPromise({ try: () => getCollateralFromPcs(bytes), catch: (error) => new NoCollateral({ reason: error instanceof Error ? error.message : String(error) }) })
@@ -27,10 +24,8 @@ export effect function collateralOf(quote: string) {
 
 function owned(bytes: readonly number[] | string): number[] | string { return typeof bytes === "string" ? bytes : [...bytes] }
 
-/** A quote did not verify against the collateral kept for it, as of the time it was kept. */
 export error Unverified { reason: string }
 
-/** What the SDK's own TDX verifier answers for a quote, from the collateral kept for it, as of `at` (unix seconds). */
 effect function verifiedAsOf(quote: string, kept: Collateral | undefined, at: number) {
   if (kept === undefined) throw new Unverified({ reason: "no collateral was kept for this quote" })
   const collateral = { ...kept, root_ca_crl: owned(kept.root_ca_crl), pck_crl: owned(kept.pck_crl), tcb_info_signature: owned(kept.tcb_info_signature), qe_identity_signature: owned(kept.qe_identity_signature) }
@@ -47,21 +42,17 @@ effect function verifiedAsOf(quote: string, kept: Collateral | undefined, at: nu
   } satisfies TdxQuoteVerificationResult
 }
 
-/** A TDX quote verifier for the SDK that checks each quote against the collateral kept for it, as of `at`, with no network. */
 export function asOf(collateral: ReadonlyMap<string, Collateral>, at: number) {
   return (quote: string) => runPromise(verifiedAsOf(quote, collateral.get(quote), at))
 }
 
-/** The collateral kept for a model's report: for its own quote, and for its compose manager's when it has one. */
 export schema Kept { model: Collateral; composeManager?: Collateral }
 
-/** Each quote of a model's report, with the collateral kept for it. */
 export function byQuote(report: { readonly intelQuote: string; readonly composeManagerAttestation?: { readonly intelQuote: string } }, kept: Kept): ReadonlyMap<string, Collateral> {
   const manager = report.composeManagerAttestation
   return new Map([[report.intelQuote, kept.model], ...(manager === undefined || kept.composeManager === undefined ? [] : [[manager.intelQuote, kept.composeManager] as const])])
 }
 
-/** The collateral Intel's PCS gives now for each quote of a model's report. */
 export effect function keptFor(report: { readonly intelQuote: string; readonly composeManagerAttestation?: { readonly intelQuote: string } }) {
   const model = try collateralOf(report.intelQuote)
   const manager = report.composeManagerAttestation

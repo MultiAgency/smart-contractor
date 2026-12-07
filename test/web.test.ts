@@ -74,9 +74,9 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
   it("pays into the budget under its old name only when that one holds this week's retainer, reading both names at once", async () => {
     const week49 = new Date("2026-12-04T12:00:00Z");
     const asked: string[] = [];
-    const reader = (retainers: Record<string, number>) => async (id: string) => {
+    const reader = (retainers: Record<string, number>) => (id: string) => {
       asked.push(id);
-      return { budget: { retainer: retainers[id] ?? 0 } };
+      return Promise.resolve({ budget: { retainer: retainers[id] ?? 0 } });
     };
     expect((await currentBudget(repository("acme/app"), week49, reader({ "acme-app-2026-49": 800 }))).id).toBe("acme-app-2026-49");
     expect((await currentBudget(repository("acme/app"), week49, reader({}))).id).toBe("acme.app-2026-49");
@@ -97,7 +97,7 @@ describe('Pay the retainer from the landing page (spec/index.md, "Story: Pay the
     const [submitted] = proto.TransactionList.decode(transfer.toBytes()).transactionList;
     const submittedBody = proto.SignedTransaction.decode(submitted.signedTransactionBytes!).bodyBytes;
     const body = (transfer as unknown as { _makeTransactionBody(node: AccountId): proto.ITransactionBody })._makeTransactionBody(node);
-    expect(Buffer.from(proto.TransactionBody.encode(body).finish()).toString("hex")).toBe(Buffer.from(submittedBody!).toString("hex"));
+    expect(Buffer.from(proto.TransactionBody.encode(body).finish()).toString("hex")).toBe(Buffer.from(submittedBody).toString("hex"));
   });
 });
 

@@ -28,7 +28,7 @@ export const config = {
   hcsTopic: import.meta.env.VITE_HCS_TOPIC ?? "",
   clientAccountContract: import.meta.env.VITE_CLIENT_ACCOUNT_CONTRACT ?? "",
   clientAccountAddress: import.meta.env.VITE_CLIENT_ACCOUNT_ADDRESS ?? "",
-  retiredClientAccounts: (import.meta.env.VITE_RETIRED_CLIENT_ACCOUNTS ?? "").split(",").filter((id: string) => id !== ""),
+  retiredClientAccounts: (import.meta.env.VITE_RETIRED_CLIENT_ACCOUNTS ?? "").split(",").filter((id) => id !== ""),
   multiAgencyAccount: import.meta.env.VITE_MULTIAGENCY_ACCOUNT ?? "",
   contractorLogin: import.meta.env.VITE_CONTRACTOR_LOGIN ?? "",
   retainer: { usdc: 8, per: "week" },

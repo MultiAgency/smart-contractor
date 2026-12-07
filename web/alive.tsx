@@ -80,9 +80,9 @@ export type IconName = keyof typeof icons;
 export function Icon({ name, className = "size-4" }: { readonly name: IconName; readonly className?: string }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" className={`ico shrink-0 overflow-visible ${className}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      {(icons[name] as readonly Part[]).map((part, index) => (
+      {(icons[name] as readonly Part[]).map((part) => (
         <path
-          key={index}
+          key={part.d}
           d={part.d}
           className={part.move === undefined ? undefined : "ico-move"}
           style={part.move === undefined ? undefined : ({ "--to": part.move } as CSSProperties)}
@@ -97,13 +97,10 @@ export function Icon({ name, className = "size-4" }: { readonly name: IconName; 
 
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export function useCountUp(target: number, ms = 700): number {
+function useCountUp(target: number, ms = 700): number {
   const [shown, setShown] = useState(() => (reduced() ? target : 0));
   useEffect(() => {
-    if (reduced()) {
-      setShown(target);
-      return;
-    }
+    if (reduced()) return;
     let frame = 0;
     const start = performance.now();
     const from = 0;
@@ -115,7 +112,7 @@ export function useCountUp(target: number, ms = 700): number {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [target, ms]);
-  return shown;
+  return reduced() ? target : shown;
 }
 
 export function CountMoney({ usdc, className }: { readonly usdc: number; readonly className?: string }) {
@@ -156,7 +153,7 @@ export function Check({ className = "size-3.5" }: { readonly className?: string 
 
 const Lines = ({ widths }: { readonly widths: readonly string[] }) => (
   <div className="flex flex-col gap-1.5">
-    {widths.map((width, index) => <span key={index} className="h-1.5 rounded-full bg-muted" style={{ width }} />)}
+    {widths.map((width) => <span key={width} className="h-1.5 rounded-full bg-muted" style={{ width }} />)}
   </div>
 );
 
