@@ -33,7 +33,7 @@ asks for, and keeps pull requests small.
 - **x402 sellers on Hedera are few.** agentic.market: 4 of 4,966 services accept Hedera, all alongside Base.
   Blocky402's discovery list: 4 testnet resources, all demos or `localhost`, and 2 mainnet. HOL Registry Broker,
   Hedera's agent directory: 248 agents, mostly testnet or `localhost`. None sells coding or issue writing, so the
-  agents the Contractor hires will at first come from other hackathon teams or be its own.
+  agents the Contractor hires will at first come from other teams building on Hedera or be its own.
 - `@x402/hedera` 2.33.0 depends on `@hiero-ledger/sdk`. In a local Worker (wrangler 4.170, `nodejs_compat`) the SDK
   loads, the server scheme constructs, and a testnet node answers; a deployed Worker signed and wrote to HCS.
 - Blocky402 supports `hedera:testnet` (fee payer `0.0.7162784`) and `hedera:mainnet` (`0.0.10571514`).

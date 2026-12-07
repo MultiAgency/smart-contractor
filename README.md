@@ -10,7 +10,7 @@ Live on Hedera testnet at **https://multiagency.services** as a pilot. A reposit
 fees are held in escrow as ERC-8183 jobs, and write and starter fees are paid in USDC automatically, each once its
 check passed and the customer merged it. What comes next is on the [project board](https://github.com/orgs/MultiAgency/projects/7).
 
-By [MultiAgency](https://github.com/MultiAgency) · ETHGlobal hackathon · Continuity track
+By [MultiAgency](https://github.com/MultiAgency)
 
 ## How it works
 
@@ -337,9 +337,9 @@ it.
 - A pull request keeps `pnpm check` green, and says which issue it closes.
 - Secrets go in `.dev.vars` (ignored by git) or Alchemy secrets, never in the repository.
 
-## Pre-existing work
+## Built on
 
-Everything in this repository was made during the hackathon. It builds on our earlier
+Smart Contractor builds on our earlier
 [x402 gateway](https://github.com/MultiAgency/x402-gateway) (as of commit `f2c05fb`, 2026-11-26), and on
 [Vibestack](https://github.com/lalalune/vibestack) (MIT), whose `order` example the project was scaffolded from.
 
@@ -349,6 +349,4 @@ Everything in this repository was made during the hackathon. It builds on our ea
 
 ## Docs
 
-- [docs/plan.md](docs/plan.md): what the prize requires, the order of work, risks.
 - [docs/research.md](docs/research.md): who does this already, and building on Hedera.
-- [docs/ai-usage.md](docs/ai-usage.md): where and how AI tools were used.
