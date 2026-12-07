@@ -219,7 +219,7 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>A retainer and its budget share one id: the repository and the ISO week, lower-cased, at most 64 characters.</P>
-            <Code title="budget id" code={"<owner>-<repo>-<yyyy-ww>\n\nmultiagency-smart-contractor-2026-49"} />
+            <Code title="budget id" code={"<owner>.<repo>-<yyyy-ww>\n\nmultiagency.smart-contractor-2026-50"} />
             <P>A repository name too long to fit keeps its prefix and a hash of its full name, so the week is never cut and two long names never collide.</P>
           </>
         ),

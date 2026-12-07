@@ -26,11 +26,6 @@ const budgetBody = async (id: string) => {
 
 export const currentBudgetId = async (repository: Repository, date: Date): Promise<string> => (await currentBudget(repository, date, budgetBody)).id;
 
-export async function budgetStanding(id: string): Promise<{ readonly retainer: number; readonly funded: number }> {
-  const body = await budgetBody(id);
-  return { retainer: (body?.budget?.retainer ?? 0) / 100, funded: (body?.budget?.funded ?? 0) / 100 };
-}
-
 export async function usdcBalance(account: string): Promise<number | undefined> {
   const read = await fetch(`${config.network.mirror}/api/v1/accounts/${encodeURIComponent(account)}/tokens?token.id=${config.network.usdc}`).catch(() => undefined);
   const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly tokens?: readonly { readonly balance?: number }[] } | undefined) : undefined;
@@ -155,13 +150,6 @@ export async function githubLink(): Promise<{ readonly login: string; readonly a
   if (answer === undefined || !answer.ok) return undefined;
   const body = (await answer.json().catch(() => undefined)) as { readonly login?: unknown; readonly account?: unknown } | undefined;
   return typeof body?.login === "string" ? { login: body.login, account: typeof body.account === "string" ? body.account : undefined } : undefined;
-}
-
-export async function githubSession(): Promise<string | undefined> {
-  const answer = await fetch("/api/github/session", { credentials: "same-origin" }).catch(() => undefined);
-  if (answer === undefined || !answer.ok) return undefined;
-  const body = (await answer.json().catch(() => undefined)) as { readonly login?: unknown } | undefined;
-  return typeof body?.login === "string" ? body.login : undefined;
 }
 
 export async function linkAccount(wallet: Wallet): Promise<void> {
