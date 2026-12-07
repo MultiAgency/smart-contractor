@@ -208,8 +208,8 @@ export function dependenciesRead(snapshot: Snapshot, most: number | undefined): 
   return { read, unread, warnings: unread > 0 ? [`Showing work from the first ${read.length} of ${named.length} dependencies.`] : [] }
 }
 
-export effect function found(slug: Slug, labels: readonly string[], contractor: string | undefined, most: number | undefined) {
-  const snapshot = try readRepository(slug, contractor)
+export effect function found(slug: Slug, labels: readonly string[], contractors: readonly string[], most: number | undefined) {
+  const snapshot = try readRepository(slug, contractors)
   const named = dependenciesRead(snapshot, most)
   const published = try publishedVersions(named.read)
   const advisories = try advisoriesOf(published)

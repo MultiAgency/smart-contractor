@@ -2507,7 +2507,7 @@ const preview = async (request: Request, match: RegExpExecArray, env: SmartContr
   if (!known) await kept.admitted(user.id);
   const cached = await kept.preview();
   if (cached !== undefined) return { status: 200, body: cached };
-  const work = Effect.provide(findWorkIn(slug as Slug, [], env.CONTRACTOR_LOGIN ?? `${env.GITHUB_APP_SLUG}[bot]`, PREVIEW_DEPENDENCIES), NpmRegistry);
+  const work = Effect.provide(findWorkIn(slug as Slug, [], contractors(env), PREVIEW_DEPENDENCIES), NpmRegistry);
   const read = await readGitHub(env, repository.installation, work);
   if (!read.ok) return read.answer;
   const candidates = read.value.candidates.map(({ source, link, title }) => ({ source, link, title }));

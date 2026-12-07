@@ -1,10 +1,46 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "Story: Post issues"
 import { postCount } from "../../gen/work.effect.vibe"
 import { type Found, found, postedJobs } from "../../src/github/find.vibe"
-import { readIssue, slugOf, tokenAccount } from "../../src/github/github.vibe"
+import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { appJwt } from "../../src/github/app-jwt.ts"
+import { GitHubAccess, NoApp, NotInstalled, Unreadable, appSlug, contractorLogins, decoded, readIssue, slugOf, tokenAccount } from "../../src/github/github.vibe"
 import { postIssues, readyToPost } from "../../src/github/post.vibe"
 import { prove } from "../../src/github/prove.vibe"
 import { Bundle, type Issue, writeIssues } from "../../src/github/write.vibe"
+
+schema InstallationReply { id: number }
+schema MintedReply { token: string }
+
+const api = "https://api.github.com"
+
+export function GitHubFromApp(repository: string) {
+  return Layer.effect(GitHubAccess, effect {
+    const slug = try slugOf(repository)
+    const id = Option.getOrUndefined(try Config.option(Config.String("GITHUB_APP_ID")))
+    const key = Option.getOrUndefined(try Config.option(Config.Redacted("GITHUB_APP_PRIVATE_KEY")))
+    if (id === undefined || key === undefined) throw new NoApp({ reason: "set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY in .env" })
+    const jwt = try Effect.tryPromise({ try: () => appJwt(id, Redacted.value(key)), catch: (error) => new NoApp({ reason: `GITHUB_APP_PRIVATE_KEY cannot sign: ${String(error)}` }) })
+    const asApp = effect (request: HttpClientRequest.HttpClientRequest) => {
+      const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "smart-contractor" }
+      const response: HttpClientResponse.HttpClientResponse = try Effect.mapError(HttpClient.execute(HttpClientRequest.bearerToken(HttpClientRequest.setHeaders(request, headers), jwt)), (error) => new Unreadable({ url: request.url, reason: error.message }))
+      return response
+    }
+    const installationUrl = `${api}/repos/${slug}/installation`
+    const installed = try asApp(HttpClientRequest.get(installationUrl))
+    if (installed.status === 404) throw new NotInstalled({ slug, app: try appSlug })
+    if (installed.status !== 200) throw new Unreadable({ url: installationUrl, reason: `status ${installed.status}` })
+    const installation = (try decoded(installationUrl, installed, InstallationReply)).id
+    const mintUrl = `${api}/app/installations/${installation}/access_tokens`
+    const minted = try asApp(HttpClientRequest.post(mintUrl))
+    if (minted.status !== 201) throw new Unreadable({ url: mintUrl, reason: `status ${minted.status}` })
+    const token = (try decoded(mintUrl, minted, MintedReply)).token
+    return { api, token }
+  })
+}
+
+effect function ours(throughApp: boolean) {
+  return [...(try contractorLogins), ...(throughApp ? [] : [try tokenAccount()].filter((login) => login !== undefined))]
+}
 
 function brief(candidate: Found) {
   return { source: candidate.source, link: candidate.link, title: candidate.title }
@@ -12,7 +48,7 @@ function brief(candidate: Found) {
 
 export effect function findWorkReport(input: string, labels: readonly string[]) {
   const slug = try slugOf(input)
-  const { snapshot, candidates, warnings } = try found(slug, labels, try tokenAccount(), undefined)
+  const { snapshot, candidates, warnings } = try found(slug, labels, try ours(false), undefined)
   return { repository: slug, branch: snapshot.branch, candidates: candidates.map(brief), warnings }
 }
 
@@ -45,8 +81,8 @@ effect function saveBundles(dir: string, issues: readonly Issue[]) {
 
 export effect function writeIssuesReport(input: string, options: WriteOptions) {
   const slug = try slugOf(input)
-  const standing = options.post ? try readyToPost(slug, options.budget) : { retainer: 0, status: "" }
-  const { snapshot, candidates, warnings } = try found(slug, options.labels, try tokenAccount(), undefined)
+  const standing = options.post ? try readyToPost(options.budget) : { retainer: 0, status: "" }
+  const { snapshot, candidates, warnings } = try found(slug, options.labels, try ours(options.post), undefined)
   const written = try writeIssues(candidates.slice(0, options.limit), snapshot, options.goal, { budget: options.budget, first: options.firstJob })
   const bundles = try saveBundles(options.bundles, written.issues)
   const posted = try postIssues(slug, written.issues.slice(0, postCount(standing.retainer, standing.status, options.budget, postedJobs(snapshot.issues), options.limit, written.issues.length)))

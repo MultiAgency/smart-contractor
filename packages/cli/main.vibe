@@ -4,11 +4,11 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Argument, CliError, Command, Flag } from "effect/cli"
 import { type HttpClient } from "effect/http"
-import { CannotPost, type GitHubAccess, GitHubFromEnv, NoToken, type NotASlug, NotAnIssue, NpmRegistry, RateLimited, type Registry, Unreadable } from "../../src/github/github.vibe"
+import { CannotPost, type GitHubAccess, GitHubFromEnv, NoApp, type NotASlug, NotInstalled, NotAnIssue, NpmRegistry, RateLimited, type Registry, Unreadable } from "../../src/github/github.vibe"
 import { type ContractorApi, ContractorApiFromEnv, NoBearer, NotRetained, sendStep } from "../../src/github/post.vibe"
 import { Nvidia } from "../../src/github/prove.vibe"
 import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
-import { NoBundle, Unsaved, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "./commands.vibe"
+import { GitHubFromApp, NoBundle, Unsaved, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "./commands.vibe"
 import { BadAddress, NoDeployerKey, NotDeployed, deployClientAccount } from "./client-account.vibe"
 
 const repository = Argument.String("repository")
@@ -47,18 +47,20 @@ const writeIssuesCommand = Command.make("write-issues", {
   bundles: Flag.withDefault(Flag.String("bundles"), "bundles"),
 }, effect (config) => {
   const options = { labels: config.label === "" ? [] : [config.label], goal: config.goal, budget: config.budget, firstJob: config.job, limit: config.limit, post: config.post, bundles: config.bundles }
-  const write: void!(CannotPost | Config.ConfigError | NoModel | NoToken | NotASlug | NotRetained | RateLimited | Unreadable | Unsaved)!(ContractorApi | FileSystem.FileSystem | GitHubAccess | HttpClient.HttpClient | Path.Path | Registry) = effect {
+  const write: void!(CannotPost | Config.ConfigError | NoApp | NoModel | NotASlug | NotInstalled | NotRetained | RateLimited | Unreadable | Unsaved)!(ContractorApi | FileSystem.FileSystem | GitHubAccess | HttpClient.HttpClient | Path.Path | Registry) = effect {
     provide ModelFromEnv {
       const report = try writeIssuesReport(config.repository, options)
       try Console.log(config.json ? JSON.stringify(report, null, 2) : markdown(report))
     }
   }
-  write catch effect (error) => match (error) {
+  const posting = config.post ? Effect.provide(write, GitHubFromApp(config.repository)) : write
+  posting catch effect (error) => match (error) {
     when NoModel: throw new CliError.UserError({ cause: error, userMessage: `write-issues needs ${error.missing.join(" and ")}: set them in .env (see .env.example)` });
     when RateLimited: throw limited(error);
-    when NoToken: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: --post needs GITHUB_TOKEN in .env, a token that can write ${error.slug}'s issues. Posting through the GitHub App's installation is not built yet, so whether the App is installed on ${error.slug} is not checked` });
+    when NoApp: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: --post posts as the GitHub App: ${error.reason}` });
+    when NotInstalled: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: the GitHub App is not installed on ${error.slug}; its admin installs it from https://github.com/apps/${error.app}/installations/new` });
     when NotRetained: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: budget ${error.budget} has no retainer paid` });
-    when CannotPost: throw new CliError.UserError({ cause: error, userMessage: `GitHub answered status ${error.status} to ${error.url}: the token cannot write ${error.slug}'s issues, or the repository takes none. Issues posted before it are not posted again on the next run` });
+    when CannotPost: throw new CliError.UserError({ cause: error, userMessage: `GitHub answered status ${error.status} to ${error.url}: the App's installation cannot write ${error.slug}'s issues, or the repository takes none. Issues posted before it are not posted again on the next run` });
     when Unsaved: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: the bundles could not be saved in ${error.dir}: ${error.reason}` });
     default: throw error;
   }

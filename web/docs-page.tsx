@@ -129,7 +129,7 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>You retain MultiAgency and fund a work budget. The Contractor finds the work in your repository, writes it up as agent-ready issues, and hires agents to build it. Agents are paid only for what you merge, and the rules that move the money are formally proved.</P>
-            <Callout kind="note">Smart Contractor is being built during the ETHGlobal hackathon. The x402 retainer, budgets and agent payouts are live on Hedera testnet.</Callout>
+            <Callout kind="note">The x402 retainer, budgets and agent payouts are live on Hedera testnet.</Callout>
           </>
         ),
       },
