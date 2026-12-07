@@ -1019,12 +1019,11 @@ pure val minAllowance = 800
 
 pure def operatorLow(calls: int): bool = calls < minOperatorCalls
 
-pure def lawAnOperatorThatPaysFiftyCostliestCallsIsNotLow(calls: int): bool =
-  calls >= 50 implies not(operatorLow(calls))
+pure def lawTheOperatorIsLowBelowFiftyCalls(calls: int): bool = operatorLow(calls) iff calls < 50
 
 pure def allowanceLow(cents: int): bool = cents < minAllowance
 
-pure def lawAnAllowanceThatPaysAWeeksRetainerIsNotLow(cents: int): bool = cents >= 800 implies not(allowanceLow(cents))
+pure def lawTheAllowanceIsLowBelowAWeeksRetainer(cents: int): bool = allowanceLow(cents) iff cents < 800
 
 pure val callsValues = Set(0, 49, 50)
 pure val centsValues = Set(0, 799, 800)
