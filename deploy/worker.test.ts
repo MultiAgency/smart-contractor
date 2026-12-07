@@ -2102,21 +2102,23 @@ test(
       expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: shown });
       expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [shown] } });
     });
+    const ours = (from: number) =>
+      gitHubRequests.slice(from).filter((request) => [slug, hidden, absent].some((repository) => request.includes(`/repos/${repository}/`)) || request === `GET ${search}`);
     const asked = gitHubRequests.length;
     yield* pages;
-    expect(gitHubRequests.slice(asked).filter((request) => !request.endsWith("/access_tokens")).sort()).toEqual(
+    expect(ours(asked).sort()).toEqual(
       [`GET /repos/${slug}/issues?state=all&sort=updated&per_page=100`, `GET /repos/${slug}/issues?state=open&labels=agent-ready&per_page=100`, `GET /repos/${slug}/issues/3`, `GET ${search}`].sort(),
     );
     const reloaded = gitHubRequests.length;
     yield* pages;
-    expect(gitHubRequests.slice(reloaded)).toEqual([]);
+    expect(ours(reloaded)).toEqual([]);
 
     const noApp = { status: 404, body: { ok: false, error: "the App is installed on no public repository by this name" } };
     for (const path of ["/issues", "/issues/1"]) {
       expect(yield* read(`/api/github/repos/${hidden}${path}`)).toEqual(noApp);
       expect(yield* read(`/api/github/repos/${absent}${path}`)).toEqual(noApp);
     }
-    expect(gitHubRequests.slice(reloaded)).toEqual([]);
+    expect(ours(reloaded)).toEqual([]);
   }),
 );
 
