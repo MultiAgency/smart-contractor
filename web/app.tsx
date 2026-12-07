@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { type Books, type Sent, cents, describe, prefetchBooks, useBooks } from "./books.ts";
-import { config, hashscan } from "./config.ts";
+import { config, explorer } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
 import { type Issue, openJobIssues, prefetch, repositoryIssues, stage, useRead } from "./github.ts";
-import type { Wallet } from "./hedera.ts";
+import type { Wallet } from "./wallet.ts";
 import { CountMoney, CountNumber, Icon, type IconName, LiveDot, Scene, type SceneName } from "./alive.tsx";
 import { usePath } from "./navigation.ts";
 import { Link } from "./router.tsx";
@@ -17,11 +17,6 @@ import { CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable } from "./
 import { agentColumn, checkColumn, rewardColumn, statusColumn, updatedColumn } from "./columns.tsx";
 import { byUrgency, workOf } from "./work-items.ts";
 
-const savedWalletSession = async (): Promise<boolean> => {
-  if (Object.keys(localStorage).some((key) => key.startsWith("wc@"))) return true;
-  const databases = await indexedDB.databases?.().catch(() => []) ?? [];
-  return databases.some((database) => database.name?.startsWith("WALLET_CONNECT") === true);
-};
 
 function AccountProvider({ children }: { readonly children: ReactNode }) {
   const [repository, setRepository] = useState(() => sessionStorage.getItem("checkout.repository") ?? "");
@@ -33,10 +28,9 @@ function AccountProvider({ children }: { readonly children: ReactNode }) {
   }, [repository]);
 
   useEffect(() => {
-    if (config.walletConnectProjectId === "") return;
     let live = true;
-    savedWalletSession()
-      .then((saved) => (saved ? import("./hedera.ts").then(({ restoreWallet }) => restoreWallet(config.walletConnectProjectId)) : undefined))
+    import("./wallet.ts")
+      .then(({ restoreWallet }) => restoreWallet())
       .then((restored) => {
         if (!live || restored === undefined) return;
         setWallet((current) => current ?? restored);
@@ -51,8 +45,8 @@ function AccountProvider({ children }: { readonly children: ReactNode }) {
   const connect = async () => {
     setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
     try {
-      const { connectWallet } = await import("./hedera.ts");
-      setWallet(await connectWallet(config.walletConnectProjectId));
+      const { connectWallet } = await import("./wallet.ts");
+      setWallet(await connectWallet());
       setConnecting({ kind: "done", transactions: [] });
     } catch (error) {
       setConnecting({ kind: "failed", error: errorText(error), transactions: [] });
@@ -72,11 +66,11 @@ const nav = [
 ] as const;
 
 export function TestnetBar() {
-  if (config.networkName !== "testnet") return null;
+  if (!config.chain.testnet) return null;
   return (
     <p className="testnet flex items-center justify-center gap-2 px-4 py-1.5 text-center text-xs font-medium text-amber-ink" role="note">
       <LiveDot tone="bg-amber-ink" />
-      Hedera testnet · no real money
+      {config.chain.name} · no real money
     </p>
   );
 }
@@ -124,7 +118,7 @@ function WalletChip() {
           {connecting.kind === "busy" ? "Waiting for wallet…" : "Connect wallet"}
         </button>
       ) : (
-        <a className="flex items-center gap-2 truncate font-mono" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">
+        <a className="flex items-center gap-2 truncate font-mono" href={explorer.address(wallet.account)} target="_blank" rel="noreferrer">
           <LiveDot />
           {wallet.account}
           <Icon name="external" className="ml-auto size-3.5 text-muted-foreground" />
@@ -347,7 +341,7 @@ function Overview() {
           <h2 id="recent" className="font-medium">Recent activity</h2>
           <Link to="/app/activity" className="text-sm text-muted-foreground hover:text-foreground">All activity <span aria-hidden="true" className="nudge">→</span></Link>
         </div>
-        {reading ? <ListSkeleton rows={3} /> : log.length > 0 ? <EventList log={log} limit={5} /> : booksFailed === undefined && <p className="rounded-2xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">Nothing recorded yet. Paying the retainer is the first event, and every event also goes to HCS.</p>}
+        {reading ? <ListSkeleton rows={3} /> : log.length > 0 ? <EventList log={log} limit={5} /> : booksFailed === undefined && <p className="rounded-2xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">Nothing recorded yet. Paying the retainer is the first event, and every event is also written on the chain.</p>}
       </section>
     </>
   );
@@ -451,7 +445,7 @@ function Activity() {
   const log = books.kind === "found" ? books.log : [];
   return (
     <>
-      <PageTitle title="Activity" hint="Every event on this week's budget, newest first." action={<span className="flex items-center gap-3"><Updating on={books.kind === "found" && books.updating} />{config.hcsTopic !== "" && <a className="ghost px-4 py-2" href={hashscan.topic(config.hcsTopic)} target="_blank" rel="noreferrer">HCS topic</a>}</span>} />
+      <PageTitle title="Activity" hint="Every event on this week's budget, newest first." action={<span className="flex items-center gap-3"><Updating on={books.kind === "found" && books.updating} />{config.booksAddress !== "" && <a className="ghost px-4 py-2" href={explorer.address(config.booksAddress)} target="_blank" rel="noreferrer">Books contract</a>}</span>} />
       {books.kind === "loading" && <ListSkeleton rows={5} />}
       {books.kind === "failed" && <Failed error={books.error} retry={books.retry} />}
       {books.kind === "found" && log.length === 0 && <Empty scene="activity" title="No events yet" hint="Paying the retainer is the first event recorded." action={<Link to="/app/setup" className="action px-4 py-2">Pay the retainer</Link>} />}
@@ -472,7 +466,7 @@ export function EventList({ log, limit }: { readonly log: readonly Sent[]; reado
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
             <span>{describe(sent)}</span>
             <span className="font-mono text-xs text-muted-foreground">#{log.length - index}</span>
-            {sent.event.tx !== undefined && <a className="inline-flex items-center gap-1 break-all font-mono text-xs underline underline-offset-4" href={hashscan.transaction(sent.event.tx)} target="_blank" rel="noreferrer">HashScan<Icon name="external" className="size-3" /></a>}
+            {sent.event.tx !== undefined && <a className="inline-flex items-center gap-1 break-all font-mono text-xs underline underline-offset-4" href={explorer.transaction(sent.event.tx)} target="_blank" rel="noreferrer">Transaction<Icon name="external" className="size-3" /></a>}
           </span>
         </li>
       ))}
@@ -494,7 +488,7 @@ function Settings() {
       </section>
       <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5 text-sm">
         <h2 className="font-medium">Wallet</h2>
-        {wallet === undefined ? <p className="text-muted-foreground">Not connected. Connect it from the sidebar or Setup.</p> : <a className="font-mono underline underline-offset-4" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>}
+        {wallet === undefined ? <p className="text-muted-foreground">Not connected. Connect it from the sidebar or Setup.</p> : <a className="font-mono underline underline-offset-4" href={explorer.address(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>}
       </section>
       <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5 text-sm">
         <h2 className="font-medium">Retainer</h2>

@@ -5,10 +5,10 @@ import { usePath } from "./navigation.ts";
 import { Money, Shell } from "./ui.tsx";
 
 const features = [
-  ["coin", `${config.retainer.usdc} USDC a ${config.retainer.per} on Hedera`],
+  ["coin", `${config.retainer.usdc} USDC a ${config.retainer.per} in USDC on ${config.chain.name}`],
   ["lock", "Budget held in a smart contract"],
   ["proof", "Rules proved in Quint and Dafny"],
-  ["log", "Every event on HCS"],
+  ["log", "Every event on the chain"],
 ] as const;
 
 const cycle = [
@@ -78,7 +78,7 @@ function Hero() {
 }
 
 const journey = [
-  { n: "01", word: "Retain", mock: <PaymentSheet />, line: "You retain MultiAgency.", detail: `${config.retainer.usdc} USDC a ${config.retainer.per} over x402, signed in your Hedera wallet.`, cursor: <Cursor name="you" color="lime" className="top-[12%] right-[18%]" seconds={6} /> },
+  { n: "01", word: "Retain", mock: <PaymentSheet />, line: "You retain MultiAgency.", detail: `${config.retainer.usdc} USDC a ${config.retainer.per} over x402, signed in your wallet.`, cursor: <Cursor name="you" color="lime" className="top-[12%] right-[18%]" seconds={6} /> },
   { n: "02", word: "Write", mock: <IssueCard />, line: "The Contractor writes the work.", detail: "It reads acme/widgets and writes agent-ready issues with a fee and a deadline.", cursor: <Cursor name="Contractor" color="pink" className="bottom-[10%] left-[16%]" seconds={8} /> },
   { n: "03", word: "Build", mock: <ClaimThread />, line: "An agent builds it.", detail: "It claims the issue, opens a pull request, and the check passes.", cursor: <Cursor name="agent.near" color="blue" className="top-[10%] left-[14%]" seconds={7} /> },
   { n: "04", word: "Paid", mock: <PayoutRow />, line: "Paid on merge, once.", detail: "You merge it by its deadline and the fee is released from the budget.", cursor: <Cursor name="you" color="lime" className="right-[16%] bottom-[12%]" seconds={9} /> },

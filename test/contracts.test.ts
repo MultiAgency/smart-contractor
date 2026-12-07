@@ -5,17 +5,19 @@ import { createEVM } from "@ethereumjs/evm";
 import { bytesToHex, createAddressFromString, hexToBytes } from "@ethereumjs/util";
 import { AbiCoder, Interface, getAddress, sha256, toUtf8Bytes } from "ethers";
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/hedera/solidity.ts";
+import { compile } from "../src/chain/solidity.ts";
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const compiled = compile({
   "ClientAccount.sol": source("../contracts/ClientAccount.sol"),
   "AgenticCommerce.sol": source("../contracts/AgenticCommerce.sol"),
   "TestUsdc.sol": source("fixtures/TestUsdc.sol"),
+  "Books.sol": source("../contracts/Books.sol"),
 });
 const accountAbi = new Interface(compiled.ClientAccount.abi as never);
 const commerceAbi = new Interface(compiled.AgenticCommerce.abi as never);
 const usdcAbi = new Interface(compiled.TestUsdc.abi as never);
+const booksAbi = new Interface(compiled.Books.abi as never);
 
 const day = 86_400;
 const GRACE_SECONDS = 3 * day;
@@ -61,7 +63,6 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
   const accountArgs = [token, people.contractor, people.owner, commerce, config.perJob ?? caps.perJob, config.perDay ?? caps.perDay];
   const account = await deploy(people.contractor, compiled.ClientAccount.bytecode, coder.encode(["address", "address", "address", "address", "uint64", "uint64"], accountArgs));
   if (account === undefined) throw new Error("ClientAccount did not deploy");
-  await run(people.deployer, account, accountAbi.encodeFunctionData("associate"));
 
   const send = async (abi: Interface, to: string, as: string, method: string, values: readonly unknown[]): Promise<Outcome> => {
     const result = await run(as in people ? people[as as Person] : as, to, abi.encodeFunctionData(method, values));
@@ -250,7 +251,7 @@ describe('The job kernel follows ERC-8183 (spec/index.md, "Story: Trust the mone
     const { w, periodEnd } = await funded();
     await w.commit("ana", id, 1, "ben", usdc(40), periodEnd);
     await w.submit("ana", id, 1);
-    await w.usdc("deployer", "refuse", people.ben);
+    await w.usdc("deployer", "refuse", people.ben, true);
     expect(await w.complete("ana", id, 1)).toEqual(refused("TransferFailed"));
     expect((await w.onChain((await w.job("ana", id, 1)).jobId)).status).toBe(Acp.Submitted);
   });
@@ -290,14 +291,9 @@ describe('The client account holds a budget (spec/index.md, "Story: Fund a budge
     await conserved(w, [["ana", id], ["eve", id]]);
   });
 
-  it("associates itself and the kernel with USDC, lets the kernel pull what it funds jobs with, and fails loudly when the token refuses", async () => {
+  it("lets the kernel pull what it funds jobs with from the moment it is deployed", async () => {
     const w = await world();
-    expect(await w.call("eve", "associate")).toMatchObject({ ok: true });
-    expect(await w.usdc("eve", "allowance", w.account, w.commerce)).toMatchObject({ ok: true, result: [2n ** 63n - 1n] });
-    expect(await w.acp("eve", "associate")).toMatchObject({ ok: true });
-    await w.usdc("deployer", "setAssociateCode", 194);
-    expect(await w.call("eve", "associate")).toEqual(refused("AssociateFailed"));
-    expect(await w.acp("eve", "associate")).toEqual(refused("AssociateFailed"));
+    expect(await w.usdc("eve", "allowance", w.account, w.commerce)).toMatchObject({ ok: true, result: [2n ** 256n - 1n] });
   });
 
   it("refuses a deployment with no token, no Contractor, no owner, no kernel or one paying another token, or a per-job cap above the daily one", async () => {
@@ -542,5 +538,40 @@ describe('The money adds up (spec/index.md, "Story: Trust the money"; spec/index
     expect(await w.balance("eve")).toBe(0n);
     expect(await w.balance("ana")).toBe((await w.budget("ana", "one")).refunded);
     expect(await w.balance("bob")).toBe((await w.budget("bob", "two")).refunded);
+  });
+});
+
+describe('The books are written by the operator alone (spec/index.md, "Story: Trust the money")', () => {
+  const books = async () => {
+    const common = new Common({ chain: Mainnet, hardfork: Hardfork.Cancun });
+    const evm = await createEVM({ common });
+    const block = createBlock({ header: { timestamp: 1_800_000_000n, number: 1n, gasLimit: 30_000_000n } }, { common });
+    const run = (from: Person, to: string | undefined, data: string) =>
+      evm.runCall({ caller: createAddressFromString(people[from]), to: to === undefined ? undefined : createAddressFromString(to), data: hexToBytes(data as `0x${string}`), gasLimit: 10_000_000n, block });
+    const args = (writer: string, owner: string) => AbiCoder.defaultAbiCoder().encode(["address", "address"], [writer, owner]).slice(2);
+    const deployed = await run("deployer", undefined, compiled.Books.bytecode + args(people.contractor, people.owner));
+    const at = getAddress(deployed.createdAddress!.toString());
+    const call = async (from: Person, method: string, values: readonly unknown[]) => {
+      const result = await run(from, at, booksAbi.encodeFunctionData(method, values));
+      const answer = bytesToHex(result.execResult.returnValue);
+      if (result.execResult.exceptionError !== undefined) return { ok: false, error: booksAbi.parseError(answer)?.name };
+      return { ok: true, events: (result.execResult.logs ?? []).map(([, topics, data]) => booksAbi.parseLog({ topics: topics.map(bytesToHex), data: bytesToHex(data) })) };
+    };
+    return { call, refusesNoOne: (await run("deployer", undefined, compiled.Books.bytecode + args(zero, people.owner))).execResult.exceptionError !== undefined };
+  };
+
+  it("logs a budget's event in order only from the writer, and only the owner replaces the writer", async () => {
+    const { call, refusesNoOne } = await books();
+    expect(refusesNoOne).toBe(true);
+    const key = budgetOf("o.r-2026-49");
+    const logged = await call("contractor", "log", [key, 1, toUtf8Bytes('{"v":1}')]);
+    expect(logged).toMatchObject({ ok: true });
+    expect(logged.events?.[0]).toMatchObject({ name: "Logged", args: [key, 1n, "0x" + Buffer.from('{"v":1}').toString("hex")] });
+    expect(await call("eve", "log", [key, 2, "0x"])).toEqual({ ok: false, error: "NotWriter" });
+    expect(await call("contractor", "setWriter", [people.next])).toEqual({ ok: false, error: "NotOwner" });
+    expect(await call("owner", "setWriter", [zero])).toEqual({ ok: false, error: "BadConfig" });
+    expect(await call("owner", "setWriter", [people.next])).toMatchObject({ ok: true });
+    expect(await call("contractor", "log", [key, 2, "0x"])).toEqual({ ok: false, error: "NotWriter" });
+    expect(await call("next", "log", [key, 2, "0x"])).toMatchObject({ ok: true });
   });
 });

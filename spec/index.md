@@ -208,7 +208,7 @@ pure val initial: Budget = {
 The retainer is MultiAgency's at once; the spec records it and holds none of
 it. A budget is one repository's for one period, and its customer is an admin
 of that repository: a payment signs in as the customer only for a repository
-the Contractor's App is installed on, and only from a Hedera account linked to
+the Contractor's App is installed on, and only from an account linked to
 a GitHub login with admin rights on it, checked before the payment is taken.
 Anyone else is answered alike, whatever the reason, and nothing is charged.
 
@@ -391,7 +391,7 @@ pure val eval_witness_sometimesMoreThanThreeJobsAreHired = (
 
 An agent claims a job by commenting `/claim write` or `/claim build` on an
 open issue labelled `agent-ready` ([Work](./work/)), from a GitHub login
-linked to its Hedera account. The job line the Contractor posted on the issue
+linked to its account. The job line the Contractor posted on the issue
 names the budget, the number of the job and, for a write job, its kind
 (`Contractor budget <id> write job <n>`); a line that names no kind is a
 build job. The Contractor records that line as it posts it, and a claim is
@@ -905,10 +905,10 @@ pure val jValues: Set[Job] = Set(
 
 ### A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it
 
-A budget's records on HCS and in the escrow are filed under its **key**: a
+A budget's records in the books and in the escrow are filed under its **key**: a
 hash of its id under a secret only the Contractor holds, fixed at first use, so
 guessing a repository's name confirms nothing. Anyone may read a public
-repository's budget and key, and replay its books from HCS. A private
+repository's budget and key, and replay its books from the chain. A private
 repository's budget shows money its GitHub readers don't see, so only its
 customer (by bearer token, or a GitHub sign-in linked to their account) and the
 Contractor (by bearer token) read it. A job's hired agent, signed in the same
@@ -990,38 +990,47 @@ pure val closeRoute: Endpoint = { method: Post, path: "/api/budgets/:id/close", 
 > payment runs into trouble, once for each trouble and with what to do, so
 > that someone acts before money stops moving.
 
-The Worker watches, once a day on its own clock, the operator's HBAR, which
-pays every network fee, and what is left of the USDC allowance the revenue
+The Worker watches, once a day on its own clock, the operator's balance of the
+chain's own coin, which pays the gas of every transaction it sends, and what is left of the USDC allowance the revenue
 account granted the operator, which pays every write and starter fee. It also
-watches, as it retries them, each budget's payouts, client account calls, HCS
+watches, as it retries them, each budget's payouts, client account calls, books
 writes and check reads. A trouble is told as an issue the GitHub App opens on
 MultiAgency's own repository, titled by the trouble and the account or budget
 it concerns, which names a budget only by its key; it says what is wrong and
 what to do.
 
-### The operator is low below 50 HBAR, and its allowance below a week's retainer
+### The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer
 
-The operator pays the fee of every transaction the Worker sends; a build job's
-client account calls, the costliest, take under a million gas, so 50 HBAR pays
-for dozens of them and leaves days to top it up. A week's retainer, 8 USDC, is
-the most MultiAgency pays in write and starter fees on one budget, so an
-allowance below it may not cover the next budget's.
+The operator pays for every transaction the Worker sends; a build job's
+client account calls, the costliest, take under a million gas, so a balance
+that pays for 50 of them leaves days to top it up, whichever chain it is and
+whatever its coin is worth. A call costs at least a million gas at the chain's
+gas price, and as much as the costliest of the operator's recent transactions
+did, its gas and any fee its chain adds for posting it elsewhere, as Base adds
+for Ethereum. The balance is counted in the calls it pays for, as the allowance
+is counted in cents. A week's retainer, 8 USDC, is the most MultiAgency pays in
+write and starter fees on one budget, so an allowance below it may not cover
+the next budget's.
 
 ```quint
-pure val minOperatorTinybars = 5000000000
+pure val minOperatorCalls = 50
+pure val costliestCallGas = 1000000
 pure val minAllowance = 800
 
-pure def operatorLow(tinybars: int): bool = tinybars < minOperatorTinybars
+pure def operatorLow(calls: int): bool = calls < minOperatorCalls
+
+pure def lawAnOperatorThatPaysFiftyCostliestCallsIsNotLow(calls: int): bool =
+  calls >= 50 implies not(operatorLow(calls))
 
 pure def allowanceLow(cents: int): bool = cents < minAllowance
 
 pure def lawAnAllowanceThatPaysAWeeksRetainerIsNotLow(cents: int): bool = cents >= 800 implies not(allowanceLow(cents))
 
-pure val tinybarsValues = Set(0, 4999999999, 5000000000)
+pure val callsValues = Set(0, 49, 50)
 pure val centsValues = Set(0, 799, 800)
 ```
 
-### A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once
+### A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once
 
 A ninety-sixth of a day is a quarter of an hour: payouts, calls and writes
 are retried after a second, then twice as long each time up to five minutes,

@@ -1,0 +1,81 @@
+// spec/index.md, "Story: Trust the money"
+import type { Kept } from "../app.vibe"
+import type { Lane, Outcome } from "./lane.ts"
+import { booksLogData, BOOKS_GAS } from "./calls.ts"
+
+export interface Message {
+  readonly v: 1
+  readonly budget: string
+  readonly seq: number
+  readonly event: unknown
+  readonly by: unknown
+}
+
+export interface Logged extends Kept {
+  readonly seq: number
+  readonly signed?: string
+}
+
+export interface Outbox {
+  unwritten(): Logged[]!!
+  signed(seq: number, transaction: string): void!!
+  unsigned(seq: number): void!!
+  written(seq: number, transaction: string): void!!
+}
+
+export error NotWritten { reason: string }
+
+export type Landing = "written" | "lost" | "pending"
+
+export interface Books {
+  sign(budget: string, seq: number, message: string): string!NotWritten
+  send(seq: number, transaction: string): Landing!NotWritten
+  land(seq: number, transaction: string): Landing!NotWritten
+}
+
+export function chainBooks(books: string | undefined, lane: Lane | undefined): Books | undefined {
+  if (!books || lane === undefined) return undefined
+  const ask = <A>(run: () => Promise<A>) => tryPromise({ try: run, catch: (error) => new NotWritten({ reason: String(error) }) })
+  return {
+    effect sign(budget, seq, message) {
+      const { transaction } = try ask(() => lane.sign({ to: books, data: booksLogData(budget, seq, message), gas: BOOKS_GAS }))
+      return transaction
+    },
+    effect send(seq, transaction) {
+      return try landed(seq, transaction, try ask(() => lane.send(transaction)))
+    },
+    effect land(seq, transaction) {
+      return try landed(seq, transaction, try ask(() => lane.landed(transaction)))
+    },
+  }
+}
+
+effect function landed(seq: number, transaction: string, outcome: Outcome): Landing!NotWritten {
+  if (outcome === "reverted") throw new NotWritten({ reason: `the books took no seq ${seq}: ${transaction} reverted` })
+  return outcome === "done" ? "written" : outcome === "failed" ? "lost" : "pending"
+}
+
+export effect function publish(budget: string, outbox: Outbox, books: Books): void!NotWritten {
+  const kept = effect function (seq: number, transaction: string, landing: Landing) {
+    if (landing === "lost") {
+      try outbox.unsigned(seq)
+      throw new NotWritten({ reason: `seq ${seq} was never written: ${transaction} lost its place, so a new one is signed` })
+    }
+    try outbox.written(seq, transaction)
+  }
+  const unwritten = try outbox.unwritten()
+  const pending: { seq: number, transaction: string }[] = []
+  for (const { seq, event, by, signed } of unwritten) {
+    const message: Message = { v: 1, budget, seq, event, by }
+    const transaction = signed ?? try books.sign(budget, seq, JSON.stringify(message))
+    if (signed === undefined) try outbox.signed(seq, transaction)
+    const landing = try books.send(seq, transaction)
+    if (landing === "pending") pending.push({ seq, transaction })
+    else try kept(seq, transaction, landing)
+  }
+  for (const { seq, transaction } of pending) {
+    const landing = try books.land(seq, transaction)
+    if (landing === "pending") throw new NotWritten({ reason: `seq ${seq} is not written yet: ${transaction}` })
+    try kept(seq, transaction, landing)
+  }
+}

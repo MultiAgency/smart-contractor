@@ -1,7 +1,7 @@
 import { createContext, use } from "react";
 import type { StepState } from "./ui.tsx";
 import type { Repository } from "./contractor.ts";
-import type { Wallet } from "./hedera.ts";
+import type { Wallet } from "./wallet.ts";
 
 export interface Account {
   readonly repository: string;

@@ -44,7 +44,7 @@
         "1744a37e7957"
       ],
       "Story: Pay the retainer / Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one": [
-        "9f1e1cffa95c",
+        "ec97db7cabb6",
         "b68927f3a896",
         "1744a37e7957"
       ],
@@ -105,7 +105,7 @@
         "1744a37e7957"
       ],
       "## Story: Claim a job": [
-        "bc37ffff053e"
+        "6247b4c293d0"
       ],
       "Story: Claim a job / A claim is hired at the fee and deadline of its kind: a write job 1 USDC within two days, a build job 2 USDC within five, and a build job claimed before the budget is funded is its starter job, 1 USDC within a week": [
         "b1079da2c88d",
@@ -286,7 +286,7 @@
         "8f7f6a76a4f7"
       ],
       "Story: Reach the Contractor over HTTP / A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it": [
-        "51a9139722ed",
+        "05f47f2f9fe4",
         "4293a7406fc0",
         "e5a159acca1d"
       ],
@@ -306,13 +306,13 @@
         "a2efcf8a9b64"
       ],
       "## Story: Be told before money stops moving": [
-        "cd9f9c211b7f"
+        "3317ff8f8b22"
       ],
-      "Story: Be told before money stops moving / The operator is low below 50 HBAR, and its allowance below a week's retainer": [
-        "c526667aa66e",
-        "0f8f3aefd74b"
+      "Story: Be told before money stops moving / The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer": [
+        "839a61fea51b",
+        "4f2a5cd93dbd"
       ],
-      "Story: Be told before money stops moving / A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once": [
+      "Story: Be told before money stops moving / A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once": [
         "a6c76be04cd6",
         "cb8520e6a624"
       ],
@@ -380,7 +380,7 @@
         "591d1c293879"
       ],
       "Story: Read merges and checks / A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch": [
-        "0fab2429dd1d",
+        "2d5dc55e08e5",
         "b5cc40e55db4"
       ],
       "Story: Read merges and checks / A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them": [
@@ -395,11 +395,11 @@
         "b10474b35fc0"
       ],
       "## Story: Link an agent's accounts": [
-        "7dd1cb018b9b"
+        "b111d998dc42"
       ],
       "Story: Link an agent's accounts / A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature": [
         "3c1ceec1c3f8",
-        "c561d5ee44cd"
+        "4609a6320e34"
       ]
     }
   },

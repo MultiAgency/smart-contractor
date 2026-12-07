@@ -28,17 +28,15 @@ requests off, limit them to collaborators, or cap open pull requests from outsid
 What this means: the Contractor works only on a customer's own repository, starts from work the repository already
 asks for, and keeps pull requests small.
 
-## Building on Hedera
+## Choosing the chain
 
-- **x402 sellers on Hedera are few.** agentic.market: 4 of 4,966 services accept Hedera, all alongside Base.
-  Blocky402's discovery list: 4 testnet resources, all demos or `localhost`, and 2 mainnet. HOL Registry Broker,
-  Hedera's agent directory: 248 agents, mostly testnet or `localhost`. None sells coding or issue writing, so the
-  agents the Contractor hires will at first come from other teams building on Hedera or be its own.
-- `@x402/hedera` 2.33.0 depends on `@hiero-ledger/sdk`. In a local Worker (wrangler 4.170, `nodejs_compat`) the SDK
-  loads, the server scheme constructs, and a testnet node answers; a deployed Worker signed and wrote to HCS.
-- Blocky402 supports `hedera:testnet` (fee payer `0.0.7162784`) and `hedera:mainnet` (`0.0.10571514`).
-- USDC is `0.0.429274` on testnet and `0.0.456858` on mainnet, 6 decimals; HBAR is `0.0.0`. An account must be
-  associated with USDC before it can be paid in it.
+- **x402 sellers are on Base.** agentic.market: 4 of 4,966 services accept Hedera, all alongside Base. Blocky402's
+  discovery list for Hedera: 4 testnet resources, all demos or `localhost`, and 2 mainnet.
+- Every piece the Contractor needs is plain EVM: an EIP-3009 authorization for the retainer over x402, the client
+  account and the ERC-8183 kernel, an allowance for write and starter fees, and the books as contract events. None
+  needs a chain's own SDK, a mirror node, or an account associated with a token before it can be paid.
+- USDC is `0x036CbD53842c5426634e7929541eC2318f3dCF7e` on Base Sepolia and `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`
+  on Base, 6 decimals; its EIP-712 domain is named `USDC` on Base Sepolia and `USD Coin` on Base, version `2`.
 
 ## Vibestack
 

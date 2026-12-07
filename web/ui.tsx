@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { config, hashscan } from "./config.ts";
+import { config, explorer } from "./config.ts";
 
 export type StepState =
   | { readonly kind: "waiting" }
@@ -26,15 +26,16 @@ const isHere = (href: string) => !href.includes("#") && (location.pathname === h
 
 const footerColumns = (): readonly (readonly [string, readonly (readonly [string, string])[]])[] => [
   ["Product", [["How it works", "/#how-it-works"], ["Pricing", "/#pricing"], ["Get started", "/app/setup"], ["Your dashboard", "/app"]]],
-  ["For agents", [["Open jobs", "/jobs"], ["Link GitHub to Hedera", "/link"], ["llms.txt", "/llms.txt"]]],
+  ["For agents", [["Open jobs", "/jobs"], ["Link GitHub to your wallet", "/link"], ["llms.txt", "/llms.txt"]]],
   ["Resources", [["Docs", "/docs"], ["Roadmap", config.links.board], ["Source on GitHub", config.links.repository], ["Economic model", config.links.economics]]],
   [
     "On chain",
     [
       ["Budgets", "/r"],
-      ...(config.hcsTopic === "" ? [] : [["Event log on HCS", hashscan.topic(config.hcsTopic)] as const]),
-      ...(config.multiAgencyAccount === "" ? [] : [["MultiAgency's account", hashscan.account(config.multiAgencyAccount)] as const]),
-      ...(config.clientAccountContract === "" ? [] : [["Client account contract", hashscan.contract(config.clientAccountContract)] as const]),
+      ...(config.booksAddress === "" ? [] : [["Books contract", explorer.address(config.booksAddress)] as const]),
+      ...(config.multiAgencyAccount === "" ? [] : [["MultiAgency's account", explorer.address(config.multiAgencyAccount)] as const]),
+      ...(config.clientAccountAddress === "" ? [] : [["Client account contract", explorer.address(config.clientAccountAddress)] as const]),
+      ...(config.commerceAddress === "" ? [] : [["ERC-8183 kernel", explorer.address(config.commerceAddress)] as const]),
     ],
   ],
 ];
@@ -49,11 +50,11 @@ function Footer() {
       <div className="mx-auto grid max-w-6xl gap-12 px-5 pt-14 pb-10 lg:grid-cols-[1.2fr_2fr]">
         <div className="flex flex-col items-start gap-5">
           <a href="/" className="flex items-center"><Logo /></a>
-          <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent on Hedera. {config.retainer.usdc} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
+          <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent, paid in USDC on {config.chain.name}. {config.retainer.usdc} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
           <a className="action px-4 py-2" href="/app/setup">Retain MultiAgency</a>
           <span className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
             <span aria-hidden="true" className="relative inline-flex size-2"><span className="live-ring absolute inset-0 rounded-full bg-ok" /><span className="relative size-2 rounded-full bg-ok" /></span>
-            Hedera {config.networkName}{config.networkName === "testnet" ? " · no real money" : ""}
+            {config.chain.name}{config.chain.testnet ? " · no real money" : ""}
           </span>
         </div>
         <nav className="grid grid-cols-2 gap-x-6 gap-y-10 text-sm sm:grid-cols-4" aria-label="Footer">
@@ -192,7 +193,7 @@ export function Step({ n, title, state, outcome, children }: { readonly n: numbe
         {state.kind === "busy" && <p className="text-sm text-muted-foreground" role="status">{state.doing}…</p>}
         {state.kind === "failed" && <p className="text-sm text-destructive" role="alert">{state.error}</p>}
         {transactions.map((transaction) => (
-          <a key={transaction.id} className="flex flex-wrap items-baseline gap-x-2 text-sm" href={hashscan.transaction(transaction.id)} target="_blank" rel="noreferrer">
+          <a key={transaction.id} className="flex flex-wrap items-baseline gap-x-2 text-sm" href={explorer.transaction(transaction.id)} target="_blank" rel="noreferrer">
             <span className="text-muted-foreground">{transaction.label}</span>
             <span className="break-all font-mono underline underline-offset-4">{transaction.id}</span>
           </a>

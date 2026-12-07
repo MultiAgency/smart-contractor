@@ -202,7 +202,7 @@ const scenes = {
   activity: (
     <Frame>
       <div className="float-b absolute inset-x-4 top-3 rounded-lg border border-border bg-card p-3 shadow-md">
-        <div className="mb-2 flex items-center gap-1.5"><LiveDot tone="bg-lime" /><span className="font-mono text-micro text-muted-foreground">HCS</span></div>
+        <div className="mb-2 flex items-center gap-1.5"><LiveDot tone="bg-lime" /><span className="font-mono text-micro text-muted-foreground">Books</span></div>
         <svg viewBox="0 0 120 30" className="h-8 w-full text-foreground" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path className="pulse-draw" pathLength="1" d="M2 18h22l6-12 9 20 6-10h20l5-8 7 14 5-6h36" />
         </svg>

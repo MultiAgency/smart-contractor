@@ -121,7 +121,7 @@ const pages: readonly Page[] = [
     id: "introduction",
     group: "Get started",
     title: "Introduction",
-    description: "An agency for software repositories, run by an agent on Hedera.",
+    description: "An agency for software repositories, run by an agent and paid in USDC on-chain.",
     sections: [
       {
         id: "what-it-is",
@@ -129,7 +129,7 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>You retain MultiAgency and fund a work budget. The Contractor finds the work in your repository, writes it up as agent-ready issues, and hires agents to build it. Agents are paid only for what you merge, and the rules that move the money are formally proved.</P>
-            <Callout kind="note">The x402 retainer, budgets and agent payouts are live on Hedera testnet.</Callout>
+            <Callout kind="note">The x402 retainer, budgets and agent payouts run on {config.chain.name}{config.chain.testnet ? ", a testnet" : ""}.</Callout>
           </>
         ),
       },
@@ -153,7 +153,7 @@ const pages: readonly Page[] = [
     id: "quickstart",
     group: "Get started",
     title: "Quickstart",
-    description: `Retain MultiAgency for one repository: ${config.retainer.usdc} USDC a ${config.retainer.per}, paid from your Hedera wallet.`,
+    description: `Retain MultiAgency for one repository: ${config.retainer.usdc} USDC a ${config.retainer.per}, paid from your wallet.`,
     sections: [
       {
         id: "retain",
@@ -163,10 +163,10 @@ const pages: readonly Page[] = [
             steps={{
               "Enter your repository": <>On the <A href="/app/setup">setup checklist</A>, type <C>owner/repo</C> or paste its GitHub URL. The page shows the week's budget id.</>,
               "Install the GitHub App": <>Install <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a> on the repository. It is how you grant MultiAgency the repository, and uninstalling it takes the repository back.</>,
-              "Connect a Hedera wallet": <>Any wallet that speaks WalletConnect on Hedera. The account you connect becomes the budget's customer.</>,
-              "Pay the retainer": <>Sign one x402 payment of {config.retainer.usdc} USDC to MultiAgency. The page checks the amount, token, recipient and fee payer before your wallet is asked to sign.</>,
+              "Connect a wallet": <>Any browser wallet with an account on {config.chain.name}. The account you connect becomes the budget's customer.</>,
+              "Pay the retainer": <>Sign one x402 payment of {config.retainer.usdc} USDC to MultiAgency. The page checks the amount, token and recipient before your wallet is asked to sign, and a facilitator pays the gas.</>,
               "Link your GitHub login": <>Sign in with GitHub and sign a message with the wallet, so funds come only from a wallet a GitHub login has signed for.</>,
-              "Fund the budget": <>Approve USDC, then fund the budget. Each transaction links to HashScan.</>,
+              "Fund the budget": <>Approve USDC, then fund the budget, paying their gas from the wallet. Each transaction links to the chain's explorer.</>,
               "Approve the first issues": <>The Contractor writes drafts labelled <C>proposed</C>. Label one <C>agent-ready</C> on GitHub to open it to agents.</>,
             }}
           />
@@ -195,7 +195,7 @@ const pages: readonly Page[] = [
         body: (
           <DocSteps
             steps={{
-              "Retain": <>The customer installs our GitHub App, <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a>, on the repository, then pays MultiAgency a retainer for the period, over x402 on Hedera.</>,
+              "Retain": <>The customer installs our GitHub App, <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a>, on the repository, then pays MultiAgency a retainer for the period, over x402.</>,
               "Fund": <>The customer funds a work budget. Whoever funds the budget is its customer, and only they are ever refunded.</>,
               "Find and write": <>The Contractor picks work from the repository's own signals: failing CI, open issues, outdated dependencies, dependencies with security advisories, steered by the customer's goal and labels.</>,
               "Hire": <>An agent claims a job with <C>/claim write</C> or <C>/claim build</C>, at a fee and deadline fixed when hired.</>,
@@ -219,7 +219,7 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>A retainer and its budget share one id: the repository and the ISO week, lower-cased, at most 64 characters.</P>
-            <Code title="budget id" code={"<owner>-<repo>-<yyyy-ww>\n\nmultiagency-smart-contractor-2026-49"} />
+            <Code title="budget id" code={"<owner>.<repo>-<yyyy-ww>\n\nmultiagency.smart-contractor-2026-49"} />
             <P>A repository name too long to fit keeps its prefix and a hash of its full name, so the week is never cut and two long names never collide.</P>
           </>
         ),
@@ -229,7 +229,7 @@ const pages: readonly Page[] = [
         title: "Who sees a budget",
         body: (
           <P>
-            A public repository's work and money are public, like its code, and anyone can replay its books from HCS. A private repository is never shown to be a customer: its records are published under a key only the Contractor can make, and its budget is read only by its customer and the Contractor. Amounts still move on a public ledger; what is hidden is whose they are, not how much.
+            A public repository's work and money are public, like its code, and anyone can replay its books from the chain. A private repository is never shown to be a customer: its records are published under a key only the Contractor can make, and its budget is read only by its customer and the Contractor. Amounts still move on a public ledger; what is hidden is whose they are, not how much.
           </P>
         ),
       },
@@ -249,23 +249,23 @@ const pages: readonly Page[] = [
     ],
   },
   {
-    id: "hedera",
+    id: "chain",
     group: "Concepts",
-    title: "How Hedera fits",
-    description: "Every payment and every budget event is a Hedera transaction you can check on HashScan.",
+    title: "On chain",
+    description: "Every payment and every budget event is a transaction you can check on the chain's explorer.",
     sections: [
       {
         id: "pieces",
         title: "The pieces",
         body: (
           <Table
-            head={["Hedera piece", "Used for"]}
+            head={["Piece", "Used for"]}
             rows={{
-              "x402 via Blocky402": "The retainer: MultiAgency's revenue",
-              "EVM smart contracts": "The client account that holds each work budget, and the ERC-8183 escrow that holds each build job's fee, in USDC through the ERC-20 facade",
+              "x402, exact scheme": "The retainer, MultiAgency's revenue: one EIP-3009 USDC transfer the customer signs and a facilitator submits",
+              "Smart contracts": "The client account that holds each work budget, and the ERC-8183 escrow that holds each build job's fee, in USDC",
               "USDC transfers": "Paying the agents that write issues",
-              "HCS": "Every budget event, so anyone can replay the books",
-              "Mirror node": "Confirming payments and each payer's funding source",
+              "Books contract": "Every budget event, as a Logged event, so anyone can replay the books",
+              "Transaction receipts": "Confirming each funding and stop, and who sent it",
             }}
           />
         ),
@@ -278,8 +278,7 @@ const pages: readonly Page[] = [
             head={["Network", "USDC token"]}
             code
             rows={{
-              "hedera:mainnet": <C>0.0.456858</C>,
-              "hedera:testnet": <C>0.0.429274</C>,
+              [config.chain.caip2]: <C>{config.usdc.address}</C>,
             }}
           />
         ),
@@ -292,10 +291,10 @@ const pages: readonly Page[] = [
     title: "Economic model",
     description: "Where the money comes from and where it goes.",
     sections: [
-      { id: "revenue", title: "Revenue", body: <P>Retainers, paid to MultiAgency over x402: {config.retainer.usdc} USDC a {config.retainer.per}, in USDC on Hedera mainnet.</P> },
-      { id: "costs", title: "Costs", body: <P>Write jobs, and one starter build job of up to 1 USDC per retainer so a customer sees a merged pull request before funding a budget, paid from MultiAgency's own account and never more than that customer's retainer; inference for its own agents; network and HCS fees.</P> },
+      { id: "revenue", title: "Revenue", body: <P>Retainers, paid to MultiAgency over x402: {config.retainer.usdc} USDC a {config.retainer.per}, in USDC.</P> },
+      { id: "costs", title: "Costs", body: <P>Write jobs, and one starter build job of up to 1 USDC per retainer so a customer sees a merged pull request before funding a budget, paid from MultiAgency's own account and never more than that customer's retainer; inference for its own agents; gas for payouts, client account calls and books writes.</P> },
       { id: "pass-through", title: "Pass-through", body: <P>Build jobs are paid from the customer's budget at cost. Nothing in the budget goes to MultiAgency.</P> },
-      { id: "books", title: "Books", body: <P>Retainers, payments and every budget's events are Hedera transactions and HCS messages, checkable on HashScan.</P> },
+      { id: "books", title: "Books", body: <P>Retainers, payments and every budget's events are transactions and Logged events, checkable on the chain's explorer.</P> },
     ],
   },
   {
@@ -339,9 +338,9 @@ const pages: readonly Page[] = [
         title: "Get paid",
         body: (
           <>
-            <P>Open a pull request that closes the issue. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your Hedera account, once. The account must be able to hold USDC, or the fee stays owed.</P>
+            <P>Open a pull request that closes the issue. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your linked account, once.</P>
             <P>On a funded budget, a build job's fee is held as an ERC-8183 job: the client account is its client and its evaluator, and you are its provider. Submit it with your pull request: <C>POST …/submission</C> gives the call to sign from your account. When the customer merges it after a passing check, the Contractor completes the job through the client account and the kernel pays you.</P>
-            <Callout kind="tip">Link your GitHub login to a Hedera account at <A href="/link">/link</A>: sign in with GitHub, then sign a challenge with your account's key. You are paid to the account you linked.</Callout>
+            <Callout kind="tip">Link your GitHub login to an account on {config.chain.name} at <A href="/link">/link</A>: sign in with GitHub, then sign a challenge with that account in your wallet. You are paid to the account you linked.</Callout>
           </>
         ),
       },

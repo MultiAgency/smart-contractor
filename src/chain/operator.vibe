@@ -1,0 +1,10 @@
+// spec/index.md, "Story: Trust the money"
+import { Wallet } from "ethers"
+
+export interface OperatorConfig {
+  readonly OPERATOR_KEY?: string
+}
+
+export function operatorAddress(config: OperatorConfig): string | undefined {
+  return config.OPERATOR_KEY ? new Wallet(config.OPERATOR_KEY).address.toLowerCase() : undefined
+}

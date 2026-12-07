@@ -2,8 +2,8 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, Coin, Icon, type IconName } from "./alive.tsx";
 import { useAccount } from "./account.ts";
 import { PageTitle } from "./app.tsx";
-import { config, hashscan } from "./config.ts";
-import { type Repository, type WorkPreview, budgetId, checkoutSignIn, currentBudgetId, fundBudget, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
+import { config, explorer } from "./config.ts";
+import { type Repository, type WorkPreview, budgetId, checkoutSignIn, confirming, fundBudget, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
 import { openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
@@ -38,10 +38,10 @@ function Row({ n, icon, title, hint, state, current, after, action, outcome, chi
       {state.kind === "busy" && <p className="pl-11 text-sm text-muted-foreground" role="status">{state.doing}…</p>}
       {state.kind === "failed" && <p className="pl-11 text-sm text-destructive" role="alert">{state.error}</p>}
       {transactions.map((transaction) => (
-        <a key={transaction.id} className="flex flex-wrap items-baseline gap-x-2 pl-11 text-sm" href={hashscan.transaction(transaction.id)} target="_blank" rel="noreferrer">
+        <a key={transaction.id} className="flex flex-wrap items-baseline gap-x-2 pl-11 text-sm" href={explorer.transaction(transaction.id)} target="_blank" rel="noreferrer">
           <Check className="size-3.5 text-ok" />
           <span className="text-muted-foreground">{transaction.label}</span>
-          <span className="break-all font-mono underline underline-offset-4">HashScan {transaction.id}</span>
+          <span className="break-all font-mono underline underline-offset-4">{transaction.id}</span>
         </a>
       ))}
     </li>
@@ -59,7 +59,7 @@ function PaySheet({ open, onClose, onPay, busy, repository }: { readonly open: b
       <div className="flex flex-col gap-6 p-6">
         <div className="flex items-center justify-between">
           <p id="pay-title" className="flex items-center gap-2 text-sm font-medium">{open && <Coin className="size-8" spin />}Pay with x402</p>
-          <span className="rounded-full bg-amber-soft px-2 py-0.5 text-micro font-medium text-amber-ink">{config.network.caip2}</span>
+          <span className="rounded-full bg-amber-soft px-2 py-0.5 text-micro font-medium text-amber-ink">{config.chain.name}</span>
         </div>
         <p className="flex items-baseline gap-2">
           <Money usdc={config.retainer.usdc} className="text-6xl font-light tracking-display" />
@@ -197,8 +197,8 @@ export function Setup() {
     if (wallet === undefined || repo === undefined) return;
     setRetaining({ kind: "busy", doing: "Sign the retainer in your wallet" });
     try {
-      const transactionId = await payRetainer(wallet, await currentBudgetId(repo, new Date()));
-      setRetaining({ kind: "done", transactions: [{ label: "Retainer", id: transactionId }] });
+      const paidIn = await payRetainer(wallet, budgetId(repo, new Date()), () => setRetaining({ kind: "busy", doing: confirming }));
+      setRetaining({ kind: "done", transactions: paidIn === undefined ? [] : [{ label: "Retainer", id: paidIn }] });
     } catch (error) {
       setRetaining({ kind: "failed", error: errorText(error), transactions: [] });
     }
@@ -207,12 +207,13 @@ export function Setup() {
 
   const fund = async () => {
     if (wallet === undefined || repo === undefined) return;
-    const id = await currentBudgetId(repo, new Date());
+    const id = budgetId(repo, new Date());
     const signed: Transaction[] = fundedIn === undefined ? [] : [{ label: "Fund the budget", id: fundedIn }];
     setFunding({ kind: "busy", doing: fundedIn === undefined ? "Sign the approval, then the funding, in your wallet" : "Recording the funding" });
     try {
       const transaction = fundedIn ?? (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })));
       setFundedFor({ repository, transaction });
+      setFunding({ kind: "busy", doing: confirming });
       await recordFunding(id, transaction);
       setFunding({ kind: "done", transactions: signed });
     } catch (error) {
@@ -263,7 +264,7 @@ export function Setup() {
           <dl className="flex flex-col gap-2 border-t border-border pt-5 text-sm" aria-label="Order summary">
             <div className="flex justify-between gap-4">
               <dt className="text-muted-foreground">Retainer, this {config.retainer.per}</dt>
-              <dd className="flex items-center gap-2">{retaining.kind === "done" ? <>{retainerTx !== undefined && <a className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" href={hashscan.transaction(retainerTx)} target="_blank" rel="noreferrer">HashScan</a>}<Done>Paid</Done></> : <span className="font-mono"><Money usdc={config.retainer.usdc} /></span>}</dd>
+              <dd className="flex items-center gap-2">{retaining.kind === "done" ? <>{retainerTx !== undefined && <a className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" href={explorer.transaction(retainerTx)} target="_blank" rel="noreferrer">Transaction</a>}<Done>Paid</Done></> : <span className="font-mono"><Money usdc={config.retainer.usdc} /></span>}</dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-muted-foreground">Work budget, in a smart contract, refunded if unspent</dt>
@@ -291,14 +292,14 @@ export function Setup() {
             n={2}
             icon="wallet"
             title="Connect wallet"
-            hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : "A Hedera wallet such as HashPack, over WalletConnect."}
+            hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : `A browser wallet with an account on ${config.chain.name}, holding USDC and a little of the chain's coin for gas.`}
             state={connecting}
             current={current === 0}
             action={<button type="button" className="action px-4 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={wallet && (
               <span className="flex flex-wrap items-baseline gap-x-3">
-                <a className="font-mono text-foreground underline underline-offset-4" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>
-                {balance !== undefined && <span>{balance === null ? "USDC not associated yet" : <><Money usdc={balance} /> USDC</>}</span>}
+                <a className="font-mono text-foreground underline underline-offset-4" href={explorer.address(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>
+                {balance !== undefined && <span>{balance === null ? "USDC balance unavailable" : <><Money usdc={balance} /> USDC</>}</span>}
               </span>
             )}
           />
@@ -372,7 +373,7 @@ export function Setup() {
           <div className="flex flex-wrap gap-2">
             <Link className="action px-4 py-2" to={`/r/${repo.owner}/${repo.name}`}>Open the budget</Link>
             <a className="ghost px-4 py-2" href={`https://github.com/${repo.owner}/${repo.name}/issues`} target="_blank" rel="noreferrer">Watch the issues</a>
-            {config.hcsTopic !== "" && <a className="ghost px-4 py-2" href={hashscan.topic(config.hcsTopic)} target="_blank" rel="noreferrer">Event log</a>}
+            {config.booksAddress !== "" && <a className="ghost px-4 py-2" href={explorer.address(config.booksAddress)} target="_blank" rel="noreferrer">Event log</a>}
           </div>
         </section>
       )}

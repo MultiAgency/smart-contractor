@@ -1,22 +1,22 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, keepsFailing, operatorLow } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
-import { CHALLENGE_MS, challengeText, signedBy } from "../src/hedera/link.ts";
+import { CHALLENGE_MS, challengeText, signedBy } from "../src/chain/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
-import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, hederaClientAccounts, hederaAccountWriter } from "../src/hedera/client-account.vibe";
-import { type AccountAt, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, evmAddress, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
-import { budgetId, isBudgetOf, legacyBudgetId, parseRepository } from "../src/github/repository.ts";
-import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
-import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } from "@x402/hedera";
-import { type OperatorConfig, hederaOperator } from "../src/hedera/operator.vibe";
-import { NotAssociated, type Payer, type PayerConfig, type Signed, hederaPayer } from "../src/hedera/payout.vibe";
-import { type Logged, type Outbox, type Topic, hederaTopic, publish } from "../src/hedera/topic.vibe";
+import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, chainClientAccounts, chainAccountWriter } from "../src/chain/client-account.vibe";
+import { type AccountAt, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
+import { budgetId, isBudgetOf, parseRepository } from "../src/github/repository.ts";
+import { ADDRESS, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
+import type { Lane, Outcome, Sender } from "../src/chain/lane.ts";
+import { type OperatorConfig, operatorAddress } from "../src/chain/operator.vibe";
+import { NotAnAddress, type Payer, type PayerConfig, type Signed, chainPayer } from "../src/chain/payout.vibe";
+import { type Books, type Logged, type Outbox, chainBooks, publish } from "../src/chain/books.vibe";
 import { GitHubAccess, NpmRegistry, type Slug, commentOn, ensureLabel, issueTitled, openIssue, reopenIssue, slugOf as repositorySlug } from "../src/github/github.vibe";
 import { found as findWorkIn } from "../src/github/find.vibe";
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
@@ -26,7 +26,7 @@ import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster, relayer } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { SAFE_ID, answer } from "./mcp.ts";
-import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold, refusedBeforeSubmitting } from "./retainer.ts";
+import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, heldBefore, hold, refusedBeforeSubmitting } from "./retainer.ts";
 import {
   type Checked,
   type Closed,
@@ -50,6 +50,7 @@ import {
 } from "./github.ts";
 
 export { InstallationsDO } from "./installations.ts";
+export { SenderDO } from "./sender.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
@@ -192,8 +193,8 @@ const carried = (read: BodyRead): Effect.Effect<Record<string, unknown>, Unreada
   return Effect.succeed(read.data);
 };
 
-const FUND_BODY = 'the body names only the transaction that funded the budget: { "transaction": "0.0.1234@1700000000.000000000" }';
-const STOP_BODY = 'the body names only the transaction that stopped the budget in the client account: { "transaction": "0.0.1234@1700000000.000000000" }';
+const FUND_BODY = 'the body names only the transaction that funded the budget: { "transaction": "0x<its 64 hex digits>" }';
+const STOP_BODY = 'the body names only the transaction that stopped the budget in the client account: { "transaction": "0x<its 64 hex digits>" }';
 const NOT_ITS_STOP = "the transaction stopped no budget its customer funded in the client account that holds this one";
 const NOT_LINKED = "link the funding account to a GitHub login at /link first";
 const UNCONFIRMED: Answer = {
@@ -201,12 +202,12 @@ const UNCONFIRMED: Answer = {
   body: { error: "payment_unconfirmed", message: "The payment may still go through. Retry with the same payment: it is never charged twice." },
   headers: {},
 };
-const TRANSACTION_UNCONFIRMED = "The mirror node does not have the transaction yet. Retry with the same transaction: it is never counted twice.";
+const TRANSACTION_UNCONFIRMED = "The chain has not confirmed the transaction yet. Retry with the same transaction: it is never counted twice.";
 
 const accountTransaction = (read: BodyRead): string | undefined => {
   if (!read.ok || !isRecord(read.data) || Object.keys(read.data).length !== 1) return undefined;
   const { transaction } = read.data;
-  return typeof transaction === "string" && TRANSACTION_ID.test(transaction) ? transaction : undefined;
+  return typeof transaction === "string" && TRANSACTION_HASH.test(transaction.toLowerCase()) ? transaction.toLowerCase() : undefined;
 };
 
 const DAY_LENGTH_MS = /^[1-9][0-9]{0,10}$/;
@@ -231,7 +232,8 @@ type BudgetEnv = RetainerEnv &
   RetainerVetting &
   Alerting &
   GitHubReader & {
-    readonly HCS_TOPIC?: string;
+    readonly BOOKS_ADDRESS?: string;
+    readonly SENDER: Senders;
     readonly DAY_LENGTH_MS: string;
     readonly BEARER_TOKENS: string;
     readonly BUDGET_KEY_SECRET: string;
@@ -270,22 +272,40 @@ export interface Alert {
   readonly body: string;
 }
 
-type Watched = "payout" | "account" | "hcs" | "check";
+type Watched = "payout" | "account" | "books" | "check";
+
+type Senders = { getByName(name: string): Sender };
+
+const LANDING_WAITS = 10;
+const LANDING_SPACING_MS = 1_000;
+
+const laneOf = (senders: Senders, operator: string | undefined): Lane | undefined => {
+  if (operator === undefined) return undefined;
+  const sender = () => senders.getByName("operator");
+  const send = (transaction: string) => sender().send(transaction);
+  const landed = async (transaction: string, waits = LANDING_WAITS): Promise<Outcome> => {
+    const outcome = await send(transaction);
+    if (outcome !== "pending" || waits <= 1) return outcome;
+    await notBefore(Date.now() + LANDING_SPACING_MS);
+    return landed(transaction, waits - 1);
+  };
+  return { sign: (call) => sender().sign(call), send, landed: (transaction) => landed(transaction) };
+};
 
 type Alerting = { readonly ALERTS: { getByName(name: string): { failed(alert: Alert, reverted: boolean): Promise<void>; cleared(title: string): Promise<void> } } };
 
 const WATCHED: Record<Watched, (key: string) => Alert> = {
   payout: (key) => ({
     title: `Payouts keep failing for budget ${key}`,
-    body: `The Worker has retried paying a write or starter fee owed on budget \`${key}\` for a quarter of an hour without paying it. Check the operator's HBAR and what is left of its USDC allowance from the revenue account, and that the network and the mirror node answer; the Worker's logs say why under \`payout\`. The fee stays owed and the Worker keeps retrying.`,
+    body: `The Worker has retried paying a write or starter fee owed on budget \`${key}\` for a quarter of an hour without paying it. Check the operator's coin for gas and what is left of its USDC allowance from the revenue account, and that the chain's RPC answers; the Worker's logs say why under \`payout\`. The fee stays owed and the Worker keeps retrying.`,
   }),
   account: (key) => ({
     title: `Client account calls keep failing for budget ${key}`,
-    body: `The Worker has retried a call to the client account, or a read of it, for budget \`${key}\` for a quarter of an hour without it running. Check the operator's HBAR, and that the network and the mirror node answer; the Worker's logs say why under \`account\`. Build fees wait until it runs.`,
+    body: `The Worker has retried a call to the client account, or a read of it, for budget \`${key}\` for a quarter of an hour without it running. Check the operator's coin for gas, and that the chain's RPC answers; the Worker's logs say why under \`account\`. Build fees wait until it runs.`,
   }),
-  hcs: (key) => ({
-    title: `HCS writes keep failing for budget ${key}`,
-    body: `The Worker has retried writing budget \`${key}\`'s events to the HCS topic for a quarter of an hour without writing them. Check the operator's HBAR, and that its key is still the topic's submit key; the Worker's logs say why under \`hcs\`. The events wait in the budget's outbox and nothing is lost.`,
+  books: (key) => ({
+    title: `Books writes keep failing for budget ${key}`,
+    body: `The Worker has retried writing budget \`${key}\`'s events to the books for a quarter of an hour without writing them. Check the operator's coin for gas, and that it is still the books' writer; the Worker's logs say why under \`books\`. The events wait in the budget's outbox and nothing is lost.`,
   }),
   check: (key) => ({
     title: `Check reads keep failing for budget ${key}`,
@@ -297,12 +317,12 @@ const revertTitle = (key: string): string => `A client account call reverted for
 
 const revertAlert = (key: string, job: number, step: AccountStep, transaction: string): Alert => ({
   title: revertTitle(key),
-  body: `The client account reverted the ${step} call for job ${job} of budget \`${key}\`, transaction \`${transaction}\`. It is tried anew the next UTC day. Look the transaction up on HashScan: the day's hire cap, the job's expiry, or a Contractor address replaced on the client account can each refuse it.`,
+  body: `The client account reverted the ${step} call for job ${job} of budget \`${key}\`, transaction \`${transaction}\`. It is tried anew the next UTC day. Look the transaction up on the chain's explorer: the day's hire cap, the job's expiry, or a Contractor address replaced on the client account can each refuse it.`,
 });
 
-const operatorAlert = (operator: string, tinybars: number): Alert => ({
-  title: `The operator ${operator} is low on HBAR`,
-  body: `The operator \`${operator}\` holds ${(tinybars / 1e8).toFixed(2)} HBAR, below 50. It pays the fee of every transaction the Worker sends: payouts, client account calls and HCS writes stop once it runs out. Send it HBAR.`,
+const operatorAlert = (operator: string, balance: bigint, costliest: bigint): Alert => ({
+  title: `The operator ${operator} is low on gas`,
+  body: `The operator \`${operator}\` holds ${balance} wei of the chain's coin, which pays for fewer than 50 of its costliest calls at ${costliest} wei each. It pays the gas of every transaction the Worker sends: payouts, client account calls and books writes stop once it runs out. Send it the chain's coin.`,
 });
 
 const allowanceAlert = (revenue: string, operator: string, cents: number): Alert => ({
@@ -316,7 +336,7 @@ const owed = (budget: Budget, who: string): number[] =>
   );
 
 const buildJobs = (budget: Budget): number[] =>
-  budget.hired.filter((job) => jobAt(budget, job).kind === "Build" && jobAt(budget, job).status === "Committed" && evmAddress(jobAt(budget, job).agent) !== undefined);
+  budget.hired.filter((job) => jobAt(budget, job).kind === "Build" && jobAt(budget, job).status === "Committed" && isAddress(jobAt(budget, job).agent));
 
 const owedBuild = (budget: Budget, who: string): number[] =>
   buildJobs(budget).filter((job) => enabled(budget, { type: "release", job, tx: "unsent", who }, "Contractor"));
@@ -339,8 +359,6 @@ const tooLate = (budget: Budget, account: string, cents: number, periodEnd: numb
 
 const hexOf = (bytes: ArrayBuffer): string => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-const sha256 = async (text: string): Promise<string> => hexOf(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-
 const keyedHash = async (secret: string, text: string): Promise<string> => {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return hexOf(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
@@ -353,22 +371,14 @@ class BudgetStore implements Logs, Outbox {
   ) {
     storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, answer TEXT)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS hcs_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, held TEXT NOT NULL, answer TEXT)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS books_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS books_signed (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS fundings (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS stops (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL)");
-    if (!storage.sql.exec<{ name: string }>("PRAGMA table_info(escrow_period)").toArray().some(({ name }) => name === "funder")) {
-      storage.sql.exec("ALTER TABLE escrow_period ADD COLUMN funder TEXT");
-    }
-    if (!storage.sql.exec<{ name: string }>("PRAGMA table_info(escrow_period)").toArray().some(({ name }) => name === "account")) {
-      storage.sql.exec("ALTER TABLE escrow_period ADD COLUMN account TEXT");
-    }
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL, funder TEXT NOT NULL, account TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, settled_ms INTEGER, PRIMARY KEY (job, step))");
-    if (!storage.sql.exec<{ name: string }>("PRAGMA table_info(escrow_calls)").toArray().some(({ name }) => name === "settled_ms")) {
-      storage.sql.exec("ALTER TABLE escrow_calls ADD COLUMN settled_ms INTEGER");
-    }
     storage.sql.exec("CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), slug TEXT NOT NULL, repository INTEGER NOT NULL, installation INTEGER NOT NULL, url TEXT, retry_ms INTEGER)");
@@ -418,17 +428,13 @@ class BudgetStore implements Logs, Outbox {
   }
 
   accountFunder(): string | undefined {
-    const [row] = this.storage.sql.exec<{ funder: string | null }>("SELECT funder FROM escrow_period WHERE id = 0").toArray();
-    return row?.funder ?? undefined;
+    const [row] = this.storage.sql.exec<{ funder: string }>("SELECT funder FROM escrow_period WHERE id = 0").toArray();
+    return row?.funder;
   }
 
   accountContract(): string | undefined {
-    const [row] = this.storage.sql.exec<{ account: string | null }>("SELECT account FROM escrow_period WHERE id = 0").toArray();
-    return row?.account ?? undefined;
-  }
-
-  heldBy(account: string): void {
-    this.storage.sql.exec("UPDATE escrow_period SET account = ? WHERE id = 0 AND account IS NULL", account);
+    const [row] = this.storage.sql.exec<{ account: string }>("SELECT account FROM escrow_period WHERE id = 0").toArray();
+    return row?.account;
   }
 
   fundedUntil(periodEnd: number, funder: string, account: string): void {
@@ -466,11 +472,6 @@ class BudgetStore implements Logs, Outbox {
   fixKey(key: string): string {
     this.storage.sql.exec("INSERT INTO budget_key (id, key) VALUES (0, ?) ON CONFLICT (id) DO NOTHING", key);
     return this.key() ?? key;
-  }
-
-  publishedUnkeyed(): boolean {
-    const any = (table: "hcs_written" | "escrow_period" | "fundings") => this.storage.sql.exec(`SELECT 1 FROM ${table} LIMIT 1`).toArray().length > 0;
-    return any("hcs_written") || any("escrow_period") || any("fundings");
   }
 
   merge(job: number): MergeEvidence | undefined {
@@ -520,12 +521,12 @@ class BudgetStore implements Logs, Outbox {
 
   private pending(limit: number): Logged[] {
     return this.storage.sql
-      .exec<{ seq: number; event: string; by_role: string }>(
-        "SELECT seq, event, by_role FROM budget_events WHERE seq NOT IN (SELECT seq FROM hcs_written) ORDER BY seq ASC LIMIT ?",
+      .exec<{ seq: number; event: string; by_role: string; signed: string | null }>(
+        "SELECT e.seq, e.event, e.by_role, s.transaction_id AS signed FROM budget_events e LEFT JOIN books_signed s ON s.seq = e.seq WHERE e.seq NOT IN (SELECT seq FROM books_written) ORDER BY e.seq ASC LIMIT ?",
         limit,
       )
       .toArray()
-      .map((row) => ({ seq: row.seq, event: JSON.parse(row.event) as unknown, by: row.by_role }));
+      .map((row) => ({ seq: row.seq, event: JSON.parse(row.event) as unknown, by: row.by_role, ...(row.signed === null ? {} : { signed: row.signed }) }));
   }
 
   unwritten() {
@@ -536,8 +537,19 @@ class BudgetStore implements Logs, Outbox {
     return this.pending(1).length > 0;
   }
 
+  signed(seq: number, transaction: string) {
+    return Effect.sync(() => void this.storage.sql.exec("INSERT INTO books_signed (seq, transaction_id) VALUES (?, ?)", seq, transaction));
+  }
+
+  unsigned(seq: number) {
+    return Effect.sync(() => void this.storage.sql.exec("DELETE FROM books_signed WHERE seq = ?", seq));
+  }
+
   written(seq: number, transaction: string) {
-    return Effect.sync(() => void this.storage.sql.exec("INSERT INTO hcs_written (seq, transaction_id) VALUES (?, ?)", seq, transaction));
+    return Effect.sync(() => {
+      this.storage.sql.exec("INSERT INTO books_written (seq, transaction_id) VALUES (?, ?)", seq, transaction);
+      this.storage.sql.exec("DELETE FROM books_signed WHERE seq = ?", seq);
+    });
   }
 
   private kept(): Kept[] {
@@ -582,8 +594,16 @@ class BudgetStore implements Logs, Outbox {
     return { answer: row.answer };
   }
 
-  hold({ transaction, fingerprint }: PaymentIdentity): void {
-    this.storage.sql.exec("INSERT INTO payments (transaction_id, fingerprint, answer) VALUES (?, ?, NULL)", transaction, fingerprint);
+  hold(held: Held, repository: Retained | undefined): void {
+    this.storage.sql.exec("INSERT INTO payments (transaction_id, fingerprint, held, answer) VALUES (?, ?, ?, NULL)", held.identity.transaction, held.identity.fingerprint, JSON.stringify({ held, repository }));
+  }
+
+  unconfirmed(payer: string): readonly { readonly held: Held; readonly repository: Retained | undefined }[] {
+    return this.storage.sql
+      .exec<{ held: string }>("SELECT held FROM payments WHERE answer IS NULL ORDER BY rowid")
+      .toArray()
+      .map((row) => JSON.parse(row.held) as { held: Held; repository: Retained | undefined })
+      .filter((earlier) => earlier.held.payer === payer);
   }
 
   release({ transaction }: PaymentIdentity): void {
@@ -600,11 +620,11 @@ const OWN = "";
 
 const REFUND = 0;
 
-export class BudgetDO extends DurableObject<BudgetEnv> {
+export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private readonly dayMs: number;
   private readonly store: BudgetStore;
   private readonly budgets: ManagedRuntime.ManagedRuntime<Budgets, never>;
-  private readonly topic: Topic | undefined;
+  private readonly books: Books | undefined;
   private readonly payer: Payer | undefined;
   private readonly writer: AccountWriter | undefined;
   private readonly reader: ClientAccounts | undefined;
@@ -625,12 +645,13 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     this.dayMs = Number(env.DAY_LENGTH_MS);
     this.store = new BudgetStore(ctx.storage, this.dayMs);
     this.budgets = ManagedRuntime.make(Layer.effect(Budgets, budgetsIn(this.store)));
-    const operator = hederaOperator(env);
-    this.topic = hederaTopic(env.HCS_TOPIC, operator);
-    this.payer = hederaPayer(env, operator);
-    this.writer = hederaAccountWriter(env, operator);
-    this.reader = hederaClientAccounts(env);
-    this.operator = operator?.account;
+    const operator = operatorAddress(env);
+    const lane = laneOf(this.env.SENDER, operator);
+    this.books = chainBooks(env.BOOKS_ADDRESS, lane);
+    this.payer = chainPayer(env, lane);
+    this.writer = chainAccountWriter(env, lane);
+    this.reader = chainClientAccounts(env);
+    this.operator = operator;
   }
 
   private run<A, E>(effect: Effect.Effect<A, E, Budgets>): Promise<A> {
@@ -699,7 +720,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     this.troubled.add(watched);
   }
 
-  // spec/index.md, "A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  // spec/index.md, "A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
   private async report(watched: Watched): Promise<void> {
     const failed = this.troubled.delete(watched);
     const worked = this.worked.delete(watched);
@@ -730,10 +751,10 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     let signed = this.store.payout(job);
     if (signed === undefined) {
       const { kind, agent, fee } = jobAt(await this.current(), job);
-      const exit = await Effect.runPromiseExit(payer.sign({ to: agent, cents: fee, memo: `Smart Contractor ${kind} job ${job}` }));
+      const exit = await Effect.runPromiseExit(payer.sign({ to: agent, cents: fee }));
       if (Exit.isFailure(exit)) {
         const failure = Cause.squash(exit.cause);
-        if (failure instanceof NotAssociated) console.error("payout", job, JSON.stringify(failure));
+        if (failure instanceof NotAnAddress) console.error("payout", job, kind, JSON.stringify(failure));
         else this.trouble("payout", job, JSON.stringify(failure));
         return false;
       }
@@ -829,32 +850,17 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     return budget.status === "Ended" && this.store.accountFunder() !== undefined && periodEnd !== undefined && Date.now() > periodEnd * 1000 && this.accountDue(REFUND, "refund");
   }
 
-  private async holder(): Promise<{ readonly at?: AccountAt } | undefined> {
-    const customer = this.store.accountFunder();
-    if (customer === undefined || this.reader === undefined) return undefined;
+  private account(): AccountAt | undefined {
     const kept = this.store.accountContract();
-    if (kept !== undefined) {
-      const at = this.reader.known.find(({ contract }) => contract === kept);
-      if (at === undefined) this.trouble("account", `the budget's client account ${kept} is not configured, current or retired`);
-      return at === undefined ? {} : { at };
-    }
-    const found = await Effect.runPromiseExit(this.reader.holding(customer, await this.key()));
-    if (Exit.isFailure(found)) {
-      this.trouble("account", "holding", JSON.stringify(Cause.squash(found.cause)));
-      return undefined;
-    }
-    if (found.value === undefined) return {};
-    this.store.heldBy(found.value.contract);
-    return { at: found.value };
-  }
-
-  private async account(): Promise<AccountAt | undefined> {
-    return (await this.holder())?.at;
+    if (kept === undefined || this.reader === undefined) return undefined;
+    const at = this.reader.known.find(({ address }) => address === kept);
+    if (at === undefined) this.trouble("account", `the budget's client account ${kept} is not configured, current or retired`);
+    return at;
   }
 
   private async inactiveInAccount(): Promise<boolean> {
     const customer = this.store.accountFunder();
-    const at = await this.account();
+    const at = this.account();
     if (customer === undefined || at === undefined || this.reader === undefined) return false;
     const held = await Effect.runPromiseExit(this.reader.budget(at, customer, await this.key()));
     if (Exit.isFailure(held)) {
@@ -873,10 +879,16 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   private async refundInAccount(writer: AccountWriter): Promise<boolean | "parked"> {
     const customer = this.store.accountFunder();
-    const at = await this.account();
+    const at = this.account();
     if (customer === undefined || at === undefined || this.reader === undefined) return false;
     const budgetKey = await this.key();
-    const refunded = await this.callAccount(writer, REFUND, "refund", async () => ({ label: "Smart Contractor refund uncommitted", contract: at.contract, data: refundUncommittedData(customer, budgetKey), gas: REFUND_GAS }));
+    const { reader } = this;
+    const periodEnd = BigInt(this.store.accountPeriodEnd() ?? Number.MAX_SAFE_INTEGER);
+    const refunded = await this.callAccount(writer, REFUND, "refund", async () => {
+      const now = await Effect.runPromiseExit(reader.now());
+      if (Exit.isFailure(now) || now.value <= periodEnd) return undefined;
+      return { label: "Smart Contractor refund uncommitted", to: at.address, data: refundUncommittedData(customer, budgetKey), gas: REFUND_GAS };
+    });
     if (refunded !== "parked") return refunded !== undefined;
     const held = await Effect.runPromiseExit(this.reader.budget(at, customer, budgetKey));
     if (Exit.isFailure(held)) {
@@ -928,15 +940,15 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const { agent, fee } = jobAt(budget, job);
       const until = this.accountDeadline(budget, job);
       const customer = this.store.accountFunder();
-      const at = await this.account();
+      const at = this.account();
       const to = await this.agentAddress(agent);
       if (until === undefined || customer === undefined || at === undefined || to === undefined) {
-        this.trouble("account", "commit", job, `no commit for agent ${agent}, deadline ${until}, funder ${customer}, account ${at?.contract}`);
+        this.trouble("account", "commit", job, `no commit for agent ${agent}, deadline ${until}, funder ${customer}, account ${at?.address}`);
         return undefined;
       }
       const budgetKey = await this.key();
       const data = commitData(customer, budgetKey, job, to, BigInt(fee) * UNITS_PER_CENT, until, `Smart Contractor budget ${budgetKey} job ${job}`);
-      return { label: `Smart Contractor commit job ${job}`, contract: at.contract, data, gas: COMMIT_GAS };
+      return { label: `Smart Contractor commit job ${job}`, to: at.address, data, gas: COMMIT_GAS };
     });
     if (committed === "parked") await this.refused(job, "commit");
     return committed === "parked" ? committed : committed !== undefined;
@@ -946,7 +958,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     const released = await this.callAccount(writer, job, "release", async () => {
       const merge = this.store.merge(job);
       const customer = this.store.accountFunder();
-      const at = await this.account();
+      const at = this.account();
       const jobId = await this.accountJob(job);
       if (merge === undefined || customer === undefined || at === undefined || jobId === undefined) return undefined;
       const expiry = this.accountExpiry(await this.current(), job);
@@ -960,7 +972,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
         return undefined;
       }
       if (kernel.value.status !== KERNEL.submitted) return undefined;
-      return { label: `Smart Contractor release job ${job}`, contract: at.contract, data: completeData(customer, await this.key(), job, await evidenceOf(merge)), gas: COMPLETE_GAS };
+      return { label: `Smart Contractor release job ${job}`, to: at.address, data: completeData(customer, await this.key(), job, await evidenceOf(merge)), gas: COMPLETE_GAS };
     });
     if (released === "parked") {
       await this.refused(job, "release");
@@ -971,10 +983,10 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   private async settleInAccount(writer: AccountWriter, job: number): Promise<boolean | "parked"> {
     const customer = this.store.accountFunder();
-    const at = await this.account();
+    const at = this.account();
     if (customer === undefined || at === undefined || this.reader === undefined) return false;
     const budgetKey = await this.key();
-    const settled = await this.callAccount(writer, job, "settle", async () => ({ label: `Smart Contractor settle job ${job}`, contract: at.contract, data: settleData(customer, budgetKey, job), gas: SETTLE_GAS }));
+    const settled = await this.callAccount(writer, job, "settle", async () => ({ label: `Smart Contractor settle job ${job}`, to: at.address, data: settleData(customer, budgetKey, job), gas: SETTLE_GAS }));
     if (settled !== "parked") return settled !== undefined;
     const elsewhere = await Effect.runPromiseExit(this.reader.settled(at, customer, budgetKey, job));
     if (Exit.isFailure(elsewhere)) {
@@ -990,18 +1002,14 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   private async agentAddress(agent: string): Promise<string | undefined> {
-    if (this.reader === undefined) return undefined;
-    const found = await Effect.runPromiseExit(this.reader.addressOf(agent));
-    if (Exit.isFailure(found)) {
-      this.trouble("account", "agent", agent, JSON.stringify(Cause.squash(found.cause)));
-      return undefined;
-    }
-    return found.value;
+    if (isAddress(agent)) return agent;
+    this.trouble("account", "agent", agent, "the agent's account is not an address");
+    return undefined;
   }
 
   private async accountJob(job: number): Promise<bigint | undefined> {
     const customer = this.store.accountFunder();
-    const at = await this.account();
+    const at = this.account();
     if (this.reader === undefined || customer === undefined || at === undefined) return undefined;
     const found = await Effect.runPromiseExit(this.reader.jobId(at, customer, await this.key(), job));
     if (Exit.isFailure(found)) {
@@ -1012,12 +1020,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Story: Pay what is owed"
-  async submission(job: number, pullRequest: string): Promise<{ readonly jobId: string; readonly call: AccountCall & { readonly contractId: string } } | { readonly error: string }> {
+  async submission(job: number, pullRequest: string): Promise<{ readonly jobId: string; readonly call: AccountCall } | { readonly error: string }> {
     const jobId = await this.accountJob(job);
-    const at = await this.account();
+    const at = this.account();
     if (jobId === undefined || at === undefined) return { error: `job ${job} has no ERC-8183 job in the client account yet` };
     const deliverable = await keyedHash(await this.key(), pullRequest);
-    return { jobId: String(jobId), call: { label: `Submit job ${job}`, contract: at.commerce, contractId: at.commerce, data: submitData(jobId, deliverable), gas: SUBMIT_GAS } };
+    return { jobId: String(jobId), call: { label: `Submit job ${job}`, to: at.commerce, data: submitData(jobId, deliverable), gas: SUBMIT_GAS } };
   }
 
   private write(): Promise<void> {
@@ -1078,17 +1086,17 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   // spec/index.md, "Story: Trust the money"
   private async drain(): Promise<void> {
-    if (this.topic === undefined || !this.store.hasUnwritten() || this.writes.waiting()) return;
-    const exit = await Effect.runPromiseExit(publish(await this.key(), this.store, this.topic));
+    if (this.books === undefined || !this.store.hasUnwritten() || this.writes.waiting()) return;
+    const exit = await Effect.runPromiseExit(publish(await this.key(), this.store, this.books));
     if (Exit.isSuccess(exit)) {
       this.writes.succeeded();
-      this.worked.add("hcs");
+      this.worked.add("books");
     } else {
-      this.trouble("hcs", JSON.stringify(Cause.squash(exit.cause)));
+      this.trouble("books", JSON.stringify(Cause.squash(exit.cause)));
       this.writes.failed();
     }
     await this.schedule(await this.current());
-    await this.report("hcs");
+    await this.report("books");
   }
 
   private clockAt(budget: Budget): number | undefined {
@@ -1098,7 +1106,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 
   private writeAt(): number | undefined {
-    return this.topic === undefined || !this.store.hasUnwritten() ? undefined : this.writes.next();
+    return this.books === undefined || !this.store.hasUnwritten() ? undefined : this.writes.next();
   }
 
   private boardAt(budget: Budget): number | undefined {
@@ -1121,9 +1129,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   async key(): Promise<string> {
     const fixed = this.store.key();
     if (fixed !== undefined) return fixed;
-    const id = this.name();
-    const unkeyed = this.store.publishedUnkeyed() || (await this.current()).retainer > 0;
-    return this.store.fixKey(unkeyed ? await sha256(id) : await keyedHash(this.env.BUDGET_KEY_SECRET, id));
+    return this.store.fixKey(await keyedHash(this.env.BUDGET_KEY_SECRET, this.name()));
   }
 
   // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
@@ -1194,9 +1200,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     const customer = this.store.accountFunder();
     const { reader } = this;
     if (customer === undefined || reader === undefined) return { calls: [] };
-    const holding = await this.holder();
-    if (holding === undefined) return undefined;
-    const { at } = holding;
+    const at = this.account();
     if (at === undefined) return { calls: [] };
     const key = await this.key();
     const budget = await this.current();
@@ -1218,7 +1222,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       this.trouble("account", "refunds", JSON.stringify(Cause.squash(found.cause)));
       return undefined;
     }
-    return { account: at.contract, active: found.value.held.status === ACCOUNT_ACTIVE, calls: dueRefunds(at.contract, customer, key, found.value.held, found.value.jobs, Math.floor(Date.now() / 1000)) };
+    return { account: at.address, active: found.value.held.status === ACCOUNT_ACTIVE, calls: dueRefunds(at.address, customer, key, found.value.held, found.value.jobs, Math.floor(Date.now() / 1000)) };
   }
 
   async read(id: string): Promise<BudgetSnapshot> {
@@ -1278,45 +1282,53 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (seen?.answer) return JSON.parse(seen.answer) as Answer;
       const refused = seen === undefined ? await notRetainer(this.env, repository, held.payer) : undefined;
       if (refused !== undefined) return refused;
-      const budget = await this.settle();
-      if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
-        const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
-        if (seen !== undefined) {
-          const paid = await this.landed(held);
+      if (seen === undefined) {
+        for (const earlier of this.store.unconfirmed(held.payer)) {
+          const paid = await this.landed(earlier.held);
           if (paid === undefined) return UNCONFIRMED;
-          if (paid) return this.paidButRefused(id, held, held.identity.transaction, error, {});
-          this.store.release(held.identity);
+          if (paid) await this.retainHeld(id, pathname, earlier.held, earlier.repository, true);
+          else this.store.release(earlier.held.identity);
         }
-        return { status: 409, body: { ok: false, error, ...(await this.shownTo(payer(held.payer), id)) }, headers: {} };
       }
-      if (seen === undefined) this.store.hold(held.identity);
-      await this.key();
-      const settlement = await collect(this.env, held).catch((error: unknown) => {
-        console.error("settle", error);
-        return undefined;
-      });
-      let transaction = settlement?.success ? settlement.transaction : undefined;
-      if (transaction === undefined) {
-        const paid = seen === undefined && refusedBeforeSubmitting(settlement) ? false : await this.landed(held);
-        if (paid === undefined) return UNCONFIRMED;
-        if (paid) transaction = held.identity.transaction;
-      }
-      if (transaction === undefined) {
-        this.store.release(held.identity);
-        if (settlement === undefined || settlement.success) return { status: 502, body: { error: "facilitator_unavailable" }, headers: {} };
-        const error = { error: settlement.errorReason, message: settlement.errorMessage ?? "The payment could not be collected." };
-        return { status: settlement.response.status, body: error, headers: settlement.headers };
-      }
-      const headers = settlement?.success ? settlement.headers : {};
-      await this.settle();
-      const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
-      if (outcome.status === 200) {
-        if (repository !== undefined) this.store.locate(repository);
-        return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...(await this.snapshot(id)) }, headers });
-      }
-      if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
-      return this.paidButRefused(id, held, transaction, outcome.error, headers);
+      return this.retainHeld(id, pathname, held, repository, seen !== undefined);
     });
+  }
+
+  private async retainHeld(id: string, pathname: string, held: Held, repository: Retained | undefined, seen: boolean): Promise<Answer> {
+    const budget = await this.settle();
+    if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
+      const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
+      if (seen) {
+        const paid = await this.landed(held);
+        if (paid === undefined) return UNCONFIRMED;
+        if (paid) return this.paidButRefused(id, held, paid, error, {});
+        this.store.release(held.identity);
+      }
+      return { status: 409, body: { ok: false, error, ...(await this.shownTo(payer(held.payer), id)) }, headers: {} };
+    }
+    if (!seen) this.store.hold(held, repository);
+    await this.key();
+    const settlement = await collect(this.env, held).catch((error: unknown) => {
+      console.error("settle", error);
+      return undefined;
+    });
+    const transaction = !seen && refusedBeforeSubmitting(settlement) ? false : await this.landed(held);
+    if (transaction === undefined) return UNCONFIRMED;
+    if (!transaction) {
+      this.store.release(held.identity);
+      if (settlement === undefined || settlement.success) return { status: 502, body: { error: "facilitator_unavailable" }, headers: {} };
+      const error = { error: settlement.errorReason, message: settlement.errorMessage ?? "The payment could not be collected." };
+      return { status: settlement.response.status, body: error, headers: settlement.headers };
+    }
+    const headers = settlement?.success ? settlement.headers : {};
+    await this.settle();
+    const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
+    if (outcome.status === 200) {
+      if (repository !== undefined) this.store.locate(repository);
+      return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...(await this.snapshot(id)) }, headers });
+    }
+    if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
+    return this.paidButRefused(id, held, transaction, outcome.error, headers);
   }
 
   private take(send: Effect.Effect<unknown, Rejected | NotTheCaller, Budgets>): Promise<boolean> {
@@ -1394,9 +1406,9 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     });
   }
 
-  private landed(held: Held): Promise<boolean | undefined> {
+  private landed(held: Held): Promise<string | false | undefined> {
     return credited(this.env, held, 6).catch((error: unknown) => {
-      console.error("mirror", error);
+      console.error("retainer", error);
       return undefined;
     });
   }
@@ -1421,7 +1433,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (outcome.status === 409) return { status: 409, body: { ok: false, error: tooLate(budget, funding.funder, funding.cents, funding.periodEnd, periodEnd) ?? outcome.error, ...(await this.shownTo(funder(funding.funder), id)) }, headers: {} };
       if (outcome.status !== 200) throw new Error(`fund answered ${outcome.status}: ${outcome.error}`);
       if (origin === undefined) this.store.began(accepted);
-      this.store.fundedUntil(funding.periodEnd, funding.funderAddress, funding.account);
+      this.store.fundedUntil(funding.periodEnd, funding.funder, funding.account);
       const body = { ok: true, transaction: funding.transaction, ...(await this.shownTo(funder(funding.funder), id)) };
       return this.store.answer("fundings", funding.transaction, { status: 200, body, headers: {} });
     });
@@ -1429,12 +1441,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   // spec/index.md, "Story: Get back what is not spent"
   async stop(id: string, pathname: string, stopping: Stopping): Promise<Answer> {
-    const at = await this.account();
+    const at = this.account();
     return this.gated(async () => {
       const seen = this.store.answered("stops", stopping.transaction);
       if (seen !== undefined) return seen;
       const funded = this.store.accountFunder();
-      if (funded !== undefined && (at?.contract !== stopping.account || funded !== stopping.stopperAddress)) return { status: 400, body: { ok: false, error: NOT_ITS_STOP }, headers: {} };
+      if (funded !== undefined && (at?.address !== stopping.account || funded !== stopping.stopper)) return { status: 400, body: { ok: false, error: NOT_ITS_STOP }, headers: {} };
       await this.settle();
       const outcome = await this.step(pathname, Effect.succeed({}), funder(stopping.stopper));
       if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.shownTo(funder(stopping.stopper), id)) }, headers: {} };
@@ -1474,11 +1486,21 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
   }
 }
 
-export class PaymentsDO extends DurableObject {
+export class PaymentClaimsDO extends DurableObject<Record<string, never>> {
+  constructor(ctx: DurableObjectState, env: Record<string, never>) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS claims (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, budget TEXT NOT NULL)");
+  }
+
+  // spec/index.md, "Story: Pay the retainer"
+  async claimed({ transaction, fingerprint }: PaymentIdentity): Promise<{ readonly budget: string } | undefined> {
+    const [row] = this.ctx.storage.sql
+      .exec<{ fingerprint: string; budget: string }>("SELECT fingerprint, budget FROM claims WHERE transaction_id = ?", transaction)
+      .toArray();
+    return row === undefined ? undefined : { budget: row.fingerprint === fingerprint ? row.budget : "" };
+  }
+
   async claim({ transaction, fingerprint }: PaymentIdentity, budget: string): Promise<string | undefined> {
-    this.ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS claims (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, budget TEXT NOT NULL)",
-    );
     this.ctx.storage.sql.exec(
       "INSERT INTO claims (transaction_id, fingerprint, budget) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
       transaction,
@@ -1596,15 +1618,8 @@ export interface Merge extends Awaiting {
   readonly expires: number;
 }
 
-const RETRY_COLUMNS = [
-  ["installation", "INTEGER"],
-  ["slug", "TEXT"],
-  ["expires", "INTEGER"],
-  ["tries", "INTEGER NOT NULL DEFAULT 0"],
-  ["retry_at", "INTEGER"],
-] as const;
 
-export class MergesDO extends DurableObject<MergesEnv> {
+export class MergeWatchDO extends DurableObject<MergesEnv> {
   private readonly firstRetryMs: number;
   private readonly lastRetryMs: number;
 
@@ -1614,10 +1629,8 @@ export class MergesDO extends DurableObject<MergesEnv> {
     this.firstRetryMs = Math.ceil(Number(env.DAY_LENGTH_MS) / 1440);
     this.lastRetryMs = Math.ceil(Number(env.DAY_LENGTH_MS) / 24);
     ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS awaiting (budget TEXT NOT NULL, job INTEGER NOT NULL, repository INTEGER NOT NULL, sha TEXT NOT NULL, base TEXT NOT NULL, PRIMARY KEY (budget, job))",
+      "CREATE TABLE IF NOT EXISTS awaiting (budget TEXT NOT NULL, job INTEGER NOT NULL, repository INTEGER NOT NULL, sha TEXT NOT NULL, base TEXT NOT NULL, installation INTEGER, slug TEXT, expires INTEGER, tries INTEGER NOT NULL DEFAULT 0, retry_at INTEGER, PRIMARY KEY (budget, job))",
     );
-    const columns = new Set(ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(awaiting)").toArray().map(({ name }) => name));
-    for (const [column, type] of RETRY_COLUMNS) if (!columns.has(column)) ctx.storage.sql.exec(`ALTER TABLE awaiting ADD COLUMN ${column} ${type}`);
   }
 
   async merged({ budget, job, installation, repository, slug, sha, base, expires }: Merge): Promise<boolean> {
@@ -1687,7 +1700,7 @@ export class MergesDO extends DurableObject<MergesEnv> {
     await this.schedule();
   }
 
-  // spec/index.md, "A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  // spec/index.md, "A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
   private async report(awaiting: readonly Awaiting[], read: boolean): Promise<void> {
     for (const budget of new Set(awaiting.map((waiting) => waiting.budget))) {
       const alert = WATCHED.check(await this.env.BUDGETS.getByName(budget).key());
@@ -1704,9 +1717,11 @@ export class MergesDO extends DurableObject<MergesEnv> {
 }
 
 type AlertsEnv = GitHubReader &
-  Pick<OperatorConfig, "NETWORK" | "OPERATOR_ACCOUNT"> & {
+  OperatorConfig & {
     readonly CONTRACTOR_ACCOUNT: string;
-    readonly MIRROR_NODE?: string;
+    readonly CHAIN_RPC: string;
+    readonly SENDER: { getByName(name: string): { costliest(): Promise<bigint> } };
+    readonly USDC_ADDRESS: string;
     readonly ALERT_REPOSITORY?: string;
     readonly DAY_LENGTH_MS: string;
     readonly INSTALLATIONS: { getByName(name: string): { installation(slug: string): Promise<{ readonly installation: number } | undefined> } };
@@ -1729,7 +1744,7 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
     );
   }
 
-  // spec/index.md, "A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  // spec/index.md, "A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
   async failed(alert: Alert, reverted: boolean): Promise<void> {
     await this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();
@@ -1749,23 +1764,25 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
     this.ctx.storage.sql.exec("DELETE FROM alerts WHERE title = ?", title);
   }
 
-  // spec/index.md, "The operator is low below 50 HBAR, and its allowance below a week's retainer"
+  // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"
   async watch(): Promise<void> {
-    const operator = this.env.OPERATOR_ACCOUNT;
+    const operator = operatorAddress(this.env);
     if (operator === undefined) return;
     const revenue = this.env.CONTRACTOR_ACCOUNT;
-    const mirror = mirrorOf(this.env);
-    const token = this.env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
-    const read = await Promise.all([mirror.tinybars(operator), mirror.allowance(revenue, operator, token)]).catch((error: unknown) => {
-      console.error("alert", "mirror", error);
+    const chain = rpc(this.env.CHAIN_RPC);
+    const read = await Promise.all([chain.balance(operator), chain.gasPrice(), chain.call(this.env.USDC_ADDRESS, allowanceData(revenue, operator)), this.env.SENDER.getByName("operator").costliest()]).catch((error: unknown) => {
+      console.error("alert", "chain", error);
       return undefined;
     });
     if (read === undefined) return;
-    const [tinybars, units] = read;
-    const cents = Number(units / UNITS_PER_CENT);
+    const [balance, gasPrice, allowance, measured] = read;
+    const cents = Number(BigInt(allowance) / UNITS_PER_CENT);
+    const floor = BigInt(costliestCallGas) * gasPrice;
+    const costliest = measured > floor ? measured : floor;
+    const calls = Number(balance / (costliest > 0n ? costliest : 1n));
     await this.ctx.blockConcurrencyWhile(async () => {
       for (const [alert, low] of [
-        [operatorAlert(operator, tinybars ?? 0), operatorLow(tinybars ?? 0)],
+        [operatorAlert(operator, balance, costliest), operatorLow(calls)],
         [allowanceAlert(revenue, operator, cents), allowanceLow(cents)],
       ] as const) {
         if (!low) {
@@ -1932,7 +1949,7 @@ const hireClaimant = async (
   env: SmartContractorEnv,
   origin: string,
   found: Claim | NotAClaim,
-  claim: (budget: DurableObjectStub<BudgetDO>, id: string, hire: Hire) => Promise<Answer>,
+  claim: (budget: DurableObjectStub<BudgetLedgerDO>, id: string, hire: Hire) => Promise<Answer>,
 ): Promise<Claimed> => {
   if ("ignored" in found) {
     const ignored = { ok: true, ignored: found.ignored };
@@ -1946,16 +1963,11 @@ const hireClaimant = async (
     return refused(env, found, 202, { ok: true, ignored: reason }, reason);
   }
   const agent = await env.LINKS.getByName("links").account(found.user);
-  if (agent === undefined) return refused(env, found, 409, { ok: false, error: "the login is linked to no Hedera account" }, `no Hedera account is linked to your login: link one at ${origin}/link, then claim again`);
-  const usdcToken = env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
-  const holds = await mirrorOf(env).canHold(agent, usdcToken).catch(() => undefined);
+  if (agent === undefined) return refused(env, found, 409, { ok: false, error: "the login is linked to no account" }, `no account is linked to your login: link one at ${origin}/link, then claim again`);
   const { status, body } = await claim(env.BUDGETS.getByName(post.budget), post.budget, { job: post.job, asked: found.asked, agent });
   if (!isRecord(body)) return { status, body };
   if (status !== 200 || !isRecord(body.hired)) return typeof body.error === "string" ? refused(env, found, status, body, body.error) : { status, body };
-  const reply = hiredReply(origin, found, post.budget, body.hired as { job: number; kind: JobKind; fee: number; due: string; agent: string });
-  if (holds === true) return { status, body: { ...body, reply } };
-  const warning = holds === false ? `${agent} cannot hold USDC yet` : `whether ${agent} can hold USDC could not be checked`;
-  return { status, body: { ...body, associated: holds ?? null, reply: `${reply} ${warning}: associate it with ${usdcToken} before the merge, or nothing is sent.` } };
+  return { status, body: { ...body, reply: hiredReply(origin, found, post.budget, body.hired as { job: number; kind: JobKind; fee: number; due: string; agent: string }) } };
 };
 
 // spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
@@ -2049,7 +2061,7 @@ const repositoryJobs = async (match: RegExpExecArray, request: Request, env: Sma
 };
 
 // spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
-export class PostsDO extends DurableObject {
+export class JobPostsDO extends DurableObject {
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
     ctx.storage.sql.exec(
@@ -2101,7 +2113,7 @@ export class PostsDO extends DurableObject {
 }
 
 // spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"
-export class LinksDO extends DurableObject {
+export class AccountLinksDO extends DurableObject {
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS links (user_id TEXT PRIMARY KEY, account TEXT NOT NULL)");
@@ -2163,7 +2175,7 @@ interface Hire {
 
 const usdc = (cents: number): string => (cents / 100).toFixed(2);
 
-const LINK_BODY = 'the body is { "account": "0.0.1234", "challenge": "<the challenge>", "signature": "<base64>" }';
+const LINK_BODY = 'the body is { "account": "0x<its 40 hex digits>", "challenge": "<the challenge>", "signature": "0x<the 65-byte signature, in hex>" }';
 
 type Endpoint = (typeof instances.Endpoint)[number];
 
@@ -2198,14 +2210,14 @@ const secured = (response: Response): Response => {
   return new Response(response.body, { status: response.status, headers });
 };
 
-const mirrorOf = (env: { readonly MIRROR_NODE?: string; readonly NETWORK: string }) => mirrorNode(env.MIRROR_NODE ?? mirrorNodeUrlForNetwork(env.NETWORK));
+const addressIn = (value: unknown): string | undefined => (typeof value === "string" && ADDRESS.test(value.toLowerCase()) ? value.toLowerCase() : undefined);
 
 const linkedBody = (read: BodyRead) => {
   if (!read.ok || !isRecord(read.data)) return undefined;
-  const { account, challenge, signature } = read.data;
-  if (typeof account !== "string" || !ACCOUNT.test(account) || typeof challenge !== "string" || typeof signature !== "string") return undefined;
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(signature)) return undefined;
-  return { account, challenge, signature: Uint8Array.from(Buffer.from(signature, "base64")) };
+  const { challenge, signature } = read.data;
+  const account = addressIn(read.data.account);
+  if (account === undefined || typeof challenge !== "string" || typeof signature !== "string") return undefined;
+  return { account, challenge, signature };
 };
 
 const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): Promise<Response | undefined> => {
@@ -2224,8 +2236,8 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     const user = await sessionUser(env, request);
     if (user === undefined) return signInFirst();
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
-    const account = read.ok && isRecord(read.data) && typeof read.data.account === "string" && ACCOUNT.test(read.data.account) ? read.data.account : undefined;
-    if (account === undefined) return jsonResponse({ ok: false, error: 'the body is { "account": "0.0.1234" }' }, 400);
+    const account = read.ok && isRecord(read.data) ? addressIn(read.data.account) : undefined;
+    if (account === undefined) return jsonResponse({ ok: false, error: 'the body is { "account": "0x<its 40 hex digits>" }' }, 400);
     return jsonResponse({ challenge: await links().challenge(user.id, user.login, account) });
   }
   if (route === "POST /api/link") {
@@ -2237,13 +2249,7 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     if ((await links().pending(user.id, account)) !== challenge) {
       return jsonResponse({ ok: false, error: "ask for a new challenge: this one was not given to you for this account, or is used or expired" }, 409);
     }
-    const key = await mirrorOf(env).accountKey(account).catch((error: unknown) => {
-      console.error("mirror", error);
-      return null;
-    });
-    if (key === null) return jsonResponse({ error: "mirror_unavailable" }, 502);
-    if (key === undefined) return jsonResponse({ ok: false, error: `${account} has no single Ed25519 or ECDSA key on the mirror node` }, 400);
-    const signed = signedBy(key, challenge, signature);
+    const signed = signedBy(account, challenge, signature);
     if (!signed) return jsonResponse({ ok: false, error: `the signature is not ${account}'s signature of the challenge` }, 401);
     if (!(await links().link(user.id, account, challenge, signed))) {
       return jsonResponse({ ok: false, error: "ask for a new challenge: this one was used or expired before it was signed" }, 409);
@@ -2262,16 +2268,17 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
   return undefined;
 };
 
-const FUNDING_BODY = 'the body is { "repository": "owner/repo", "account": "0.0.1234", "amount": "<USDC units, in whole cents>", "goal": "<optional, up to 500 characters>" }';
+const FUNDING_BODY = 'the body is { "repository": "owner/repo", "account": "0x<its 40 hex digits>", "amount": "<USDC units, in whole cents>", "goal": "<optional, up to 500 characters>" }';
 const MERGED_BODY = 'the body is { "job": 1, "pullRequest": "https://github.com/owner/repo/pull/1", "mergeCommit": "<40 hex digits>", "mergedAt": "<ISO 8601>" }';
 const UNITS = /^[1-9][0-9]{0,19}$/;
 const UINT64_MAX = 2n ** 64n - 1n;
 
 const fundingBody = (read: BodyRead) => {
   if (!read.ok || !isRecord(read.data)) return undefined;
-  const { repository, account, amount, goal } = read.data;
+  const { repository, amount, goal } = read.data;
+  const account = addressIn(read.data.account);
   const parsed = typeof repository === "string" ? parseRepository(repository) : undefined;
-  if (parsed === undefined || typeof account !== "string" || !ACCOUNT.test(account) || typeof amount !== "string" || !UNITS.test(amount)) return undefined;
+  if (parsed === undefined || account === undefined || typeof amount !== "string" || !UNITS.test(amount)) return undefined;
   if (goal !== undefined && (typeof goal !== "string" || goal.length > 500)) return undefined;
   const units = BigInt(amount);
   if (units % UNITS_PER_CENT !== 0n || units > UINT64_MAX) return undefined;
@@ -2289,7 +2296,7 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
   if (match[2] === "refunds") {
     const shown = await shownBudget(request, env, id);
     if (shown instanceof Response) return shown;
-    if (!env.CLIENT_ACCOUNT_CONTRACT || !env.COMMERCE_CONTRACT) return jsonResponse({ error: "client_account_not_configured" }, 503, shown.headers);
+    if (!env.CLIENT_ACCOUNT_ADDRESS || !env.COMMERCE_ADDRESS) return jsonResponse({ error: "client_account_not_configured" }, 503, shown.headers);
     const due = await env.BUDGETS.getByName(id).refunds();
     return due === undefined ? jsonResponse({ ok: false, error: "the client account cannot be read now; try again" }, 502, shown.headers) : jsonResponse(due, 200, shown.headers);
   }
@@ -2304,7 +2311,7 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
     const recorded = await budget.mergedAs(job, evidence);
     return "error" in recorded ? jsonResponse({ ok: false, error: recorded.error }, 409) : jsonResponse({ ok: true, job, evidence: recorded.evidence });
   }
-  if (!env.CLIENT_ACCOUNT_CONTRACT || !env.COMMERCE_CONTRACT) return jsonResponse({ error: "client_account_not_configured" }, 503);
+  if (!env.CLIENT_ACCOUNT_ADDRESS || !env.COMMERCE_ADDRESS) return jsonResponse({ error: "client_account_not_configured" }, 503);
   if (match[2] === "submission") {
     const job = read.ok && isRecord(read.data) && Number.isSafeInteger(read.data.job) && Number(read.data.job) >= 1 ? Number(read.data.job) : undefined;
     const pullRequest = read.ok && isRecord(read.data) && typeof read.data.pullRequest === "string" ? read.data.pullRequest : undefined;
@@ -2319,7 +2326,7 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
   const body = fundingBody(read);
   if (body === undefined) return jsonResponse({ ok: false, error: FUNDING_BODY }, 400);
   const expected = budgetId(body.repository, new Date());
-  if (expected !== id && legacyBudgetId(body.repository, new Date()) !== id) return jsonResponse({ ok: false, error: `this week, ${body.repository.owner}/${body.repository.name} funds budget ${expected}` }, 409);
+  if (expected !== id) return jsonResponse({ ok: false, error: `this week, ${body.repository.owner}/${body.repository.name} funds budget ${expected}` }, 409);
   const shown = await shownBudget(request, env, id);
   if (shown instanceof Response) return shown;
   const account = await accountOf(request, env);
@@ -2328,8 +2335,7 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
   const periodEnd = weekEnd(id)!;
   const refused = await budget.fundingRefused(body.account, Number(body.units / UNITS_PER_CENT), periodEnd);
   if (refused !== undefined) return jsonResponse({ ok: false, error: refused }, 409, shown.headers);
-  const usdc = env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
-  const calls = fundingCalls({ usdc, account: env.CLIENT_ACCOUNT_CONTRACT, ...(env.CLIENT_ACCOUNT_ADDRESS ? { accountAddress: env.CLIENT_ACCOUNT_ADDRESS } : {}), budgetKey: await env.BUDGETS.getByName(id).key(), units: body.units, periodEnd });
+  const calls = fundingCalls({ usdc: env.USDC_ADDRESS.toLowerCase(), account: env.CLIENT_ACCOUNT_ADDRESS.toLowerCase(), budgetKey: await env.BUDGETS.getByName(id).key(), units: body.units, periodEnd });
   return jsonResponse({ calls, periodEnd, ...(body.goal === undefined ? {} : { goal: body.goal }) }, 200, shown.headers);
 };
 
@@ -2345,7 +2351,7 @@ const retainedRepository = async (env: SmartContractorEnv, id: string): Promise<
   const now = new Date();
   return (await env.INSTALLATIONS.getByName("installations").installed()).find(({ slug }) => {
     const repository = parseRepository(slug);
-    return repository !== undefined && (budgetId(repository, now) === id || legacyBudgetId(repository, now) === id);
+    return repository !== undefined && budgetId(repository, now) === id;
   });
 };
 
@@ -2397,7 +2403,7 @@ const NOT_RETAINER: Answer = {
   body: {
     ok: false,
     error:
-      "only an admin of a repository the App is installed on, paying from a Hedera account linked to their GitHub login at /link, retains the Contractor for it. Nothing was charged: an admin may retry the same payment",
+      "only an admin of a repository the App is installed on, paying from an account linked to their GitHub login at /link, retains the Contractor for it. Nothing was charged: an admin may retry the same payment",
   },
   headers: {},
 };
@@ -2573,7 +2579,7 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
 };
 
 const worker = {
-  // spec/index.md, "The operator is low below 50 HBAR, and its allowance below a week's retainer"
+  // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"
   scheduled(_controller: ScheduledController, env: SmartContractorEnv, ctx: ExecutionContext): void {
     ctx.waitUntil(env.ALERTS.getByName("alerts").watch());
   },
@@ -2636,6 +2642,13 @@ const worker = {
       return readBudget(request, env, id);
     }
     if (endpoint.does === "retain") {
+      const known = heldBefore(request);
+      const claimed = known === undefined ? undefined : await env.PAYMENTS.getByName("payments").claimed(known.identity);
+      if (claimed !== undefined && claimed.budget !== id) return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
+      if (known !== undefined && claimed !== undefined) {
+        const { status, body, headers } = await stub.retain(id, url.pathname, known, await retainedRepository(env, id));
+        return jsonResponse(body, status, headers);
+      }
       const held = await hold(request, env);
       if (held.kind === "answer") {
         const { status, headers } = held.response;
@@ -2650,7 +2663,7 @@ const worker = {
     }
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
     if (endpoint.does === "fund") {
-      const accounts = hederaClientAccounts(env);
+      const accounts = chainClientAccounts(env);
       if (accounts === undefined) return jsonResponse({ error: "client_account_not_configured" }, 503);
       const transaction = accountTransaction(read);
       if (transaction === undefined) return jsonResponse({ ok: false, error: FUND_BODY }, 400);
@@ -2664,8 +2677,8 @@ const worker = {
             NotFunding: ({ reason, ofBudget }) => Effect.succeed({ kind: "answer" as const, status: 400, body: { ok: false, error: reason }, ofBudget }),
             Unreachable: ({ reason }) =>
               Effect.as(
-                Effect.sync(() => console.error("mirror", reason)),
-                { kind: "answer" as const, status: 502, body: { error: "mirror_unavailable" } },
+                Effect.sync(() => console.error("chain", reason)),
+                { kind: "answer" as const, status: 502, body: { error: "chain_unavailable" } },
               ),
           }),
         ),
@@ -2680,7 +2693,7 @@ const worker = {
       return jsonResponse(body, status);
     }
     if (endpoint.does === "stop") {
-      const accounts = hederaClientAccounts(env);
+      const accounts = chainClientAccounts(env);
       if (accounts === undefined) return jsonResponse({ error: "client_account_not_configured" }, 503);
       const transaction = accountTransaction(read);
       if (transaction === undefined) return jsonResponse({ ok: false, error: STOP_BODY }, 400);
@@ -2694,8 +2707,8 @@ const worker = {
             NotStopping: ({ reason }) => Effect.succeed({ kind: "answer" as const, status: 400, body: { ok: false, error: reason } }),
             Unreachable: ({ reason }) =>
               Effect.as(
-                Effect.sync(() => console.error("mirror", reason)),
-                { kind: "answer" as const, status: 502, body: { error: "mirror_unavailable" } },
+                Effect.sync(() => console.error("chain", reason)),
+                { kind: "answer" as const, status: 502, body: { error: "chain_unavailable" } },
               ),
           }),
         ),
