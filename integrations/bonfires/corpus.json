@@ -1,0 +1,2325 @@
+{
+  "about": "Acceptance criteria customers wrote in public GitHub issues, each read by memory-kernel v2.4.0 (ec2c3fd) with catalogue.json and grammar.json beside this file. A reading is needs_tools when the criterion read as checks, repair when the kernel asked for a repair, and unread when nothing applied.",
+  "sample": "379 criteria from 125 issues across 53 repositories; skewed: 6 repositories supply 41% of them.",
+  "counts": {
+    "unread": 371,
+    "needs_tools": 5,
+    "repair": 3
+  },
+  "criteria": [
+    {
+      "source": "https://github.com/bcgov/reserve-rec-api/issues/735",
+      "repository": "bcgov/reserve-rec-api",
+      "criterion": "Ensure endpoints like https://api.na.bambora.com/v1/payments have been changed to use https://api.bam.shift4api.net/v1 instead, as per the relevant documentation below.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Daniijs/software-project-skill/issues/92",
+      "repository": "Daniijs/software-project-skill",
+      "criterion": "AC-54-01 Lifecycle modelled",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Daniijs/software-project-skill/issues/92",
+      "repository": "Daniijs/software-project-skill",
+      "criterion": "AC-54-02 Transition without scenario",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Daniijs/software-project-skill/issues/92",
+      "repository": "Daniijs/software-project-skill",
+      "criterion": "AC-54-03 Entity without lifecycle",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/X84657465/global-citizen-ai-network/issues/1179",
+      "repository": "X84657465/global-citizen-ai-network",
+      "criterion": "Use node:test and node:assert/strict with the existing validateAgentPlan API and a valid in-memory fixture containing a deeply frozen plan and acceptance criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/X84657465/global-citizen-ai-network/issues/1179",
+      "repository": "X84657465/global-citizen-ai-network",
+      "criterion": "Verify normalization trims whitespace from the title and acceptance criteria, preserves the configured output byte budget, and does not mutate or share the original acceptance criteria array.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/X84657465/global-citizen-ai-network/issues/1179",
+      "repository": "X84657465/global-citizen-ai-network",
+      "criterion": "Run the new test offline using node --test tests/agent-plan-output-budget-immutability.test.mjs. The only changed file is the new test above.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/saikirantechy/devbyai/issues/14",
+      "repository": "saikirantechy/devbyai",
+      "criterion": "Gate implementation on completion of the terminal execution, provider, CI, and end-to-end milestones.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/saikirantechy/devbyai/issues/14",
+      "repository": "saikirantechy/devbyai",
+      "criterion": "Define target IDEs, supported workflows, hosting model, data handling, security boundaries, operating costs, and measurable acceptance criteria before implementation.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/saikirantechy/devbyai/issues/14",
+      "repository": "saikirantechy/devbyai",
+      "criterion": "Deliver a separately reviewable design and implementation plan before building the IDE or hosted service.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/FIRST-Team-2472/Task-Board/issues/1397",
+      "repository": "FIRST-Team-2472/Task-Board",
+      "criterion": "All tasks have both a description and acceptance criteria (excluding the tasks already finished)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/asimov-agent/llgenie/issues/3183",
+      "repository": "asimov-agent/llgenie",
+      "criterion": "the recurrence is prevented: a negative-control test that FAILS on the pre-fix tree and PASSES on the fix proves the guard now holds this class (it cannot be re-triggered by the same logged error)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/asimov-agent/llgenie/issues/3183",
+      "repository": "asimov-agent/llgenie",
+      "criterion": "job id 141203744945 (the failing job this tracker names) is green in the fixing PR's CI run — the guard firing on that job id is what this tracker watches",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/asimov-agent/llgenie/issues/3183",
+      "repository": "asimov-agent/llgenie",
+      "criterion": "the failing make target is green locally on this host, with its real output recorded (supporting evidence)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/asimov-agent/llgenie/issues/3183",
+      "repository": "asimov-agent/llgenie",
+      "criterion": "the PR that fixes it is green in CI on the same job that failed (supporting evidence)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/asimov-agent/llgenie/issues/3183",
+      "repository": "asimov-agent/llgenie",
+      "criterion": "closes #<this issue> is in that PR, so merging it closes the failure (supporting evidence)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/esparexin/SnapPrint/issues/193",
+      "repository": "esparexin/SnapPrint",
+      "criterion": "Every requirement has one primary issue and may list supporting issues.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/esparexin/SnapPrint/issues/193",
+      "repository": "esparexin/SnapPrint",
+      "criterion": "Matrix descriptions and sub-issue primary ownership agree.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/esparexin/SnapPrint/issues/193",
+      "repository": "esparexin/SnapPrint",
+      "criterion": "Security/performance Issue #190 gates I13/I14.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/esparexin/SnapPrint/issues/193",
+      "repository": "esparexin/SnapPrint",
+      "criterion": "Stale-layout and composition-failure paths are blocked safely.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/esparexin/SnapPrint/issues/193",
+      "repository": "esparexin/SnapPrint",
+      "criterion": "Physical print testing is mandatory before native release claims.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/esparexin/SnapPrint/issues/193",
+      "repository": "esparexin/SnapPrint",
+      "criterion": "Existing cash, online, operator and retry workflows pass.",
+      "reading": "needs_tools",
+      "checks": [
+        {
+          "check": "pass",
+          "args": {
+            "script": "Existing cash, online, operator and retry workflows"
+          }
+        }
+      ]
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "All required child issues are completed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "Manual regression testing completed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "All unit tests pass.",
+      "reading": "repair"
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "All integration tests pass.",
+      "reading": "repair"
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "All end-to-end tests pass.",
+      "reading": "repair"
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "Defined code coverage thresholds satisfied.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "ESLint validation passes.",
+      "reading": "needs_tools",
+      "checks": [
+        {
+          "check": "pass",
+          "args": {
+            "script": "ESLint validation"
+          }
+        }
+      ]
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "No unresolved critical or high-severity dependency vulnerabilities remain.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "Production build passes.",
+      "reading": "needs_tools",
+      "checks": [
+        {
+          "check": "pass",
+          "args": {
+            "script": "Production build"
+          }
+        }
+      ]
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "GitHub Actions workflow passes.",
+      "reading": "needs_tools",
+      "checks": [
+        {
+          "check": "pass",
+          "args": {
+            "script": "GitHub Actions workflow"
+          }
+        }
+      ]
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "Technical documentation reviewed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "Validation evidence documented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Nastassja-91/movie-studio/issues/11",
+      "repository": "Nastassja-91/movie-studio",
+      "criterion": "Parent epic acceptance criteria reviewed and satisfied.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/dr3as/immich-memories/issues/24",
+      "repository": "dr3as/immich-memories",
+      "criterion": "All v1.0.0 roadmap items done; acceptance criteria verified",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/dr3as/immich-memories/issues/24",
+      "repository": "dr3as/immich-memories",
+      "criterion": "Comprehensive security review completed and findings resolved or documented",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/dr3as/immich-memories/issues/24",
+      "repository": "dr3as/immich-memories",
+      "criterion": "Versioned multi-arch images on GHCR; release notes and CHANGELOG",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/dr3as/immich-memories/issues/24",
+      "repository": "dr3as/immich-memories",
+      "criterion": "Security disclosure policy and contribution guide reviewed",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/jacygao/squiz/issues/980",
+      "repository": "jacygao/squiz",
+      "criterion": "The choice is made and written into docs/specs/review-harness-spec.md § 5, Invocation, as a sixth thing the reviewer is handed, with what happens under the local venue, which has no pull request.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/jacygao/squiz/issues/980",
+      "repository": "jacygao/squiz",
+      "criterion": "A round of a pull request that closes an issue with acceptance criteria hands the reviewer those criteria; a round of one that closes none hands the prompt it hands now.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/jacygao/squiz/issues/980",
+      "repository": "jacygao/squiz",
+      "criterion": "npm run typecheck && npm test pass.",
+      "reading": "needs_tools",
+      "checks": [
+        {
+          "check": "pass",
+          "args": {
+            "script": "npm run typecheck && npm test"
+          }
+        }
+      ]
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "Test locally by the developer",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1509 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1510 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1511 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1512 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1513 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1514 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1515 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1516 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1517 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/edly-io/sparkth/issues/1518",
+      "repository": "edly-io/sparkth",
+      "criterion": "The acceptance criteria of #1520 pass",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/5",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Users can configure, test, enable, and disconnect a private connector",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/5",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Secrets are stored securely",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/5",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Connection status and recoverable errors are visible.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/18",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Menampilkan jumlah pengaduan per status dan per kategori",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/abdikadirovrasul170-cpu/CareerBoost2/issues/16",
+      "repository": "abdikadirovrasul170-cpu/CareerBoost2",
+      "criterion": "Пайдаланушы аты-жөнін енгізе алады.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/abdikadirovrasul170-cpu/CareerBoost2/issues/16",
+      "repository": "abdikadirovrasul170-cpu/CareerBoost2",
+      "criterion": "Email енгізе алады.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/abdikadirovrasul170-cpu/CareerBoost2/issues/16",
+      "repository": "abdikadirovrasul170-cpu/CareerBoost2",
+      "criterion": "Құпиясөз енгізе алады.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/abdikadirovrasul170-cpu/CareerBoost2/issues/16",
+      "repository": "abdikadirovrasul170-cpu/CareerBoost2",
+      "criterion": "Email қайталанбауы керек.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/abdikadirovrasul170-cpu/CareerBoost2/issues/16",
+      "repository": "abdikadirovrasul170-cpu/CareerBoost2",
+      "criterion": "Дұрыс мәлімет енгізілсе, тіркелу сәтті аяқталады.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/2",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "The layer renders fresh positions without a key",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/2",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Stale or unavailable data is clearly displayed and recovers when the feed returns.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/hamidtech/QuietBox-SMS-and-Contact-Orgnizer/issues/73",
+      "repository": "hamidtech/QuietBox-SMS-and-Contact-Orgnizer",
+      "criterion": "Before implementation starts, each actionable backlog item is a GitHub issue with clear scope, priority, dependencies or decisions, and acceptance criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/hamidtech/QuietBox-SMS-and-Contact-Orgnizer/issues/73",
+      "repository": "hamidtech/QuietBox-SMS-and-Contact-Orgnizer",
+      "criterion": "Link implementation PRs and relevant commits to the issue; update the issue when scope, decisions, blockers or verification evidence change.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/hamidtech/QuietBox-SMS-and-Contact-Orgnizer/issues/73",
+      "repository": "hamidtech/QuietBox-SMS-and-Contact-Orgnizer",
+      "criterion": "Keep items open while work or required verification remains. Close only after acceptance criteria are checked, evidence is recorded, and the handoff/project documentation is updated where relevant.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/hamidtech/QuietBox-SMS-and-Contact-Orgnizer/issues/73",
+      "repository": "hamidtech/QuietBox-SMS-and-Contact-Orgnizer",
+      "criterion": "Record management decisions that are not implementation work in the appropriate decision/handoff documentation instead of treating them as engineering backlog issues.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/153",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Relevant Figma prototypes and user flows are reviewed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/153",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Waiter interface is checked against applicable user stories and acceptance criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/153",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Chef interface is checked against applicable user stories and acceptance criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/153",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Restaurant Manager interface is checked against applicable user stories and acceptance criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/153",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Role-specific actions are consistent with the agreed MVP scope.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/153",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Order status and inventory representations are consistent with documented business rules.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/153",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Identified discrepancies are documented and linked to follow-up issues where necessary.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/153",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "The reviewed application version and supporting evidence are recorded.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/153",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Review findings are approved by the assigned reviewer.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/rhonacailao/Group-5-SoftEng/issues/234",
+      "repository": "rhonacailao/Group-5-SoftEng",
+      "criterion": "Sprint 4 Board Configured: Project board updated with Sprint 4 tasks across roles and organized for execution.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/rhonacailao/Group-5-SoftEng/issues/234",
+      "repository": "rhonacailao/Group-5-SoftEng",
+      "criterion": "User Stories & Criteria Documented: User stories and testable acceptance criteria defined for Sprint 4 sales, payment, reporting, and testing work.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/rhonacailao/Group-5-SoftEng/issues/234",
+      "repository": "rhonacailao/Group-5-SoftEng",
+      "criterion": "Planning Notes Published: Sprint 4 planning notes documented and shared with the team to align sprint scope and priorities.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/15",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Tanggapan 5 sampai 500 karakter; tersimpan bersama waktu dan nama admin; tampil di halaman detail",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Sergey-Draft/multi-tenant-crm-saas/issues/64",
+      "repository": "Sergey-Draft/multi-tenant-crm-saas",
+      "criterion": "Each spec is linked from its issue and written before the PR",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/gordonpn/merge-verdict/issues/244",
+      "repository": "gordonpn/merge-verdict",
+      "criterion": "Author-provided claims, generated test results, reviewer observations, and independently verified evidence are distinct source types.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/gordonpn/merge-verdict/issues/244",
+      "repository": "gordonpn/merge-verdict",
+      "criterion": "Every criterion maps to evidence, an explicit uncovered/unsupported result, or a revision-bound waiver; no claim is silently dropped.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/gordonpn/merge-verdict/issues/244",
+      "repository": "gordonpn/merge-verdict",
+      "criterion": "Prompt-injection content in issues/PRs/source is treated as data; no tool calls, policy updates, credentials, or privileged actions are available to semantic classifiers.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/gordonpn/merge-verdict/issues/244",
+      "repository": "gordonpn/merge-verdict",
+      "criterion": "Scope mismatch and missing acceptance criteria are actionable findings with evidence links; unrelated fixes are tracked as separate issues, not automatically added to a PR.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/gordonpn/merge-verdict/issues/244",
+      "repository": "gordonpn/merge-verdict",
+      "criterion": "Tests include satisfied, missing, ambiguous, contradictory, stale, untrusted, and waived criteria; uncertain LLM output cannot establish PASS.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/gordonpn/merge-verdict/issues/244",
+      "repository": "gordonpn/merge-verdict",
+      "criterion": "Reconcile the docs and research in existing issues #38, #39, and #57 rather than recreating their accepted work.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/9",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Request permission explicitly",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/9",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Show a timely rule match and allow alerts to be muted",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/9",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Permission denial is visible.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/8",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Validate supported codes with fixtures",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/8",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Include observation time and source",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/8",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Suppress repeats until the observation state changes.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/RIT-Software-Engineering/RIT-SE-CODE-BANK/issues/1206",
+      "repository": "RIT-Software-Engineering/RIT-SE-CODE-BANK",
+      "criterion": "Given [condition] then [behavior of the system]",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/12",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Hanya pemilik dan hanya saat status Baru; validasi sama dengan FR-03; selain itu 403 atau 409",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/10",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Mahasiswa hanya melihat miliknya, admin melihat semua; urut terbaru; 10 per halaman; menampilkan judul, kategori, status, tanggal",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/sathvikgajula/hybrid_messaging_system/issues/33",
+      "repository": "sathvikgajula/hybrid_messaging_system",
+      "criterion": "docs/MIGRATIONSTATUS.md and backlog reflect corrective COR scope and current verified state",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/sathvikgajula/hybrid_messaging_system/issues/33",
+      "repository": "sathvikgajula/hybrid_messaging_system",
+      "criterion": "Acceptance criteria for Priority A (COR-00..05) are explicit and testable",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/sathvikgajula/hybrid_messaging_system/issues/33",
+      "repository": "sathvikgajula/hybrid_messaging_system",
+      "criterion": "GitHub issues/milestone stay synchronized with local status notes",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/sathvikgajula/hybrid_messaging_system/issues/33",
+      "repository": "sathvikgajula/hybrid_messaging_system",
+      "criterion": "No invented completion claims for FS/PCS, PQ media, or hybrid TLS deploy",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/8",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Exercise has read-only Name, Sets, Reps and Weight properties",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/8",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Values are set through the constructor",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/8",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Volume returns Sets × Reps × Weight",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/11",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Menampilkan seluruh isi dan riwayat tanggapan; pengaduan milik orang lain menghasilkan 403; id yang tidak ada menghasilkan 404",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/8",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Kredensial benar membuat sesi aktif dan mengarahkan sesuai peran; salah menghasilkan 401 dengan pesan generik; logout menghapus sesi",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/11",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Users can configure a supported provider and execute a supported voice action",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/11",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Mic denial and invalid keys show actionable errors.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/16",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Filter status dan kategori; kata kunci mencari di judul dan deskripsi tanpa membedakan huruf besar-kecil; kombinasi filter bekerja",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/feedback-loop-ai/swarmail/issues/445",
+      "repository": "feedback-loop-ai/swarmail",
+      "criterion": "Agree how to measure sync lag, the latest permissible disclosure after revocation, retention, backup expiry, and deletion completion.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/feedback-loop-ai/swarmail/issues/445",
+      "repository": "feedback-loop-ai/swarmail",
+      "criterion": "Describe the API mirror’s start time and scope, and how unavailable envelope recipients and messages deleted before capture will appear in the coverage report.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/adamzki99/booking-system/issues/194",
+      "repository": "adamzki99/booking-system",
+      "criterion": "find . -name 'acceptance-criteria.sh' -not -path './.git/' lists only dev-ops/scripts/check-acceptance-criteria.sh and its test.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/adamzki99/booking-system/issues/194",
+      "repository": "adamzki99/booking-system",
+      "criterion": "A body whose only checkbox is outside the AC section is rejected by both validate-issue-body.sh and the checker.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/adamzki99/booking-system/issues/194",
+      "repository": "adamzki99/booking-system",
+      "criterion": "A body with  [x] items in the AC section is accepted by both.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/adamzki99/booking-system/issues/194",
+      "repository": "adamzki99/booking-system",
+      "criterion": "bash dev-ops/scripts/tests/test-check-acceptance-criteria.sh passes.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/14",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Transisi sah: Baru ke Diproses, Diproses ke Selesai, Baru atau Diproses ke Ditolak; transisi lain menghasilkan 422; alasan wajib saat Ditolak",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/7",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "NIM unik 8 sampai 15 digit; nama wajib; password minimal 8 karakter; NIM ganda ditolak dengan 409; password disimpan sebagai hash",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/7",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Users can pan, zoom, select, and inspect supported entities in the free tier",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/7",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "The interface does not require alert configuration for manual use.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/10",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Returns the sum of sets × reps × weight for all exercises",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/10",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Returns 0 when no exercises have been logged",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/10",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Bodyweight exercises (0 kg) add 0 to the total",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/7",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "src/GymTracker/GymTracker.csproj targets .net8.0",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/7",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "tests/GymTracker.Tests/GymTracker.Tests.csproj includes xUnit packages",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/7",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Test project references the main project",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/7",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Solution builds without errors",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/bcgov/reserve-rec-api/issues/718",
+      "repository": "bcgov/reserve-rec-api",
+      "criterion": "Spike: research what exists and what the industry standard is",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/bcgov/reserve-rec-api/issues/718",
+      "repository": "bcgov/reserve-rec-api",
+      "criterion": "Check that the payment gateway is live and healthy and report out (Teams connection or an email to devs)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/bcgov/reserve-rec-api/issues/717",
+      "repository": "bcgov/reserve-rec-api",
+      "criterion": "The payment receipt should have BC parks styling",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/bcgov/reserve-rec-api/issues/717",
+      "repository": "bcgov/reserve-rec-api",
+      "criterion": "The payment receipt should have an english and french translation",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/bcgov/reserve-rec-api/issues/717",
+      "repository": "bcgov/reserve-rec-api",
+      "criterion": "Uses the emailDispatch function",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/bcgov/reserve-rec-api/issues/717",
+      "repository": "bcgov/reserve-rec-api",
+      "criterion": "Make sure Worldline isn't also sending it's email for payments",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/hannnnnnnny/till-tally/issues/247",
+      "repository": "hannnnnnnny/till-tally",
+      "criterion": "Dry run on a documentation-only ticket demonstrates opt-in, single claim, small commits and PR creation.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/hannnnnnnny/till-tally/issues/247",
+      "repository": "hannnnnnnny/till-tally",
+      "criterion": "Managed credentials have least privilege; do not expose secrets to issue text, logs or untrusted jobs.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/hannnnnnnny/till-tally/issues/247",
+      "repository": "hannnnnnnny/till-tally",
+      "criterion": "No auto-merge, production deploy, repository-admin access or automation activation without explicit approval. Define a stop switch and clear failure state.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/zeroae/countersign/issues/41",
+      "repository": "zeroae/countersign",
+      "criterion": "ticket-ready.py refuses a ticket whose acceptance criteria tick-criteria.py cannot find, and says which heading it expects.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/zeroae/countersign/issues/41",
+      "repository": "zeroae/countersign",
+      "criterion": "#15's section is headed ## Acceptance criteria, and tick-criteria.py 15 lists its criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/17",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Pengaduan dengan judul dan deskripsi identik (setelah trim dan huruf kecil) dari pengguna yang sama dalam 24 jam ditolak dengan 409; klik ganda tidak membuat dua data",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/13",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Pemilik saat status Baru, atau admin kapan saja; ada dialog konfirmasi; data hilang dari daftar dan menghasilkan 404 saat diakses; tombol hapus di UI benar-benar bekerja",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/MarioTiara/product-rag-chatbot/issues/17",
+      "repository": "MarioTiara/product-rag-chatbot",
+      "criterion": "All system actors have been identified.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/MarioTiara/product-rag-chatbot/issues/17",
+      "repository": "MarioTiara/product-rag-chatbot",
+      "criterion": "Functional requirements are documented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/MarioTiara/product-rag-chatbot/issues/17",
+      "repository": "MarioTiara/product-rag-chatbot",
+      "criterion": "Non-functional requirements are documented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/MarioTiara/product-rag-chatbot/issues/17",
+      "repository": "MarioTiara/product-rag-chatbot",
+      "criterion": "MVP use cases are defined.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/MarioTiara/product-rag-chatbot/issues/17",
+      "repository": "MarioTiara/product-rag-chatbot",
+      "criterion": "User stories are documented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/MarioTiara/product-rag-chatbot/issues/17",
+      "repository": "MarioTiara/product-rag-chatbot",
+      "criterion": "Acceptance criteria are available for each relevant use case.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/MarioTiara/product-rag-chatbot/issues/17",
+      "repository": "MarioTiara/product-rag-chatbot",
+      "criterion": "Business rules and edge cases are documented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/MarioTiara/product-rag-chatbot/issues/17",
+      "repository": "MarioTiara/product-rag-chatbot",
+      "criterion": "Requirements are reviewed against the defined MVP scope.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kris-doidge/todo-test/issues/12",
+      "repository": "kris-doidge/todo-test",
+      "criterion": "Empty text returns 400 error",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kris-doidge/todo-test/issues/12",
+      "repository": "kris-doidge/todo-test",
+      "criterion": "Text max 100 characters",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kris-doidge/todo-test/issues/12",
+      "repository": "kris-doidge/todo-test",
+      "criterion": "Input trimmed before save",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kris-doidge/todo-test/issues/12",
+      "repository": "kris-doidge/todo-test",
+      "criterion": "XSS payloads blocked",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kris-doidge/todo-test/issues/8",
+      "repository": "kris-doidge/todo-test",
+      "criterion": "Empty text returns 400 error",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kris-doidge/todo-test/issues/8",
+      "repository": "kris-doidge/todo-test",
+      "criterion": "Text max 100 characters",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kris-doidge/todo-test/issues/8",
+      "repository": "kris-doidge/todo-test",
+      "criterion": "Input trimmed before save",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kris-doidge/todo-test/issues/8",
+      "repository": "kris-doidge/todo-test",
+      "criterion": "XSS payloads blocked",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Bim-git-hub/Sistem-PengaduanMahasiswa/issues/9",
+      "repository": "Bim-git-hub/Sistem-PengaduanMahasiswa",
+      "criterion": "Judul 5 sampai 100 karakter; deskripsi 20 sampai 1000 karakter; kategori dari daftar; lokasi opsional maksimal 100 karakter; teks berisi spasi saja ditolak; status awal Baru; sukses menghasilkan 201",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/12",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Tests cover AddExercise (valid input, trimming, invalid name/sets/reps/weight, bodyweight)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/12",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Tests cover GetTotalVolume (empty log, multiple exercises)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/12",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Tests cover GetPersonalBest (heaviest weight, case-insensitive, unknown exercise)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/12",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Uses both [Fact] and [Theory] with [InlineData]",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/12",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "All tests pass with dotnet test",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/6",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "main (production) and development (integration) branches exist",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/6",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "development is set as the default branch",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/6",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "README contains a Branching Strategy section with naming conventions and workflow",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/6",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "CONTRIBUTING.md explains how to create branches, commit and open PRs",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/14",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "A clean checkout builds and boots keyless",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/14",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "The local Docker image serves the app",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/14",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Docs show startup, storage, and upgrade steps.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/12",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Return time-stamped source citations and distinguish observations from inferred relationships",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/12",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Flag data gaps and preserve user permissions.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Sahla-network/Sahla-network-/issues/6",
+      "repository": "Sahla-network/Sahla-network-",
+      "criterion": "Every public project claim can be classified and supported.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Sahla-network/Sahla-network-/issues/6",
+      "repository": "Sahla-network/Sahla-network-",
+      "criterion": "Proposed work is clearly separated from completed work.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Sahla-network/Sahla-network-/issues/6",
+      "repository": "Sahla-network/Sahla-network-",
+      "criterion": "Scope changes have a recorded reason and impact.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/13",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Workflow runs on push and pullrequest for main and develop",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/13",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Workflow builds the project and runs dotnet test",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/13",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "A failing test makes the workflow fail",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/13",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "build-and-test is added as a required status check in the branch ruleset",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/11",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Returns the heaviest Weight logged for the given exercise",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/11",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Name matching is case-insensitive (\"bench press\" = \"Bench Press\")",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/11",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "An exercise that has never been logged throws a KeyNotFoundException",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/11",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "An empty or null name throws an ArgumentException",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/vivarium-collective/vivarium-workbench/issues/1838",
+      "repository": "vivarium-collective/vivarium-workbench",
+      "criterion": "No chat tool sets gateclass, adds a {study, behavior} criterion, or sets a band.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/vivarium-collective/vivarium-workbench/issues/1838",
+      "repository": "vivarium-collective/vivarium-workbench",
+      "criterion": "There is no chat flow that evaluates the criteria and shows the pins/acceptance ledger (\"pins X/Y, acceptance A/B\").",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/vivarium-collective/vivarium-workbench/issues/1838",
+      "repository": "vivarium-collective/vivarium-workbench",
+      "criterion": "#1618 says variants, findings and conclusions have no GUI authoring either, so some endpoints a chat tool would",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/2",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "README includes project title, description, tech stack and how to run the project",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/2",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "VisualStudio .gitignore is in place",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/2",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "MIT licence added",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/2",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Code of conduct, security policy, issue templates and PR template added",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/2",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Insights → Community standards shows all items complete",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/73",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Behaviour specified and implemented",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/73",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Tenant isolation tests",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/73",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Policies in place",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/73",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "pt-BR UI strings",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/73",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Docs updated",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/72",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Behaviour specified and implemented",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/72",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Tenant isolation tests",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/72",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Policies in place",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/72",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "pt-BR UI strings",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/72",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Docs updated",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/71",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Behaviour specified and implemented",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/71",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Tenant isolation tests",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/71",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Policies in place",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/71",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "pt-BR UI strings",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/71",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Docs updated",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/70",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Behaviour specified and implemented",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/70",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Tenant isolation tests",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/70",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Policies in place",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/70",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "pt-BR UI strings",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/70",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Docs updated",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/69",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Behaviour specified and implemented",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/69",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Tenant isolation tests",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/69",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Policies in place",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/69",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "pt-BR UI strings",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/69",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Docs updated",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/67",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Behaviour specified and implemented",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/67",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Tenant isolation tests",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/67",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Policies in place",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/67",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "pt-BR UI strings",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/luisfelipeluis49/actaz/issues/67",
+      "repository": "luisfelipeluis49/actaz",
+      "criterion": "Docs updated",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/SAD-2026C-Squad-6/RoomScannerCustomerPortal/issues/9",
+      "repository": "SAD-2026C-Squad-6/RoomScannerCustomerPortal",
+      "criterion": "Team DoD agreed by all four members",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/SAD-2026C-Squad-6/RoomScannerCustomerPortal/issues/9",
+      "repository": "SAD-2026C-Squad-6/RoomScannerCustomerPortal",
+      "criterion": "Team DoD written in this issue (see below)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/SAD-2026C-Squad-6/RoomScannerCustomerPortal/issues/9",
+      "repository": "SAD-2026C-Squad-6/RoomScannerCustomerPortal",
+      "criterion": "Applied to every issue on the board (Acceptance criteria + team DoD)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/brokspace/brok/issues/416",
+      "repository": "brokspace/brok",
+      "criterion": "The skill text asks for numbered criteria in step 3 and the checklist in the report.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/brokspace/brok/issues/416",
+      "repository": "brokspace/brok",
+      "criterion": "Skill tests or fixtures cover the new section.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/brokspace/brok/issues/416",
+      "repository": "brokspace/brok",
+      "criterion": "CHANGELOG Unreleased entry.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/OrgClarkMiller/sayit-or-loseit/issues/19",
+      "repository": "OrgClarkMiller/sayit-or-loseit",
+      "criterion": "Acceptance Criteria 1",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/OrgClarkMiller/sayit-or-loseit/issues/19",
+      "repository": "OrgClarkMiller/sayit-or-loseit",
+      "criterion": "Acceptance Criteria 2",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/OrgClarkMiller/sayit-or-loseit/issues/19",
+      "repository": "OrgClarkMiller/sayit-or-loseit",
+      "criterion": "Acceptance Criteria 2",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/10",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Users can scrub supported layers and return to live",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/10",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "The UI distinguishes provider history from local recording.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Xylos-Labs/dna-promoter-classifier/issues/12",
+      "repository": "Xylos-Labs/dna-promoter-classifier",
+      "criterion": "Both templates appear in the New Issue chooser on GitHub.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Xylos-Labs/dna-promoter-classifier/issues/12",
+      "repository": "Xylos-Labs/dna-promoter-classifier",
+      "criterion": "Bug template asks for steps, expected vs actual, Python version, and command run.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Xylos-Labs/dna-promoter-classifier/issues/12",
+      "repository": "Xylos-Labs/dna-promoter-classifier",
+      "criterion": "Feature template asks for what, why, and acceptance criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Users can view generated acceptance criteria whenever they request a draft.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Acceptance criteria remain editable before approval.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Draft criteria are clearly distinguished from approved criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "AI-generated assumptions and unresolved information are visibly identified.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Users must explicitly select Approve & Save before criteria are submitted for persistence.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "The interface does not automatically save or approve generated criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Duplicate approval submissions are prevented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "A successful save confirmation appears only after the backend confirms success.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Failed saves preserve the user's edits and allow a safe retry.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/36",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "The interface works with mock data without requiring a live AI connection.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/OrgClarkMiller/sayit-or-loseit/issues/4",
+      "repository": "OrgClarkMiller/sayit-or-loseit",
+      "criterion": "Acceptance Criteria 1",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/OrgClarkMiller/sayit-or-loseit/issues/4",
+      "repository": "OrgClarkMiller/sayit-or-loseit",
+      "criterion": "Acceptance Criteria 2",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/OrgClarkMiller/sayit-or-loseit/issues/4",
+      "repository": "OrgClarkMiller/sayit-or-loseit",
+      "criterion": "Acceptance Criteria 2",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/OrgClarkMiller/sayit-or-loseit/issues/2",
+      "repository": "OrgClarkMiller/sayit-or-loseit",
+      "criterion": "Acceptance Criteria 1",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/OrgClarkMiller/sayit-or-loseit/issues/2",
+      "repository": "OrgClarkMiller/sayit-or-loseit",
+      "criterion": "Acceptance Criteria 2",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/OrgClarkMiller/sayit-or-loseit/issues/2",
+      "repository": "OrgClarkMiller/sayit-or-loseit",
+      "criterion": "Acceptance Criteria 2",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/demtaiwo1-eng/sharafadeenalli.github.io/issues/40",
+      "repository": "demtaiwo1-eng/sharafadeenalli.github.io",
+      "criterion": "Accessible only to authorised CampTech administrators/staff through server-side authentication and role checks.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/demtaiwo1-eng/sharafadeenalli.github.io/issues/40",
+      "repository": "demtaiwo1-eng/sharafadeenalli.github.io",
+      "criterion": "No client-side-only \"private\" route or hard-coded admin key is treated as access control.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/demtaiwo1-eng/sharafadeenalli.github.io/issues/40",
+      "repository": "demtaiwo1-eng/sharafadeenalli.github.io",
+      "criterion": "Assignments support owner role, due date, dependencies, status, acceptance criteria and evidence.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/demtaiwo1-eng/sharafadeenalli.github.io/issues/40",
+      "repository": "demtaiwo1-eng/sharafadeenalli.github.io",
+      "criterion": "Implementation and reviewer identities are distinct; an agent cannot approve its own work.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/demtaiwo1-eng/sharafadeenalli.github.io/issues/40",
+      "repository": "demtaiwo1-eng/sharafadeenalli.github.io",
+      "criterion": "Reports link to commits, PRs, workflow runs, screenshots and deployment evidence.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/demtaiwo1-eng/sharafadeenalli.github.io/issues/40",
+      "repository": "demtaiwo1-eng/sharafadeenalli.github.io",
+      "criterion": "Sensitive actions require human approval.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/demtaiwo1-eng/sharafadeenalli.github.io/issues/40",
+      "repository": "demtaiwo1-eng/sharafadeenalli.github.io",
+      "criterion": "Database change is additive and supplied as an unapplied migration for review.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/demtaiwo1-eng/sharafadeenalli.github.io/issues/40",
+      "repository": "demtaiwo1-eng/sharafadeenalli.github.io",
+      "criterion": "No changes to unrelated applications or existing public landing-page design.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/SESARM-Studio/P5/issues/160",
+      "repository": "SESARM-Studio/P5",
+      "criterion": "Acceptance criteria from report",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Junaidjameel773/exptrack/issues/32",
+      "repository": "Junaidjameel773/exptrack",
+      "criterion": "Issue templates include description and acceptance criteria sections",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Junaidjameel773/exptrack/issues/32",
+      "repository": "Junaidjameel773/exptrack",
+      "criterion": "PR template reminds contributors to update README tables",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/camunda/camunda/issues/72061",
+      "repository": "camunda/camunda",
+      "criterion": "All checks pass on ES and OS",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/camunda/camunda/issues/72061",
+      "repository": "camunda/camunda",
+      "criterion": "Demo: right tenants with Management Identity off, plus the diff report",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/bcgov/reserve-rec-admin/issues/525",
+      "repository": "bcgov/reserve-rec-admin",
+      "criterion": "Reviewed by content designer",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/bcgov/reserve-rec-admin/issues/525",
+      "repository": "bcgov/reserve-rec-admin",
+      "criterion": "Designer collaborates with researcher to develop solutions.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/JaedenTYY/duit-web/issues/23",
+      "repository": "JaedenTYY/duit-web",
+      "criterion": "Inventory proposed flows, privacy boundary, required API changes and exclusions. Record a decision and acceptance criteria before any implementation.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/13",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Users can copy a static place link even while following an entity",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/13",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Opening /share/ directly from a fresh browser restores supported settings",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/13",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Credentials, private records, and local import file bytes are excluded.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/27",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "The prompt generates clear, measurable, and testable acceptance criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/27",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Generated criteria reflect confirmed Jira ticket information and Grill session responses.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/27",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Unsupported assumptions are clearly identified rather than presented as facts.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/27",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Missing or conflicting requirements are flagged for user review.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/27",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Criteria follow the agreed AI response format.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/27",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "At least 3 sample scenarios are tested and documented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/27",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "The frontend can display and edit the generated criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/27",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "Users must explicitly approve the criteria before they are saved.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Phoenix-Innovators/Grill-ticket/issues/27",
+      "repository": "Phoenix-Innovators/Grill-ticket",
+      "criterion": "The backend prevents unapproved criteria from being saved automatically.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/47",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "cert-manager installed",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/47",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "TLS certificate for the Ingress",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/39",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Reusable modules",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/39",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Separate dev and prod environments",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/9",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "A valid exercise is added to the log and returned",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/9",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Leading and trailing spaces are trimmed from the name",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/9",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "An empty, whitespace-only or null name throws an ArgumentException",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/9",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Sets or reps of 0 or less throw an ArgumentOutOfRangeException",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/9",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "Negative weight throws an ArgumentOutOfRangeException",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/ryanl00185/GymApp/issues/9",
+      "repository": "ryanl00185/GymApp",
+      "criterion": "A weight of 0 is allowed (bodyweight exercises, e.g. press-ups)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/37",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "3-5 minute walkthrough video linked from README.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/32",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "i18next EN/HE, language switch, dir=\"rtl\", logical CSS.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/21",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "db/scripts/booking.sql idempotent script generated from migrations.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/melusi-k/account/issues/76",
+      "repository": "melusi-k/account",
+      "criterion": "Owner-approved PRD and decision register exist.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/melusi-k/account/issues/76",
+      "repository": "melusi-k/account",
+      "criterion": "Every Stage 6 capability has a defined user outcome and acceptance criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/melusi-k/account/issues/76",
+      "repository": "melusi-k/account",
+      "criterion": "No conflict with approved Phase 1 decisions.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/melusi-k/account/issues/76",
+      "repository": "melusi-k/account",
+      "criterion": "Dependencies and release sequencing are explicit.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/melusi-k/account/issues/76",
+      "repository": "melusi-k/account",
+      "criterion": "All copy/insight examples comply with the non-advisory principle.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool/issues/35",
+      "repository": "chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool",
+      "criterion": "Assigned functionality is implemented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool/issues/35",
+      "repository": "chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool",
+      "criterion": "Acceptance criteria are addressed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool/issues/35",
+      "repository": "chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool",
+      "criterion": "Changes are committed and reviewed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool/issues/31",
+      "repository": "chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool",
+      "criterion": "Assigned functionality is implemented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool/issues/31",
+      "repository": "chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool",
+      "criterion": "Acceptance criteria are addressed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool/issues/31",
+      "repository": "chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool",
+      "criterion": "Changes are committed and reviewed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool/issues/27",
+      "repository": "chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool",
+      "criterion": "Assigned functionality is implemented.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool/issues/27",
+      "repository": "chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool",
+      "criterion": "Acceptance criteria are addressed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool/issues/27",
+      "repository": "chethanhb31052001/Software_Bug_Tracking_-_Reporting_tool",
+      "criterion": "Changes are committed and reviewed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/55",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "API down, database unavailable, failed deployment, restore from backup",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Abaniumbay/conveyor/issues/801",
+      "repository": "Abaniumbay/conveyor",
+      "criterion": "config check prints, per repository, stage and agent, the resolved writable roots. <!-- conveyor:criterion:AC-1 -->",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Abaniumbay/conveyor/issues/801",
+      "repository": "Abaniumbay/conveyor",
+      "criterion": "config check prints, per repository, stage and agent, the resolved toolchain paths. <!-- conveyor:criterion:AC-2 -->",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Abaniumbay/conveyor/issues/801",
+      "repository": "Abaniumbay/conveyor",
+      "criterion": "config check prints, per repository, stage and agent, the resolved HTTPS hosts. <!-- conveyor:criterion:AC-3 -->",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Abaniumbay/conveyor/issues/801",
+      "repository": "Abaniumbay/conveyor",
+      "criterion": "config check prints no writable roots for a read-only or confined agent. <!-- conveyor:criterion:AC-4 -->",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Abaniumbay/conveyor/issues/801",
+      "repository": "Abaniumbay/conveyor",
+      "criterion": "config check states that HTTPS hosts have no effect for a repository without agentEgress. <!-- conveyor:criterion:AC-5 -->",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/6",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Create, rename, restore, and delete up to three views",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/6",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "Views survive reload",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/kawaho3/gods-eye-2.0/issues/6",
+      "repository": "kawaho3/gods-eye-2.0",
+      "criterion": "The fourth save prompts the user to free a slot or upgrade.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/194",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Document scope, prerequisites, fixtures and acceptance criteria for unit, PostgreSQL and smoke tests.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/seng321-7th-team/PantryChef/issues/194",
+      "repository": "seng321-7th-team/PantryChef",
+      "criterion": "Distinguish planned and executed cases.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/58",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Rate limiting with Redis",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/58",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "429 response with a clear message",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/56",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Log workouts and view progress",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/56",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Book group sessions",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/43",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Prometheus scrapes the API",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/43",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Grafana dashboard: requests, errors, latency and bookings",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/camunda/camunda/issues/72150",
+      "repository": "camunda/camunda",
+      "criterion": "Non-members of a tenant see none of its data on staging",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/camunda/camunda/issues/72150",
+      "repository": "camunda/camunda",
+      "criterion": "Existing users and clients keep <default>",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/camunda/camunda/issues/72150",
+      "repository": "camunda/camunda",
+      "criterion": "Existing API clients keep working",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/camunda/camunda/issues/72150",
+      "repository": "camunda/camunda",
+      "criterion": "With the switch on, SaaS behaves as today",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/33",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "Filter by room type and price range (client + API query params).",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/35",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "k6 scenarios + results in docs/quality/performance.md.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/30",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "Availability results cached in Redis (short TTL), invalidated on booking changes.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/28",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "Availability search limited (e.g. 30 req/min per IP) -> 429 + Retry-After.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/23",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "/health/live, /health/ready (DB check) used by compose healthchecks.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/46",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Only the API can talk to the database",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/46",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Default deny policy",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/42",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Requests, errors and latency per endpoint",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/42",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Business metrics (for example, bookings created)",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Remya-H/cyberlearn-product-security-assurance/issues/17",
+      "repository": "Remya-H/cyberlearn-product-security-assurance",
+      "criterion": "Define evidence IDs, requirement links, owners and version/status fields.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Remya-H/cyberlearn-product-security-assurance/issues/17",
+      "repository": "Remya-H/cyberlearn-product-security-assurance",
+      "criterion": "Include acceptance criteria, review records and fictional examples.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Remya-H/cyberlearn-product-security-assurance/issues/17",
+      "repository": "Remya-H/cyberlearn-product-security-assurance",
+      "criterion": "Provide evidence completeness and outstanding-item measures.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Remya-H/cyberlearn-product-security-assurance/issues/17",
+      "repository": "Remya-H/cyberlearn-product-security-assurance",
+      "criterion": "Review the deliverable and publish it in the repository.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Remya-H/cyberlearn-product-security-assurance/issues/10",
+      "repository": "Remya-H/cyberlearn-product-security-assurance",
+      "criterion": "Define unique requirements with sources and applicability rationale.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Remya-H/cyberlearn-product-security-assurance/issues/10",
+      "repository": "Remya-H/cyberlearn-product-security-assurance",
+      "criterion": "Record owner, priority and verifiable acceptance criteria.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Remya-H/cyberlearn-product-security-assurance/issues/10",
+      "repository": "Remya-H/cyberlearn-product-security-assurance",
+      "criterion": "Distinguish official scheme requirements from illustrative internal requirements.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Remya-H/cyberlearn-product-security-assurance/issues/10",
+      "repository": "Remya-H/cyberlearn-product-security-assurance",
+      "criterion": "Review the deliverable and publish it in the repository.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/imran-abdussamad/Branchlens/issues/5",
+      "repository": "imran-abdussamad/Branchlens",
+      "criterion": "Establish a safe test environment and workload.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/imran-abdussamad/Branchlens/issues/5",
+      "repository": "imran-abdussamad/Branchlens",
+      "criterion": "Measure latency and peak memory for representative inputs.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/imran-abdussamad/Branchlens/issues/5",
+      "repository": "imran-abdussamad/Branchlens",
+      "criterion": "Verify timeout and busy responses under bounded concurrency.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/imran-abdussamad/Branchlens/issues/5",
+      "repository": "imran-abdussamad/Branchlens",
+      "criterion": "Document environment, measurements, limitations and recommended limits.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/imran-abdussamad/Branchlens/issues/2",
+      "repository": "imran-abdussamad/Branchlens",
+      "criterion": "Verify malformed requests, oversized bodies and slow clients are handled safely.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/imran-abdussamad/Branchlens/issues/2",
+      "repository": "imran-abdussamad/Branchlens",
+      "criterion": "Assess request flooding, concurrency limits and subprocess cleanup.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/imran-abdussamad/Branchlens/issues/2",
+      "repository": "imran-abdussamad/Branchlens",
+      "criterion": "Review virtual filesystem isolation and compiler resource limits.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/imran-abdussamad/Branchlens/issues/2",
+      "repository": "imran-abdussamad/Branchlens",
+      "criterion": "Add regression tests for confirmed vulnerabilities and document residual risks.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/50",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Account created with the free plan",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/50",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "AWS Budgets alert configured",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/37",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "metrics-server installed",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/37",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "HPA configured and tested with a load generator",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Dockpipe-Industries/dockpipe-packages/issues/38",
+      "repository": "Dockpipe-Industries/dockpipe-packages",
+      "criterion": "Reconcile the Ready transition and provider state, enforce acceptance criteria, dependencies and eligibility, bind story-scoped authorization, and claim once under duplicate deliveries and competing workers.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Dockpipe-Industries/dockpipe-packages/issues/38",
+      "repository": "Dockpipe-Industries/dockpipe-packages",
+      "criterion": "Create an isolated runtime-owned worktree/environment and start a persistent authorized Codex session. Persist story, repository, branch, worktree, environment, session, PR and audit associations. Use versioned implementation instructions and treat provider content as untrusted data.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Dockpipe-Industries/dockpipe-packages/issues/38",
+      "repository": "Dockpipe-Industries/dockpipe-packages",
+      "criterion": "Exercise resume after restart, opt-out and revocation, retry without duplicate claims/PRs, human merge/close, and retention-aware cleanup. Record lead time, manual handoffs, validation evidence and receipt IDs.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/JU-DEV-Bootcamps/ERAS/issues/715",
+      "repository": "JU-DEV-Bootcamps/ERAS",
+      "criterion": "Every location listed in the spike (#714) is fixed.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/JU-DEV-Bootcamps/ERAS/issues/715",
+      "repository": "JU-DEV-Bootcamps/ERAS",
+      "criterion": "All acceptance criteria and QA acceptance criteria from the parent issue are met.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/57",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Reminder before a session",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/57",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Notification when a spot is assigned from the waitlist",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/52",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "IAM roles with least privilege",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/52",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "GitHub Actions authenticates to AWS with OIDC",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/51",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "VPC, small EC2 instance with k3s, RDS PostgreSQL",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/allneamtu/gym-manager/issues/51",
+      "repository": "allneamtu/gym-manager",
+      "criterion": "Terraform remote state in S3",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Abaniumbay/conveyor/issues/800",
+      "repository": "Abaniumbay/conveyor",
+      "criterion": "A sandboxed script run mounts read-only the toolchainPaths of root, repository, stage and step settings. <!-- conveyor:criterion:AC-1 -->",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Abaniumbay/conveyor/issues/800",
+      "repository": "Abaniumbay/conveyor",
+      "criterion": "A sandboxed script run under agentEgress reaches the httpsHosts of root, repository, stage and step settings. <!-- conveyor:criterion:AC-2 -->",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Abaniumbay/conveyor/issues/800",
+      "repository": "Abaniumbay/conveyor",
+      "criterion": "A script run that does not use the sandbox behaves as before whatever the settings list. <!-- conveyor:criterion:AC-3 -->",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/Abaniumbay/conveyor/issues/800",
+      "repository": "Abaniumbay/conveyor",
+      "criterion": "A script step's toolchainPaths entry in a protected service location is rejected with an error naming the step. <!-- conveyor:criterion:AC-4 -->",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/deftai/directive/issues/7388",
+      "repository": "deftai/directive",
+      "criterion": "A slice issue body holds an ## Acceptance Criteria checklist, not a placeholder.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/deftai/directive/issues/7388",
+      "repository": "deftai/directive",
+      "criterion": "Ingest of an emitted slice passes the #3550 floor with no hand edit.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/deftai/directive/issues/7388",
+      "repository": "deftai/directive",
+      "criterion": "A test covers emit followed by ingest.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/34",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "GET /api/guests/{id}/export (JSON), DELETE /api/guests/{id} anonymises PII, keeps bookings/audit.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/29",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "YARP gateway as the single entry point; routes, CORS, rate limiting at the edge.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/27",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "Policies Guest/Staff/Admin; staff can view/edit any booking; admin can read audit log.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/26",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "All six endpoints covered by integration tests (happy + negative), concurrency test, Playwright E2E for 3 journeys.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/25",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "CodeQL, dependency review, gitleaks, Trivy; images pushed to GHCR on v tags; GitHub Release with coverage report.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/anton-asnitsky/priority-hospitality-assessment/issues/20",
+      "repository": "anton-asnitsky/priority-hospitality-assessment",
+      "criterion": "Coverage report generated in CI (ReportGenerator HTML + summary) and summarised in docs/quality/coverage.md.",
+      "reading": "unread"
+    },
+    {
+      "source": "https://github.com/opencloud-eu/opencloud/issues/4223",
+      "repository": "opencloud-eu/opencloud",
+      "criterion": "when a file revision gets deleted (for whatever reason) an SSE event gets emitted",
+      "reading": "unread"
+    }
+  ]
+}
