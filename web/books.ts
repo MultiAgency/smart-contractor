@@ -3,6 +3,7 @@ import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { type Sent as Entry, replay } from "../src/ledger.ts";
 import { type Log, rpc } from "../src/chain/rpc.ts";
+import { present } from "../src/present.ts";
 import { config } from "./config.ts";
 import { type Held, type Repository, budgetId, heldFor, parseRepository } from "./contractor.ts";
 import { type Read, keep, stored, useRead } from "./github.ts";
@@ -117,7 +118,7 @@ const remembered = (key: string): Found | undefined => {
 function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found | Hidden> {
   const known = asking.get(key);
   if (known !== undefined) return known;
-  const id = source.id ?? budgetId(source.repository!, new Date());
+  const id = source.id ?? budgetId(present(source.repository, "the budget's repository"), new Date());
   const asked = readPage(id)
     .then((page): Found | Hidden => ("kind" in page ? page : { kind: "found", id, key: page.key, budget: page.budget, log: page.log, board: page.board, updating: false }))
     .finally(() => asking.delete(key));

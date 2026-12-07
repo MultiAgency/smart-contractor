@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Transaction, Wallet } from "ethers";
 import type { Call, Outcome, Sender, Shown, Signed } from "../src/chain/lane.ts";
 import { type Log, type Rpc, rpc } from "../src/chain/rpc.ts";
+import { present } from "../src/present.ts";
 
 export interface SenderEnv {
   readonly CHAIN: string;
@@ -91,7 +92,7 @@ export class SenderDO extends DurableObject<SenderEnv> implements Sender {
       const [last] = this.ctx.storage.sql.exec<{ nonce: number | null }>("SELECT MAX(nonce) AS nonce FROM lane").toArray();
       const nonce = Math.max(mined, (last?.nonce ?? -1) + 1);
       const raw = await wallet.signTransaction({ type: 2, chainId, nonce, to: call.to, data: call.data, gasLimit: BigInt(call.gas), value: 0n, ...fees });
-      const hash = Transaction.from(raw).hash!.toLowerCase();
+      const hash = present(Transaction.from(raw).hash, "the signed transaction's hash").toLowerCase();
       this.ctx.storage.sql.exec(
         "INSERT INTO lane (nonce, hash, raw, signed_ms, settles, shows) VALUES (?, ?, ?, ?, ?, ?)",
         nonce,
@@ -154,7 +155,7 @@ export class SenderDO extends DurableObject<SenderEnv> implements Sender {
 
   private async cancel(wallet: Wallet, row: Row): Promise<void> {
     const current = await this.fees();
-    const before = row.cancel_fee === null ? Transaction.from(row.raw) : Transaction.from(row.cancel_raw!);
+    const before = row.cancel_fee === null ? Transaction.from(row.raw) : Transaction.from(present(row.cancel_raw, "the cancelling transaction"));
     const bump = (paid: bigint | null, now: bigint) => {
       const raised = ((paid ?? 0n) * BUMP_NUMERATOR) / BUMP_DENOMINATOR + 1n;
       return raised > now ? raised : now;
@@ -162,7 +163,7 @@ export class SenderDO extends DurableObject<SenderEnv> implements Sender {
     const maxPriorityFeePerGas = bump(before.maxPriorityFeePerGas, current.maxPriorityFeePerGas);
     const maxFeePerGas = bump(before.maxFeePerGas, current.maxFeePerGas + maxPriorityFeePerGas);
     const raw = await wallet.signTransaction({ type: 2, chainId: await this.id(), nonce: row.nonce, to: wallet.address, data: "0x", value: 0n, gasLimit: CANCEL_GAS, maxFeePerGas, maxPriorityFeePerGas });
-    const hash = Transaction.from(raw).hash!.toLowerCase();
+    const hash = present(Transaction.from(raw).hash, "the signed transaction's hash").toLowerCase();
     this.ctx.storage.sql.exec("UPDATE lane SET cancel_raw = ?, cancel_fee = ?, cancel_ms = ?, cancels = json_insert(cancels, '$[#]', ?) WHERE nonce = ?", raw, maxFeePerGas.toString(), Date.now(), hash, row.nonce);
     await this.chain.broadcast(raw);
   }

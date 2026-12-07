@@ -198,7 +198,12 @@ export const dueRefunds = (account: string, customer: string, budgetKey: BudgetK
     .map(({ job }) => ({ label: `Settle job ${job}`, to: account, data: settleData(customer, budgetKey, job), gas: SETTLE_GAS })),
 ];
 
-export const decodeCall = (data: string): { readonly fn: Fn; readonly words: readonly string[] } | undefined => {
+interface Decoded {
+  readonly fn: Fn;
+  readonly words: readonly string[];
+}
+
+export const decodeCall = (data: string): Decoded | undefined => {
   const body = data.replace(/^0x/, "").toLowerCase();
   const fn = (Object.keys(SELECTORS) as Fn[]).find((name) => body.startsWith(SELECTORS[name]));
   const rest = body.slice(8);
@@ -225,16 +230,19 @@ export const refundRefusal = (calls: readonly ContractCall[], account: string, b
 export const fundingRefusal = (calls: readonly ContractCall[], expected: Omit<Funding, "periodEnd">, now: number): string | undefined => {
   const spender = isAddress(expected.account) ? expected.account : undefined;
   if (calls.length !== 2) return `expected two calls, the approval and the funding, not ${calls.length}`;
-  const [approval, funding] = calls.map((call) => ({ call, decoded: decodeCall(call.data) }));
-  for (const { call, decoded } of [approval, funding]) {
+  const decodedCalls: { readonly call: ContractCall; readonly decoded: Decoded }[] = [];
+  for (const call of calls) {
+    const decoded = decodeCall(call.data);
     if (decoded === undefined) return `${call.label} calls a function the Contractor never asks a customer to sign`;
     if (decoded.words.length !== ARITY[decoded.fn]) return `${call.label} does not carry the arguments of ${decoded.fn}`;
+    decodedCalls.push({ call, decoded });
   }
-  const [approveWords, fundWords] = [approval.decoded!.words, funding.decoded!.words];
-  if (approval.decoded!.fn !== "approve" || approval.call.to !== expected.usdc) return `the first call must be USDC's approve, not ${approval.decoded!.fn} on ${approval.call.to}`;
+  const [approval, funding] = decodedCalls;
+  const [approveWords, fundWords] = [approval.decoded.words, funding.decoded.words];
+  if (approval.decoded.fn !== "approve" || approval.call.to !== expected.usdc) return `the first call must be USDC's approve, not ${approval.decoded.fn} on ${approval.call.to}`;
   if (spender === undefined || approveWords[0] !== addressWord(spender)) return `the approval names spender 0x${approveWords[0].slice(24)}, not the client account ${spender}`;
   if (BigInt(`0x${approveWords[1]}`) !== expected.units) return `the approval is for ${BigInt(`0x${approveWords[1]}`)} units, not the ${expected.units} entered`;
-  if (funding.decoded!.fn !== "fund" || funding.call.to !== expected.account) return `the second call must be the client account's fund, not ${funding.decoded!.fn} on ${funding.call.to}`;
+  if (funding.decoded.fn !== "fund" || funding.call.to !== expected.account) return `the second call must be the client account's fund, not ${funding.decoded.fn} on ${funding.call.to}`;
   if (fundWords[0] !== expected.budgetKey.toLowerCase()) return "the funding names another budget";
   if (BigInt(`0x${fundWords[1]}`) !== expected.units) return `the funding is for ${BigInt(`0x${fundWords[1]}`)} units, not the ${expected.units} entered`;
   if (BigInt(`0x${fundWords[2]}`) <= BigInt(now)) return "the funding's period is already over";

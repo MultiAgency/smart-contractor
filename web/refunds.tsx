@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { present } from "../src/present.ts";
 import { config } from "./config.ts";
 import { type Held, confirming, payBack, recordStop, signStop } from "./contractor.ts";
 import { type Read } from "./github.ts";
@@ -19,7 +20,7 @@ export function Stop({ id, customer, held }: { readonly id: string; readonly cus
       if (transaction === undefined) {
         const { connectWallet, restoreWallet } = await import("./wallet.ts");
         const wallet = (await restoreWallet()) ?? (await connectWallet());
-        transaction = await signStop(wallet, id, account!, customer);
+        transaction = await signStop(wallet, id, present(account, "the account that funded the budget"), customer);
         setStoppedIn(transaction);
         signed.push({ label: "Stop the budget", id: transaction });
       }

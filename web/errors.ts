@@ -7,6 +7,5 @@ export const errorText = (error: unknown) => {
   const raw = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error) ?? String(error);
   const known = KNOWN_ERRORS.find(([pattern]) => pattern.test(raw));
   if (known === undefined) return raw.length > 300 ? `${raw.slice(0, 300)}…` : raw;
-  console.error(error);
   return known[1];
 };

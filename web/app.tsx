@@ -413,18 +413,6 @@ function Issues() {
 
 export const StagePill = ({ issue }: { readonly issue: Issue }) => <StatusDot status={workOf(issue).status} />;
 
-export function Chips<T extends string>({ options, value, onChange }: { readonly options: readonly T[]; readonly value: T; readonly onChange: (value: T) => void }) {
-  return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter">
-      {options.map((option) => (
-        <button key={option} type="button" aria-pressed={option === value} onClick={() => onChange(option)} className={`rounded-full border px-3 py-1 text-sm transition-colors ${option === value ? "border-foreground bg-foreground text-primary-foreground" : "border-border bg-card hover:bg-muted"}`}>
-          {option}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function BudgetPage() {
   const { repo } = useAccount();
   const books = useBooks({ repository: repo });

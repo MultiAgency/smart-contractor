@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { present } from "../src/present.ts";
 import { LinkPage } from "./link-page.tsx";
 import "./styles.css";
 
-createRoot(document.getElementById("root")!).render(<StrictMode><LinkPage /></StrictMode>);
+createRoot(present(document.getElementById("root"), "the root element #root")).render(<StrictMode><LinkPage /></StrictMode>);

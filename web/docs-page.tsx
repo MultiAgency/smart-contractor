@@ -219,7 +219,7 @@ const pages: readonly Page[] = [
         body: (
           <>
             <P>A retainer and its budget share one id: the repository and the ISO week, lower-cased, at most 64 characters.</P>
-            <Code title="budget id" code={"<owner>.<repo>-<yyyy-ww>\n\nmultiagency.smart-contractor-2026-49"} />
+            <Code title="budget id" code={"<owner>.<repo>-<yyyy-ww>\n\nmultiagency.smart-contractor-2026-50"} />
             <P>A repository name too long to fit keeps its prefix and a hash of its full name, so the week is never cut and two long names never collide.</P>
           </>
         ),
@@ -229,7 +229,7 @@ const pages: readonly Page[] = [
         title: "Who sees a budget",
         body: (
           <P>
-            A public repository's work and money are public, like its code, and anyone can replay its books from the chain. A private repository is never shown to be a customer: its records are published under a key only the Contractor can make, and its budget is read only by its customer and the Contractor. Amounts still move on a public ledger; what is hidden is whose they are, not how much.
+            A public repository's work and money are public, like its code, and anyone can replay its books from the chain. For a private repository, only people who can read it can tell which repository a budget pays for: its records are published under a key only the Contractor can make, and its budget is read only by its customer and the Contractor. Amounts, the funding account and the agents paid are recorded on a public ledger, and anyone who can read the repository, including agents you hire, can follow them there. To keep your spending from being linked to you, fund from an account you don't use publicly.
           </P>
         ),
       },
