@@ -107,16 +107,19 @@ const stepNames = ["Written", "Approved", "Claimed", "PR", "CI", "Merged", "Paid
 
 export function Lifecycle({ work, log }: { readonly work: Work; readonly log: readonly Sent[] }) {
   const { issue, job, number } = work;
-  const tx = (type: string) => log.find((sent) => sent.event.type === type && sent.event.job === number)?.event.tx;
+  const txLink = (type: string) => {
+    const tx = log.find((sent) => sent.event.type === type && sent.event.job === number)?.event.tx;
+    return tx === undefined ? undefined : hashscan.transaction(tx);
+  };
   const hired = job !== undefined && job.status !== "Unhired";
   const done: Record<(typeof stepNames)[number], { readonly done: boolean; readonly href?: string }> = {
     Written: { done: true, href: issue.url },
     Approved: { done: issue.labels.includes("agent-ready") || hired, href: issue.url },
-    Claimed: { done: hired, href: tx("commit") === undefined ? undefined : hashscan.transaction(tx("commit")!) },
+    Claimed: { done: hired, href: txLink("commit") },
     PR: { done: job?.passed === true || job?.merged === true },
     CI: { done: job?.passed === true },
     Merged: { done: job?.merged === true },
-    Paid: { done: job?.status === "Paid", href: tx("release") === undefined ? undefined : hashscan.transaction(tx("release")!) },
+    Paid: { done: job?.status === "Paid", href: txLink("release") },
   };
   return (
     <ol className="flex items-start overflow-x-auto pb-1" aria-label="Lifecycle">

@@ -3,6 +3,7 @@ import { ReceiptStatusError, Status, StatusError, Transaction, TransactionId, Tr
 import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } from "@x402/hedera"
 import { fromBase64, mirrorNode, toBase64 } from "./mirror.ts"
 import type { Operator } from "./operator.vibe"
+import { present } from "../present.ts"
 
 export interface Payout {
   readonly to: string
@@ -66,7 +67,7 @@ export function hederaPayer(config: PayerConfig, operator: Operator | undefined)
               .setTransactionMemo(payout.memo)
             await transfer.freezeWith(client).signWithOperator(client)
             const bytes = toBase64(transfer.toBytes())
-            return { ...payout, transaction: id.toString(), bytes, expires: id.validStart!.toDate().getTime() + VALID_SECONDS * 1000 }
+            return { ...payout, transaction: id.toString(), bytes, expires: present(id.validStart, "the transaction id's valid start").toDate().getTime() + VALID_SECONDS * 1000 }
           } finally {
             client.close()
           }

@@ -26,6 +26,7 @@ import { installationToken } from "./github.ts";
 import { type Budget, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/hedera/topic.vibe";
 import { signedBytes } from "../src/hedera/link.ts";
+import { present } from "../src/present.ts";
 import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
 import { type ContractCall, SETTLE_GAS, decodeCall, evmAddress, fundingRefusal, refundRefusal, settleData, submitData } from "../src/hedera/calls.ts";
 import { budgetId, parseRepository } from "../src/github/repository.ts";
@@ -131,8 +132,8 @@ const consensusNode = createServer((request, response) => {
         [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
         const jobId = clientAccount.jobs.get(`${decoded.words[0].slice(24)}/${budget}/${job}`);
         const found = jobId === undefined ? undefined : clientAccount.kernel.get(jobId);
-        ran = found !== undefined && !clientAccount.settled.has(jobId!) && ([ACP.Completed, ACP.Rejected, ACP.Expired] as readonly number[]).includes(found.status);
-        if (ran) clientAccount.settled.add(jobId!);
+        ran = jobId !== undefined && found !== undefined && !clientAccount.settled.has(jobId) && ([ACP.Completed, ACP.Rejected, ACP.Expired] as readonly number[]).includes(found.status);
+        if (ran && jobId !== undefined) clientAccount.settled.add(jobId);
       } else if (decoded.fn === "commit") {
         [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
         const key = `${decoded.words[0].slice(24)}/${budget}/${job}`;
@@ -147,11 +148,11 @@ const consensusNode = createServer((request, response) => {
         [budget, job] = [decoded.words[1], Number(BigInt(`0x${decoded.words[2]}`))];
         const jobId = clientAccount.jobs.get(`${decoded.words[0].slice(24)}/${budget}/${job}`);
         const found = jobId === undefined ? undefined : clientAccount.kernel.get(jobId);
-        if (found === undefined) throw new Error("complete names no job the client account opened");
-        ran = found.status === ACP.Submitted && BigInt(Math.floor(Date.now() / 1000)) < found.expiredAt && !clientAccount.settled.has(jobId!);
+        if (jobId === undefined || found === undefined) throw new Error("complete names no job the client account opened");
+        ran = found.status === ACP.Submitted && BigInt(Math.floor(Date.now() / 1000)) < found.expiredAt && !clientAccount.settled.has(jobId);
         if (ran) {
           found.status = ACP.Completed;
-          clientAccount.settled.add(jobId!);
+          clientAccount.settled.add(jobId);
         }
       }
       clientAccount.calls.push({ fn: decoded.fn, budget, job, words: decoded.words, transaction, payer: String(submitted.transactionId?.accountId), contract, ran });
@@ -545,7 +546,7 @@ const mirrorNode = createServer((request, response) => {
   const paid = [...ledger.values()].find(
     ({ transaction }) =>
       url.pathname === `/api/v1/transactions/${mirrorId(transaction)}` &&
-      Date.now() - reachedConsensus.get(transaction)! > MIRROR_LAG_MS &&
+      Date.now() - (reachedConsensus.get(transaction) ?? Number.POSITIVE_INFINITY) > MIRROR_LAG_MS &&
       !mirrorLagging.has(transaction),
   );
   if (paid === undefined) return reply(404, {});
@@ -613,8 +614,8 @@ const installRepository = (base: string, slug: string, admins: readonly string[]
       body,
     });
     expect(delivered.status).toBe(200);
-    installedOnGitHub.set(id, slug.split("/")[0]!);
-    return budgetId(parseRepository(slug)!, new Date());
+    installedOnGitHub.set(id, present(slug.split("/")[0], `the owner of ${slug}`));
+    return budgetId(present(parseRepository(slug), `the repository ${slug}`), new Date());
   });
 
 const fund = (base: string, budget: string, body: unknown, headers?: Record<string, string>) =>
@@ -652,7 +653,7 @@ test(
         Effect.flatMap((answer) => Effect.map(answer.json, (json) => ({ status: answer.status, headers: answer.headers, body: json }))),
       );
 
-    const uninstalled = budgetId(parseRepository(`acme/app-${stamp}`)!, new Date());
+    const uninstalled = budgetId(present(parseRepository(`acme/app-${stamp}`), `the repository acme/app-${stamp}`), new Date());
     const notInstalled = yield* retainAt(uninstalled);
 
     const admins = ["acme-owner", ...[...ADMINS.keys()].map((account) => `acme-admin-${account.slice(4)}`)];
@@ -676,7 +677,7 @@ test(
     const unpaid = yield* post();
     expect(unpaid.status).toBe(402);
     const [requirements] = decodePaymentRequiredHeader(unpaid.headers["payment-required"]).accepts;
-    const nowhere = budgetId(parseRepository(`acme/nowhere-${stamp}`)!, new Date());
+    const nowhere = budgetId(present(parseRepository(`acme/nowhere-${stamp}`), `the repository acme/nowhere-${stamp}`), new Date());
     for (const asked of [notInstalled, yield* retainAt(nowhere)]) {
       expect(asked.status).toBe(402);
       expect(decodePaymentRequiredHeader(asked.headers["payment-required"]).accepts).toEqual([requirements]);
@@ -1755,7 +1756,7 @@ test(
     const notPosted = [
       yield* webhook("issues", { ...openedIssue(onRepository.repository, 9, id, 9), action: "edited" }),
       yield* opened(9, 9, "", "acme-owner"),
-      yield* opened(9, 9, "", CONTRACTOR_LOGIN, budgetId(parseRepository("acme/elsewhere")!, new Date())),
+      yield* opened(9, 9, "", CONTRACTOR_LOGIN, budgetId(present(parseRepository("acme/elsewhere"), "the repository acme/elsewhere"), new Date())),
     ];
     expect(notPosted.map(({ status, body }) => [status, body?.ignored])).toEqual([[202, "issues.edited"], [202, "not an issue_comment delivery"], [202, "not an issue_comment delivery"]]);
     const week = id.slice(-7);
@@ -1769,11 +1770,11 @@ test(
         Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
       );
     yield* onBoard({ [card(1, "build")]: "Proposed", [card(2, "write")]: "Proposed", [card(3, "build")]: "Proposed", [card(4, "write")]: "Proposed" });
-    const board = (yield* boardOf(id))!;
+    const board = present(yield* boardOf(id), `the project board of ${id}`);
     expect(gitHubBoards.failNext).toBe(0);
     expect(board).toMatchObject({ owner: "acme", public: false, options: ["Proposed", "Hired", "Merged", "Paid", "Expired"].map((name) => ({ name })), job: true });
     expect(board.title).toMatch(/^Contractor jobs \d+$/);
-    expect([board.title, ...[...board.items.values()].map((item) => item.job)].filter((text) => text?.includes(repository.split("/")[1]!) || text?.includes(id))).toEqual([]);
+    expect([board.title, ...[...board.items.values()].map((item) => item.job)].filter((text) => text?.includes(present(repository.split("/")[1], `the name of ${repository}`)) || text?.includes(id))).toEqual([]);
     const customersColumn = { id: "customers/blocked", name: "Blocked", color: "RED", description: "waiting on the customer" };
     board.options = [...board.options.filter((option) => option.name !== "Hired"), customersColumn];
     board.items.delete("I_1");
@@ -1884,7 +1885,7 @@ test(
     expect(Number(BigInt(`0x${deadlineWord}`))).toBeLessThanOrEqual(periodEnd);
     const refunds = call(`/api/budgets/${id}/refunds`).pipe(Effect.map(({ body }) => body as { calls: ContractCall[] }));
     expect(yield* refunds).toEqual({ account: CLIENT_ACCOUNT, active: true, calls: [] });
-    const committedJob = clientAccount.kernel.get(clientAccount.jobs.get(`${CUSTOMER_EVM.slice(2)}/${key}/3`)!)!;
+    const committedJob = present(clientAccount.kernel.get(present(clientAccount.jobs.get(`${CUSTOMER_EVM.slice(2)}/${key}/3`), "the client account's job id for job 3")), "the kernel job for job 3");
     committedJob.status = ACP.Rejected;
     const owed = yield* refunds;
     expect(owed).toEqual({ account: CLIENT_ACCOUNT, active: true, calls: [{ label: "Settle job 3", contractId: CLIENT_ACCOUNT, data: settleData(CUSTOMER_EVM, key, 3), gas: SETTLE_GAS }] });
@@ -1922,10 +1923,10 @@ test(
     expect((yield* submission({ job: 3, pullRequest: "https://example.com/acme/app/pull/3" })).status).toBe(400);
     expect((yield* submission({ job: 2, pullRequest: merge.pullRequest }))).toMatchObject({ status: 409, body: { ok: false } });
     const toSubmit = yield* submission({ job: 3, pullRequest: merge.pullRequest });
-    const jobId = [...clientAccount.kernel].find(([, found]) => found.budget === key && found.job === 3)![0];
+    const jobId = present([...clientAccount.kernel].find(([, found]) => found.budget === key && found.job === 3), "the kernel job for job 3")[0];
     const deliverable = createHmac("sha256", key).update(merge.pullRequest).digest("hex");
     expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), call: { contractId: COMMERCE, data: submitData(jobId, deliverable) } } });
-    clientAccount.kernel.get(jobId)!.status = ACP.Submitted;
+    present(clientAccount.kernel.get(jobId), `the kernel job ${jobId}`).status = ACP.Submitted;
 
     const built = yield* call(`/api/budgets/${id}`).pipe(
       Effect.map(({ body }) => (body as { budget: Budget }).budget),
@@ -2172,10 +2173,10 @@ test(
 
     const listed = (yield* rpc("tools/list", {})).body.result.tools;
     expect(listed.map(({ name }) => name).sort()).toEqual(["close", "commit", "endPeriod", "expire", "fund", "merge", "passCheck", "read", "stop"]);
-    const commit = listed.find(({ name }) => name === "commit")!;
+    const commit = present(listed.find(({ name }) => name === "commit"), "the commit tool");
     expect(Object.keys(commit.inputSchema.properties).sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
     expect([...commit.inputSchema.required].sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
-    const fund = listed.find(({ name }) => name === "fund")!;
+    const fund = present(listed.find(({ name }) => name === "fund"), "the fund tool");
     expect(Object.keys(fund.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
     expect(fund.inputSchema.properties.transaction).toMatchObject({ type: "string", pattern: TRANSACTION_ID.source });
     for (const { inputSchema } of listed) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
@@ -2195,17 +2196,17 @@ test(
     const open = yield* installRepository(base, `acme/open-${stamp}`);
     expect(yield* httpRead(open)).toMatchObject({ status: 200, cache: "no-store", body: { id: open, key: expect.stringMatching(/^[0-9a-f]{64}$/) } });
     const hidden = yield* installRepository(base, `acme/hidden-${stamp}`, ["acme-owner", "acme-admin-4001"], true);
-    const nowhere = budgetId(parseRepository(`acme/nowhere-${stamp}`)!, new Date());
+    const nowhere = budgetId(present(parseRepository(`acme/nowhere-${stamp}`), `the repository acme/nowhere-${stamp}`), new Date());
     const eve = { cookie: yield* Effect.promise(() => signIn(base, "eve-agent")) };
     const anonymized = (budget: string) => ({ status, cache, body }: { readonly status: number; readonly cache: string | undefined; readonly body: unknown }) =>
-      ({ status, cache, body: JSON.stringify(body).replaceAll(encodeURIComponent(budget), "<id>").replaceAll(budget, "<id>").replaceAll(budget.split("-")[0]!.split(".")[1]!, "<repo>") });
+      ({ status, cache, body: JSON.stringify(body).replaceAll(encodeURIComponent(budget), "<id>").replaceAll(budget, "<id>").replaceAll(present(budget.split("-")[0].split(".")[1], `the repository name in ${budget}`), "<repo>") });
     const asStranger = (budget: string, headers: Record<string, string> = {}, path = "") => httpRead(`${budget}${path}`, headers).pipe(Effect.map(anonymized(budget)));
     const postAs = (budget: string, path: string, body: unknown, headers: Record<string, string> = {}) =>
       HttpClient.post(`${base}/api/budgets/${budget}${path}`, { body: HttpBody.jsonUnsafe(body), headers }).pipe(
         Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, cache: response.headers["cache-control"], body: json }))),
         Effect.map(anonymized(budget)),
       );
-    const repositoryOf = (budget: string) => `acme/${budget.split("-")[0]!.split(".")[1]}-${stamp}`;
+    const repositoryOf = (budget: string) => `acme/${present(budget.split("-")[0].split(".")[1], `the repository name in ${budget}`)}-${stamp}`;
     const postsAlike = (headers: Record<string, string>) =>
       Effect.gen(function* () {
         for (const [path, body] of [
@@ -2347,7 +2348,7 @@ test(
     const [reverted] = yield* alerted(`A client account call reverted for budget ${key}`);
     const refused = clientAccount.calls.filter((call) => call.budget === key && call.fn === "commit");
     expect(refused).toEqual([expect.objectContaining({ job: 2, ran: false })]);
-    expect(reverted.body).toContain(`The client account reverted the commit call for job 2 of budget \`${key}\`, transaction \`${refused[0]!.transaction}\``);
+    expect(reverted.body).toContain(`The client account reverted the commit call for job 2 of budget \`${key}\`, transaction \`${present(refused[0], "the refused commit call").transaction}\``);
     expect(alertsTitled(`Client account calls keep failing for budget ${key}`)).toEqual([]);
   }),
 );
