@@ -1,5 +1,5 @@
 {
-  "about": "Acceptance criteria customers wrote in public GitHub issues, each read by memory-kernel v2.4.0 (ec2c3fd) with catalogue.json and grammar.json beside this file. A reading is needs_tools when the criterion read as checks, repair when the kernel asked for a repair, and unread when nothing applied.",
+  "about": "Acceptance criteria from public GitHub issues, as their authors wrote them, each read by memory-kernel v2.4.0 (ec2c3fd) with catalogue.json and grammar.json beside this file. A reading is needs_tools when the criterion read as checks, repair when the kernel asked for a repair, and unread when nothing applied.",
   "sample": "379 criteria from 125 issues across 53 repositories; skewed: 6 repositories supply 41% of them.",
   "counts": {
     "unread": 371,
