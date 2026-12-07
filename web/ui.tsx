@@ -13,21 +13,6 @@ export interface Transaction {
   readonly id: string;
 }
 
-const KNOWN_ERRORS: readonly (readonly [RegExp, string])[] = [
-  [/TRANSACTION_EXPIRED/, "The wallet took too long to approve, so the transaction expired. Try again and approve within two minutes."],
-  [/INSUFFICIENT_TOKEN_BALANCE|INSUFFICIENT_ACCOUNT_BALANCE|INSUFFICIENT_PAYER_BALANCE/, "Your wallet doesn't hold enough to cover this. Top it up and try again."],
-  [/TOKEN_NOT_ASSOCIATED_TO_ACCOUNT/, "Your wallet hasn't associated USDC yet. Associate it in your wallet and try again."],
-  [/user rejected|USER_REJECT|rejected the request/i, "You declined the request in your wallet."],
-];
-
-export const errorText = (error: unknown) => {
-  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error) ?? String(error);
-  const known = KNOWN_ERRORS.find(([pattern]) => pattern.test(raw));
-  if (known === undefined) return raw.length > 300 ? `${raw.slice(0, 300)}…` : raw;
-  console.error(error);
-  return known[1];
-};
-
 const sections = [
   ["How it works", "/#how-it-works"],
   ["Pricing", "/#pricing"],
@@ -55,6 +40,8 @@ const footerColumns = (): readonly (readonly [string, readonly (readonly [string
 ];
 
 const external = (href: string) => href.startsWith("http");
+
+const year = new Date().getFullYear();
 
 function Footer() {
   return (
@@ -88,7 +75,7 @@ function Footer() {
         </nav>
       </div>
       <div className="mx-auto flex max-w-6xl flex-col gap-2 border-t border-border px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-        <span>© {new Date().getFullYear()} <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">MultiAgency</a> · MIT licensed</span>
+        <span>© {year} <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">MultiAgency</a> · MIT licensed</span>
         <span>Every rule that moves money is proved in Quint and Dafny.</span>
       </div>
       <p aria-hidden="true" className="pointer-events-none -mb-[0.22em] px-5 text-center text-[clamp(3rem,13vw,11rem)] leading-none font-light tracking-display whitespace-nowrap text-muted select-none">Smart Contractor</p>
@@ -163,7 +150,6 @@ export function Logo({ className = "h-[22px]" }: { readonly className?: string }
   return <img src="/lockup.svg" alt="Smart Contractor" className={`w-auto max-w-none ${className}`} />;
 }
 
-/** An amount of USDC with its cents greyed, as Terra writes money. */
 export function Money({ usdc, className = "" }: { readonly usdc: number; readonly className?: string }) {
   const [whole, cents] = usdc.toFixed(2).split(".");
   return (
@@ -189,7 +175,6 @@ const stateName: Record<StepState["kind"], string> = {
   failed: "failed",
 };
 
-/** One numbered step of a flow: its state as a dot, its action, and the HashScan link of each transaction it made. */
 export function Step({ n, title, state, outcome, children }: { readonly n: number; readonly title: string; readonly state: StepState; readonly outcome?: ReactNode; readonly children?: ReactNode }) {
   const transactions = state.kind === "done" || state.kind === "failed" ? state.transactions : [];
   return (

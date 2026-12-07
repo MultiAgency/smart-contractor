@@ -57,12 +57,10 @@ export async function connectWallet(projectId: string): Promise<Wallet> {
   return wallet;
 }
 
-/** The wallet this browser already connected, from its saved WalletConnect session, without asking again; undefined when there is none. */
 export async function restoreWallet(projectId: string): Promise<Wallet | undefined> {
   return walletOf(await ready(projectId));
 }
 
-/** The x402 `exact` payload for Hedera: a transfer whose fee the facilitator pays, signed by the payer's wallet. */
 export async function signPayment(wallet: Wallet, requirements: PaymentRequirements): Promise<{ readonly transaction: string; readonly transactionId: string }> {
   const payer = AccountId.fromString(wallet.account);
   const payTo = AccountId.fromString(requirements.payTo);
@@ -81,7 +79,6 @@ export async function signPayment(wallet: Wallet, requirements: PaymentRequireme
   return { transaction: bytesToBase64(signed.toBytes()), transactionId: transfer.transactionId?.toString() ?? "" };
 }
 
-/** Signs and submits one contract call the Contractor handed back, and waits for its receipt. */
 export async function executeCall(wallet: Wallet, call: ContractCall, attempt = 0): Promise<string> {
   const transaction = new ContractExecuteTransaction()
     .setContractId(ContractId.fromString(call.contractId))
@@ -100,7 +97,6 @@ export async function executeCall(wallet: Wallet, call: ContractCall, attempt = 
   }
 }
 
-/** Signs a challenge with the account's key, as the wallet's `hedera_signMessage`. */
 export async function signMessage(wallet: Wallet, message: string): Promise<{ readonly publicKey: string; readonly signature: string }> {
   const [signed] = await wallet.signer.sign([new TextEncoder().encode(message)]);
   if (signed === undefined) throw new Error("The wallet returned no signature");

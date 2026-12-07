@@ -8,7 +8,6 @@ export error BadAddress { flag: string, address: string }
 
 export error NotDeployed { reason: string }
 
-/** Deploys the ERC-8183 kernel, then a client account on it whose Contractor is `contractor` and whose owner, who alone may hand the Contractor's role to another key, is `owner`. */
 export effect function deployClientAccount(contractor: string, owner: string) {
   for (const [flag, address] of [["--contractor", contractor], ["--owner", owner]] as const) {
     if (!(try Effect.orDie(Effect.try({ try: () => isAddress(address), catch: (error) => error })))) throw new BadAddress({ flag, address })
@@ -30,7 +29,7 @@ export effect function deployClientAccount(contractor: string, owner: string) {
         const sent = await new Contract(address, abi as never, wallet).getFunction("associate")({ gasLimit: associateGas })
         await sent.wait()
       } catch (error) {
-        throw new Error(`${name} deployed at ${address}, but associating it with USDC failed; call associate() on it rather than deploying again: ${String(error)}`)
+        throw new Error(`${name} deployed at ${address}, but associating it with USDC failed; call associate() on it rather than deploying again: ${String(error)}`, { cause: error })
       }
       return { address, transaction: deploying.deploymentTransaction()?.hash ?? "" }
     },

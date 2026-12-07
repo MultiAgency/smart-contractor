@@ -6,18 +6,12 @@ const RECONCILE_MS = 86_400_000;
 const sha256 = async (bytes: Uint8Array<ArrayBuffer>): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-/** An installation the Contractor may work on a repository through, the repository's GitHub id, and whether it is private. */
 export interface Installed {
   readonly installation: number;
   readonly id: number;
   readonly private: boolean;
 }
 
-/**
- * Which repositories each installation of the App was granted, as its signed installation deliveries say and as GitHub
- * lists them each day, kept by GitHub's repository id so a rename or transfer follows the repository. A delivery is applied once: a replay of the
- * same signed bytes changes nothing, so an old `deleted` or `created` cannot undo what came after it.
- */
 export class InstallationsDO extends DurableObject<GitHubEnv> {
   constructor(ctx: DurableObjectState, env: GitHubEnv) {
     super(ctx, env);
@@ -31,7 +25,6 @@ export class InstallationsDO extends DurableObject<GitHubEnv> {
     });
   }
 
-  /** Brings the installations in step with what GitHub lists now, about daily: one installed before any delivery reached the Worker included, one uninstalled while no delivery said so dropped. */
   override async alarm(): Promise<void> {
     await this.ctx.storage.setAlarm(Date.now() + RECONCILE_MS);
     const listed = await installationsOf(this.env);
@@ -64,12 +57,10 @@ export class InstallationsDO extends DurableObject<GitHubEnv> {
     }
   }
 
-  /** Drops another repository still kept under this one's name: one deleted or renamed while no delivery said so. */
   private forget({ id, fullName }: Repository): void {
     this.ctx.storage.sql.exec("DELETE FROM repositories WHERE full_name = ? AND id != ?", fullName, id);
   }
 
-  /** Applies a change once per signed body: false when these very bytes were applied before. */
   async apply(body: Uint8Array<ArrayBuffer>, change: Change): Promise<boolean> {
     const digest = await sha256(body);
     const { sql } = this.ctx.storage;
@@ -123,7 +114,6 @@ export class InstallationsDO extends DurableObject<GitHubEnv> {
     }
   }
 
-  /** The installation the Contractor may work on `slug` through, one that granted it and is not suspended, and whether `slug` is private. */
   async installation(slug: string): Promise<Installed | undefined> {
     const [row] = this.ctx.storage.sql
       .exec<{ installation: number; id: number; private: number }>(
@@ -134,7 +124,6 @@ export class InstallationsDO extends DurableObject<GitHubEnv> {
     return row && { installation: row.installation, id: row.id, private: row.private !== 0 };
   }
 
-  /** Every repository the Contractor may work on, as `owner/name` and by its GitHub id, with the installation it may work on it through. */
   async installed(): Promise<{ readonly slug: string; readonly id: number; readonly installation: number; readonly private: boolean }[]> {
     return this.ctx.storage.sql
       .exec<{ slug: string; id: number; installation: number; private: number }>(

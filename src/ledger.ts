@@ -4,13 +4,10 @@ import {
   type Budget, type Event, type Role, fundedBy, initial, inv, jobAt, owedOn, paidOn, refundedTo, retainerOf, step,
 } from "../gen/index.ts";
 
-/** An event and who sent it, as the budget's log keeps them. */
 export interface Sent { event: Event; by: Role }
 
-/** What one person paid as a customer and was refunded, and is owed and was paid as an agent. */
 export interface Balance { retainer: number; funded: number; refunded: number; owed: number; paid: number }
 
-/** Every budget's money added up: what was funded, released to build agents, refunded, committed and uncommitted, and the write and starter fees MultiAgency pays from its own account beside its retainers. */
 export interface Totals {
   retainer: number;
   funded: number;
@@ -22,11 +19,6 @@ export interface Totals {
   ownCommitted: number;
 }
 
-/**
- * The budget after one more event of its log. An event the rules reject leaves it as it was. The spec proves that a
- * step keeps every rule, so the budget is always the step's result; keeping the one before otherwise only lets this
- * contract be proved on its own.
- */
 export function next(budget: Budget, sent: Sent): Budget {
   //@ requires inv(budget)
   //@ ensures inv(\result)
@@ -35,7 +27,6 @@ export function next(budget: Budget, sent: Sent): Budget {
   return after;
 }
 
-/** Rebuild a budget from its log. Events the rules reject are skipped. */
 export function replay(log: Sent[]): Budget {
   //@ ensures inv(\result)
   let budget: Budget = initial;
@@ -49,7 +40,6 @@ export function replay(log: Sent[]): Budget {
   return budget;
 }
 
-/** One person's balance across every budget's log, each replayed: nobody is paid more than they are owed, nor refunded more than they funded. */
 export function balanceOf(logs: Sent[][], who: string): Balance {
   //@ ensures \result.retainer >= 0 && \result.funded >= 0 && \result.refunded >= 0 && \result.owed >= 0 && \result.paid >= 0
   //@ ensures \result.paid <= \result.owed && \result.refunded <= \result.funded
@@ -81,7 +71,6 @@ export function balanceOf(logs: Sent[][], who: string): Balance {
   return { retainer, funded, refunded, owed, paid };
 }
 
-/** Every budget's log replayed and added up: what was funded is accounted for to the cent, and the write and starter fees MultiAgency committed are covered. */
 export function totals(logs: Sent[][]): Totals {
   //@ ensures \result.funded === \result.buildPaid + \result.refunded + \result.buildCommitted + \result.uncommitted
   //@ ensures \result.refunded >= 0 && \result.uncommitted >= 0

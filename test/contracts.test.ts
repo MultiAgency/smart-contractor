@@ -29,7 +29,6 @@ const deliverable = sha256(toUtf8Bytes("https://github.com/o/r/pull/1 abc123"));
 const evidence = sha256(toUtf8Bytes("https://github.com/o/r/pull/1 abc123 2026-12-05T12:00:00Z"));
 const issue = "https://github.com/o/r/issues/7";
 const week = 7 * day;
-/** The first Monday 00:00 UTC after `t`, in seconds since the epoch, which fell on a Thursday. */
 const mondayAfter = (t: number) => t - ((t - 4 * day) % week) + week;
 
 interface Event {
@@ -64,7 +63,7 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
   if (account === undefined) throw new Error("ClientAccount did not deploy");
   await run(people.deployer, account, accountAbi.encodeFunctionData("associate"));
 
-  const send = async (abi: Interface, to: string, as: Person | string, method: string, values: readonly unknown[]): Promise<Outcome> => {
+  const send = async (abi: Interface, to: string, as: string, method: string, values: readonly unknown[]): Promise<Outcome> => {
     const result = await run(as in people ? people[as as Person] : as, to, abi.encodeFunctionData(method, values));
     const answer = bytesToHex(result.execResult.returnValue);
     if (result.execResult.exceptionError !== undefined) return { ok: false, error: errorName(answer) };
@@ -85,7 +84,7 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
   const balance = async (who: Person | "account" | "commerce") =>
     (await view(usdcAbi, token, "balanceOf", [who === "account" ? account : who === "commerce" ? commerce : people[who]]))[0] as bigint;
   const call = (as: Person, method: string, ...values: unknown[]) => send(accountAbi, account, as, method, values);
-  const acp = (as: Person | string, method: string, ...values: unknown[]) => send(commerceAbi, commerce, as, method, values);
+  const acp = (as: string, method: string, ...values: unknown[]) => send(commerceAbi, commerce, as, method, values);
   const budget = async (customer: Person, id: string) => {
     const [status, periodEnd, funded, uncommitted, committed, released, refunded] = await view(accountAbi, account, "budgets", [people[customer], budgetOf(id)]);
     return { status: Number(status), periodEnd, funded, uncommitted, committed, released, refunded } as {
@@ -98,7 +97,7 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
   };
   const onChain = async (jobId: bigint) => {
     const [found] = await view(commerceAbi, commerce, "getJob", [jobId]);
-    const j = found as unknown as { id: bigint; client: string; provider: string; evaluator: string; description: string; budget: bigint; expiredAt: bigint; status: bigint; hook: string };
+    const j = found as { id: bigint; client: string; provider: string; evaluator: string; description: string; budget: bigint; expiredAt: bigint; status: bigint; hook: string };
     return { id: j.id, client: j.client, provider: j.provider, evaluator: j.evaluator, description: j.description, budget: j.budget, expiredAt: j.expiredAt, status: Number(j.status), hook: j.hook };
   };
   const jobIdOf = async (customer: Person, id: string, number: number) => (await job(customer, id, number)).jobId;
@@ -123,7 +122,7 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
     budget,
     job,
     onChain,
-    usdc: (as: Person | string, method: string, ...values: unknown[]) => send(usdcAbi, token, as, method, values),
+    usdc: (as: string, method: string, ...values: unknown[]) => send(usdcAbi, token, as, method, values),
     fund: async (as: Person, id: string, amount: bigint, periodEnd: number) => {
       await send(usdcAbi, token, as, "mint", [people[as], amount]);
       await send(usdcAbi, token, as, "approve", [account, amount]);
@@ -253,7 +252,7 @@ describe('The job kernel follows ERC-8183 (spec/index.md, "Story: Trust the mone
     await w.submit("ana", id, 1);
     await w.usdc("deployer", "refuse", people.ben);
     expect(await w.complete("ana", id, 1)).toEqual(refused("TransferFailed"));
-    expect((await w.onChain(await (await w.job("ana", id, 1)).jobId)).status).toBe(Acp.Submitted);
+    expect((await w.onChain((await w.job("ana", id, 1)).jobId)).status).toBe(Acp.Submitted);
   });
 });
 
@@ -530,7 +529,11 @@ describe('The money adds up (spec/index.md, "Story: Trust the money"; spec/index
         case 3: await w.reject(customer, each, job, as); break;
         case 4: if (hired > 0n) await w.acp(as, "claimRefund", hired); break;
         case 5: await w.settle(customer, each, job, as); break;
-        case 6: if (next(10) === 0) await w.call(as, "stop", budgetOf(each)); else if (next(10) === 0) await w.call(as, "close", people[customer], budgetOf(each)); break;
+        case 6: {
+          const stopping = next(10) === 0;
+          if (stopping) await w.call(as, "stop", budgetOf(each)); else if (next(10) === 0) await w.call(as, "close", people[customer], budgetOf(each));
+          break;
+        }
         case 7: await w.call(as, "refundUncommitted", people[customer], budgetOf(each)); break;
         default: w.advance(next(day)); break;
       }

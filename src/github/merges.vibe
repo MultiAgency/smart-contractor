@@ -2,17 +2,14 @@
 import { checksPass, mergeCounts } from "../../gen/work.effect.vibe"
 import { readChecks, readClosing, slugOf } from "./github.vibe"
 
-/** A pull request GitHub says was closed: its repository, by id and name, its number, whether it merged, and whether into the default branch. */
 export interface ClosedPull { readonly repository: number; readonly slug: string; readonly number: number; readonly merged: boolean; readonly intoDefaultBranch: boolean }
 
-/** The issues a closed pull request's merge counts for: those of its own repository that it closes, by number, none unless it merged into the default branch. Which jobs they are is what the Contractor recorded when it posted them, never their text. */
 export effect function issuesMerged(pull: ClosedPull) {
   if (!pull.merged || !pull.intoDefaultBranch) return [] as number[]
   const closing = try readClosing(try slugOf(pull.slug), pull.number)
   return closing.filter((closed) => mergeCounts({ merged: pull.merged, intoDefaultBranch: pull.intoDefaultBranch, sameRepository: closed.repository === pull.repository })).map((closed) => closed.number)
 }
 
-/** Whether the check of commit `sha` passed: every check run and status on it was read, and they pass with the checks `branch` requires. */
 export effect function checkPassed(slug: string, sha: string, branch: string) {
   const checks = try readChecks(try slugOf(slug), sha, branch)
   return checks.complete && checksPass([...checks.results], [...checks.required])

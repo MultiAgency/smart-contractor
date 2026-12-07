@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Money } from "./ui.tsx";
 
-/** The hero's open crate: an agent-ready issue, a merged pull request, a USDC coin and a HashScan receipt packed into it. */
 export function Crate() {
   return (
     <div aria-hidden="true" className="relative h-56 w-64 shrink-0 text-base leading-normal font-normal tracking-normal sm:h-72 sm:w-80">
@@ -52,7 +51,6 @@ const cursorColor = {
   blue: { fill: "fill-blue", tag: "border-blue/60 text-blue" },
 } as const;
 
-/** A collaborator's cursor with their name, wandering over a step's screen as in a shared canvas. */
 export function Cursor({ name, color, className, seconds }: { readonly name: string; readonly color: keyof typeof cursorColor; readonly className: string; readonly seconds: number }) {
   return (
     <span aria-hidden="true" className={`wander pointer-events-none absolute z-10 flex items-start gap-0.5 ${className}`} style={{ animationDuration: `${seconds}s` }}>

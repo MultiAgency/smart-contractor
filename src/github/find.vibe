@@ -3,29 +3,20 @@ import { type Candidate, type Job, isNew, unassigned } from "../../gen/work.effe
 import semver from "semver"
 import { type Advised, type Advisory, type Issue, type Published, type Release, type Slug, type Snapshot, advisoriesOf, publishedVersions, readRepository, within } from "./github.vibe"
 
-/** A piece of work the repository shows: its source and link, and what a writer needs to know of it. */
 export interface Found extends Candidate {
   readonly title: string
   readonly detail: string
 }
 
-/** A dependency the manifest pins, and the version range it asks for. */
 export interface Dependency { readonly name: string; readonly range: string }
 
 const budgetLine = /^Contractor budget (\S+) (?:(write|build) )?job (\d{1,9})\s*$/
 const linkPattern = /https?:\/\/[^\s)>\]"']+/g
 
-/**
- * An issue counts as posted only while it carries `proposed` or `agent-ready`, labels only the repository's maintainers
- * and the Contractor add. The Contractor labels issues others opened too, so of a posted issue only what the Contractor
- * wrote on it is trusted: its `notes`, never a body or comment anyone else can write or edit.
- */
 export function isPosted(issue: Issue): boolean {
   return issue.labels.includes("proposed") || issue.labels.includes("agent-ready")
 }
 
-/** The jobs the posted issues among `issues` are for, by the job line each note the Contractor wrote on them ends with, whether the issue is open or closed. */
-/** The job a text the Contractor wrote is for: its last non-blank line, when that is a job line, never a line before it. */
 export function jobLineOf(text: string): { readonly budget: string; readonly kind: "write" | "build" | undefined; readonly number: number } | undefined {
   const line = budgetLine.exec(text.split("\n").filter((each) => each.trim() !== "").at(-1) ?? "")
   return line === null ? undefined : { budget: line[1], kind: line[2] === "write" || line[2] === "build" ? line[2] : undefined, number: Number(line[3]) }
@@ -38,7 +29,6 @@ export function postedJobs(issues: readonly Issue[]): Job[] {
   }))
 }
 
-/** The links on the `Source:` lines the Contractor wrote on the posted issues among `issues`, and their own: the sources of work they were written from. */
 export function postedLinks(issues: readonly Issue[]): string[] {
   const links = new Set<string>()
   for (const issue of issues.filter(isPosted)) {
@@ -49,12 +39,10 @@ export function postedLinks(issues: readonly Issue[]): string[] {
   return [...links]
 }
 
-/** Whether text written for an issue has a line that could pass for the Contractor's own: a job line, or a `Source:` line. */
 export function forgesALine(text: string): boolean {
   return text.split("\n").map((line) => line.trim()).some((line) => budgetLine.test(line) || line.startsWith("Source:"))
 }
 
-/** The manifest's text as an object, or nothing where it is not JSON. */
 export function manifestOf(snapshot: Snapshot): Record<string, unknown> {
   if (snapshot.manifest === undefined) return {}
   try {
@@ -70,19 +58,16 @@ function entries(value: unknown): [string, string][] {
   return Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string")
 }
 
-/** The dependencies and development dependencies the manifest names, each once: a dependency's range over a development one's. */
 export function dependencies(snapshot: Snapshot): Dependency[] {
   const manifest = manifestOf(snapshot)
   const listed = [...entries(manifest.dependencies), ...entries(manifest.devDependencies)]
   return listed.filter(([name], index) => listed.findIndex(([other]) => other === name) === index).map(([name, range]) => ({ name, range }))
 }
 
-/** The scripts the manifest defines. */
 export function scripts(snapshot: Snapshot): string[] {
   return entries(manifestOf(snapshot).scripts).map(([name]) => name)
 }
 
-/** The scripts of the manifest that a CI workflow runs, as `pnpm <script>`, `npm run <script>` or `yarn <script>`. */
 export function ciScripts(snapshot: Snapshot): string[] {
   const defined = new Set(scripts(snapshot))
   const ran = new Set<string>()
@@ -99,7 +84,6 @@ function versionOf(text: string): [number, number] | undefined {
   return match === null ? undefined : [Number(match[1]), Number(match[2])]
 }
 
-/** A pinned version behind the latest by a major version, or by a minor one before 1.0. */
 export function isOutdated(range: string, latest: string): boolean {
   const pinned = versionOf(range)
   const newest = versionOf(latest)
@@ -107,11 +91,6 @@ export function isOutdated(range: string, latest: string): boolean {
   return newest[0] > pinned[0] || (newest[0] === 0 && pinned[0] === 0 && newest[1] > pinned[1])
 }
 
-/**
- * What keeps a dependency from its latest version: another dependency's installed release asking for it, as a
- * dependency or a peer, in a range the latest is outside of, or the latest release asking for another dependency as a
- * peer in a range that dependency's installed release is outside of.
- */
 export type Blocker =
   | { readonly kind: "Dependent"; readonly name: string; readonly version: string; readonly range: string; readonly peer: boolean }
   | { readonly kind: "Peer"; readonly name: string; readonly installed: string; readonly range: string }
@@ -124,7 +103,6 @@ function own(record: Readonly<Record<string, string>>, key: string): string | un
   return Object.hasOwn(record, key) ? record[key] : undefined
 }
 
-/** What blocks `name` at `latest` among the repository's other dependencies; a range semver cannot read, such as `workspace:*` or an `npm:` alias, blocks nothing. */
 export function blockers(name: string, latest: Release, published: ReadonlyMap<string, Published>): Blocker[] {
   return [...published].flatMap(([other, { installed }]): Blocker[] => {
     if (other === name || installed === undefined) return []
@@ -148,7 +126,6 @@ function blockedWarning(name: string, version: string, found: readonly Blocker[]
   return `Not proposing ${name} ${version}: ${asks.join("; ")}.`
 }
 
-/** Which of the repository's open issues to consider: all, or only those with one of these labels. */
 export interface Steer { readonly labels: readonly string[] }
 
 const severities = ["critical", "high", "medium", "low"]
@@ -157,7 +134,6 @@ function highestSeverity(advisories: readonly Advisory[]): string {
   return severities.find((severity) => advisories.some((advisory) => advisory.severity === severity)) ?? "unknown"
 }
 
-/** The releases of a package above `installed` and outside the vulnerable range of every one of its advisories, lowest first; prereleases are left out. */
 function patchedReleases(installed: string, advised: Advised): Release[] {
   return advised.releases
     .filter((release) => semver.valid(release.version) !== null && semver.prerelease(release.version) === null && semver.gt(release.version, installed))
@@ -165,15 +141,6 @@ function patchedReleases(installed: string, advised: Advised): Release[] {
     .sort((a, b) => semver.compare(a.version, b.version))
 }
 
-/**
- * One candidate per signal: each latest run that failed on the default branch, each open issue not posted already, each
- * dependency whose installed release an advisory is within and that a patched release every other dependency accepts
- * fixes, and each other outdated dependency whose latest version every other dependency's installed release accepts,
- * leaving out an issue any posted issue links, and a workflow or package an open posted issue links. A candidate links
- * the work, not one occurrence of it: the failing workflow, not its run, and the package, not its version or advisory.
- * An upgrade another dependency blocks is a warning naming what blocks it, and so is every upgrade and patch while
- * `unread` dependencies are not read, since any of them may block it. Nothing is written.
- */
 export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Published>, advised: ReadonlyMap<string, Advised>, steer: Steer, unread: number): { candidates: Found[]; warnings: string[] } {
   const repo = `https://github.com/${snapshot.slug}`
   const failing: Found[] = snapshot.runs.filter((run) => run.failed).map((run) => ({
@@ -234,10 +201,6 @@ export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Publ
   return { candidates, warnings }
 }
 
-/**
- * The dependencies whose releases and advisories are read: every one the manifest names, or the first `most` of them,
- * the single bound on every read made per dependency; how many are not read, and a warning saying so.
- */
 export function dependenciesRead(snapshot: Snapshot, most: number | undefined): { read: Dependency[]; unread: number; warnings: string[] } {
   const named = dependencies(snapshot)
   const read = most === undefined ? named : named.slice(0, most)
@@ -245,10 +208,6 @@ export function dependenciesRead(snapshot: Snapshot, most: number | undefined): 
   return { read, unread, warnings: unread > 0 ? [`Showing work from the first ${read.length} of ${named.length} dependencies.`] : [] }
 }
 
-/**
- * The repository's signals, read on its default branch, as candidates not already posted, `contractor` being the
- * Contractor's account, and the releases and advisories of every dependency or, with `most`, of the first `most` only.
- */
 export effect function found(slug: Slug, labels: readonly string[], contractors: readonly string[], most: number | undefined) {
   const snapshot = try readRepository(slug, contractors)
   const named = dependenciesRead(snapshot, most)

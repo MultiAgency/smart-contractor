@@ -4,44 +4,29 @@ import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } fro
 import { fromBase64, mirrorNode, toBase64 } from "./mirror.ts"
 import type { Operator } from "./operator.vibe"
 
-/**
- * A fee MultiAgency pays from its own account: `cents` of USDC to the agent's account `to`, with a memo HashScan shows,
- * under 40 characters: protobufjs writes a longer string through a Buffer call the Workers runtime refuses.
- */
 export interface Payout {
   readonly to: string
   readonly cents: number
   readonly memo: string
 }
 
-/**
- * A payout signed under a transaction id fixed from now on, kept before it is first sent: sending it again can never
- * pay twice, because Hedera runs a transaction id at most once.
- */
 export interface Signed extends Payout {
   readonly transaction: string
-  /** The signed transaction, base64. */
   readonly bytes: string
-  /** When the transaction can no longer reach consensus, in ms since the epoch. */
   readonly expires: number
 }
 
-/** Paid: the transfer ran. Failed: it never will, so a new one may be signed. Pending: not known yet; send it again later. */
 export type Outcome = "paid" | "failed" | "pending"
 
-/** The network or the mirror node could not be asked: nothing is known, and the payout is tried again later. */
 export error Unreachable { reason: string }
 
-/** The agent's account cannot hold USDC, so nothing is signed or sent until it can. */
 export error NotAssociated { account: string }
 
-/** Pays fees from MultiAgency's account, through the allowance it granted the operator. */
 export interface Payer {
   sign(payout: Payout): Signed!(Unreachable | NotAssociated)
   send(signed: Signed): Outcome!Unreachable
 }
 
-/** What paying takes beside the operator: the network, MultiAgency's account, and a mirror node in place of the network's own. */
 export interface PayerConfig {
   readonly NETWORK: string
   readonly CONTRACTOR_ACCOUNT: string
@@ -51,7 +36,6 @@ export interface PayerConfig {
 const VALID_SECONDS = 180
 const UNITS_PER_CENT = 10_000n
 
-/** MultiAgency's payer on Hedera, or undefined where the operator is not configured: owed fees then wait. */
 export function hederaPayer(config: PayerConfig, operator: Operator | undefined): Payer | undefined {
   if (operator === undefined) return undefined
   const { NETWORK, CONTRACTOR_ACCOUNT, MIRROR_NODE } = config

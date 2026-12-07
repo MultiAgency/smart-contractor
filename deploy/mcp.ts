@@ -21,7 +21,6 @@ interface Tool {
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-/** What a budget id may be: it names one Durable Object, and stays one segment of a path. */
 export const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -32,7 +31,6 @@ const jsonSchema = (schema: (typeof StandardJsonSchemas)[keyof typeof StandardJs
   return isRecord(document) ? Object.fromEntries(Object.entries(document).filter(([key]) => key !== "$schema")) : {};
 };
 
-/** A route's tool name: the name the spec gives its endpoint, without `Route`. */
 const named = (endpoint: Endpoint): string => {
   const [name] = Object.entries(generated).find(([, value]) => value === endpoint) ?? [];
   if (name === undefined || !name.endsWith("Route")) throw new Error(`the spec names no endpoint ${endpoint.path}`);
@@ -41,7 +39,6 @@ const named = (endpoint: Endpoint): string => {
 
 const BUDGET_ID = { type: "string", description: "The budget's id: `<owner>-<repo>-<yyyy-ww>`.", pattern: SAFE_ID.source };
 
-/** The steps recorded from the client account's confirmed event for the budget, whose body names only the transaction that made it. */
 const FROM_CHAIN: Partial<Record<string, string>> = { fund: "Funded", stop: "Stopped" };
 
 const accountTransaction = (does: string) => ({
@@ -55,7 +52,6 @@ interface Variant {
   readonly required: readonly string[];
 }
 
-/** Each event's fields as the spec's Event schema gives them, by the event's type. */
 const variants = (): Map<string, Variant> => {
   const document = jsonSchema(StandardJsonSchemas.Event);
   const found = new Map<string, Variant>();
@@ -68,7 +64,6 @@ const variants = (): Map<string, Variant> => {
   return found;
 };
 
-/** What a step's body carries: its event's fields, but its type, which the route names, and its sender, which sign-in names. */
 const carries = (variant: Variant): Variant => ({
   properties: Object.fromEntries(Object.entries(variant.properties).filter(([key]) => key !== "type" && key !== "who")),
   required: variant.required.filter((key) => key !== "type" && key !== "who"),
@@ -81,10 +76,6 @@ const objectSchema = ({ properties, required }: Variant): JsonSchemaObject => ({
   additionalProperties: false,
 });
 
-/**
- * One tool for each route of the spec but `retain`, whose payment is signed into a header a tool call does not carry:
- * reading a budget, and each step with the fields its body carries. `fund`'s and `stop`'s bodies name only the client account transaction that made them.
- */
 export const tools: readonly Tool[] = (() => {
   const events = variants();
   return generated.instances.Endpoint.flatMap((endpoint): Tool[] => {
@@ -106,7 +97,6 @@ type Id = string | number | null;
 const reply = (id: Id, result: unknown) => ({ jsonrpc: "2.0", id, result });
 const failure = (id: Id, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
 
-/** The HTTP request a tool call stands for: the tool's route for the budget it names, with the caller's sign-in and the rest of its arguments as the body. */
 const routed = (tool: Tool, args: Record<string, unknown>, origin: string, authorization: string | null): Request | string => {
   const { id, ...body } = args;
   if (typeof id !== "string" || !SAFE_ID.test(id) || id === "." || id === "..") return "id: a budget's id, of letters, digits, '.', '_' and '-'";
@@ -117,10 +107,6 @@ const routed = (tool: Tool, args: Record<string, unknown>, origin: string, autho
   return new Request(url, { method: tool.endpoint.method.toUpperCase(), headers, body: JSON.stringify(body) });
 };
 
-/**
- * The answer to one JSON-RPC message of the MCP Streamable HTTP transport, or undefined for a notification. A tool call
- * is sent to the route it stands for through `serve`, so it is answered by the same rules, refusals and sign-in.
- */
 export const answer = async (message: unknown, origin: string, authorization: string | null, serve: (request: Request) => Promise<Response>) => {
   if (!isRecord(message) || message.jsonrpc !== "2.0") return failure(null, -32600, "not a JSON-RPC 2.0 request");
   if (typeof message.method !== "string") return "result" in message || "error" in message ? undefined : failure(null, -32600, "not a JSON-RPC 2.0 request");

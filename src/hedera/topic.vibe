@@ -3,10 +3,6 @@ import { TopicMessageSubmitTransaction } from "@hiero-ledger/sdk-x402"
 import type { Operator } from "./operator.vibe"
 import type { Kept } from "../app.vibe"
 
-/**
- * One event of a budget's log as MultiAgency's HCS topic carries it: the budget by the SHA-256 of its id, never the id,
- * the event's position in the log, and the event and role exactly as the log keeps them.
- */
 export interface Message {
   readonly v: 1
   readonly budget: string
@@ -15,28 +11,21 @@ export interface Message {
   readonly by: unknown
 }
 
-/** An event of a budget's log, at its position in the log. */
 export interface Logged extends Kept {
   readonly seq: number
 }
 
-/** Where a budget keeps each event it accepted until the event is on the topic. */
 export interface Outbox {
-  /** The events not yet on the topic, in the order of the log. */
   unwritten(): Logged[]!!
-  /** The event at `seq` is on the topic, in the transaction `transaction`. */
   written(seq: number, transaction: string): void!!
 }
 
-/** The topic did not take a message, or did not confirm it: it is sent again later. */
 export error NotWritten { reason: string }
 
-/** Sends one message to the topic and answers with its transaction id, once the network confirmed it. */
 export interface Topic {
   submit(message: string): string!NotWritten
 }
 
-/** MultiAgency's topic on Hedera, written as the operator, or undefined where the topic or the operator is not configured: events then wait in the outbox. */
 export function hederaTopic(topic: string | undefined, operator: Operator | undefined): Topic | undefined {
   if (!topic || operator === undefined) return undefined
   return {
@@ -58,11 +47,6 @@ export function hederaTopic(topic: string | undefined, operator: Operator | unde
   }
 }
 
-/**
- * Writes each unwritten event of the budget hashed as `budget` to the topic, one at a time in the order of the log, and
- * marks each written as soon as the network confirms it. It stops at the first that is not written, which stays in the
- * outbox for the next try.
- */
 export effect function publish(budget: string, outbox: Outbox, topic: Topic): void!NotWritten {
   for (;;) {
     const unwritten = try outbox.unwritten()

@@ -1,18 +1,11 @@
 import { useState } from "react";
 import { config } from "./config.ts";
-import { type Held, heldFor, payBack, recordStop, signStop } from "./contractor.ts";
-import { type Read, useRead } from "./github.ts";
-import { type StepState, type Transaction, Button, Step, Steps, errorText } from "./ui.tsx";
-
-/** What the client account holding budget `id` holds for its customer, read once for the refunds and the stop. */
-export const useHeld = (id: string | undefined): Read<Held> | undefined => useRead(id === undefined ? undefined : () => heldFor(id), `refunds:${id ?? ""}`);
+import { type Held, payBack, recordStop, signStop } from "./contractor.ts";
+import { type Read } from "./github.ts";
+import { errorText } from "./errors.ts";
+import { type StepState, type Transaction, Button, Step, Steps } from "./ui.tsx";
 
 // spec/index.md, "Story: Get back what is not spent"
-/**
- * The customer's stop of budget `id`, signed from the wallet that funded it, while the client account holding it holds it
- * active: what is uncommitted comes back to that wallet at once. A stop signed and not yet recorded is recorded again,
- * never signed again.
- */
 export function Stop({ id, customer, held }: { readonly id: string; readonly customer: string; readonly held: Read<Held> | undefined }) {
   const [state, setState] = useState<StepState>({ kind: "ready" });
   const [stoppedIn, setStoppedIn] = useState<string>();
@@ -50,7 +43,6 @@ export function Stop({ id, customer, held }: { readonly id: string; readonly cus
 }
 
 // spec/index.md, "Nobody has to ask for what is not spent"
-/** What the client account owes budget `id`'s customer and nobody has asked it for yet, with the calls to sign for it: any wallet may sign them, and the client account pays only the customer. */
 export function Refunds({ held }: { readonly held: Read<Held> | undefined }) {
   const [state, setState] = useState<StepState>({ kind: "ready" });
   if (held?.kind !== "found" || config.walletConnectProjectId === "" || (held.value.calls.length === 0 && state.kind === "ready")) return null;
