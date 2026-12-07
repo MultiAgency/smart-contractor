@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Transaction, Wallet } from "ethers";
 import type { Call, Outcome, Sender, Shown, Signed } from "../src/chain/lane.ts";
 import { type Log, type Rpc, rpc } from "../src/chain/rpc.ts";
+import { onChain } from "./storage.ts";
 import { present } from "../src/present.ts";
 
 export interface SenderEnv {
@@ -47,9 +48,9 @@ export class SenderDO extends DurableObject<SenderEnv> implements Sender {
     super(ctx, env);
     this.chain = rpc(env.CHAIN_RPC);
     this.wallet = env.OPERATOR_KEY ? new Wallet(env.OPERATOR_KEY) : undefined;
-    ctx.storage.sql.exec(
+    onChain(ctx, env.CHAIN, [
       "CREATE TABLE IF NOT EXISTS lane (nonce INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, raw TEXT NOT NULL, signed_ms INTEGER NOT NULL, broadcast INTEGER NOT NULL DEFAULT 0, cancel_raw TEXT, cancel_fee TEXT, cancel_ms INTEGER, cancels TEXT NOT NULL DEFAULT '[]', cost TEXT, settles INTEGER NOT NULL DEFAULT 0, shows TEXT)",
-    );
+    ]);
   }
 
   private operator(): Wallet {
