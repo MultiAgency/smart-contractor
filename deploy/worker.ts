@@ -25,6 +25,7 @@ import { type Issue, isOpenJob } from "../src/github/issues.ts";
 import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster, relayer } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
+import { logError, loggedError } from "./logged.ts";
 import { SAFE_ID, answer } from "./mcp.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, hold, refusedBeforeSubmitting } from "./retainer.ts";
 import {
@@ -694,9 +695,14 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     await this.report("account");
   }
 
-  private trouble(watched: Watched, ...logged: unknown[]): void {
-    console.error(watched, ...logged);
+  private trouble(watched: Watched, about: Readonly<Record<string, unknown>>): void {
     this.troubled.add(watched);
+    this.failed(watched, about);
+  }
+
+  private failed(what: string, about: Readonly<Record<string, unknown>>): void {
+    const key = this.store.key();
+    logError(what, { budget: this.name(), ...(key === undefined ? {} : { key }), ...about });
   }
 
   // spec/index.md, "A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
@@ -706,16 +712,16 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (!failed && !worked) return;
     const alert = WATCHED[watched](await this.key());
     const alerts = this.env.ALERTS.getByName("alerts");
-    await (failed ? alerts.failed(alert, false) : alerts.cleared(alert.title)).catch((error: unknown) => console.error("alert", alert.title, error));
+    await (failed ? alerts.failed(alert, false) : alerts.cleared(alert.title)).catch((error: unknown) => this.failed("alert", { alert: alert.title, failure: error }));
   }
 
   private async refused(job: number, step: AccountStep): Promise<void> {
     const transaction = this.store.accountCall(job, step)?.signed.transaction ?? "";
-    console.error("account", step, job, transaction, "the client account refused the call: it is tried anew tomorrow");
+    this.failed("account", { job, step, transaction, failure: "the client account refused the call: it is tried anew tomorrow" });
     const alert = revertAlert(await this.key(), job, step, transaction);
     await this.env.ALERTS.getByName("alerts")
       .failed(alert, true)
-      .catch((error: unknown) => console.error("alert", alert.title, error));
+      .catch((error: unknown) => this.failed("alert", { alert: alert.title, failure: error }));
   }
 
   private async unreverted(): Promise<void> {
@@ -723,7 +729,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     const title = revertTitle(await this.key());
     await this.env.ALERTS.getByName("alerts")
       .cleared(title)
-      .catch((error: unknown) => console.error("alert", title, error));
+      .catch((error: unknown) => this.failed("alert", { alert: title, failure: error }));
   }
 
   private async payJob(payer: Payer, operator: string, job: number): Promise<boolean> {
@@ -733,8 +739,8 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const exit = await Effect.runPromiseExit(payer.sign({ to: agent, cents: fee, memo: `Smart Contractor ${kind} job ${job}` }));
       if (Exit.isFailure(exit)) {
         const failure = Cause.squash(exit.cause);
-        if (failure instanceof NotAssociated) console.error("payout", job, JSON.stringify(failure));
-        else this.trouble("payout", job, JSON.stringify(failure));
+        if (failure instanceof NotAssociated) this.failed("payout", { job, agent, failure });
+        else this.trouble("payout", { job, agent, failure });
         return false;
       }
       signed = exit.value;
@@ -742,12 +748,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     }
     const sent = await Effect.runPromiseExit(payer.send(signed));
     if (Exit.isFailure(sent)) {
-      this.trouble("payout", job, signed.transaction, JSON.stringify(Cause.squash(sent.cause)));
+      this.trouble("payout", { job, transaction: signed.transaction, failure: sent.cause });
       return false;
     }
     if (sent.value === "failed") {
       this.store.dropPayout(job);
-      this.trouble("payout", job, signed.transaction, "the transfer ran and failed: a new one is signed");
+      this.trouble("payout", { job, transaction: signed.transaction, failure: "the transfer ran and failed: a new one is signed" });
     }
     if (sent.value !== "paid") return false;
     this.worked.add("payout");
@@ -760,7 +766,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       return this.run(Budgets.use((budgets) => budgets.send(OWN, { type: "release", job, tx, who: operator }, paymaster(operator)))).then(
         () => true,
         (error: unknown) => {
-          this.trouble("payout", "paid but not released", job, tx, error);
+          this.trouble("payout", { job, transaction: tx, step: "release", failure: error });
           return false;
         },
       );
@@ -835,12 +841,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     const kept = this.store.accountContract();
     if (kept !== undefined) {
       const at = this.reader.known.find(({ contract }) => contract === kept);
-      if (at === undefined) this.trouble("account", `the budget's client account ${kept} is not configured, current or retired`);
+      if (at === undefined) this.trouble("account", { account: kept, failure: "the budget's client account is not configured, current or retired" });
       return at === undefined ? {} : { at };
     }
     const found = await Effect.runPromiseExit(this.reader.holding(customer, await this.key()));
     if (Exit.isFailure(found)) {
-      this.trouble("account", "holding", JSON.stringify(Cause.squash(found.cause)));
+      this.trouble("account", { step: "holding", failure: found.cause });
       return undefined;
     }
     if (found.value === undefined) return {};
@@ -858,7 +864,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (customer === undefined || at === undefined || this.reader === undefined) return false;
     const held = await Effect.runPromiseExit(this.reader.budget(at, customer, await this.key()));
     if (Exit.isFailure(held)) {
-      console.error("account", "budget", JSON.stringify(Cause.squash(held.cause)));
+      this.failed("account", { account: at.contract, step: "budget", failure: held.cause });
       return false;
     }
     return held.value.status !== ACCOUNT_ACTIVE;
@@ -880,7 +886,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (refunded !== "parked") return refunded !== undefined;
     const held = await Effect.runPromiseExit(this.reader.budget(at, customer, budgetKey));
     if (Exit.isFailure(held)) {
-      this.trouble("account", "budget", JSON.stringify(Cause.squash(held.cause)));
+      this.trouble("account", { account: at.contract, step: "budget", failure: held.cause });
       return refunded;
     }
     if (held.value.status === ACCOUNT_ACTIVE) {
@@ -902,7 +908,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (call === undefined) return undefined;
       const exit = await Effect.runPromiseExit(writer.sign(call));
       if (Exit.isFailure(exit)) {
-        this.trouble("account", step, job, JSON.stringify(Cause.squash(exit.cause)));
+        this.trouble("account", { account: call.contract, job, step, failure: exit.cause });
         return undefined;
       }
       signed = exit.value;
@@ -910,12 +916,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     }
     const sent = await Effect.runPromiseExit(writer.send(signed));
     if (Exit.isFailure(sent)) {
-      this.trouble("account", step, job, signed.transaction, JSON.stringify(Cause.squash(sent.cause)));
+      this.trouble("account", { account: signed.contract, job, step, transaction: signed.transaction, failure: sent.cause });
       return undefined;
     }
     if (sent.value === "failed") {
       this.store.dropAccountCall(job, step);
-      this.trouble("account", step, job, signed.transaction, "the call failed: a new one is signed");
+      this.trouble("account", { account: signed.contract, job, step, transaction: signed.transaction, failure: "the call failed: a new one is signed" });
     }
     if (sent.value === "done" || sent.value === "reverted") this.store.settleAccountCall(job, step, sent.value);
     if (sent.value === "done") this.worked.add("account");
@@ -931,7 +937,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const at = await this.account();
       const to = await this.agentAddress(agent);
       if (until === undefined || customer === undefined || at === undefined || to === undefined) {
-        this.trouble("account", "commit", job, `no commit for agent ${agent}, deadline ${until}, funder ${customer}, account ${at?.contract}`);
+        this.trouble("account", { account: at?.contract, job, step: "commit", agent, deadline: until, funder: customer, failure: "no deadline, funder, client account or agent address to commit with" });
         return undefined;
       }
       const budgetKey = await this.key();
@@ -951,12 +957,12 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (merge === undefined || customer === undefined || at === undefined || jobId === undefined) return undefined;
       const expiry = this.accountExpiry(await this.current(), job);
       if (expiry === undefined || !completable(Date.now(), expiry)) {
-        this.trouble("account", "release", job, `too close to the ERC-8183 job's expiry at ${expiry} to complete it`);
+        this.trouble("account", { account: at.contract, job, step: "release", expiry, failure: "too close to the ERC-8183 job's expiry to complete it" });
         return undefined;
       }
       const kernel = await Effect.runPromiseExit(this.reader!.kernelJob(at, jobId));
       if (Exit.isFailure(kernel)) {
-        this.trouble("account", "status", job, JSON.stringify(Cause.squash(kernel.cause)));
+        this.trouble("account", { account: at.contract, job, step: "status", failure: kernel.cause });
         return undefined;
       }
       if (kernel.value.status !== KERNEL.submitted) return undefined;
@@ -978,7 +984,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (settled !== "parked") return settled !== undefined;
     const elsewhere = await Effect.runPromiseExit(this.reader.settled(at, customer, budgetKey, job));
     if (Exit.isFailure(elsewhere)) {
-      this.trouble("account", "settled", job, JSON.stringify(Cause.squash(elsewhere.cause)));
+      this.trouble("account", { account: at.contract, job, step: "settled", failure: elsewhere.cause });
       return settled;
     }
     if (!elsewhere.value) {
@@ -993,7 +999,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (this.reader === undefined) return undefined;
     const found = await Effect.runPromiseExit(this.reader.addressOf(agent));
     if (Exit.isFailure(found)) {
-      this.trouble("account", "agent", agent, JSON.stringify(Cause.squash(found.cause)));
+      this.trouble("account", { step: "agent", agent, failure: found.cause });
       return undefined;
     }
     return found.value;
@@ -1005,7 +1011,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     if (this.reader === undefined || customer === undefined || at === undefined) return undefined;
     const found = await Effect.runPromiseExit(this.reader.jobId(at, customer, await this.key(), job));
     if (Exit.isFailure(found)) {
-      this.trouble("account", "job", job, JSON.stringify(Cause.squash(found.cause)));
+      this.trouble("account", { account: at.contract, job, step: "job", failure: found.cause });
       return undefined;
     }
     return found.value === 0n ? undefined : found.value;
@@ -1060,7 +1066,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       return { arranged: await this.env.BOARDS.getByName(String(place.repository)).arrange(place.slug, place.repository, place.installation, wanted), wanted };
     };
     const { arranged, wanted } = await ask().catch((error: unknown) => {
-      console.error("boards", String(error));
+      this.failed("boards", { failure: error });
       return { arranged: { ok: false } as const, wanted: [] };
     });
     await this.ctx.blockConcurrencyWhile(async () => {
@@ -1084,7 +1090,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       this.writes.succeeded();
       this.worked.add("hcs");
     } else {
-      this.trouble("hcs", JSON.stringify(Cause.squash(exit.cause)));
+      this.trouble("hcs", { failure: exit.cause });
       this.writes.failed();
     }
     await this.schedule(await this.current());
@@ -1215,7 +1221,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
     });
     const found = await Effect.runPromiseExit(read);
     if (Exit.isFailure(found)) {
-      this.trouble("account", "refunds", JSON.stringify(Cause.squash(found.cause)));
+      this.trouble("account", { account: at.contract, step: "refunds", failure: found.cause });
       return undefined;
     }
     return { account: at.contract, active: found.value.held.status === ACCOUNT_ACTIVE, calls: dueRefunds(at.contract, customer, key, found.value.held, found.value.jobs, Math.floor(Date.now() / 1000)) };
@@ -1292,7 +1298,7 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       if (seen === undefined) this.store.hold(held.identity);
       await this.key();
       const settlement = await collect(this.env, held).catch((error: unknown) => {
-        console.error("settle", error);
+        this.failed("settle", { transaction: held.identity.transaction, failure: error });
         return undefined;
       });
       let transaction = settlement?.success ? settlement.transaction : undefined;
@@ -1396,13 +1402,13 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
 
   private landed(held: Held): Promise<boolean | undefined> {
     return credited(this.env, held, 6).catch((error: unknown) => {
-      console.error("mirror", error);
+      this.failed("mirror", { transaction: held.identity.transaction, failure: error });
       return undefined;
     });
   }
 
   private async paidButRefused(id: string, held: Held, transaction: string, error: string, headers: Record<string, string>): Promise<Answer> {
-    console.error("retain paid but refused", id, transaction);
+    this.failed("retain", { transaction, failure: `paid but refused: ${error}` });
     const snapshot = await this.shownTo(payer(held.payer), id);
     return this.store.settled(held.identity, { status: 409, body: { ok: false, error, snapshot, transaction }, headers });
   }
@@ -1522,7 +1528,7 @@ const readGitHub = async <A, E>(env: GitHubReader, installation: number, read: E
   const access = Layer.succeed(GitHubAccess, { api: env.GITHUB_API ?? "https://api.github.com", token: token.value });
   const exit = await Effect.runPromiseExit(Effect.provide(read, Layer.mergeAll(FetchHttpClient.layer, access)));
   if (Exit.isSuccess(exit)) return { ok: true, value: exit.value };
-  console.error("github", JSON.stringify(Cause.squash(exit.cause)));
+  logError("github", { installation, failure: exit.cause });
   return { ok: false, answer: GITHUB_UNAVAILABLE };
 };
 
@@ -1692,7 +1698,7 @@ export class MergesDO extends DurableObject<MergesEnv> {
     for (const budget of new Set(awaiting.map((waiting) => waiting.budget))) {
       const alert = WATCHED.check(await this.env.BUDGETS.getByName(budget).key());
       const alerts = this.env.ALERTS.getByName("alerts");
-      await (read ? alerts.cleared(alert.title) : alerts.failed(alert, false)).catch((error: unknown) => console.error("alert", alert.title, error));
+      await (read ? alerts.cleared(alert.title) : alerts.failed(alert, false)).catch((error: unknown) => logError("alert", { alert: alert.title, failure: error }));
     }
   }
 
@@ -1757,7 +1763,7 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
     const mirror = mirrorOf(this.env);
     const token = this.env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
     const read = await Promise.all([mirror.tinybars(operator), mirror.allowance(revenue, operator, token)]).catch((error: unknown) => {
-      console.error("alert", "mirror", error);
+      logError("alert", { step: "mirror", account: operator, failure: error });
       return undefined;
     });
     if (read === undefined) return;
@@ -1785,12 +1791,12 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
     if (told) return;
     const repository = this.env.ALERT_REPOSITORY;
     if (repository === undefined) {
-      console.error("alert", "no repository to tell of it on", alert.title, alert.body);
+      logError("alert", { alert: alert.title, body: alert.body, failure: "no repository to tell of it on" });
       return;
     }
     const installed = await this.env.INSTALLATIONS.getByName("installations").installation(repository.toLowerCase());
     if (installed === undefined) {
-      console.error("alert", `the App is not installed on ${repository}`, alert.title);
+      logError("alert", { alert: alert.title, repository, failure: "the App is not installed on the repository" });
       return;
     }
     const posted = await readGitHub(
@@ -2020,7 +2026,7 @@ const repositoryJobs = async (match: RegExpExecArray, request: Request, env: Sma
     const minted = await installationToken(env, installed.installation);
     if (minted.kind !== "token") return jsonResponse({ ok: false, error: "github_unavailable" }, 502);
     const asked = await canRead(env, minted.token, slug, user.id).catch((error: unknown) => {
-      console.error("github", error);
+      logError("github", { repository: slug, failure: error });
       return null;
     });
     if (asked === null) return jsonResponse({ ok: false, error: "github_unavailable" }, 502);
@@ -2238,7 +2244,7 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
       return jsonResponse({ ok: false, error: "ask for a new challenge: this one was not given to you for this account, or is used or expired" }, 409);
     }
     const key = await mirrorOf(env).accountKey(account).catch((error: unknown) => {
-      console.error("mirror", error);
+      logError("mirror", { account, failure: error });
       return null;
     });
     if (key === null) return jsonResponse({ error: "mirror_unavailable" }, 502);
@@ -2420,7 +2426,7 @@ const anAdmin = async (env: RetainerVetting, repository: Retained | undefined, u
   if (minted.kind === "refused") return false;
   for (const user of users) {
     const admin = await isAdmin(env, minted.token, repository.slug, user).catch((error: unknown) => {
-      console.error("github", error);
+      logError("github", { repository: repository.slug, failure: error });
       return false;
     });
     if (admin) return true;
@@ -2533,7 +2539,7 @@ const keptIssues = async (
   const token = await tokenFor(env, installation);
   if (!token.ok) return token;
   const issues = await read(token.value).catch((error: unknown) => {
-    console.error("github", error);
+    logError("github", { installation, failure: error });
     return undefined;
   });
   if (issues === undefined) return { ok: false, answer: GITHUB_UNAVAILABLE };
@@ -2656,17 +2662,15 @@ const worker = {
       if (transaction === undefined) return jsonResponse({ ok: false, error: FUND_BODY }, 400);
       const account = await accountOf(request, env);
       if (account instanceof Response) return account;
+      const budget = await stub.key();
       const found = await Effect.runPromise(
-        accounts.funding(await env.BUDGETS.getByName(id).key(), transaction).pipe(
+        accounts.funding(budget, transaction).pipe(
           Effect.map((funding) => ({ kind: "funded" as const, funding })),
           Effect.catchTags({
             Unconfirmed: () => Effect.succeed({ kind: "answer" as const, status: 503, body: { error: "funding_unconfirmed", message: TRANSACTION_UNCONFIRMED } }),
             NotFunding: ({ reason, ofBudget }) => Effect.succeed({ kind: "answer" as const, status: 400, body: { ok: false, error: reason }, ofBudget }),
             Unreachable: ({ reason }) =>
-              Effect.as(
-                Effect.sync(() => console.error("mirror", reason)),
-                { kind: "answer" as const, status: 502, body: { error: "mirror_unavailable" } },
-              ),
+              Effect.as(loggedError("mirror", { budget, transaction, failure: reason }), { kind: "answer" as const, status: 502, body: { error: "mirror_unavailable" } }),
           }),
         ),
       );
@@ -2686,17 +2690,15 @@ const worker = {
       if (transaction === undefined) return jsonResponse({ ok: false, error: STOP_BODY }, 400);
       const account = await accountOf(request, env);
       if (account instanceof Response) return account;
+      const budget = await stub.key();
       const found = await Effect.runPromise(
-        accounts.stopping(await stub.key(), transaction).pipe(
+        accounts.stopping(budget, transaction).pipe(
           Effect.map((stopping) => ({ kind: "stopped" as const, stopping })),
           Effect.catchTags({
             Unconfirmed: () => Effect.succeed({ kind: "answer" as const, status: 503, body: { error: "stop_unconfirmed", message: TRANSACTION_UNCONFIRMED } }),
             NotStopping: ({ reason }) => Effect.succeed({ kind: "answer" as const, status: 400, body: { ok: false, error: reason } }),
             Unreachable: ({ reason }) =>
-              Effect.as(
-                Effect.sync(() => console.error("mirror", reason)),
-                { kind: "answer" as const, status: 502, body: { error: "mirror_unavailable" } },
-              ),
+              Effect.as(loggedError("mirror", { budget, transaction, failure: reason }), { kind: "answer" as const, status: 502, body: { error: "mirror_unavailable" } }),
           }),
         ),
       );

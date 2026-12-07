@@ -2,6 +2,7 @@
 import * as generated from "../gen/index.ts";
 import { StandardJsonSchemas } from "../gen/index.effect.vibe";
 import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
+import { logError } from "./logged.ts";
 
 type Endpoint = (typeof generated.instances.Endpoint)[number];
 
@@ -133,7 +134,7 @@ export const answer = async (message: unknown, origin: string, authorization: st
       const request = routed(tool, isRecord(params.arguments) ? params.arguments : {}, origin, authorization);
       if (typeof request === "string") return failure(id, -32602, request);
       const response = await serve(request).catch((error: unknown) => {
-        console.error("mcp", tool.name, error);
+        logError("mcp", { tool: tool.name, failure: error });
         return new Response(JSON.stringify({ error: "internal error" }), { status: 500 });
       });
       const text = await response.text();
