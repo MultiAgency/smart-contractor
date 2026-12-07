@@ -29,6 +29,7 @@ import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster, relayer } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { logError, loggedError } from "./logged.ts";
+import { type ChainEnv, onChain } from "./storage.ts";
 import { SAFE_ID, answer } from "./mcp.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, heldBefore, hold, refusedBeforeSubmitting } from "./retainer.ts";
 import {
@@ -385,26 +386,29 @@ const keyedHash = async (secret: string, text: string): Promise<string> => {
   return hexOf(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
 };
 
+const BUDGET_TABLES = [
+  "CREATE TABLE IF NOT EXISTS budget_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, held TEXT NOT NULL, answer TEXT)",
+  "CREATE TABLE IF NOT EXISTS books_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS books_signed (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS fundings (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS stops (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL, funder TEXT NOT NULL, account TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, settled_ms INTEGER, PRIMARY KEY (job, step))",
+  "CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS budget_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), slug TEXT NOT NULL, repository INTEGER NOT NULL, installation INTEGER NOT NULL, url TEXT, retry_ms INTEGER)",
+  "CREATE TABLE IF NOT EXISTS board_cards (job INTEGER PRIMARY KEY, placed TEXT)",
+];
+
 class BudgetStore implements Logs, Outbox {
   constructor(
     private readonly storage: DurableObjectStorage,
     private readonly dayMs: number,
-  ) {
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, held TEXT NOT NULL, answer TEXT)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS books_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS books_signed (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS fundings (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS stops (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL, funder TEXT NOT NULL, account TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, settled_ms INTEGER, PRIMARY KEY (job, step))");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS budget_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), slug TEXT NOT NULL, repository INTEGER NOT NULL, installation INTEGER NOT NULL, url TEXT, retry_ms INTEGER)");
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS board_cards (job INTEGER PRIMARY KEY, placed TEXT)");
-  }
+  ) {}
+
 
   place(): Place | undefined {
     const [row] = this.storage.sql
@@ -664,6 +668,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     super(ctx, env);
     if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
     this.dayMs = Number(env.DAY_LENGTH_MS);
+    onChain(ctx, env.CHAIN, BUDGET_TABLES);
     this.store = new BudgetStore(ctx.storage, this.dayMs);
     this.budgets = ManagedRuntime.make(Layer.effect(Budgets, budgetsIn(this.store)));
     const operator = operatorAddress(env);
@@ -1514,10 +1519,10 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 }
 
-export class PaymentClaimsDO extends DurableObject<Record<string, never>> {
-  constructor(ctx: DurableObjectState, env: Record<string, never>) {
+export class PaymentClaimsDO extends DurableObject<ChainEnv> {
+  constructor(ctx: DurableObjectState, env: ChainEnv) {
     super(ctx, env);
-    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS claims (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, budget TEXT NOT NULL)");
+    onChain(ctx, env.CHAIN, ["CREATE TABLE IF NOT EXISTS claims (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, budget TEXT NOT NULL)"]);
   }
 
   // spec/index.md, "Story: Pay the retainer"
@@ -1550,7 +1555,8 @@ type PassOutcome = "passed" | "refused" | "unmerged";
 
 type GitHubReader = Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API">;
 
-type MergesEnv = GitHubReader &
+type MergesEnv = ChainEnv &
+  GitHubReader &
   Pick<GitHubEnv, "GITHUB_APP_SLUG"> &
   Alerting & {
     readonly DAY_LENGTH_MS: string;
@@ -1656,9 +1662,9 @@ export class MergeWatchDO extends DurableObject<MergesEnv> {
     if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
     this.firstRetryMs = Math.ceil(Number(env.DAY_LENGTH_MS) / 1440);
     this.lastRetryMs = Math.ceil(Number(env.DAY_LENGTH_MS) / 24);
-    ctx.storage.sql.exec(
+    onChain(ctx, env.CHAIN, [
       "CREATE TABLE IF NOT EXISTS awaiting (budget TEXT NOT NULL, job INTEGER NOT NULL, repository INTEGER NOT NULL, sha TEXT NOT NULL, base TEXT NOT NULL, installation INTEGER, slug TEXT, expires INTEGER, tries INTEGER NOT NULL DEFAULT 0, retry_at INTEGER, PRIMARY KEY (budget, job))",
-    );
+    ]);
   }
 
   async merged({ budget, job, installation, repository, slug, sha, base, expires }: Merge): Promise<boolean> {
@@ -2089,14 +2095,14 @@ const repositoryJobs = async (match: RegExpExecArray, request: Request, env: Sma
 };
 
 // spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
-export class JobPostsDO extends DurableObject {
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+export class JobPostsDO extends DurableObject<ChainEnv> {
+  constructor(ctx: DurableObjectState, env: ChainEnv) {
     super(ctx, env);
-    ctx.storage.sql.exec(
+    onChain(ctx, env.CHAIN, [
       "CREATE TABLE IF NOT EXISTS posts (budget TEXT NOT NULL, job INTEGER NOT NULL, repository INTEGER NOT NULL, issue INTEGER NOT NULL, content TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (budget, job))",
-    );
-    ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS posts_by_issue ON posts (repository, issue)");
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS answers (repository INTEGER NOT NULL, issue INTEGER NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (repository, issue, user_id, reason))");
+      "CREATE INDEX IF NOT EXISTS posts_by_issue ON posts (repository, issue)",
+      "CREATE TABLE IF NOT EXISTS answers (repository INTEGER NOT NULL, issue INTEGER NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (repository, issue, user_id, reason))",
+    ]);
   }
 
   record(repository: number, { budget, job, issue, content, kind }: Posting): boolean {
@@ -2141,11 +2147,13 @@ export class JobPostsDO extends DurableObject {
 }
 
 // spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"
-export class AccountLinksDO extends DurableObject {
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+export class AccountLinksDO extends DurableObject<ChainEnv> {
+  constructor(ctx: DurableObjectState, env: ChainEnv) {
     super(ctx, env);
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS links (user_id TEXT PRIMARY KEY, account TEXT NOT NULL)");
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS challenges (user_id TEXT PRIMARY KEY, account TEXT NOT NULL, challenge TEXT NOT NULL, expires INTEGER NOT NULL)");
+    onChain(ctx, env.CHAIN, [
+      "CREATE TABLE IF NOT EXISTS links (user_id TEXT PRIMARY KEY, account TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS challenges (user_id TEXT PRIMARY KEY, account TEXT NOT NULL, challenge TEXT NOT NULL, expires INTEGER NOT NULL)",
+    ]);
   }
 
   challenge(user: string, login: string, account: string): string {

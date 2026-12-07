@@ -2417,3 +2417,23 @@ test(
     expect(alertsTitled(`Client account calls keep failing for budget ${key}`)).toEqual([]);
   }),
 );
+
+test(
+  `forgets the budgets and links it stored for another chain once the Worker runs on a new chain (spec/index.md, "Story: Trust the money")`,
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const id = yield* installRepository(base, `acme/moved-${Date.now()}`);
+    yield* linkCustomer(base);
+    yield* retainAsCustomer(base, id);
+    const session = (at: string, cookie: string) => HttpClient.get(`${at}/api/github/session`, { headers: { cookie } }).pipe(Effect.flatMap((response) => response.json));
+    const budgetOf = (at: string) => HttpClient.get(`${at}/api/budgets/${id}`).pipe(Effect.flatMap((response) => response.json));
+    expect(yield* budgetOf(base)).toMatchObject({ budget: { customer: CUSTOMER, retainer: 800 } });
+    expect(yield* session(base, yield* Effect.promise(() => signIn(base, "acme-owner")))).toEqual({ login: "acme-owner", account: CUSTOMER });
+
+    process.env.CHAIN = "eip155:31338";
+    const moved = (yield* deploy(Stack)).url.replace(/\/$/, "");
+    expect(yield* budgetOf(moved)).toMatchObject({ budget: { status: "Unfunded", customer: "", retainer: 0 }, log: [] });
+    expect(yield* session(moved, yield* Effect.promise(() => signIn(moved, "acme-owner")))).toEqual({ login: "acme-owner", account: null });
+  }),
+);
