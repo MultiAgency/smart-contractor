@@ -3,6 +3,7 @@ import { ContractExecuteTransaction, ContractId, ReceiptStatusError, Status, Sta
 import { mirrorNodeUrlForNetwork } from "@x402/hedera"
 import { type ContractLog, fromBase64, mirrorNode, toBase64 } from "./mirror.ts"
 import type { Operator } from "./operator.vibe"
+import { present } from "../present.ts"
 import { type AccountAt, type AccountBudget, type ClientAccountSettings, budgetsData, clientAccountsIn, accountBudgetOf, accountSettledOf, evmAddress, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
 
 export const FUNDED = "0x42f714e74dfd5b4c6381a5b2fcd57cee62b8cf60405b37c44c64d73674f55c3b"
@@ -195,7 +196,7 @@ export function hederaAccountWriter(config: ClientAccountConfig, operator: Opera
               .setTransactionValidDuration(VALID_SECONDS)
               .setTransactionMemo(call.label)
             await execute.freezeWith(client).signWithOperator(client)
-            return { ...call, transaction: id.toString(), bytes: toBase64(execute.toBytes()), expires: id.validStart!.toDate().getTime() + VALID_SECONDS * 1000 }
+            return { ...call, transaction: id.toString(), bytes: toBase64(execute.toBytes()), expires: present(id.validStart, "the transaction id's valid start").toDate().getTime() + VALID_SECONDS * 1000 }
           } finally {
             client.close()
           }

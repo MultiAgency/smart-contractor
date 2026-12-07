@@ -12,10 +12,12 @@ gen/
 .studio/
 .cache/
 .worktrees/
-.env
 .env.*
 !.env.example
-/.claude/
+/.claude/skills
+/.claude/settings.json
+/.claude/settings.local.json
+/.claude/worktrees/
 /CLAUDE.md
 /.codex/skills
 /.cursor/skills

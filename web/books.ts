@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { legacyBudgetId } from "../src/github/repository.ts";
+import { present } from "../src/present.ts";
 import { type Held, type Repository, budgetId, currentBudget, heldFor, parseRepository } from "./contractor.ts";
 import { type Read, keep, stored, useRead } from "./github.ts";
 
@@ -112,7 +113,8 @@ const remembered = (key: string): Found | undefined => {
 function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found | Hidden> {
   const known = asking.get(key);
   if (known !== undefined) return known;
-  const asked = (source.id !== undefined ? readPage(source.id).then((page) => ({ id: source.id!, page })) : currentBudget(source.repository!, new Date(), readPage).then(({ id, body }) => ({ id, page: body! })))
+  const { id: sought, repository } = source;
+  const asked = (sought !== undefined ? readPage(sought).then((page) => ({ id: sought, page })) : currentBudget(present(repository, "the budget's repository"), new Date(), readPage).then(({ id, body }) => ({ id, page: present(body, `the books of budget ${id}`) })))
     .then(({ id, page }): Found | Hidden => ("kind" in page ? page : { kind: "found", id, budget: page.budget, log: page.log, board: page.board, updating: false }))
     .finally(() => asking.delete(key));
   asking.set(key, asked);

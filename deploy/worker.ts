@@ -11,6 +11,7 @@ import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
 import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, hederaClientAccounts, hederaAccountWriter } from "../src/hedera/client-account.vibe";
 import { type AccountAt, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, evmAddress, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/hedera/calls.ts";
+import { present } from "../src/present.ts";
 import { budgetId, isBudgetOf, legacyBudgetId, parseRepository } from "../src/github/repository.ts";
 import { ACCOUNT, TRANSACTION_ID, mirrorNode } from "../src/hedera/mirror.ts";
 import { HEDERA_MAINNET_USDC, HEDERA_TESTNET_USDC, mirrorNodeUrlForNetwork } from "@x402/hedera";
@@ -954,13 +955,13 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
       const customer = this.store.accountFunder();
       const at = await this.account();
       const jobId = await this.accountJob(job);
-      if (merge === undefined || customer === undefined || at === undefined || jobId === undefined) return undefined;
+      if (merge === undefined || customer === undefined || at === undefined || jobId === undefined || this.reader === undefined) return undefined;
       const expiry = this.accountExpiry(await this.current(), job);
       if (expiry === undefined || !completable(Date.now(), expiry)) {
         this.trouble("account", { account: at.contract, job, step: "release", expiry, failure: "too close to the ERC-8183 job's expiry to complete it" });
         return undefined;
       }
-      const kernel = await Effect.runPromiseExit(this.reader!.kernelJob(at, jobId));
+      const kernel = await Effect.runPromiseExit(this.reader.kernelJob(at, jobId));
       if (Exit.isFailure(kernel)) {
         this.trouble("account", { account: at.contract, job, step: "status", failure: kernel.cause });
         return undefined;
@@ -1475,7 +1476,9 @@ export class BudgetDO extends DurableObject<BudgetEnv> {
         this.store.merged(job, evidence);
         this.payouts.succeeded();
       }
-      return { evidence: await evidenceOf(this.store.merge(job)!) };
+      const merge = this.store.merge(job);
+      if (merge === undefined) return { error: `job ${job} has no recorded merge` };
+      return { evidence: await evidenceOf(merge) };
     });
   }
 }
@@ -2331,7 +2334,7 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
   const account = await accountOf(request, env);
   if (account instanceof Response) return account;
   if (account !== body.account || !(await env.LINKS.getByName("links").linked(account))) return jsonResponse({ ok: false, error: NOT_LINKED }, 403, shown.headers);
-  const periodEnd = weekEnd(id)!;
+  const periodEnd = present(weekEnd(id), `the week of budget ${id}`);
   const refused = await budget.fundingRefused(body.account, Number(body.units / UNITS_PER_CENT), periodEnd);
   if (refused !== undefined) return jsonResponse({ ok: false, error: refused }, 409, shown.headers);
   const usdc = env.NETWORK === "hedera:mainnet" ? HEDERA_MAINNET_USDC : HEDERA_TESTNET_USDC;
