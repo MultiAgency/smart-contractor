@@ -29,7 +29,6 @@ export default vibestackConfig({
         },
       },
     },
-    { files: ["deploy/mcp.ts", "deploy/worker.ts", "web/errors.ts"], rules: { "no-console": "off" } },
     { files: ["web/setup.tsx"], rules: { "@eslint-react/set-state-in-effect": "off" } },
     {
       settings: {
