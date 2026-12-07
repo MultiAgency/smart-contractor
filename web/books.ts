@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { type Sent as Entry, replay } from "../src/ledger.ts";
-import { type Log, rpc } from "../src/chain/rpc.ts";
+import { type Log, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { present } from "../src/present.ts";
 import { config } from "./config.ts";
 import { type Held, type Repository, budgetId, heldFor, parseRepository } from "./contractor.ts";
@@ -41,7 +41,7 @@ export interface Sent {
 export type Books =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly id: string; readonly key: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly board: string | null; readonly updating: boolean }
+  | { readonly kind: "found"; readonly id: string; readonly key: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly board: string | null; readonly written: readonly string[]; readonly updating: boolean }
   | Hidden
   | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
 
@@ -84,6 +84,7 @@ interface Page {
   readonly budget: Budget;
   readonly log: readonly Sent[];
   readonly board: string | null;
+  readonly written: readonly string[];
 }
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
@@ -91,6 +92,11 @@ export interface Hidden {
   readonly kind: "hidden";
   readonly signIn: string | undefined;
 }
+
+const writtenIn = (page: unknown): readonly string[] => {
+  const written = (page as { readonly written?: unknown }).written;
+  return Array.isArray(written) ? written.filter((hash): hash is string => typeof hash === "string" && TRANSACTION_HASH.test(hash)) : [];
+};
 
 async function readPage(id: string): Promise<Page | Hidden> {
   const answer = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin", signal: AbortSignal.timeout(patience) }).catch((error: unknown) => {
@@ -103,7 +109,7 @@ async function readPage(id: string): Promise<Page | Hidden> {
   }
   if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
   const body = (await answer.json()) as Page;
-  return { key: body.key, budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick"), board: typeof body.board === "string" && body.board.startsWith("https://github.com/") ? body.board : null };
+  return { key: body.key, budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick"), board: typeof body.board === "string" && body.board.startsWith("https://github.com/") ? body.board : null, written: writtenIn(body) };
 }
 
 type Found = Extract<Books, { kind: "found" }>;
@@ -112,7 +118,7 @@ const asking = new Map<string, Promise<Found | Hidden>>();
 
 const remembered = (key: string): Found | undefined => {
   const saved = stored(`books:${key}`);
-  return saved === undefined ? undefined : { ...(saved as Found), updating: true };
+  return saved === undefined ? undefined : { ...(saved as Found), written: writtenIn(saved), updating: true };
 };
 
 function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found | Hidden> {
@@ -120,7 +126,7 @@ function lookUp(key: string, source: { readonly repository?: Repository; readonl
   if (known !== undefined) return known;
   const id = source.id ?? budgetId(present(source.repository, "the budget's repository"), new Date());
   const asked = readPage(id)
-    .then((page): Found | Hidden => ("kind" in page ? page : { kind: "found", id, key: page.key, budget: page.budget, log: page.log, board: page.board, updating: false }))
+    .then((page): Found | Hidden => ("kind" in page ? page : { kind: "found", id, key: page.key, budget: page.budget, log: page.log, board: page.board, written: page.written, updating: false }))
     .finally(() => asking.delete(key));
   asking.set(key, asked);
   asked.then((read) => read.kind === "found" && keep(`books:${key}`, read)).catch(() => undefined);
@@ -245,8 +251,11 @@ export const replayed = (logs: readonly Log[], key: string): ChainBooks => {
 };
 
 // spec/index.md, "Story: Trust the money"
-export async function chainBooks(key: string): Promise<ChainBooks> {
+export async function chainBooks(key: string, written: readonly string[]): Promise<ChainBooks> {
   if (config.booksAddress === "" || config.chain.rpc === "") throw new Error("No books contract is configured to read");
   if (!KEY.test(key)) throw new Error("Not a budget key");
-  return replayed(await rpc(config.chain.rpc).logs({ address: config.booksAddress, topics: [LOGGED, `0x${key}`] }), key);
+  const chain = rpc(config.chain.rpc);
+  const books = config.booksAddress.toLowerCase();
+  const receipts = await Promise.all(written.map((transaction) => chain.receipt(transaction)));
+  return replayed(receipts.flatMap((receipt) => (receipt?.succeeded ? receipt.logs.filter((log) => log.address === books && log.topics[0] === LOGGED && log.topics[1] === `0x${key}`) : [])), key);
 }

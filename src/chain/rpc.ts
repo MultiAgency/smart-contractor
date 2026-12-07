@@ -20,6 +20,8 @@ export const TRANSACTION_HASH = /^0x[0-9a-f]{64}$/;
 
 const HEX = /^0x[0-9a-f]*$/i;
 
+export const LOG_RANGE = 200n;
+
 export class RpcError extends Error {
   constructor(
     readonly method: string,
@@ -98,9 +100,13 @@ export const rpc = (url: string) => {
         throw error;
       });
     },
-    async logs(filter: { readonly address: string; readonly topics: readonly (string | null)[]; readonly fromBlock?: string }): Promise<readonly Log[]> {
-      const found = await ask("eth_getLogs", [{ address: filter.address, topics: filter.topics, fromBlock: filter.fromBlock ?? "earliest", toBlock: "latest" }]);
-      return Array.isArray(found) ? found.filter(isLog).map(lower) : [];
+    async logs(filter: { readonly address: string; readonly topics: readonly (string | readonly string[] | null)[]; readonly fromBlock: bigint; readonly toBlock: bigint }): Promise<readonly Log[]> {
+      const windows: Promise<unknown>[] = [];
+      for (let from = filter.fromBlock; from <= filter.toBlock; from += LOG_RANGE) {
+        const to = from + LOG_RANGE - 1n < filter.toBlock ? from + LOG_RANGE - 1n : filter.toBlock;
+        windows.push(ask("eth_getLogs", [{ address: filter.address, topics: filter.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }]));
+      }
+      return (await Promise.all(windows)).flatMap((found) => (Array.isArray(found) ? found.filter(isLog).map(lower) : []));
     },
   };
 };

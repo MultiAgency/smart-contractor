@@ -31,7 +31,7 @@ import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { logError, loggedError } from "./logged.ts";
 import { type ChainEnv, onChain } from "./storage.ts";
 import { SAFE_ID, answer } from "./mcp.ts";
-import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, heldBefore, hold, refusedBeforeSubmitting } from "./retainer.ts";
+import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, heldBefore, hold, refusedBeforeSubmitting, settlementOf } from "./retainer.ts";
 import {
   type Checked,
   type Closed,
@@ -63,6 +63,7 @@ interface BudgetSnapshot {
   readonly budget: Budget;
   readonly log: readonly Sent[];
   readonly board: string | null;
+  readonly written: readonly string[];
 }
 
 interface Place {
@@ -577,6 +578,10 @@ class BudgetStore implements Logs, Outbox {
     });
   }
 
+  writtenIn(): string[] {
+    return this.storage.sql.exec<{ transaction_id: string }>("SELECT DISTINCT transaction_id FROM books_written ORDER BY seq ASC").toArray().map((row) => row.transaction_id);
+  }
+
   private kept(): Kept[] {
     return this.storage.sql
       .exec<{ event: string; by_role: string }>("SELECT event, by_role FROM budget_events ORDER BY seq ASC")
@@ -623,12 +628,20 @@ class BudgetStore implements Logs, Outbox {
     this.storage.sql.exec("INSERT INTO payments (transaction_id, fingerprint, held, answer) VALUES (?, ?, ?, NULL)", held.identity.transaction, held.identity.fingerprint, JSON.stringify({ held, repository }));
   }
 
-  unconfirmed(payer: string): readonly { readonly held: Held; readonly repository: Retained | undefined }[] {
+  unconfirmed(): readonly { readonly held: Held; readonly repository: Retained | undefined }[] {
     return this.storage.sql
       .exec<{ held: string }>("SELECT held FROM payments WHERE answer IS NULL ORDER BY rowid")
       .toArray()
-      .map((row) => JSON.parse(row.held) as { held: Held; repository: Retained | undefined })
-      .filter((earlier) => earlier.held.payer === payer);
+      .map((row) => JSON.parse(row.held) as { held: Held; repository: Retained | undefined });
+  }
+
+  settledBy({ transaction }: PaymentIdentity, settlement: string): void {
+    this.storage.sql.exec("UPDATE payments SET held = json_set(held, '$.settlement', ?) WHERE transaction_id = ? AND json_extract(held, '$.settlement') IS NULL", settlement, transaction);
+  }
+
+  settlement({ transaction }: PaymentIdentity): string | undefined {
+    const [row] = this.storage.sql.exec<{ settlement: string | null }>("SELECT json_extract(held, '$.settlement') AS settlement FROM payments WHERE transaction_id = ?", transaction).toArray();
+    return row?.settlement ?? undefined;
   }
 
   release({ transaction }: PaymentIdentity): void {
@@ -657,9 +670,11 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private scheduled = false;
   private writing: Promise<void> | undefined;
   private paying: Promise<void> | undefined;
+  private confirming: Promise<void> | undefined;
   private arranging: Promise<void> | undefined;
   private readonly writes = new Backoff();
   private readonly payouts = new Backoff();
+  private readonly holds = new Backoff();
   private readonly troubled = new Set<Watched>();
   private readonly worked = new Set<Watched>();
   private readonly boards = new Backoff();
@@ -693,7 +708,8 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   private afterwards(): Promise<void> {
-    return this.pay()
+    return this.confirm()
+      .then(() => this.pay())
       .then(() => this.write())
       .then(() => this.arrange());
   }
@@ -702,6 +718,33 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     const name = this.ctx.id.name;
     if (name === undefined) throw new Error("a budget's Durable Object is reached by its budget's id");
     return name;
+  }
+
+  private confirm(): Promise<void> {
+    this.confirming ??= this.confirmHeld().finally(() => {
+      this.confirming = undefined;
+    });
+    return this.confirming;
+  }
+
+  // spec/index.md, "Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one"
+  private async confirmHeld(): Promise<void> {
+    if (this.holds.waiting() || this.store.unconfirmed().length === 0) return;
+    const id = this.name();
+    await this.ctx.blockConcurrencyWhile(async () => {
+      for (const earlier of this.store.unconfirmed()) {
+        try {
+          const paid = await this.landed(earlier.held, 1);
+          if (paid) await this.retainHeld(id, `/api/budgets/${id}/retain`, earlier.held, earlier.repository, true);
+          else if (paid === false) this.store.release(earlier.held.identity);
+        } catch (error) {
+          this.failed("retainer", { transaction: earlier.held.identity.transaction, failure: error });
+        }
+      }
+      if (this.store.unconfirmed().length === 0) this.holds.succeeded();
+      else this.holds.failed();
+      await this.schedule(await this.current());
+    });
   }
 
   private pay(): Promise<void> {
@@ -1172,13 +1215,15 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private async snapshot(id: string): Promise<BudgetSnapshot> {
     const { budget, log } = await this.run(Budgets.use((budgets) => Effect.all({ budget: budgets.get(OWN), log: budgets.log(OWN) })));
     const board = this.store.place()?.board ?? null;
-    const answered: BudgetSnapshot = JSON.parse(JSON.stringify({ id, key: await this.key(), budget, log, board }));
+    const answered: BudgetSnapshot = JSON.parse(JSON.stringify({ id, key: await this.key(), budget, log, board, written: this.store.writtenIn() }));
     return answered;
   }
 
   private async schedule(budget: Budget): Promise<void> {
-    if (this.store.origin(budget.now) === undefined) return;
-    const due = [this.clockAt(budget), this.payAt(budget), this.writeAt(), this.boardAt(budget)].filter((at) => at !== undefined);
+    const holdAt = this.store.unconfirmed().length === 0 ? undefined : this.holds.next();
+    const started = this.store.origin(budget.now) !== undefined;
+    if (!started && holdAt === undefined) return;
+    const due = [holdAt, ...(started ? [this.clockAt(budget), this.payAt(budget), this.writeAt(), this.boardAt(budget)] : [])].filter((at) => at !== undefined);
     if (due.length === 0) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(Math.min(...due));
     this.scheduled = true;
@@ -1314,7 +1359,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       const refused = seen === undefined ? await notRetainer(this.env, repository, held.payer) : undefined;
       if (refused !== undefined) return refused;
       if (seen === undefined) {
-        for (const earlier of this.store.unconfirmed(held.payer)) {
+        for (const earlier of this.store.unconfirmed().filter((unconfirmed) => unconfirmed.held.payer === held.payer)) {
           const paid = await this.landed(earlier.held);
           if (paid === undefined) return UNCONFIRMED;
           if (paid) await this.retainHeld(id, pathname, earlier.held, earlier.repository, true);
@@ -1343,6 +1388,8 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       this.failed("settle", { transaction: held.identity.transaction, failure: error });
       return undefined;
     });
+    const settled = settlementOf(settlement);
+    if (settled !== undefined) this.store.settledBy(held.identity, settled);
     const transaction = !seen && refusedBeforeSubmitting(settlement) ? false : await this.landed(held);
     if (transaction === undefined) return UNCONFIRMED;
     if (!transaction) {
@@ -1437,8 +1484,8 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     });
   }
 
-  private landed(held: Held): Promise<string | false | undefined> {
-    return credited(this.env, held, 6).catch((error: unknown) => {
+  private landed(held: Held, attempts = 6): Promise<string | false | undefined> {
+    return credited(this.env, held, attempts, this.store.settlement(held.identity)).catch((error: unknown) => {
       this.failed("retainer", { transaction: held.identity.transaction, failure: error });
       return undefined;
     });

@@ -47,13 +47,15 @@ const freePort = async () => {
 };
 
 const anvilPort = await freePort();
-const anvil = spawn("anvil", ["--port", String(anvilPort), "--block-time", "1", "--slots-in-an-epoch", "1", "--silent"], { stdio: "ignore" });
+const HISTORY = 2_000;
+const anvil = spawn("anvil", ["--port", String(anvilPort), "--block-time", "1", "--slots-in-an-epoch", "1", "--timestamp", String(Math.floor(Date.now() / 1000) - HISTORY), "--silent"], { stdio: "ignore" });
 const ANVIL = `http://127.0.0.1:${anvilPort}`;
 const chain = new JsonRpcProvider(ANVIL, 31337, { staticNetwork: true, pollingInterval: 100 });
 for (let tries = 0; (await chain.getBlockNumber().catch(() => undefined)) === undefined; tries++) {
   if (tries > 100) throw new Error(`anvil did not start on ${ANVIL}`);
   await pause(100);
 }
+await chain.send("anvil_mine", [`0x${HISTORY.toString(16)}`, "0x1"]);
 
 type Person = HDNodeWallet;
 const person = async (): Promise<Person> => {
@@ -197,6 +199,12 @@ const chainProxy = createServer((request, response) => {
     void (async () => {
       const asked = JSON.parse(raw) as { id: unknown; method: string; params: unknown[] };
       const answer = (text: string) => response.writeHead(200, { "content-type": "application/json" }).end(text);
+      if (asked.method === "eth_getLogs") {
+        const { fromBlock = "earliest", toBlock = "latest" } = asked.params[0] as { fromBlock?: string; toBlock?: string };
+        const tip = await chain.getBlockNumber();
+        const at = (tag: string) => (tag === "earliest" ? 0 : /^0x/.test(tag) ? Number(tag) : tip);
+        if (at(toBlock) - at(fromBlock) > 200) return answer(JSON.stringify({ jsonrpc: "2.0", id: asked.id, error: { code: -32614, message: "eth_getLogs is limited to a 200 range" } }));
+      }
       if (asked.method === "eth_sendRawTransaction") {
         const transaction = Transaction.from(asked.params[0] as string);
         const sent = { hash: present(transaction.hash, "the sent transaction's hash").toLowerCase(), from: present(transaction.from, "the sent transaction's sender").toLowerCase(), to: (transaction.to ?? "").toLowerCase(), data: transaction.data.toLowerCase() };
@@ -565,7 +573,7 @@ const booksOf = (key: string) =>
     Promise.all(
       (await chain.getLogs({ address: BOOKS, topics: [LOGGED, `0x${key}`], fromBlock: 0 })).map(async (log) => {
         const text = toUtf8String(present(booksAbi.parseLog(log), "the books log").args.message as string);
-        return { writer: present(await chain.getTransaction(log.transactionHash), "the books transaction").from.toLowerCase(), text, message: JSON.parse(text) as Message };
+        return { transaction: log.transactionHash.toLowerCase(), writer: present(await chain.getTransaction(log.transactionHash), "the books transaction").from.toLowerCase(), text, message: JSON.parse(text) as Message };
       }),
     ),
   );
@@ -873,6 +881,16 @@ test(
     const retainsInBooks = (yield* booksUntil(expiredKey, 1, "the books do not hold the retain yet")).filter(({ message }) => (message.event as { type: string }).type === "retain");
     expect(retainsInBooks).toHaveLength(1);
 
+    const forgotten = yield* installRepository(base, `acme/forgotten-${stamp}`, admins);
+    const dropped = yield* heldAfterLostReply(forgotten, admin("4001"));
+    yield* Effect.promise(() => landLate(dropped.nonce));
+    const credited = yield* read(forgotten).pipe(
+      Effect.filterOrFail(({ budget }) => budget.retainer > 0, () => new Error("the payment that landed after its lost reply is not credited yet")),
+      Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }),
+    );
+    expect(credited.budget).toMatchObject({ customer: addressOf(admin("4001")), retainer: 800 });
+    expect(yield* retainOn(forgotten, dropped.payment)).toMatchObject({ status: 200, body: { ok: true, transaction: yield* paidIn(dropped) } });
+
     const contested = yield* installRepository(base, `acme/contested-${stamp}`, admins);
     const landedFirst = yield* heldAfterLostReply(contested, admin("4002"));
     const failedFirst = yield* heldAfterLostReply(contested, admin("4002"), 15);
@@ -1110,6 +1128,12 @@ test(
     expect(messages[0]).toEqual({ v: 1, budget: key, seq: 1, event: snapshot.log[0].event, by: "Customer" });
     expect(replayed).toEqual(snapshot.log);
     expect(replay(replayed)).toEqual(snapshot.budget);
+    const writtenIn = [...new Set(inBooks.map(({ transaction }) => transaction))];
+    yield* HttpClient.get(`${base}/api/budgets/${id}`).pipe(
+      Effect.flatMap((answer) => answer.json),
+      Effect.filterOrFail((served) => JSON.stringify((served as { written: string[] }).written) === JSON.stringify(writtenIn), () => new Error("the budget does not name every books write yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 25 }),
+    );
   }),
 );
 
