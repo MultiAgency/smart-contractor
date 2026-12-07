@@ -97,7 +97,7 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
       <section className="flex flex-col gap-3" aria-labelledby="activity">
         <div className="flex items-center justify-between gap-3">
           <h2 id="activity" className="font-medium">Activity</h2>
-          {config.booksAddress !== "" && <ChainCheck budgetKey={books.key} budget={budget} />}
+          {config.booksAddress !== "" && <ChainCheck budgetKey={books.key} written={books.written} budget={budget} />}
         </div>
         {log.length === 0 ? <Empty scene="activity" title="No events yet" hint="Paying the retainer is the first event recorded." /> : <EventList log={log} />}
       </section>
@@ -110,11 +110,11 @@ type Checked = { readonly kind: "ready" } | { readonly kind: "busy" } | { readon
 const checkedFields = ["status", "retainer", "funded", "uncommitted", "refunded", "buildCommitted", "buildPaid"] as const;
 
 // spec/index.md, "Story: Trust the money"
-function ChainCheck({ budgetKey, budget }: { readonly budgetKey: string; readonly budget: Budget }) {
+function ChainCheck({ budgetKey, written, budget }: { readonly budgetKey: string; readonly written: readonly string[]; readonly budget: Budget }) {
   const [checked, setChecked] = useState<Checked>({ kind: "ready" });
   const check = () => {
     setChecked({ kind: "busy" });
-    chainBooks(budgetKey).then((books) => setChecked({ kind: "done", books }), (error: unknown) => setChecked({ kind: "failed", error: error instanceof Error ? error.message : String(error) }));
+    chainBooks(budgetKey, written).then((books) => setChecked({ kind: "done", books }), (error: unknown) => setChecked({ kind: "failed", error: error instanceof Error ? error.message : String(error) }));
   };
   const link = "text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground";
   if (checked.kind === "ready" || checked.kind === "busy") {

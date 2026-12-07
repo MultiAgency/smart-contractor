@@ -12,7 +12,7 @@ import { type ExactEIP3009Payload, isEIP3009Payload } from "@x402/evm";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { id as keccakOf } from "ethers";
 import { authorizationStateData } from "../src/chain/calls.ts";
-import { type Log, rpc } from "../src/chain/rpc.ts";
+import { type Log, type Receipt, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 
 export interface RetainerEnv {
   readonly CHAIN: string;
@@ -194,6 +194,11 @@ export const collect = async (env: RetainerEnv, held: Held): Promise<ProcessSett
 export const refusedBeforeSubmitting = (settlement: ProcessSettleResultResponse | undefined): boolean =>
   settlement !== undefined && !settlement.success && settlement.errorReason.startsWith("invalid_");
 
+export const settlementOf = (settlement: ProcessSettleResultResponse | undefined): string | undefined => {
+  const hash = settlement?.transaction.toLowerCase();
+  return hash !== undefined && TRANSACTION_HASH.test(hash) ? hash : undefined;
+};
+
 const AUTHORIZATION_USED = keccakOf("AuthorizationUsed(address,bytes32)");
 const AUTHORIZATION_CANCELED = keccakOf("AuthorizationCanceled(address,bytes32)");
 const TRANSFER = keccakOf("Transfer(address,address,uint256)");
@@ -204,36 +209,54 @@ const topicOf = (address: string) => `0x${address.slice(2).toLowerCase().padStar
 type Chain = ReturnType<typeof rpc>;
 type Block = Awaited<ReturnType<Chain["block"]>>;
 
-const firstBlockSince = async (chain: Chain, latest: Block, since: bigint): Promise<string> => {
+const blocksOver = async (chain: Chain, latest: Block): Promise<(seconds: bigint) => bigint> => {
   const tip = BigInt(latest.number);
   const sample = tip < RATE_SAMPLE ? tip : RATE_SAMPLE;
-  if (sample === 0n || latest.timestamp <= since) return latest.number;
-  const elapsed = latest.timestamp - (await chain.block(`0x${(tip - sample).toString(16)}`)).timestamp;
-  const back = elapsed <= 0n ? tip : (2n * (latest.timestamp - since) * sample) / elapsed + 1n;
-  return `0x${(back >= tip ? 0n : tip - back).toString(16)}`;
+  const elapsed = sample === 0n ? 0n : latest.timestamp - (await chain.block(`0x${(tip - sample).toString(16)}`)).timestamp;
+  return (seconds) => (elapsed <= 0n ? tip : (seconds * sample) / elapsed);
 };
 
-export const credited = async (env: RetainerEnv, held: Held, attempts: number): Promise<string | false | undefined> => {
+const spanOf = async (chain: Chain, latest: Block, validAfter: bigint, validBefore: bigint): Promise<{ fromBlock: bigint; toBlock: bigint }> => {
+  const tip = BigInt(latest.number);
+  const blocks = await blocksOver(chain, latest);
+  const near = (at: bigint) => {
+    const back = latest.timestamp <= at ? 0n : blocks(latest.timestamp - at);
+    return back >= tip ? 0n : tip - back;
+  };
+  const timeOf = async (block: bigint) => (await chain.block(`0x${block.toString(16)}`)).timestamp;
+  let fromBlock = near(validAfter);
+  for (let step = 1n; fromBlock > 0n && (await timeOf(fromBlock)) > validAfter; step *= 2n) fromBlock = fromBlock > step ? fromBlock - step : 0n;
+  let toBlock = near(validBefore);
+  for (let step = 1n; toBlock < tip && (await timeOf(toBlock)) < validBefore; step *= 2n) toBlock = toBlock + step < tip ? toBlock + step : tip;
+  return { fromBlock, toBlock };
+};
+
+export const credited = async (env: RetainerEnv, held: Held, attempts: number, settlement?: string): Promise<string | false | undefined> => {
   const authorization = authorizationOf(held.payload);
   if (authorization === undefined) return false;
   const chain = rpc(env.CHAIN_RPC);
   const usdc = env.USDC_ADDRESS.toLowerCase();
   const payer = topicOf(authorization.from);
+  const nonce = authorization.nonce.toLowerCase();
+  const usedIt = (log: Log) => log.address === usdc && log.topics[0] === AUTHORIZATION_USED && log.topics[1] === payer && log.topics[2] === nonce;
   const paidUs = (log: Log) => log.address === usdc && log.topics[0] === TRANSFER && log.topics[1] === payer && log.topics[2] === topicOf(held.requirements.payTo) && BigInt(log.data) >= BigInt(held.requirements.amount);
+  const paying = (receipt: Receipt | undefined) => (receipt?.logs.some(usedIt) ? receipt.logs.find(paidUs)?.transactionHash : undefined);
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, CHAIN_DELAY_MS));
+    const settled = settlement === undefined ? undefined : paying(await chain.settled(settlement));
+    if (settled !== undefined) return settled;
     const latest = await chain.block();
     if (BigInt(await chain.call(usdc, authorizationStateData(authorization.from, authorization.nonce), latest.number)) === 0n) {
       if (latest.timestamp >= BigInt(authorization.validBefore)) return false;
       continue;
     }
-    const fromBlock = await firstBlockSince(chain, latest, BigInt(authorization.validAfter));
-    const logsOf = (event: string) => chain.logs({ address: usdc, topics: [event, payer, authorization.nonce.toLowerCase()], fromBlock });
-    const [used, canceled] = await Promise.all([logsOf(AUTHORIZATION_USED), logsOf(AUTHORIZATION_CANCELED)]);
-    if (canceled.length > 0) return false;
+    const span = await spanOf(chain, latest, BigInt(authorization.validAfter), BigInt(authorization.validBefore));
+    const logs = await chain.logs({ address: usdc, topics: [[AUTHORIZATION_USED, AUTHORIZATION_CANCELED], payer, nonce], ...span });
+    if (logs.some((log) => log.topics[0] === AUTHORIZATION_CANCELED)) return false;
+    const used = logs.filter(usedIt);
     const receipts = await Promise.all(used.map((log) => chain.settled(log.transactionHash)));
-    const paying = receipts.flatMap((receipt) => receipt?.logs.filter(paidUs) ?? [])[0];
-    if (paying !== undefined) return paying.transactionHash;
+    const found = receipts.map(paying).find((hash) => hash !== undefined);
+    if (found !== undefined) return found;
     if (used.length > 0 && receipts.every((receipt) => receipt !== undefined)) return false;
   }
   return undefined;
