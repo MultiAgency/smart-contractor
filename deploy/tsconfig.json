@@ -9,7 +9,7 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "lib": ["es2024", "dom"],
-    "types": ["node", "@cloudflare/workers-types"]
+    "types": ["node", "@cloudflare/workers-types", "vite/client"]
   },
   "include": ["./**/*.ts", "../alchemy.run.ts", "../src/chain/solc.d.ts"],
   "vibe": { "sidecarDir": "../.vibe/declarations" }

@@ -78,7 +78,7 @@ const SmartContractor = (
     ...(production ? PRODUCTION : {}),
     workersDev: true,
     crons: [DAILY_AT_NOON_UTC],
-    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"], notFoundHandling: "single-page-application" },
+    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*", "/llms.txt"], notFoundHandling: "single-page-application" },
     env: {
       ...chainSettings(),
       ...(process.env.BOOKS_ADDRESS ? { BOOKS_ADDRESS: process.env.BOOKS_ADDRESS } : {}),
