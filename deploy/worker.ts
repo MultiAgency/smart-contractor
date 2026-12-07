@@ -12,6 +12,8 @@ import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } f
 import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, chainClientAccounts, chainAccountWriter } from "../src/chain/client-account.vibe";
 import { type AccountAt, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
 import { present } from "../src/present.ts";
+import { CHAINS } from "../src/chain/chains.ts";
+import guide from "../web/llms.txt?raw";
 import { budgetId, isBudgetOf, parseRepository } from "../src/github/repository.ts";
 import { ADDRESS, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import type { Lane, Outcome, Sender } from "../src/chain/lane.ts";
@@ -117,6 +119,23 @@ const jsonHeaders = {
 
 const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { ...jsonHeaders, ...headers } });
+
+const inWords = (items: readonly string[]): string => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
+const llms = (env: SmartContractorEnv): Response => {
+  const chain = CHAINS[env.CHAIN]?.name ?? env.CHAIN;
+  const contracts = (
+    [
+      ["the client account", env.CLIENT_ACCOUNT_ADDRESS],
+      ["the ERC-8183 kernel", env.COMMERCE_ADDRESS],
+      ["the books contract", env.BOOKS_ADDRESS],
+    ] as const
+  ).flatMap(([what, at]) => (at === undefined ? [] : [`${what} is \`${at.toLowerCase()}\``]));
+  const text = guide
+    .replace("{{chain}}", `${chain} (\`${env.CHAIN}\`, USDC \`${env.USDC_ADDRESS.toLowerCase()}\`)`)
+    .replace(" {{contracts}}", contracts.length === 0 ? "" : ` On ${chain}, ${inWords(contracts)}.`);
+  return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", ...securityHeaders } });
+};
 
 interface Answer {
   readonly status: number;
@@ -2597,6 +2616,7 @@ const worker = {
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true });
     }
+    if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/llms.txt") return llms(env);
     if (url.pathname === "/api/github/webhook") {
       if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
       const { status, body } = await webhook(request, env);

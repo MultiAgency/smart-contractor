@@ -935,6 +935,11 @@ test(
     const guide = yield* llms.text;
     expect(guide).toContain("POST /api/budgets/:id/retain");
     expect(guide).toContain("POST /api/mcp");
+    expect(guide).toContain(`USDC \`${USDC}\``);
+    expect(guide).toContain(`the client account is \`${CLIENT_ACCOUNT}\`, the ERC-8183 kernel is \`${COMMERCE}\` and the books contract is \`${BOOKS}\`.`);
+    expect(guide).not.toContain("{{");
+    const llmsHead = yield* HttpClient.head(`${url}/llms.txt`);
+    expect([llmsHead.status, llmsHead.headers["content-type"]]).toEqual([200, "text/plain; charset=utf-8"]);
     const health = yield* HttpClient.get(`${url}/api/health`);
     expect(health.status).toBe(200);
     expect(health.headers["x-content-type-options"]).toBe("nosniff");
