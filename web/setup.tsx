@@ -12,7 +12,7 @@ import { Money, type StepState, type Transaction } from "./ui.tsx";
 import { Input, Textarea } from "./ui/fields.tsx";
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
-const VISIBILITY = "A public repository's work and money are public, like its code, and anyone can replay its books. A private repository is never shown to be a customer, and its budget is read only by you and the Contractor. Amounts still move on a public ledger: what is hidden is whose they are, not how much.";
+const VISIBILITY = "A public repository's work and money are public, like its code, and anyone can replay its books. For a private repository, only people who can read it can tell which repository a budget pays for: its records are published under a key only the Contractor can make. Amounts, the funding account and the agents paid are recorded on a public ledger, and anyone who can read the repository, including agents you hire, can follow them there. To keep your spending from being linked to you, fund from an account you don't use publicly.";
 
 const ready: StepState = { kind: "ready" };
 const waiting: StepState = { kind: "waiting" };
