@@ -1,4 +1,4 @@
-import { type MergeEvidence, parseEvidence } from "../src/hedera/calls.ts";
+import { type MergeEvidence, parseEvidence } from "../src/chain/calls.ts";
 import { type Issue, issueOf } from "../src/github/issues.ts";
 import { appJwt } from "../src/github/app-jwt.ts";
 

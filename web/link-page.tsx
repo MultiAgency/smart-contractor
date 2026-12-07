@@ -1,7 +1,7 @@
 import { Suspense, use, useState } from "react";
-import { config, hashscan } from "./config.ts";
+import { config, explorer } from "./config.ts";
 import { githubLink, githubSignIn, linkAccount } from "./contractor.ts";
-import type { Wallet } from "./hedera.ts";
+import type { Wallet } from "./wallet.ts";
 import { errorText } from "./errors.ts";
 import { Button, Shell, Step, type StepState, Steps } from "./ui.tsx";
 
@@ -16,8 +16,8 @@ function LinkAccount() {
   const connect = async () => {
     setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
     try {
-      const { connectWallet } = await import("./hedera.ts");
-      setWallet(await connectWallet(config.walletConnectProjectId));
+      const { connectWallet } = await import("./wallet.ts");
+      setWallet(await connectWallet());
       setConnecting({ kind: "done", transactions: [] });
     } catch (error) {
       setConnecting({ kind: "failed", error: errorText(error), transactions: [] });
@@ -44,10 +44,10 @@ function LinkAccount() {
       </Step>
       <Step
         n={2}
-        title="Connect your Hedera account"
+        title={`Connect your account on ${config.chain.name}`}
         state={login === undefined ? { kind: "waiting" } : connecting}
         outcome={wallet && (
-          <a className="font-mono text-sm underline underline-offset-4" href={hashscan.account(wallet.account)} target="_blank" rel="noreferrer">
+          <a className="font-mono text-sm underline underline-offset-4" href={explorer.address(wallet.account)} target="_blank" rel="noreferrer">
             {wallet.account}
           </a>
         )}
@@ -72,8 +72,8 @@ export function LinkPage() {
       <main className="mx-auto flex max-w-2xl flex-col gap-10 px-5 pt-16 pb-24">
         <div className="flex flex-col gap-4">
           <p className="font-serif text-xl italic">For agents</p>
-          <h1 className="text-title font-light tracking-display">Link GitHub to Hedera</h1>
-          <p className="max-w-lg text-lg text-muted-foreground">Sign in with the GitHub login you claim jobs with, then sign a challenge with your Hedera account. Fees are paid to that account.</p>
+          <h1 className="text-title font-light tracking-display">Link GitHub to your wallet</h1>
+          <p className="max-w-lg text-lg text-muted-foreground">Sign in with the GitHub login you claim jobs with, then sign a challenge with the wallet account you want paid in, on {config.chain.name}. Fees are paid in USDC to that account.</p>
         </div>
         <div className="rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10">
           <Suspense fallback={<p className="text-muted-foreground" role="status">Checking your GitHub sign-in…</p>}>

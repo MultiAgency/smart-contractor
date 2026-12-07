@@ -1,28 +1,19 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"
 import { keccak_256 } from "@noble/hashes/sha3.js";
+import type { Shown } from "./lane.ts";
 
 export interface ContractCall {
   readonly label: string;
-  readonly contractId: string;
+  readonly to: string;
   readonly data: string;
   readonly gas: number;
 }
 
-const ENTITY = /^0\.0\.(\d+)$/;
 const HEX_WORD = /^[0-9a-f]{64}$/;
 const UINT64_MAX = 2n ** 64n - 1n;
+const EVM_ADDRESS = /^0x[0-9a-f]{40}$/;
 
-export const evmAddress = (entity: string): string | undefined => {
-  const match = ENTITY.exec(entity);
-  if (match === null) return undefined;
-  const num = BigInt(match[1]);
-  return num > 2n ** 64n - 1n ? undefined : `0x${num.toString(16).padStart(40, "0")}`;
-};
-
-const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
-
-const spenderOf = (account: string, accountAddress: string | undefined): string | undefined =>
-  accountAddress !== undefined && accountAddress !== "" ? (EVM_ADDRESS.test(accountAddress) ? accountAddress.toLowerCase() : undefined) : evmAddress(account);
+export const isAddress = (value: unknown): value is string => typeof value === "string" && EVM_ADDRESS.test(value);
 
 const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 const selector = (signature: string) => hex(keccak_256(new TextEncoder().encode(signature))).slice(0, 8);
@@ -41,6 +32,10 @@ export const SELECTORS = {
   budgets: selector("budgets(address,bytes32)"),
   jobs: selector("jobs(address,bytes32,uint32)"),
   getJob: selector("getJob(uint256)"),
+  transferFrom: selector("transferFrom(address,address,uint256)"),
+  allowance: selector("allowance(address,address)"),
+  authorizationState: selector("authorizationState(address,bytes32)"),
+  log: selector("log(bytes32,uint64,bytes)"),
 } as const;
 
 type Fn = keyof typeof SELECTORS;
@@ -52,36 +47,35 @@ export const SUBMIT_GAS = 60_000;
 export const SETTLE_GAS = 200_000;
 export const REFUND_GAS = 200_000;
 export const STOP_GAS = 200_000;
+export const PAYOUT_GAS = 120_000;
+export const BOOKS_GAS = 200_000;
 
 export const EXPIRY_MARGIN_MS = 5 * 60_000;
 
 export const completable = (now: number, expiresAt: number): boolean => now < expiresAt - EXPIRY_MARGIN_MS;
 
 export interface AccountAt {
-  readonly contract: string;
   readonly address: string;
   readonly commerce: string;
 }
 
 export interface ClientAccountSettings {
-  readonly CLIENT_ACCOUNT_CONTRACT?: string;
   readonly CLIENT_ACCOUNT_ADDRESS?: string;
-  readonly COMMERCE_CONTRACT?: string;
+  readonly COMMERCE_ADDRESS?: string;
   readonly RETIRED_CLIENT_ACCOUNTS?: string;
 }
 
-const ENTITY_ID = /^0\.0\.\d+$/;
-
 const isAccountAt = (entry: unknown): entry is AccountAt =>
-  typeof entry === "object" && entry !== null && ENTITY_ID.test(String((entry as AccountAt).contract)) && EVM_ADDRESS.test(String((entry as AccountAt).address)) && ENTITY_ID.test(String((entry as AccountAt).commerce));
+  typeof entry === "object" && entry !== null && isAddress((entry as AccountAt).address) && isAddress((entry as AccountAt).commerce);
 
-export const clientAccountsIn = ({ CLIENT_ACCOUNT_CONTRACT, CLIENT_ACCOUNT_ADDRESS, COMMERCE_CONTRACT, RETIRED_CLIENT_ACCOUNTS }: ClientAccountSettings): readonly AccountAt[] => {
-  if (!CLIENT_ACCOUNT_CONTRACT || !COMMERCE_CONTRACT) return [];
-  const current = { contract: CLIENT_ACCOUNT_CONTRACT, address: CLIENT_ACCOUNT_ADDRESS || evmAddress(CLIENT_ACCOUNT_CONTRACT), commerce: COMMERCE_CONTRACT };
+export const clientAccountsIn = ({ CLIENT_ACCOUNT_ADDRESS, COMMERCE_ADDRESS, RETIRED_CLIENT_ACCOUNTS }: ClientAccountSettings): readonly AccountAt[] => {
+  if (!CLIENT_ACCOUNT_ADDRESS || !COMMERCE_ADDRESS) return [];
+  const current = { address: CLIENT_ACCOUNT_ADDRESS.toLowerCase(), commerce: COMMERCE_ADDRESS.toLowerCase() };
   const retired: unknown = RETIRED_CLIENT_ACCOUNTS ? JSON.parse(RETIRED_CLIENT_ACCOUNTS) : [];
-  if (!isAccountAt(current)) throw new Error(`CLIENT_ACCOUNT_CONTRACT, CLIENT_ACCOUNT_ADDRESS or COMMERCE_CONTRACT is malformed: ${JSON.stringify(current)}`);
-  if (!Array.isArray(retired) || !retired.every(isAccountAt)) throw new Error("RETIRED_CLIENT_ACCOUNTS is not a list of { contract, address, commerce }");
-  return [current, ...retired].map(({ contract, address, commerce }) => ({ contract, address: address.toLowerCase(), commerce }));
+  if (!isAccountAt(current)) throw new Error(`CLIENT_ACCOUNT_ADDRESS or COMMERCE_ADDRESS is not an address: ${JSON.stringify(current)}`);
+  const lowered = Array.isArray(retired) ? retired.map((entry: unknown) => (typeof entry === "object" && entry !== null ? { address: String((entry as AccountAt).address).toLowerCase(), commerce: String((entry as AccountAt).commerce).toLowerCase() } : entry)) : [];
+  if (!Array.isArray(retired) || !lowered.every(isAccountAt)) throw new Error("RETIRED_CLIENT_ACCOUNTS is not a list of { address, commerce }");
+  return [current, ...lowered];
 };
 
 export type BudgetKey = string;
@@ -89,21 +83,38 @@ export type BudgetKey = string;
 export interface Funding {
   readonly usdc: string;
   readonly account: string;
-  readonly accountAddress?: string;
   readonly budgetKey: BudgetKey;
   readonly units: bigint;
   readonly periodEnd: number;
 }
 
-export const fundingCalls = ({ usdc, account, accountAddress, budgetKey, units, periodEnd }: Funding): readonly ContractCall[] => {
-  const spender = spenderOf(account, accountAddress);
-  if (spender === undefined || evmAddress(usdc) === undefined) throw new Error(`not Hedera entities: ${usdc}, ${account}`);
+export const fundingCalls = ({ usdc, account, budgetKey, units, periodEnd }: Funding): readonly ContractCall[] => {
+  if (!isAddress(account) || !isAddress(usdc)) throw new Error(`not addresses: ${usdc}, ${account}`);
   if (!HEX_WORD.test(budgetKey) || units <= 0n || units > UINT64_MAX) throw new Error("a budget key of 32 bytes and an amount within uint64");
   return [
-    { label: "Approve USDC", contractId: usdc, data: `0x${SELECTORS.approve}${addressWord(spender)}${word(units)}`, gas: FUNDING_GAS.approve },
-    { label: "Fund the budget", contractId: account, data: `0x${SELECTORS.fund}${budgetKey}${word(units)}${word(BigInt(periodEnd))}`, gas: FUNDING_GAS.fund },
+    { label: "Approve USDC", to: usdc, data: `0x${SELECTORS.approve}${addressWord(account)}${word(units)}`, gas: FUNDING_GAS.approve },
+    { label: "Fund the budget", to: account, data: `0x${SELECTORS.fund}${budgetKey}${word(units)}${word(BigInt(periodEnd))}`, gas: FUNDING_GAS.fund },
   ];
 };
+
+export const payoutData = (from: string, to: string, cents: number): string | undefined =>
+  isAddress(to) && Number.isSafeInteger(cents) && cents > 0 ? transferFromData(from, to, BigInt(cents) * 10_000n) : undefined;
+
+export const TRANSFER = `0x${hex(keccak_256(new TextEncoder().encode("Transfer(address,address,uint256)")))}`;
+
+export const addressTopic = (address: string): string => `0x${addressWord(address)}`;
+
+export const payoutShows = (usdc: string, from: string, to: string, cents: number): Shown => ({
+  address: usdc.toLowerCase(),
+  topics: [TRANSFER, addressTopic(from), addressTopic(to)],
+  data: `0x${word(BigInt(cents) * 10_000n)}`,
+});
+
+export const transferFromData = (from: string, to: string, units: bigint): string => `0x${SELECTORS.transferFrom}${addressWord(from)}${addressWord(to)}${word(units)}`;
+
+export const allowanceData = (owner: string, spender: string): string => `0x${SELECTORS.allowance}${addressWord(owner)}${addressWord(spender)}`;
+
+export const authorizationStateData = (authorizer: string, nonce: string): string => `0x${SELECTORS.authorizationState}${addressWord(authorizer)}${nonce.replace(/^0x/, "").toLowerCase()}`;
 
 const text = (value: string): string => {
   const bytes = hex(new TextEncoder().encode(value));
@@ -123,8 +134,13 @@ export const settleData = (customer: string, budgetKey: BudgetKey, job: number):
 export const refundUncommittedData = (customer: string, budgetKey: BudgetKey): string => `0x${SELECTORS.refundUncommitted}${addressWord(customer)}${budgetKey}`;
 
 export const stopCall = (account: string, budgetKey: BudgetKey): ContractCall => {
-  if (evmAddress(account) === undefined || !HEX_WORD.test(budgetKey)) throw new Error(`not a client account and budget key: ${account}, ${budgetKey}`);
-  return { label: "Stop the budget", contractId: account, data: `0x${SELECTORS.stop}${budgetKey}`, gas: STOP_GAS };
+  if (!isAddress(account) || !HEX_WORD.test(budgetKey)) throw new Error(`not a client account and budget key: ${account}, ${budgetKey}`);
+  return { label: "Stop the budget", to: account, data: `0x${SELECTORS.stop}${budgetKey}`, gas: STOP_GAS };
+};
+
+export const booksLogData = (budgetKey: BudgetKey, seq: number, message: string): string => {
+  const bytes = hex(new TextEncoder().encode(message));
+  return `0x${SELECTORS.log}${budgetKey}${word(BigInt(seq))}${word(3n * 32n)}${word(BigInt(bytes.length / 2))}${bytes.padEnd(Math.ceil(bytes.length / 64) * 64, "0")}`;
 };
 
 export const budgetsData = (customer: string, budgetKey: BudgetKey): string => `0x${SELECTORS.budgets}${addressWord(customer)}${budgetKey}`;
@@ -176,10 +192,10 @@ const refundsFee = ({ status, expiredAt }: HeldJob, now: number): boolean =>
 
 // spec/index.md, "Nobody has to ask for what is not spent"
 export const dueRefunds = (account: string, customer: string, budgetKey: BudgetKey, held: AccountBudget, jobs: readonly HeldJob[], now: number): ContractCall[] => [
-  ...(held.status === ACCOUNT_ACTIVE && now > held.periodEnd && held.uncommitted > 0n ? [{ label: "Refund what no job holds", contractId: account, data: refundUncommittedData(customer, budgetKey), gas: REFUND_GAS }] : []),
+  ...(held.status === ACCOUNT_ACTIVE && now > held.periodEnd && held.uncommitted > 0n ? [{ label: "Refund what no job holds", to: account, data: refundUncommittedData(customer, budgetKey), gas: REFUND_GAS }] : []),
   ...jobs
     .filter((job) => refundsFee(job, now))
-    .map(({ job }) => ({ label: `Settle job ${job}`, contractId: account, data: settleData(customer, budgetKey, job), gas: SETTLE_GAS })),
+    .map(({ job }) => ({ label: `Settle job ${job}`, to: account, data: settleData(customer, budgetKey, job), gas: SETTLE_GAS })),
 ];
 
 interface Decoded {
@@ -204,7 +220,7 @@ export const refundRefusal = (calls: readonly ContractCall[], account: string, b
     const decoded = decodeCall(call.data);
     const gas = decoded === undefined ? undefined : REFUND_GAS_OF[decoded.fn];
     if (decoded === undefined || gas === undefined) return `${call.label} calls a function other than the client account's refundUncommitted or settle`;
-    if (call.contractId !== account) return `${call.label} calls ${call.contractId}, not the client account ${account}`;
+    if (call.to !== account) return `${call.label} calls ${call.to}, not the client account ${account}`;
     if (decoded.words.length !== ARITY[decoded.fn] || decoded.words[1] !== budgetKey) return `${call.label} is not for this budget`;
     if (call.gas !== gas) return `${call.label} asks for ${call.gas} gas, not ${gas}`;
   }
@@ -212,7 +228,7 @@ export const refundRefusal = (calls: readonly ContractCall[], account: string, b
 };
 
 export const fundingRefusal = (calls: readonly ContractCall[], expected: Omit<Funding, "periodEnd">, now: number): string | undefined => {
-  const spender = spenderOf(expected.account, expected.accountAddress);
+  const spender = isAddress(expected.account) ? expected.account : undefined;
   if (calls.length !== 2) return `expected two calls, the approval and the funding, not ${calls.length}`;
   const decodedCalls: { readonly call: ContractCall; readonly decoded: Decoded }[] = [];
   for (const call of calls) {
@@ -223,10 +239,10 @@ export const fundingRefusal = (calls: readonly ContractCall[], expected: Omit<Fu
   }
   const [approval, funding] = decodedCalls;
   const [approveWords, fundWords] = [approval.decoded.words, funding.decoded.words];
-  if (approval.decoded.fn !== "approve" || approval.call.contractId !== expected.usdc) return `the first call must be USDC's approve, not ${approval.decoded.fn} on ${approval.call.contractId}`;
+  if (approval.decoded.fn !== "approve" || approval.call.to !== expected.usdc) return `the first call must be USDC's approve, not ${approval.decoded.fn} on ${approval.call.to}`;
   if (spender === undefined || approveWords[0] !== addressWord(spender)) return `the approval names spender 0x${approveWords[0].slice(24)}, not the client account ${spender}`;
   if (BigInt(`0x${approveWords[1]}`) !== expected.units) return `the approval is for ${BigInt(`0x${approveWords[1]}`)} units, not the ${expected.units} entered`;
-  if (funding.decoded.fn !== "fund" || funding.call.contractId !== expected.account) return `the second call must be the client account's fund, not ${funding.decoded.fn} on ${funding.call.contractId}`;
+  if (funding.decoded.fn !== "fund" || funding.call.to !== expected.account) return `the second call must be the client account's fund, not ${funding.decoded.fn} on ${funding.call.to}`;
   if (fundWords[0] !== expected.budgetKey.toLowerCase()) return "the funding names another budget";
   if (BigInt(`0x${fundWords[1]}`) !== expected.units) return `the funding is for ${BigInt(`0x${fundWords[1]}`)} units, not the ${expected.units} entered`;
   if (BigInt(`0x${fundWords[2]}`) <= BigInt(now)) return "the funding's period is already over";

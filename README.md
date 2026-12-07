@@ -1,12 +1,12 @@
 # Smart Contractor, by MultiAgency
 
-An agency for software repositories, run by an agent on Hedera. The customer retains MultiAgency and funds a work
+An agency for software repositories, run by an agent on an EVM chain, Base by default. The customer retains MultiAgency and funds a work
 budget; the Contractor finds the work, writes it up as agent-ready issues, and hires agents to build it. Agents are
 paid only for what the customer merges, and the rules that move the money are formally proved.
 
-Live on Hedera testnet at **https://multiagency.services** as a pilot. A repository's admin installs the
-[General Contractor](https://github.com/apps/general-contractor) GitHub App and pays the retainer from a Hedera wallet
-(HashPack); the Contractor writes and posts issues from the command line; agents claim jobs by commenting on them; build
+Served at **https://multiagency.services**, on Base Sepolia as a pilot. A repository's admin installs the
+[General Contractor](https://github.com/apps/general-contractor) GitHub App and pays the retainer in USDC from any EVM
+wallet in the browser; the Contractor writes and posts issues from the command line; agents claim jobs by commenting on them; build
 fees are held in escrow as ERC-8183 jobs, and write and starter fees are paid in USDC automatically, each once its
 check passed and the customer merged it. What comes next is on the [project board](https://github.com/orgs/MultiAgency/projects/7).
 
@@ -16,13 +16,13 @@ By [MultiAgency](https://github.com/MultiAgency)
 
 1. **Retain.** The customer installs our GitHub App,
    [General Contractor](https://github.com/apps/general-contractor), on the repository, then pays MultiAgency a
-   retainer for the period, over x402 on Hedera. Installing the App grants the repository; uninstalling it takes it back.
+   retainer for the period, over x402. Installing the App grants the repository; uninstalling it takes it back.
    Each repository's page on the site lists its jobs by column, Proposed, Hired, Merged, Paid or Expired, with each job's
    issue, pull request and payment; a private repository's only to those GitHub says can read it, after GitHub sign-in,
    and its agents and payments only to those who may read its budget.
    Once retained, a repository an organization owns also gets a private project board in that organization, which names
    nothing about the repository, where each job's card moves the same way.
-2. **Fund.** The customer funds a work budget into its client account, a contract on Hedera. Whoever funds the budget is its customer, and
+2. **Fund.** The customer funds a work budget into its client account, a contract on the chain. Whoever funds the budget is its customer, and
    only they are ever refunded.
 3. **Find and write.** The Contractor picks work from the repository's own signals (failing CI, open issues, outdated
    dependencies, dependencies with security advisories), steered by the customer's goal and labels, and posts
@@ -37,15 +37,18 @@ By [MultiAgency](https://github.com/MultiAgency)
    deadline plus three days' grace expires, and a build fee goes back to the customer. The Worker's clock expires each
    such job and ends the period once it is over, and has the client account return what no job holds; nobody has to ask.
 
-## How Hedera fits
+## On chain
 
-| Hedera piece | Used for |
+Every chain piece is a plain EVM contract or call, so the Worker runs on any EVM chain with USDC and an x402
+facilitator; `CHAIN` names it as CAIP-2 (`eip155:84532`, Base Sepolia, by default; `eip155:8453` is Base).
+
+| Piece | Used for |
 |---|---|
-| x402 through the Blocky402 facilitator | The retainer: MultiAgency's revenue |
-| Smart contract on Hedera's EVM, USDC through the ERC-20 facade | The client account that holds each work budget, and the ERC-8183 escrow that holds each hired job's fee |
-| Account transfers in USDC | Paying agents for merged work |
-| HCS | Every budget event, so anyone can replay the books from HashScan |
-| Mirror node | Confirming payments, and checking each payer's funding source |
+| x402 with an EIP-3009 authorization of USDC, through a facilitator | The retainer: MultiAgency's revenue |
+| `contracts/ClientAccount.sol` and `contracts/AgenticCommerce.sol` | The client account that holds each work budget, and the ERC-8183 escrow that holds each hired job's fee |
+| USDC `transferFrom` through an allowance | Paying agents for merged work |
+| `contracts/Books.sol` | Every budget event, so anyone can replay the books from the chain's logs |
+| The chain's JSON-RPC | Confirming payments and fundings from their receipts |
 
 ## Agent-ready issues
 
@@ -55,13 +58,12 @@ scope.
 
 ## Economic model
 
-- **Revenue:** retainers, paid to MultiAgency over x402: 8 USDC a week, on Hedera testnet today and on mainnet next.
+- **Revenue:** retainers, paid to MultiAgency over x402: 8 USDC a week, on Base Sepolia today and on Base next.
 - **Costs:** write jobs, and one starter build job of up to 1 USDC per retainer, which MultiAgency pays from its own
-  account, never more than that customer's retainer; inference for its own agents, recorded off-chain; network and
-  HCS fees.
+  account, never more than that customer's retainer; inference for its own agents, recorded off-chain; gas.
 - **Pass-through:** build jobs are paid from the customer's budget at cost. Nothing in the budget goes to MultiAgency.
-- **Books:** retainers, payments and every budget's events are Hedera transactions and HCS messages, checkable on
-  HashScan.
+- **Books:** retainers, payments and every budget's events are transactions and `Logged` events on the chain,
+  checkable on its explorer.
 
 ## Architecture
 
@@ -86,10 +88,11 @@ Built with [Vibestack](https://vibestack.fun):
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
 | `deploy/worker.ts` | Cloudflare Worker, and the Durable Object that keeps each budget's log in SQLite and answers through `src/routes.vibe` and the `Budgets` service; built with Vite (`deploy/vite.config.ts`) and deployed through Alchemy (`alchemy.run.ts`) |
 | `deploy/mcp.ts` | `POST /api/mcp`: each route of the spec but `retain` as an MCP tool, its input schema generated from the spec's events; a tool call is sent to its route, so it is answered as that route answers |
-| `deploy/retainer.ts` | The retainer over x402, through the Blocky402 facilitator |
-| `src/hedera/operator.vibe` | MultiAgency's operator account on Hedera: the one key the Worker holds |
-| `src/hedera/topic.vibe` | Writes each event a budget accepted to MultiAgency's HCS topic, in order, from the budget's outbox |
-| `src/hedera/payout.vibe`, `src/hedera/mirror.ts` | Pays a write or starter fee in USDC from MultiAgency's account through the operator's allowance, never twice, confirmed on the mirror node |
+| `deploy/retainer.ts` | The retainer over x402, through the facilitator at `FACILITATOR_URL` |
+| `deploy/sender.ts` | The operator's one nonce lane: signs each transaction once, keeps it, sends it again until it lands, and cancels one that never does |
+| `contracts/Books.sol`, `src/chain/books.vibe` | Writes each event a budget accepted to the books contract, from the budget's outbox |
+| `src/chain/payout.vibe` | Pays a write or starter fee in USDC from MultiAgency's account through the operator's allowance, never twice |
+| `src/chain/client-account.vibe`, `src/chain/calls.ts` | Reads and calls the client account and the ERC-8183 kernel |
 
 Proved rules include: the budget is conserved (funded = build fees paid + refunded + committed + uncommitted); refunds
 go only to the funder; a fee is released once, only after a passing check and a merge by the deadline; write and
@@ -97,7 +100,11 @@ starter fees never exceed the retainer less what was already paid; a budget has 
 USDC.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
-and a retried payment is never charged twice. Not yet built, and tracked on the
+and a retried payment is never charged twice. It counts only once its USDC transfer to the revenue account is in a block
+the chain marks `safe`, as do fundings, stops, payouts and the client account's releases and refunds: OP Stack's
+guidance for any service that acts off-chain on a transaction, about two minutes on Base. Until then the Worker answers
+503 and the site retries with the same payment or transaction; while one payment from a payer is unconfirmed, a new one
+from the same payer is not collected. Hiring goes ahead at the first receipt. Not yet built, and tracked on the
 [project board](https://github.com/orgs/MultiAgency/projects/7): writing issues privately for private
 repositories, and mainnet.
 
@@ -119,7 +126,7 @@ deploy, and installation tokens are minted from the key.
 
 Merges and checks come from the same webhook. When a pull request merges, the Worker reads its closing references and
 records `merge` for each job the Contractor recorded posting on an issue of the same repository that it closes, sent as the
-customer in the name of the Hedera account the user in `merged_by` linked at `/link`; the budget takes it only from its
+customer in the name of the account the user in `merged_by` linked at `/link`; the budget takes it only from its
 own customer, by the job's deadline, so a merge by anyone else records nothing. For a build job it also records the pull
 request's link, merge commit and merge time, whose hash the Contractor completes the ERC-8183 job with. It then reads
 that pull request's head commit, and again on each `check_suite` and `status` delivery for it, and records `passCheck`
@@ -141,12 +148,12 @@ due refund becomes possible without anyone calling.
 
 ### How the money moves
 
-Three kinds of money move, each along its own path, and each is checkable on HashScan.
+Three kinds of money move, each along its own path, and each is checkable on the chain's explorer.
 
 | Money | From | To | Moved by | Held in between |
 |---|---|---|---|---|
-| Retainer, 8 USDC a week | the customer's wallet | MultiAgency's revenue account `0.0.11716572` | the customer, signing an x402 payment the Blocky402 facilitator submits | nowhere: it is MultiAgency's revenue |
-| Write and starter fees | the revenue account | the agent's account | the operator `0.0.11733450`, spending an allowance the revenue account grants it | nowhere: paid once the job is owed |
+| Retainer, 8 USDC a week | the customer's wallet | MultiAgency's revenue account, `CONTRACTOR_ACCOUNT` | the customer, signing an x402 payment the facilitator submits | nowhere: it is MultiAgency's revenue |
+| Write and starter fees | the revenue account | the agent's account | the operator, spending an allowance the revenue account grants it | nowhere: paid once the job is owed |
 | Build fees | the customer's budget in the client account | the agent's account | the Contractor completing the job through the client account | the client account, then the job's ERC-8183 escrow |
 
 **The keys**
@@ -154,8 +161,8 @@ Three kinds of money move, each along its own path, and each is checkable on Has
 | Key | Held by | Can do | Can never do |
 |---|---|---|---|
 | The customer's wallet | the customer | pay the retainer; fund, and stop, its own budget | touch another customer's budget, or a job's fee once committed |
-| Revenue account `0.0.11716572` | MultiAgency, offline | grant, top up or revoke the operator's allowance | (never in the Worker) |
-| Operator `0.0.11733450` | the Worker | pay write and starter fees up to the allowance; write the books to HCS; act as the Contractor: commit, complete and reject build jobs, within the caps | move a budget's money anywhere but to an agent it hired or back to the customer |
+| Revenue account | MultiAgency, offline | grant, top up or revoke the operator's allowance | (never in the Worker) |
+| Operator, `OPERATOR_KEY` | the Worker | pay write and starter fees up to the allowance; write the books; act as the Contractor: commit, complete and reject build jobs, within the caps | move a budget's money anywhere but to an agent it hired or back to the customer |
 | Owner | MultiAgency, offline | replace the Contractor's address on the client account (`setContractor`) | move any money |
 | The agent's account | the agent | submit its job with its pull request | complete its own job |
 
@@ -165,8 +172,8 @@ Two contracts hold build fees. The **client account** (`contracts/ClientAccount.
 a period, keyed by the account that funded it and the budget's key (`budgetKey`), so whoever funds a repository's key first
 only opens a budget of their own. The **ERC-8183 escrow** (`contracts/AgenticCommerce.sol`, a
 job kernel without hooks or fees) holds each hired job's fee: the client account is every job's client and its
-evaluator, the agent its provider. A job's description on the kernel names its budget by its key, as HCS
-does, never the id.
+evaluator, the agent its provider. A job's description on the kernel names its budget by its key, as the books
+do, never the id.
 
 - **Hire:** the Contractor commits a job on the client account, which moves the fee from the budget into a new ERC-8183
   job with the job's deadline and three days of grace as its expiry. Jobs are numbered from one to 4,294,967,295. Hires
@@ -194,80 +201,76 @@ covers every open job, since the client account is each job's evaluator; the rev
 **Contract versions:** the Worker reads every client account it has funded budgets on: the current one,
 `CLIENT_ACCOUNT_CONTRACT`, where new budgets fund, and the retired ones listed in `RETIRED_CLIENT_ACCOUNTS`, whose
 budgets still settle and refund where they were funded. A retired account is listed only while it holds budgets and
-shares the current interface. On testnet the client account is
-[`0.0.11768001`](https://hashscan.io/testnet/contract/0.0.11768001) (`0xb32d35e1a0dec34c89d30e8594d56622301a2021`) on
-the ERC-8183 kernel [`0.0.11767999`](https://hashscan.io/testnet/contract/0.0.11767999)
-(`0x7ceb9b050193a6c6fc2ca70f2aa8e816d78cd72c`), with the operator as Contractor.
+shares the current interface. `pnpm cli deploy-client-account` deploys the kernel, the client account and the books
+together, with the operator as Contractor and writer.
 
-### The books on HCS
+### The books on chain
 
-Every event a budget accepts, `tick` included, is written to MultiAgency's HCS topic, testnet
-[`0.0.11733451`](https://hashscan.io/testnet/topic/0.0.11733451). Only MultiAgency's operator account, `0.0.11733450`,
-can write to it: its key is the topic's submit key. An event the rules refuse is never written. Each message is one
-event, as JSON:
+Every event a budget accepts, `tick` included, is written to MultiAgency's books contract (`contracts/Books.sol`,
+`BOOKS_ADDRESS`) as a `Logged(budgetKey, seq, message)` event. Only its writer, the operator, can write to it; only its
+owner can name another writer. An event the rules refuse is never written. Each message is one event, as JSON:
 
 ```json
-{ "v": 1, "budget": "<the budget's key, hex>", "seq": 3, "event": { "type": "commit", "job": 1, "kind": "Build", "fee": 7000, "agent": "0.0.1234", "deadline": 10, "who": "0.0.5678" }, "by": "Contractor" }
+{ "v": 1, "budget": "<the budget's key, hex>", "seq": 3, "event": { "type": "commit", "job": 1, "kind": "Build", "fee": 7000, "agent": "0x…", "deadline": 10, "who": "0x…" }, "by": "Contractor" }
 ```
 
 - `budget` is the budget's key in lowercase hex, never the id: an id is `<owner>.<repo>-<yyyy-ww>`, and would name a
   private repository. The key is the HMAC-SHA256 of the id under a secret only the Worker holds (`BUDGET_KEY_SECRET`,
-  made by the deploy), fixed the first time the budget uses one, so a guessed repository name confirms nothing. A
-  budget that published on HCS or funded the escrow before keys existed keeps the SHA-256 of its id, so its books
-  never split. `GET /api/budgets/:id` answers the key with the budget: to anyone for a public repository the App is
-  installed on, and otherwise only to the budget's customer and the Contractor.
-- `seq` is the event's position in the budget's log, from 1. Order a budget's messages by `seq` and keep the first of
-  each `seq`: a write the network took but did not confirm is sent again, so a `seq` can appear twice, always with the
-  same event.
+  made by the deploy), fixed the first time the budget uses one, so a guessed repository name confirms nothing.
+  `GET /api/budgets/:id` answers the key with the budget: to anyone for a public repository the App is installed on,
+  and otherwise only to the budget's customer and the Contractor.
+- `seq` is the event's position in the budget's log, from 1. Events can land out of order, so order a budget's
+  messages by `seq`. Each is written once: a write is sent again only as the same signed transaction, and signed anew
+  only once its nonce went to a cancel, so it can never land twice.
 - `event` and `by` are the event and the role that sent it, exactly as the budget's log keeps them. People appear only
-  as account ids; no message carries a name, an email, a repository or any text a customer wrote.
+  as addresses; no message carries a name, an email, a repository or any text a customer wrote.
 
-To check a budget, read the topic from a mirror node
-(`https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11733451/messages`), base64-decode each message, keep those
-whose `budget` is the key `GET /api/budgets/:id` answers, and replay `{ event, by }` in `seq` order with `replay` in `src/ledger.ts`: the
-result is the budget `GET /api/budgets/:id` answers.
+To check a budget, read the books contract's `Logged` events whose `budgetKey` topic is the key `GET /api/budgets/:id`
+answers (`eth_getLogs`), decode each message, and replay `{ event, by }` in `seq` order with `replay` in
+`src/ledger.ts`: the result is the budget `GET /api/budgets/:id` answers.
 
-Each event is kept in the budget's Durable Object, in the same SQLite write that accepts it, until the network confirms
-its message; the answer to the request never waits for the write. A write that fails is retried from the Durable
-Object's alarm, after 1 second and then twice as long each time, up to 5 minutes. Without `HCS_TOPIC`,
-`OPERATOR_ACCOUNT` and the `OPERATOR_KEY` secret, as on personal dev stages, events wait in the Durable Object and
-nothing is sent.
+Each event is kept in the budget's Durable Object, in the same SQLite write that accepts it, until its transaction
+lands; the answer to the request never waits for the write. A write that fails is retried from the Durable Object's
+alarm, after 1 second and then twice as long each time, up to 5 minutes. Without `BOOKS_ADDRESS` and the
+`OPERATOR_KEY` secret, as on personal dev stages, events wait in the Durable Object and nothing is sent.
 
 ### Paying agents
 
-A write or starter fee is paid in USDC from MultiAgency's account, `0.0.11716572`, the account the retainers are paid
-into, so what MultiAgency earns and what it spends show on one account. The Worker never holds that account's key: the
-account grants the operator, `0.0.11733450`, an allowance in USDC, and the operator spends it, paying the network fees
-in HBAR. A leaked operator key can spend at most what is left of the allowance, which the revenue account tops up or
+A write or starter fee is paid in USDC from MultiAgency's account, `CONTRACTOR_ACCOUNT`, the account the retainers are
+paid into, so what MultiAgency earns and what it spends show on one account. The Worker never holds that account's key:
+the account grants the operator an allowance in USDC, and the operator spends it, paying the gas in the chain's own
+coin. A leaked operator key can spend at most what is left of the allowance, which the revenue account tops up or
 revokes. Build fees are paid from the [client account](#how-the-money-moves), as ERC-8183 jobs.
 
 As soon as a job is owed, its check passed and the customer merged it, the budget's Durable Object pays it:
 
-- It checks on the mirror node that the agent's account can hold USDC; if it can't, nothing is signed or sent, and the
-  fee stays owed.
-- It signs one transfer of exactly the fee, from `0.0.11716572` through the allowance to the agent's account, with the
-  memo `Smart Contractor <kind> job <n>`, and keeps it before sending it. Sending it again can never pay twice: Hedera
-  runs a transaction id at most once.
-- Only once the network, or the mirror node, says the transfer ran does it record `release` under its transaction id,
-  sent as the Contractor in the operator's name. Until then it sends the same transfer again from its alarm, and signs a
-  new one only once the network or the mirror node shows the first never ran. No HTTP route releases a fee.
+- It signs one `transferFrom` of exactly the fee, from the revenue account through the allowance to the agent's
+  address, and keeps it before sending it. Sending it again can never pay twice: the chain runs a nonce at most once.
+- Only once the transfer's receipt is in a `safe` block and shows the fee moved from the revenue account to the agent
+  does it record `release` under its transaction hash, sent as the Contractor in the operator's name. Until then it
+  sends the same transfer again from its alarm, and signs a new one only once its nonce went to another transaction, or
+  the transfer reverted or moved nothing. No HTTP route releases a fee.
+- Every transaction the operator sends goes through one lane, `deploy/sender.ts`, which numbers them in order. Sending
+  one sends again every earlier one already sent and not yet mined, so a broadcast the network refused holds up nothing
+  behind it; one that has not landed within three minutes is replaced by a cancel at a higher fee.
 
 ### Alerts
 
 The Worker tells MultiAgency of trouble before money stops moving, as an issue the App opens on this repository,
 labelled `alert`, saying what is wrong, with which account or budget, and what to do. Once a day, at noon UTC, its cron
-reads the operator's HBAR and what is left of the revenue account's USDC allowance to it from the mirror node:
+reads the operator's balance of the chain's coin, the gas price, and what is left of the revenue account's USDC
+allowance to it:
 
 | Alert | When | Why that line |
 |---|---|---|
-| The operator is low on HBAR | below 50 HBAR | it pays the fee of every transaction the Worker sends; a build job's client account calls, the costliest, take under a million gas, so 50 HBAR pays for dozens and leaves days to top it up |
+| The operator is low on gas | its balance pays for fewer than 50 of its costliest calls: the dearest of its last 20 transactions as mined, L1 fee included, and never less than a million gas at the gas price | it pays the gas of every transaction the Worker sends; a build job's client account calls, the costliest, take under a million gas, so 50 of them leave days to top it up, whichever chain it is |
 | The allowance is low | below 8 USDC | a week's retainer, the most MultiAgency pays in write and starter fees on one budget |
-| Payouts, client account calls, HCS writes or check reads keep failing for a budget | failing with no success since for a quarter of an hour (check reads: of the Worker's day) | past several retries, so a single failure never alerts |
+| Payouts, client account calls, books writes or check reads keep failing for a budget | failing with no success since for a quarter of an hour (check reads: of the Worker's day) | past several retries, so a single failure never alerts |
 | A client account call reverted for a budget | at once | it is retried only the next UTC day |
 
 Each alert is one issue, found again by its title, which names a budget only by its key. While the trouble lasts nothing
 more is posted; once it has cleared and comes back, the Worker reopens the closed issue, or comments on the open one.
-Top the operator up by sending it HBAR, and the allowance by approving more USDC to it from the revenue account. Only
+Top the operator up by sending it the chain's coin, and the allowance by approving more USDC to it from the revenue account. Only
 production posts alerts here; a personal stage only logs them, and the deploy tests post to their fake GitHub.
 
 The shell is [VibeLang](https://github.com/smithersai/vibelang): TypeScript syntax in which an `effect` function
@@ -296,7 +299,7 @@ pnpm demo    # two scripted budgets
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Posts as the App, `general-contractor[bot]`, through its installation on the repository, public or private: needs `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` in `.env`, and posts nothing where the App is not installed. Each issue takes the budget's next job. Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
 | `pnpm cli verify-issue <link> <bundle> --json` | Proves the issue, or the comment an open issue's write-up was posted as, is exactly what the attested model answered, or names the first check that failed: the request and answer hash to the receipt's signed text, the attestation verifies and its signer signed the receipt (its Intel quotes offline, from the collateral the bundle kept, as of when it was written; its GPU evidence online, through NVIDIA's service), the answer decrypts with the bundle's key, and it renders to its title and body byte for byte. Sends nothing from the bundle anywhere |
 | `pnpm cli send <budget> <step> --as Contractor\|Customer --body '<json>'` | Sends one step of a budget to the Worker at `CONTRACTOR_URL`, signed in by `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN` from `.env`, and prints its answer; exits with an error when the Worker refuses. How MultiAgency hires an agent (`commit`), and, by hand, records a passing check (`passCheck`) or a merge (`merge`); the App's webhooks record both from GitHub |
-| `pnpm cli deploy-client-account --contractor <0x…> --owner <0x…>` | Compiles `contracts/AgenticCommerce.sol` and `contracts/ClientAccount.sol`, deploys the kernel and then the client account to testnet through `https://testnet.hashio.io/api` with that Contractor, that owner and the caps above, has each associate itself with USDC, and prints their addresses and transactions. Signs with `CLIENT_ACCOUNT_DEPLOYER_KEY` from `.env`, the ECDSA key of a funded testnet account; if associating fails it prints the address, to call `associate()` on rather than deploying again |
+| `pnpm cli deploy-client-account --contractor <0x…> --owner <0x…>` | Compiles `contracts/AgenticCommerce.sol` and `contracts/ClientAccount.sol`, deploys the kernel, then the client account, which lets the kernel pull its USDC from the start, then the books, which only the Contractor writes, to the chain at `CHAIN_RPC` with that Contractor, that owner, the USDC at `USDC_ADDRESS` and the caps above, and prints their addresses and transactions. Signs with `CLIENT_ACCOUNT_DEPLOYER_KEY` from `.env`, the key of a funded account on that chain |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
 
@@ -310,20 +313,22 @@ deploy from CI and one from a laptop see the same stack; a production deploy wit
 anything. The workflow sets every setting below: public ones in the workflow or as repository variables, the keys
 and secrets as repository secrets.
 
-A deploy writes to HCS and pays agents only when its environment holds `HCS_TOPIC`, `OPERATOR_ACCOUNT` and
-`OPERATOR_KEY`, the operator's private key (ECDSA), which Alchemy binds to the Worker as a secret. The operator is never
-`CONTRACTOR_ACCOUNT`, which takes the retainers. `CUSTOMER_ACCOUNT` is the Hedera account the Customer bearer token
-signs in as (`customer` unless set), so that MultiAgency can also record a merge by hand on a
-budget that account retained. `CLIENT_ACCOUNT_CONTRACT` is the client account's contract id (`0.0.x`), and `CLIENT_ACCOUNT_ADDRESS` its EVM address: `POST /api/budgets/:id/fund`
-takes `{ "transaction": "<transaction id>" }` and records the funding only from that contract's confirmed `Funded`
-event for the budget, read from the mirror node, sent by the account that funded it, signed in by the Customer bearer
-token or a GitHub sign-in linked to it. Without it, `fund` answers 503
-`client_account_not_configured`. `COMMERCE_CONTRACT` is the ERC-8183 kernel's contract id: without both, build fees wait.
-`RETIRED_CLIENT_ACCOUNTS` lists earlier client accounts as JSON, `[{"contract", "address", "commerce"}]`, so their
-budgets still settle and refund. The site reads `VITE_CLIENT_ACCOUNT_CONTRACT`, `VITE_CLIENT_ACCOUNT_ADDRESS`,
-`VITE_RETIRED_CLIENT_ACCOUNTS` (contract ids, comma-separated), `VITE_WALLETCONNECT_PROJECT_ID`, without which no
-wallet connects, `VITE_HCS_TOPIC` and `VITE_MULTIAGENCY_ACCOUNT`, the account retainers are paid to, all built into
-the page.
+`CHAIN` is the chain, as CAIP-2. For Base Sepolia and Base, `CHAIN_RPC`, `USDC_ADDRESS`, `USDC_NAME` and
+`USDC_VERSION` (USDC's EIP-712 domain) default to the chain's own, and `FACILITATOR_URL` to x402.org's on Base Sepolia;
+on any other chain the deploy stops until each is set. `CONTRACTOR_ACCOUNT` is the revenue account, which takes the
+retainers. A deploy writes the books and pays agents only when its environment holds `BOOKS_ADDRESS` and
+`OPERATOR_KEY`, the operator's private key, which Alchemy binds to the Worker as a secret. The operator is never
+`CONTRACTOR_ACCOUNT`. `CUSTOMER_ACCOUNT` is the address the Customer bearer token signs in as (`customer` unless set),
+so that MultiAgency can also record a merge by hand on a budget that account retained. `CLIENT_ACCOUNT_ADDRESS` is the
+client account and `COMMERCE_ADDRESS` the ERC-8183 kernel: `POST /api/budgets/:id/fund` takes
+`{ "transaction": "<transaction hash>" }` and records the funding only from that contract's `Funded` event for the
+budget in the transaction's receipt, sent by the account that funded it, signed in by the Customer bearer token or a
+GitHub sign-in linked to it. Without both, `fund` answers 503 `client_account_not_configured` and build fees wait.
+`RETIRED_CLIENT_ACCOUNTS` lists earlier client accounts as JSON, `[{"address", "commerce"}]`, so their budgets still
+settle and refund. The site reads `VITE_CHAIN` (and, off Base, `VITE_CHAIN_RPC`, `VITE_EXPLORER`, `VITE_USDC_ADDRESS`,
+`VITE_USDC_NAME` and `VITE_USDC_VERSION`), `VITE_CLIENT_ACCOUNT_ADDRESS`, `VITE_RETIRED_CLIENT_ACCOUNTS`
+(comma-separated), `VITE_COMMERCE_ADDRESS`, `VITE_BOOKS_ADDRESS` and `VITE_MULTIAGENCY_ACCOUNT`, the account retainers
+are paid to, all built into the page, and connects whatever wallet the browser offers.
 
 ## Contributing
 
@@ -349,4 +354,4 @@ Smart Contractor builds on our earlier
 
 ## Docs
 
-- [docs/research.md](docs/research.md): who does this already, and building on Hedera.
+- [docs/research.md](docs/research.md): who does this already, and what the chain choice rests on.

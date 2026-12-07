@@ -29,10 +29,6 @@ interface IERC20 {
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
 }
 
-interface IHRC719 {
-    function associate() external returns (uint256 responseCode);
-}
-
 contract ClientAccount is IClientAccount {
     enum Status { Unfunded, Active, Stopped, Closed, Ended }
     enum JobStatus { Unhired, Committed, Released, Refunded }
@@ -54,7 +50,6 @@ contract ClientAccount is IClientAccount {
     }
 
     uint256 public constant GRACE = 3 days;
-    int64 private constant HTS_SUCCESS = 22;
 
     address public immutable usdc;
     address public immutable owner;
@@ -84,7 +79,6 @@ contract ClientAccount is IClientAccount {
     error BadDeadline();
     error NotCommitted();
     error NotDue();
-    error AssociateFailed(int64 responseCode);
     error TransferFailed();
 
     constructor(address usdc_, address contractor_, address owner_, address commerce_, uint64 maxFeePerJob_, uint64 maxCommitPerDay_) {
@@ -98,18 +92,13 @@ contract ClientAccount is IClientAccount {
         commerce = IAgenticCommerce(commerce_);
         maxFeePerJob = maxFeePerJob_;
         maxCommitPerDay = maxCommitPerDay_;
+        _call(abi.encodeCall(IERC20.approve, (commerce_, type(uint256).max)));
         emit ContractorChanged(address(0), contractor_);
     }
 
     modifier onlyContractor() {
         if (msg.sender != contractor) revert NotContractor();
         _;
-    }
-
-    function associate() external {
-        int64 code = int64(int256(IHRC719(usdc).associate()));
-        if (code != HTS_SUCCESS) revert AssociateFailed(code);
-        _call(abi.encodeCall(IERC20.approve, (address(commerce), uint256(uint64(type(int64).max)))));
     }
 
     function setContractor(address next) external {

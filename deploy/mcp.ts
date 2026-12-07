@@ -1,7 +1,7 @@
 // spec/index.md, "Story: Reach the Contractor over HTTP"
 import * as generated from "../gen/index.ts";
 import { StandardJsonSchemas } from "../gen/index.effect.vibe";
-import { TRANSACTION_ID } from "../src/hedera/mirror.ts";
+import { TRANSACTION_HASH } from "../src/chain/rpc.ts";
 import { logError } from "./logged.ts";
 
 type Endpoint = (typeof generated.instances.Endpoint)[number];
@@ -44,8 +44,8 @@ const FROM_CHAIN: Partial<Record<string, string>> = { fund: "Funded", stop: "Sto
 
 const accountTransaction = (does: string) => ({
   ...jsonSchema(StandardJsonSchemas.TxId),
-  pattern: TRANSACTION_ID.source,
-  description: `The Hedera transaction id of the client account's \`${does}\` call for this budget, e.g. 0.0.1234@1700000000.000000000.`,
+  pattern: TRANSACTION_HASH.source,
+  description: `The hash of the client account's \`${does}\` transaction for this budget, 0x and 64 lowercase hex digits.`,
 });
 
 interface Variant {

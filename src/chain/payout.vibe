@@ -1,0 +1,46 @@
+// spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
+import type { Lane } from "./lane.ts"
+import { PAYOUT_GAS, payoutData, payoutShows } from "./calls.ts"
+
+export interface Payout {
+  readonly to: string
+  readonly cents: number
+}
+
+export interface Signed extends Payout {
+  readonly transaction: string
+}
+
+export type Outcome = "paid" | "failed" | "pending"
+
+export error Unreachable { reason: string }
+
+export error NotAnAddress { account: string }
+
+export interface Payer {
+  sign(payout: Payout): Signed!(Unreachable | NotAnAddress)
+  send(signed: Signed): Outcome!Unreachable
+}
+
+export interface PayerConfig {
+  readonly USDC_ADDRESS: string
+  readonly CONTRACTOR_ACCOUNT: string
+}
+
+export function chainPayer(config: PayerConfig, lane: Lane | undefined): Payer | undefined {
+  if (lane === undefined) return undefined
+  const { USDC_ADDRESS, CONTRACTOR_ACCOUNT } = config
+  const ask = <A>(run: () => Promise<A>) => tryPromise({ try: run, catch: (error) => new Unreachable({ reason: String(error) }) })
+  return {
+    effect sign(payout) {
+      const data = try orDie(Effect.try(() => payoutData(CONTRACTOR_ACCOUNT, payout.to, payout.cents)))
+      if (data === undefined) throw new NotAnAddress({ account: payout.to })
+      const { transaction } = try ask(() => lane.sign({ to: USDC_ADDRESS, data, gas: PAYOUT_GAS, settles: true, shows: payoutShows(USDC_ADDRESS, CONTRACTOR_ACCOUNT, payout.to, payout.cents) }))
+      return { ...payout, transaction }
+    },
+    effect send(signed) {
+      const outcome = try ask(() => lane.landed(signed.transaction))
+      return outcome === "done" ? "paid" : outcome === "pending" ? "pending" : "failed"
+    },
+  }
+}

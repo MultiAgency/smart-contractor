@@ -1,7 +1,7 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Check, Icon } from "./alive.tsx";
 import { type Sent, describe } from "./books.ts";
-import { hashscan } from "./config.ts";
+import { explorer } from "./config.ts";
 import { bullets, keyedLines, plain, section, terms } from "./github.ts";
 import { Link } from "./router.tsx";
 import { Money } from "./ui.tsx";
@@ -109,7 +109,7 @@ export function Lifecycle({ work, log }: { readonly work: Work; readonly log: re
   const { issue, job, number } = work;
   const txLink = (type: string) => {
     const tx = log.find((sent) => sent.event.type === type && sent.event.job === number)?.event.tx;
-    return tx === undefined ? undefined : hashscan.transaction(tx);
+    return tx === undefined ? undefined : explorer.transaction(tx);
   };
   const hired = job !== undefined && job.status !== "Unhired";
   const done: Record<(typeof stepNames)[number], { readonly done: boolean; readonly href?: string }> = {
@@ -237,7 +237,7 @@ export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly
           {reward !== undefined && <span className="text-sm text-muted-foreground">USDC · {kind} job{kind === undefined ? "" : `, due ${terms(kind).days} days after the claim`}</span>}
           {reward === undefined && <span className="text-sm text-muted-foreground">No reward posted by the Contractor</span>}
         </p>
-        {job !== undefined && job.agent !== "" && <p className="text-sm text-muted-foreground">Agent <a className="font-mono text-foreground underline underline-offset-4" href={hashscan.account(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></p>}
+        {job !== undefined && job.agent !== "" && <p className="text-sm text-muted-foreground">Agent <a className="font-mono text-foreground underline underline-offset-4" href={explorer.address(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></p>}
       </div>
       <Lifecycle work={work} log={log} />
       <div className="flex flex-wrap gap-2">
@@ -258,7 +258,7 @@ export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly
               {[...events].reverse().map(({ sent, position }) => (
                 <li key={position} className="flex flex-wrap items-baseline gap-x-2">
                   <span>{describe(sent)}</span>
-                  {sent.event.tx !== undefined && <a className="font-mono text-xs text-muted-foreground underline underline-offset-4" href={hashscan.transaction(sent.event.tx)} target="_blank" rel="noreferrer">HashScan</a>}
+                  {sent.event.tx !== undefined && <a className="font-mono text-xs text-muted-foreground underline underline-offset-4" href={explorer.transaction(sent.event.tx)} target="_blank" rel="noreferrer">Transaction</a>}
                 </li>
               ))}
             </ol>

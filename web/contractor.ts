@@ -1,36 +1,23 @@
+import { Effect } from "effect";
 import { config, toUnits } from "./config.ts";
-import type { Wallet } from "./hedera.ts";
-import { type PaymentRequirements, paymentHeaders, paymentRequired, settledTransactionId, settlement } from "./x402.ts";
+import type { Wallet } from "./wallet.ts";
+import { type PaymentRequirements, paymentHeaders, paymentRequired, settlement } from "./x402.ts";
 
 export type { PaymentRequirements } from "./x402.ts";
 
-import { type ContractCall, fundingRefusal, refundRefusal, stopCall } from "../src/hedera/calls.ts";
+import { type ContractCall, fundingRefusal, refundRefusal, stopCall } from "../src/chain/calls.ts";
+import { TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
+import { confirmed } from "../src/chain/confirmed.vibe";
 
-export type { ContractCall } from "../src/hedera/calls.ts";
+export type { ContractCall } from "../src/chain/calls.ts";
 export { budgetId, isoWeek, parseRepository, type Repository } from "../src/github/repository.ts";
-import { type Repository, budgetId, legacyBudgetId } from "../src/github/repository.ts";
+import type { Repository } from "../src/github/repository.ts";
 
-export async function currentBudget<T extends { readonly budget?: { readonly retainer?: number } } | { readonly kind: "hidden" }>(repository: Repository, date: Date, read: (id: string) => Promise<T | undefined>): Promise<{ readonly id: string; readonly body: T | undefined }> {
-  const legacy = legacyBudgetId(repository, date);
-  const id = budgetId(repository, date);
-  const current = read(id);
-  current.catch(() => undefined);
-  const old = legacy === undefined ? undefined : await read(legacy).catch(() => undefined);
-  return legacy !== undefined && old !== undefined && "budget" in old && (old.budget?.retainer ?? 0) > 0 ? { id: legacy, body: old } : { id, body: await current };
-}
-
-const budgetBody = async (id: string) => {
-  const read = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin" }).catch(() => undefined);
-  return read?.ok ? ((await read.json().catch(() => undefined)) as { readonly budget?: { readonly retainer?: number; readonly funded?: number } } | undefined) : undefined;
-};
-
-export const currentBudgetId = async (repository: Repository, date: Date): Promise<string> => (await currentBudget(repository, date, budgetBody)).id;
+const BALANCE_OF = "0x70a08231";
 
 export async function usdcBalance(account: string): Promise<number | undefined> {
-  const read = await fetch(`${config.network.mirror}/api/v1/accounts/${encodeURIComponent(account)}/tokens?token.id=${config.network.usdc}`).catch(() => undefined);
-  const body = read?.ok ? ((await read.json().catch(() => undefined)) as { readonly tokens?: readonly { readonly balance?: number }[] } | undefined) : undefined;
-  const balance = body?.tokens?.[0]?.balance;
-  return balance === undefined ? undefined : balance / 10 ** config.usdcDecimals;
+  const answer = await rpc(config.chain.rpc).call(config.usdc.address, `${BALANCE_OF}${account.slice(2).padStart(64, "0")}`).catch(() => undefined);
+  return answer === undefined || answer === "0x" ? undefined : Number(BigInt(answer)) / 10 ** config.usdcDecimals;
 }
 
 const budgetPath = (id: string, step: string) => `/api/budgets/${encodeURIComponent(id)}/${step}`;
@@ -43,33 +30,40 @@ async function refusal(response: Response, what: string): Promise<Error> {
 const postJson = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), credentials: "same-origin" });
 
+const postConfirmed = (path: string, body: unknown, headers: Record<string, string> = {}) => Effect.runPromise(confirmed(() => postJson(path, body, headers)));
+
+export const confirming = `Waiting for ${config.chain.name} to confirm it, about two minutes`;
+
 export function retainerMismatch(asked: PaymentRequirements): string | undefined {
   if (config.multiAgencyAccount === "") return "No MultiAgency account is configured to pay the retainer to";
   const expected = {
     amount: toUnits(config.retainer.usdc).toString(),
-    asset: config.network.usdc,
+    asset: config.usdc.address,
     payTo: config.multiAgencyAccount,
-    feePayer: config.network.facilitator.feePayer,
+    name: config.usdc.name,
+    version: config.usdc.version,
   };
-  const actual = { amount: asked.amount, asset: asked.asset, payTo: asked.payTo, feePayer: asked.extra?.feePayer };
+  const actual = { amount: asked.amount, asset: asked.asset.toLowerCase(), payTo: asked.payTo.toLowerCase(), name: asked.extra?.name, version: asked.extra?.version };
   const wrong = (Object.keys(expected) as (keyof typeof expected)[]).filter((field) => actual[field] !== expected[field]);
   return wrong.length === 0 ? undefined : `Refusing to sign: the retainer asked for ${wrong.map((field) => `${field} ${String(actual[field])}, not ${expected[field]}`).join("; ")}`;
 }
 
-export async function payRetainer(wallet: Wallet, id: string): Promise<string> {
-  const { signPayment } = await import("./hedera.ts");
+export async function payRetainer(wallet: Wallet, id: string, onSigned: () => void): Promise<string | undefined> {
+  const { signPayment } = await import("./wallet.ts");
   const body = { amount: Number(toUnits(config.retainer.usdc)) };
   const asked = await postJson(budgetPath(id, "retain"), body);
   if (asked.status !== 402) throw await refusal(asked, "The retainer route is not taking payments yet");
   const required = await paymentRequired(asked);
-  const accepted = required?.accepts.find((option) => option.scheme === "exact" && option.network === config.network.caip2 && option.asset === config.network.usdc);
-  if (required === undefined || accepted === undefined) throw new Error(`The Contractor asked for no payment on ${config.network.caip2}`);
+  const accepted = required?.accepts.find((option) => option.scheme === "exact" && option.network === config.chain.caip2 && option.asset.toLowerCase() === config.usdc.address);
+  if (required === undefined || accepted === undefined) throw new Error(`The Contractor asked for no payment on ${config.chain.name}`);
   const mismatch = retainerMismatch(accepted);
   if (mismatch !== undefined) throw new Error(mismatch);
   const signed = await signPayment(wallet, accepted);
-  const paid = await postJson(budgetPath(id, "retain"), body, paymentHeaders(required, accepted, signed));
+  onSigned();
+  const paid = await postConfirmed(budgetPath(id, "retain"), body, paymentHeaders(required, accepted, signed));
   if (!paid.ok) throw await refusal(paid, "The retainer was not recorded");
-  return settledTransactionId(settlement(paid), signed.transactionId);
+  const paidIn = settlement(paid)?.transaction?.toLowerCase();
+  return paidIn !== undefined && TRANSACTION_HASH.test(paidIn) ? paidIn : undefined;
 }
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
@@ -81,13 +75,13 @@ async function budgetKey(id: string): Promise<string> {
 }
 
 export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number, goal: string, onSigned: (call: ContractCall, transactionId: string) => void): Promise<string> {
-  const { executeCall } = await import("./hedera.ts");
-  if (config.clientAccountContract === "") throw new Error("No client account contract is configured to fund");
+  const { executeCall } = await import("./wallet.ts");
+  if (config.clientAccountAddress === "") throw new Error("No client account contract is configured to fund");
   const units = toUnits(usdc);
   const answer = await postJson(budgetPath(id, "funding"), { repository, account: wallet.account, amount: units.toString(), ...(goal.trim() === "" ? {} : { goal: goal.trim() }) });
   if (!answer.ok) throw await refusal(answer, "The Contractor has no funding calls for this budget");
   const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
-  const expected = { usdc: config.network.usdc, account: config.clientAccountContract, ...(config.clientAccountAddress === "" ? {} : { accountAddress: config.clientAccountAddress }), budgetKey: await budgetKey(id), units };
+  const expected = { usdc: config.usdc.address, account: config.clientAccountAddress, budgetKey: await budgetKey(id), units };
   const refused = fundingRefusal(calls, expected, Math.floor(Date.now() / 1000));
   if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
   let funded = "";
@@ -109,7 +103,7 @@ export async function heldFor(id: string): Promise<Held> {
   const answer = await fetch(budgetPath(id, "refunds"), { credentials: "same-origin" });
   if (!answer.ok) throw await refusal(answer, "What the client account holds could not be read");
   const { account, active = false, calls } = (await answer.json()) as { readonly account?: string; readonly active?: boolean; readonly calls: readonly ContractCall[] };
-  const known = config.clientAccountContract === "" ? [] : [config.clientAccountContract, ...config.retiredClientAccounts];
+  const known = config.clientAccountAddress === "" ? [] : [config.clientAccountAddress, ...config.retiredClientAccounts];
   if (account === undefined || !known.includes(account)) {
     if (calls.length > 0) throw new Error(`Refusing to sign: the calls are for ${account ?? "no"} client account, not one this site knows`);
     return { active: false, calls };
@@ -120,24 +114,24 @@ export async function heldFor(id: string): Promise<Held> {
 }
 
 export async function payBack(wallet: Wallet, calls: readonly ContractCall[], onSigned: (call: ContractCall, transactionId: string) => void): Promise<void> {
-  const { executeCall } = await import("./hedera.ts");
+  const { executeCall } = await import("./wallet.ts");
   for (const call of calls) onSigned(call, await executeCall(wallet, call));
 }
 
 export async function recordFunding(id: string, transaction: string): Promise<void> {
-  const recorded = await postJson(budgetPath(id, "fund"), { transaction });
+  const recorded = await postConfirmed(budgetPath(id, "fund"), { transaction });
   if (!recorded.ok) throw await refusal(recorded, `Funded in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);
 }
 
 // spec/index.md, "Story: Get back what is not spent"
 export async function signStop(wallet: Wallet, id: string, account: string, customer: string): Promise<string> {
   if (wallet.account !== customer) throw new Error(`Refusing to sign: ${wallet.account} is not the budget's customer, ${customer}, whose stop alone stops it`);
-  const { executeCall } = await import("./hedera.ts");
+  const { executeCall } = await import("./wallet.ts");
   return executeCall(wallet, stopCall(account, await budgetKey(id)));
 }
 
 export async function recordStop(id: string, transaction: string): Promise<void> {
-  const recorded = await postJson(budgetPath(id, "stop"), { transaction });
+  const recorded = await postConfirmed(budgetPath(id, "stop"), { transaction });
   if (!recorded.ok) throw await refusal(recorded, `Stopped in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);
 }
 
@@ -153,12 +147,12 @@ export async function githubLink(): Promise<{ readonly login: string; readonly a
 }
 
 export async function linkAccount(wallet: Wallet): Promise<void> {
-  const { signMessage } = await import("./hedera.ts");
+  const { signMessage } = await import("./wallet.ts");
   const asked = await postJson("/api/link/challenge", { account: wallet.account });
   if (!asked.ok) throw await refusal(asked, "No challenge to sign");
   const { challenge } = (await asked.json()) as { readonly challenge: string };
-  const signed = await signMessage(wallet, challenge);
-  const linked = await postJson("/api/link", { account: wallet.account, challenge, ...signed });
+  const signature = await signMessage(wallet, challenge);
+  const linked = await postJson("/api/link", { account: wallet.account, challenge, signature });
   if (!linked.ok) throw await refusal(linked, "The link was refused");
 }
 

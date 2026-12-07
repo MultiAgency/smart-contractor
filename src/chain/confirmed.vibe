@@ -1,0 +1,24 @@
+// spec/index.md, "Story: Pay the retainer"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Get back what is not spent"
+const UNCONFIRMED: readonly string[] = ["payment_unconfirmed", "funding_unconfirmed", "stop_unconfirmed"]
+const WAIT = "5 seconds"
+const WAITS = 72
+
+export error Unconfirmed { answer: Response }
+
+export error Unanswered { reason: string }
+
+effect function answered(ask: () => Promise<Response>) {
+  const answer = try tryPromise({ try: ask, catch: (error) => new Unanswered({ reason: String(error) }) })
+  if (answer.status !== 503) return answer
+  const body = try tryPromise({ try: () => answer.clone().json() as Promise<{ readonly error?: unknown }>, catch: (error) => new Unanswered({ reason: String(error) }) })
+  if (typeof body.error === "string" && UNCONFIRMED.includes(body.error)) throw new Unconfirmed({ answer })
+  return answer
+}
+
+export effect function confirmed(ask: () => Promise<Response>) {
+  const answer = retry(answered(ask), { schedule: Schedule.spaced(WAIT), times: WAITS, while: (error) => error._tag === "Unconfirmed" }) catch effect (error) => match (error) {
+    when Unconfirmed: error.answer;
+    default: throw error;
+  }
+  return answer
+}

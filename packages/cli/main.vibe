@@ -9,7 +9,7 @@ import { type ContractorApi, ContractorApiFromEnv, NoBearer, NotRetained, sendSt
 import { Nvidia } from "../../src/github/prove.vibe"
 import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
 import { GitHubFromApp, NoBundle, Unsaved, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "./commands.vibe"
-import { BadAddress, NoDeployerKey, NotDeployed, deployClientAccount } from "./client-account.vibe"
+import { BadAddress, NoChain, NoDeployerKey, NotDeployed, deployClientAccount } from "./client-account.vibe"
 
 const repository = Argument.String("repository")
 const json = Flag.withDefault(Flag.Boolean("json"), false)
@@ -114,9 +114,10 @@ const deployClientAccountCommand = Command.make("deploy-client-account", { contr
     try Console.log(JSON.stringify(try deployClientAccount(config.contractor, config.owner), null, 2))
   }
   deploy catch effect (error) => match (error) {
-    when NoDeployerKey: throw new CliError.UserError({ cause: error, userMessage: "deploy-client-account needs CLIENT_ACCOUNT_DEPLOYER_KEY in .env: the ECDSA key of a funded testnet account, which pays for the deployment" });
+    when NoDeployerKey: throw new CliError.UserError({ cause: error, userMessage: "deploy-client-account needs CLIENT_ACCOUNT_DEPLOYER_KEY in .env: the private key of a funded account on the chain, which pays for the deployment" });
+    when NoChain: throw new CliError.UserError({ cause: error, userMessage: `deploy-client-account needs ${error.variable} in .env: CHAIN_RPC is the chain's JSON-RPC endpoint, USDC_ADDRESS its USDC contract` });
     when BadAddress: throw new CliError.UserError({ cause: error, userMessage: `${error.flag} is not an EVM address: ${error.address}` });
-    when NotDeployed: throw new CliError.UserError({ cause: error, userMessage: `the ERC-8183 kernel and the client account were not both deployed and associated: ${error.reason}` });
+    when NotDeployed: throw new CliError.UserError({ cause: error, userMessage: `the ERC-8183 kernel, the client account and the books were not all deployed: ${error.reason}` });
     default: throw error;
   }
 })

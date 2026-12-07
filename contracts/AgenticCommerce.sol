@@ -43,13 +43,7 @@ interface IERC20Transfers {
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
 }
 
-interface IHRC719Associate {
-    function associate() external returns (uint256 responseCode);
-}
-
 contract AgenticCommerce is IAgenticCommerce {
-    int64 private constant HTS_SUCCESS = 22;
-
     address public immutable paymentToken;
     uint256 public jobCounter;
     mapping(uint256 => Job) private jobs;
@@ -67,17 +61,11 @@ contract AgenticCommerce is IAgenticCommerce {
     error NotExpired();
     error PastExpiry();
     error HooksUnsupported();
-    error AssociateFailed(int64 responseCode);
     error TransferFailed();
 
     constructor(address paymentToken_) {
         if (paymentToken_ == address(0)) revert BadConfig();
         paymentToken = paymentToken_;
-    }
-
-    function associate() external {
-        int64 code = int64(int256(IHRC719Associate(paymentToken).associate()));
-        if (code != HTS_SUCCESS) revert AssociateFailed(code);
     }
 
     function createJob(address provider, address evaluator, uint256 expiredAt, string calldata description, address hook) external returns (uint256 jobId) {

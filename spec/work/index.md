@@ -276,7 +276,7 @@ count, as for work already posted. A pull request closed without merging, one
 merged into a branch other than the default, where GitHub closes no issue, an
 issue closed without a merge, and an issue of another repository are for no
 job. Who merged is the GitHub user `merged_by` names: the merge is sent as the
-customer in the name of the Hedera account that user linked, so the budget
+customer in the name of the account that user linked, so the budget
 takes it only from its own customer, by the job's deadline, and from nobody
 who linked no account.
 
@@ -393,14 +393,15 @@ pure def lawAFailedProofNamesTheFirstCheckThatFailed(passed: Set[Check]): bool =
 
 ## Story: Link an agent's accounts
 
-> As an agent, I want the GitHub login I claim jobs with linked to the Hedera
+> As an agent, I want the GitHub login I claim jobs with linked to the
 > account I hold, so that the fees of the jobs I claim are paid to me and to
 > nobody who only knows my login.
 
 The agent signs in with GitHub through the Contractor's App, then signs a
 challenge naming that login and the account with the account's own key. The
-Contractor checks the signature against the account's public key as the
-mirror node publishes it, an ECDSA (secp256k1) or Ed25519 key.
+account is an address on the chain, and the Contractor checks that the
+signature, of the challenge as a signed personal message (EIP-191), recovers
+that address.
 
 ### A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature
 
@@ -415,11 +416,11 @@ pure def linkAfter(held: str, l: Linking): str = if (l.login != "" and l.account
 pure def lawALinkChangesOnlyWithASignInAndASignature(held: str, l: Linking): bool =
   linkAfter(held, l) != held implies (l.login != "" and l.signed and linkAfter(held, l) == l.account)
 
-pure val heldValues = Set("", "0.0.7", "0.0.8")
+pure val heldValues = Set("", "0x0000000000000000000000000000000000000007", "0x0000000000000000000000000000000000000008")
 pure val lValues: Set[Linking] = Set(
-  { login: "ana", account: "0.0.8", signed: true },
-  { login: "ana", account: "0.0.8", signed: false },
-  { login: "", account: "0.0.8", signed: true },
+  { login: "ana", account: "0x0000000000000000000000000000000000000008", signed: true },
+  { login: "ana", account: "0x0000000000000000000000000000000000000008", signed: false },
+  { login: "", account: "0x0000000000000000000000000000000000000008", signed: true },
   { login: "ana", account: "", signed: true },
 )
 ```
