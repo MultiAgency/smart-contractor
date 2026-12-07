@@ -249,8 +249,8 @@ export function dependenciesRead(snapshot: Snapshot, most: number | undefined): 
  * The repository's signals, read on its default branch, as candidates not already posted, `contractor` being the
  * Contractor's account, and the releases and advisories of every dependency or, with `most`, of the first `most` only.
  */
-export effect function found(slug: Slug, labels: readonly string[], contractor: string | undefined, most: number | undefined) {
-  const snapshot = try readRepository(slug, contractor)
+export effect function found(slug: Slug, labels: readonly string[], contractors: readonly string[], most: number | undefined) {
+  const snapshot = try readRepository(slug, contractors)
   const named = dependenciesRead(snapshot, most)
   const published = try publishedVersions(named.read)
   const advisories = try advisoriesOf(published)

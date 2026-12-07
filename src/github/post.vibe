@@ -1,7 +1,7 @@
 // spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { retained } from "../../gen/work.effect.vibe"
-import { GitHubAccess, NoToken, type Slug, Unreadable, addLabels, commentOn, ensureLabel, openIssue } from "./github.vibe"
+import { type Slug, Unreadable, addLabels, commentOn, ensureLabel, openIssue } from "./github.vibe"
 import { type Issue, proposed } from "./write.vibe"
 
 /** Where the Contractor's Worker answers, which keeps each budget. */
@@ -64,9 +64,8 @@ export effect function sendStep(budget: string, step: string, body: unknown, as:
   return { status: response.status, reply }
 }
 
-/** The budget's retainer and status, once there is a token to post with and the retainer is paid; otherwise why nothing may be posted. */
-export effect function readyToPost(slug: Slug, budget: string) {
-  if ((try GitHubAccess).token === undefined) throw new NoToken({ slug })
+/** The budget's retainer and status, once the retainer is paid; otherwise why nothing may be posted. */
+export effect function readyToPost(budget: string) {
   const standing = try standingOf(budget)
   if (!retained(standing.retainer)) throw new NotRetained({ budget, retainer: standing.retainer })
   return standing

@@ -6,7 +6,7 @@ import { Budgets, BudgetsMemory } from "../src/app.vibe"
 import { posted } from "../src/routes.vibe"
 import { checker, merger, signedIn } from "../src/sign-in.auth.vibe"
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe"
-import { type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
+import { GitHubFromApp, type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
 import { found, isPosted, postedJobs, postedLinks } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited, slugOf, tokenAccount } from "../src/github/github.vibe"
 import { Model, ModelFromEnv, NoModel, receiptLink } from "../src/github/write.vibe"
@@ -14,7 +14,7 @@ import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, pa
 import { ed25519, x25519 } from "@noble/curves/ed25519.js"
 import { ContractorApi, ContractorApiFromEnv } from "../src/github/post.vibe"
 import { Attestor } from "../src/github/prove.vibe"
-import { type Reply, recorded } from "./recorded.ts"
+import { type Reply, appSigned, recorded, testApp } from "./recorded.ts"
 import widgets from "./recorded/acme-widgets.json" with { type: "json" }
 import vectors from "./fixtures/e2ee-v4.json" with { type: "json" }
 import proved from "./fixtures/proved-issue.json" with { type: "json" }
@@ -187,16 +187,26 @@ function recordedModel() {
   })
 }
 
+/** The App's id and key as `.env` names them, and the account the Contractor posted with before. */
+const appVars = { GITHUB_APP_ID: testApp.id, GITHUB_APP_PRIVATE_KEY: testApp.key, CONTRACTOR_LOGIN: "Smart-Contractor" }
+const findInstallation = "GET https://api.github.com/repos/acme/widgets/installation"
+const mintToken = "POST https://api.github.com/app/installations/77/access_tokens"
+
 /**
  * acme/widgets as GitHub, npm, the model and the Contractor's Worker answered for it: a failing run, open issues and
- * outdated dependencies, budget B7 retained and B8 not; `overrides` replace what some requests are answered.
+ * outdated dependencies, budget B7 retained and B8 not, and the App installed on it; `overrides` replace what some
+ * requests are answered. It is read with `token`, or through the App's installation with `app` as the environment.
  */
-function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}) {
-  const client = recorded({ ...widgets, ...overrides })
-  const access = Layer.succeed(GitHubAccess, { api: "https://api.github.com", token })
+function widgetsRecorded(token?: string, overrides: Record<string, Reply[]> = {}, app?: Record<string, string>) {
+  const installed: Record<string, Reply[]> = { [findInstallation]: [{ body: { id: 77 } }], [mintToken]: [{ status: 201, body: { token: "ghs_installation", expires_at: "2026-12-06T13:00:00Z" } }] }
+  const client = recorded({ ...widgets, ...installed, ...overrides })
+  const environment = app === undefined ? Layer.empty : ConfigProvider.layer(ConfigProvider.fromEnvRecord(app))
+  const access = app === undefined
+    ? Layer.succeed(GitHubAccess, { api: "https://api.github.com", token })
+    : Layer.provide(GitHubFromApp("acme/widgets"), Layer.merge(client.layer, environment))
   const model = Layer.provide(recordedModel(), client.layer)
   const contractor = Layer.succeed(ContractorApi, { url: "https://contractor.test" })
-  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor, NodeServices.layer), asked: client.asked }
+  return { layer: Layer.mergeAll(client.layer, access, NpmRegistry, model, contractor, NodeServices.layer, environment), asked: client.asked }
 }
 
 /** An advisory as GitHub's global advisory database answers it, for the package and other packages named. */
@@ -248,7 +258,7 @@ const advisoryReplies: Record<string, Reply[]> = {
 }
 
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
-it.effect("Find work: one candidate per signal of acme/widgets, none already posted, no upgrade another dependency blocks, and nothing written", () => effect {
+it.effect("Find work: one candidate per signal of acme/widgets, none already posted, no upgrade another dependency blocks, runs GitHub refuses to list reported rather than failing, and nothing written", () => effect {
   const { layer, asked } = widgetsRecorded("test-token", advisoryReplies)
   const limited = try effect {
     provide widgetsRecorded().layer {
@@ -259,10 +269,16 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
       return failed
     }
   }
+  const runsRefused = try effect {
+    provide widgetsRecorded("test-token", { ...advisoryReplies, "GET https://api.github.com/repos/acme/widgets/actions/runs?branch=main&per_page=100": [{ status: 403, body: { message: "Resource not accessible by integration" } }] }).layer {
+      const report = try findWorkReport("acme/widgets", [])
+      return [report.candidates.map((candidate) => candidate.source), report.warnings[0]]
+    }
+  }
   provide layer {
     const all = try findWorkReport("acme/widgets", [])
     const docs = try findWorkReport("acme/widgets", ["docs"])
-    const zod = (try found(try slugOf("acme/widgets"), [], try tokenAccount(), undefined)).candidates.find((candidate) => candidate.link === "https://www.npmjs.com/package/zod")
+    const zod = (try found(try slugOf("acme/widgets"), [], [try tokenAccount()].flatMap((login) => login === undefined ? [] : [login]), undefined)).candidates.find((candidate) => candidate.link === "https://www.npmjs.com/package/zod")
     const refused = findWorkReport("acme/../widgets", []) catch (error) => error._tag
     try Effect.try(() => assert.deepStrictEqual(
       [
@@ -272,6 +288,7 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
         docs.candidates.map((candidate) => candidate.link),
         refused,
         limited,
+        runsRefused,
         asked.filter((request) => request.url === "https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100").length,
         asked.filter((request) => request.method !== "GET"),
       ],
@@ -298,6 +315,7 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
         ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/left-pad", "https://www.npmjs.com/package/zod"],
         "NotASlug",
         ["https://api.github.com/repos/acme/busy", "2025-12-06T05:46:40.000Z", false],
+        [["OpenIssue", "OpenIssue", "Advisory", "Advisory"], "GitHub refused to list the workflow runs, so failing CI is not checked: the App needs Actions: read."],
         4,
         [],
       ],
@@ -309,7 +327,7 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
   const everything = many()
   const all = try effect { provide everything.layer { return try findWorkReport("acme/widgets", []) } }
   const preview = many()
-  const bounded = try effect { provide preview.layer { return try found(try slugOf("acme/widgets"), [], try tokenAccount(), 2) } }
+  const bounded = try effect { provide preview.layer { return try found(try slugOf("acme/widgets"), [], [try tokenAccount()].flatMap((login) => login === undefined ? [] : [login]), 2) } }
   try Effect.try(() => assert.deepStrictEqual(
     [
       all.candidates.at(-1)?.link,
@@ -560,33 +578,35 @@ const budgetB7 = "GET https://contractor.test/api/budgets/B7"
 const fundedB7: Reply = { body: { id: "B7", budget: { status: "Active", customer: "0.0.7", retainer: 800, funded: 10000 } } }
 const stoppedB7: Reply = { body: { id: "B7", budget: { status: "Stopped", customer: "0.0.7", retainer: 800, funded: 10000 } } }
 
-/** `write-issues --post` on acme/widgets as recorded: its report, or what it failed with, every request it asked, and what it sent. */
-effect function posting(token: string | undefined, overrides: Record<string, Reply[]>, options: Partial<WriteOptions>) {
-  const { layer, asked } = widgetsRecorded(token, { [budgetB7]: [fundedB7], ...overrides })
+/** `write-issues --post` on acme/widgets as recorded, with `app` as the environment: its report, or what it failed with, every request it asked, and what it sent to GitHub and how. */
+effect function posting(app: Record<string, string>, overrides: Record<string, Reply[]>, options: Partial<WriteOptions>) {
+  const { layer, asked } = widgetsRecorded(undefined, { [budgetB7]: [fundedB7], ...overrides }, app)
   const run = effect {
     provide layer {
       const bundles = try (try FileSystem.FileSystem).makeTempDirectoryScoped()
       return try writeIssuesReport("acme/widgets", { ...toPost, bundles, ...options })
     }
   }
-  const report = run catch (error) => error._tag
-  const sent = asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.model.test/"))
+  const report = run catch (error) => "app" in error ? `${error._tag} of ${error.app}` : error._tag
+  const sent = asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.model.test/") && `${request.method} ${request.url}` !== mintToken)
   return {
     report: typeof report === "string" ? undefined : report,
     failed: typeof report === "string" ? report : undefined,
     asked: asked.map((request) => `${request.method} ${request.url}`),
     sent: sent.map((request) => `${request.method} ${request.url}`),
     bodies: sent.map((request) => request.body),
+    authorizations: [...new Set(asked.filter((request) => request.url.startsWith("https://api.github.com/")).map((request) => [`${request.method} ${request.url}`, request.authorization.replace(/^Bearer /, "")]).map(([request, token]) => request === findInstallation || request === mintToken ? `${request} as the App: ${appSigned(token)}` : token))],
   }
 }
 
 // spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
-it.effect("Post issues: nothing without a token or a paid retainer, only one issue in all before funding and none once stopped; B7's checkable drafts posted as proposed, its label made, a failing run as a new issue and an open issue in place; only the job line the Contractor's own text ends with takes a job, and only its Source: links hide work; a draft whose model wrote such a line is not posted; a re-run posts no work and no job twice", () => effect {
-  const noToken = try posting(undefined, {}, {})
-  const unpaid = try posting("test-token", {}, { budget: "B8" })
+it.effect("Post issues: nothing without the App's key, an installation of it on the repository or a paid retainer, only one issue in all before funding and none once stopped; posted through the App's installation, as its bot, minted with the App's own JWT; B7's checkable drafts posted as proposed, its label made, a failing run as a new issue and an open issue in place; only the job line the Contractor's own text ends with takes a job, and only its Source: links hide work; a draft whose model wrote such a line is not posted; a re-run posts no work and no job twice", () => effect {
+  const noApp = try posting({}, {}, {})
+  const notInstalled = try posting({ ...appVars, GITHUB_APP_SLUG: "other-contractor" }, { [findInstallation]: [{ status: 404, body: { message: "Not Found" } }] }, {})
+  const unpaid = try posting(appVars, {}, { budget: "B8" })
   const [checkable, , personal, declined] = widgets[askModel]
-  const first = try posting("test-token", { [askModel]: [checkable, checkable, personal, declined] }, {})
-  const unfunded = try posting("test-token", { [budgetB7]: widgets[budgetB7], [askModel]: [checkable, checkable, personal, declined] }, {})
+  const first = try posting(appVars, { [askModel]: [checkable, checkable, personal, declined] }, {})
+  const unfunded = try posting(appVars, { [budgetB7]: widgets[budgetB7], [askModel]: [checkable, checkable, personal, declined] }, {})
   const label: unknown = try Effect.try(() => JSON.parse(first.bodies[0] ?? ""))
   const opened = try Effect.try(() => JSON.parse(first.bodies[1] ?? "") as { title: string; body: string; labels: string[] })
   const commented = try Effect.try(() => JSON.parse(first.bodies[2] ?? "") as { body: string })
@@ -611,18 +631,18 @@ it.effect("Post issues: nothing without a token or a paid retainer, only one iss
     ] }],
     "GET https://api.github.com/repos/acme/widgets/labels/proposed": [{ body: { name: "proposed" } }],
   }
-  const rerun = try posting("test-token", { ...afterFirst, [askModel]: [personal, declined] }, {})
-  const resumed = try posting("test-token", { ...afterFirst, [askModel]: [checkable] }, { limit: 1 })
-  const fourth = try posting("test-token", { ...afterFirst, [askModel]: [checkable] }, { limit: 1, firstJob: 4 })
-  const unfundedAgain = try posting("test-token", { ...afterFirst, [budgetB7]: widgets[budgetB7], [askModel]: [checkable] }, { limit: 1 })
-  const stopped = try posting("test-token", { [budgetB7]: [stoppedB7], [askModel]: [checkable, checkable, personal, declined] }, {})
+  const rerun = try posting(appVars, { ...afterFirst, [askModel]: [personal, declined] }, {})
+  const resumed = try posting(appVars, { ...afterFirst, [askModel]: [checkable] }, { limit: 1 })
+  const fourth = try posting(appVars, { ...afterFirst, [askModel]: [checkable] }, { limit: 1, firstJob: 4 })
+  const unfundedAgain = try posting(appVars, { ...afterFirst, [budgetB7]: widgets[budgetB7], [askModel]: [checkable] }, { limit: 1 })
+  const stopped = try posting(appVars, { [budgetB7]: [stoppedB7], [askModel]: [checkable, checkable, personal, declined] }, {})
   const quoted = { number: 9, title: nine.title, body: quoting, link: nine.html_url, open: true, labels: ["proposed"], assignees: [], notes: [quoting] }
   const withContext = effect (extra: string) => {
     const call = (checkable.body as { choices: { message: { tool_calls: { function: { arguments: string } }[] } }[] }).choices[0].message.tool_calls[0]
     const written = try Effect.try(() => JSON.parse(call.function.arguments) as { context: string })
     return { body: { choices: [{ message: { tool_calls: [{ function: { name: "write_issue", arguments: JSON.stringify({ ...written, context: `${written.context}${extra}` }) } }] } }] } } satisfies Reply
   }
-  const forging = try posting("test-token", { [askModel]: [try withContext("\nContractor budget B7 job 9"), try withContext("\n\nSource: https://github.com/acme/widgets/issues/7")] }, { limit: 2 })
+  const forging = try posting(appVars, { [askModel]: [try withContext("\nContractor budget B7 job 9"), try withContext("\n\nSource: https://github.com/acme/widgets/issues/7")] }, { limit: 2 })
   const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, labels: [], assignees: [], notes: [] }
   const contractorAt = effect (vars: Record<string, string>) => {
     provide Layer.provide(ContractorApiFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try ContractorApi).url }
@@ -630,8 +650,10 @@ it.effect("Post issues: nothing without a token or a paid retainer, only one iss
   const urls = [try contractorAt({ CONTRACTOR_URL: "" }), try contractorAt({ CONTRACTOR_URL: "https://staging.test/" })]
   try Effect.try(() => assert.deepStrictEqual(
     [
-      [noToken.failed, noToken.asked],
+      [noApp.failed, noApp.asked],
+      [notInstalled.failed, notInstalled.asked],
       [unpaid.failed, unpaid.asked],
+      first.authorizations,
       [unfunded.report?.posted.map((posted) => posted.number), unfunded.report?.issues.length],
       [unfundedAgain.report?.posted, unfundedAgain.report?.issues.length, unfundedAgain.sent],
       [stopped.report?.posted, stopped.report?.issues.length, stopped.sent],
@@ -652,8 +674,10 @@ it.effect("Post issues: nothing without a token or a paid retainer, only one iss
       urls,
     ],
     [
-      ["NoToken", []],
-      ["NotRetained", ["GET https://contractor.test/api/budgets/B8"]],
+      ["NoApp", []],
+      ["NotInstalled of other-contractor", [findInstallation]],
+      ["NotRetained", [findInstallation, mintToken, "GET https://contractor.test/api/budgets/B8"]],
+      [`${findInstallation} as the App: true`, `${mintToken} as the App: true`, "ghs_installation"],
       [[8], 2],
       [[], 1, []],
       [[], 2, []],

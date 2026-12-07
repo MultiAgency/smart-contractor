@@ -14,8 +14,11 @@ export error Unreadable { url: string; reason: string }
 /** GitHub's GraphQL API refused what the token may not do, or found nothing where it was asked: asking again gets the same answer. */
 export error Refused { url: string; reason: string }
 
-/** Posting needs a token that can write the repository's issues, and none was given. */
-export error NoToken { slug: string }
+/** Posting goes through the GitHub App, and its id or private key is missing or cannot sign. */
+export error NoApp { reason: string }
+
+/** The GitHub App `app` is not installed on the repository, so nothing can be posted there. */
+export error NotInstalled { slug: string; app: string }
 
 /** GitHub did not take an issue, comment or label the Contractor posted to the repository. */
 export error CannotPost { slug: string; url: string; status: number }
@@ -96,6 +99,16 @@ export service GitHubAccess {
   readonly token: string | undefined
 }
 
+/** The GitHub App the Contractor posts as, `GITHUB_APP_SLUG`. */
+export const appSlug = Config.withDefault(Config.String("GITHUB_APP_SLUG"), "general-contractor")
+
+/** The logins the environment names as the Contractor's: the bot of the App `GITHUB_APP_SLUG`, and `CONTRACTOR_LOGIN`, the account it posted with before, if any. */
+export const contractorLogins = effect {
+  const app = try appSlug
+  const login = Option.getOrUndefined(try Config.option(Config.String("CONTRACTOR_LOGIN")))
+  return [`${app}[bot]`, ...(login === undefined || login === "" ? [] : [login])]
+}
+
 /** GitHub's public API, read with `GITHUB_TOKEN` when the environment has one. */
 export const GitHubFromEnv = Layer.effect(GitHubAccess, effect {
   const token = try Config.option(Config.String("GITHUB_TOKEN"))
@@ -147,7 +160,7 @@ effect function post(slug: Slug, url: string, payload: unknown, answered: number
   return response
 }
 
-effect function decoded<S extends Schema.Constraint>(url: string, response: HttpClientResponse.HttpClientResponse, shape: S) {
+export effect function decoded<S extends Schema.Constraint>(url: string, response: HttpClientResponse.HttpClientResponse, shape: S) {
   const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
   return try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
 }
@@ -220,13 +233,12 @@ export function latestRuns(runs: readonly RunReply[]): Run[] {
   return latest
 }
 
-/** The newest comments `contractor` wrote on the repository's issues, by the issue's number; none where its account is unknown. */
-effect function notesBy(base: string, contractor: string | undefined) {
+/** The newest comments the `contractors`, by lowercase login, wrote on the repository's issues, by the issue's number. */
+effect function notesBy(base: string, contractors: readonly string[]) {
   const notes = new Map<number, string[]>()
-  if (contractor === undefined) return { notes, complete: true }
   const comments = try getPages(`${base}/issues/comments?sort=created&direction=desc&per_page=100`, Schema.Array(CommentReply), commentPages)
   for (const comment of comments.values.flat()) {
-    if (comment.user?.login !== contractor) continue
+    if (!contractors.includes((comment.user?.login ?? "").toLowerCase())) continue
     const issue = Number(comment.issue_url.split("/").pop())
     notes.set(issue, [...(notes.get(issue) ?? []), comment.body ?? ""])
   }
@@ -240,22 +252,26 @@ export effect function tokenAccount() {
 }
 
 /**
- * Reads what the Contractor needs of a repository, on its default branch, and what its own account, `contractor`,
- * wrote on the repository's issues; where that account is unknown, nothing counts as its own. Nothing is written.
+ * Reads what the Contractor needs of a repository, on its default branch, and what the `contractors`, by login, wrote
+ * on the repository's issues. Nothing is written.
  */
-export effect function readRepository(slug: Slug, contractor: string | undefined) {
+export effect function readRepository(slug: Slug, contractors: readonly string[]) {
   const access = try GitHubAccess
   const base = `${access.api}/repos/${slug}`
+  const ours = contractors.map((login) => login.toLowerCase())
   const repo = try getJson(base, RepoReply)
   const branch = encodeURIComponent(repo.default_branch)
+  const readRuns = Effect.catchTag(getPages(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply, runPages), "Unreadable", (error) =>
+    error.reason === "status 403" ? Effect.succeed({ values: [], complete: true, refused: true }) : Effect.fail(error))
   const [runs, issues, comments, tree] = try.all [
-    getPages(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply, runPages),
+    readRuns,
     getPages(`${base}/issues?state=all&per_page=100`, Schema.Array(IssueReply), issuePages),
-    notesBy(base, contractor),
+    notesBy(base, ours),
     getJson(`${base}/git/trees/${branch}?recursive=1`, TreeReply),
   ]
   const truncated = tree.truncated === true
   const warnings = [
+    "refused" in runs ? "GitHub refused to list the workflow runs, so failing CI is not checked: the App needs Actions: read." : "",
     runs.complete ? "" : `Read the latest ${runPages * 100} runs only: a workflow that last ran before them is not checked.`,
     issues.complete ? "" : `Read the latest ${issuePages * 100} issues and pull requests only: work posted in an older issue can be found again.`,
     comments.complete ? "" : `Read the latest ${commentPages * 100} comments only: work posted in an older comment can be found again.`,
@@ -285,7 +301,7 @@ export effect function readRepository(slug: Slug, contractor: string | undefined
       open: issue.state === "open",
       labels: issue.labels.map((label) => label.name),
       assignees: (issue.assignees ?? []).map((assignee) => assignee.login),
-      notes: [...(contractor !== undefined && issue.user?.login === contractor ? [issue.body ?? ""] : []), ...(comments.notes.get(issue.number) ?? [])],
+      notes: [...(ours.includes((issue.user?.login ?? "").toLowerCase()) ? [issue.body ?? ""] : []), ...(comments.notes.get(issue.number) ?? [])],
     })),
     paths,
     truncated,
