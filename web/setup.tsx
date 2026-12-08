@@ -3,7 +3,7 @@ import { Check, Coin, Icon, type IconName } from "./alive.tsx";
 import { useAccount } from "./account.ts";
 import { PageTitle } from "./app.tsx";
 import { config, explorer } from "./config.ts";
-import { type Repository, type WorkPreview, budgetId, checkoutSignIn, confirming, fundBudget, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
+import { type Repository, type WorkPreview, budgetId, checkoutSignIn, confirming, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
 import { openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
@@ -208,15 +208,19 @@ export function Setup() {
   const fund = async () => {
     if (wallet === undefined || repo === undefined) return;
     const id = budgetId(repo, new Date());
-    const signed: Transaction[] = fundedIn === undefined ? [] : [{ label: "Fund the budget", id: fundedIn }];
-    setFunding({ kind: "busy", doing: fundedIn === undefined ? "Sign the approval, then the funding, in your wallet" : "Recording the funding" });
+    const signed: Transaction[] = [];
+    setFunding({ kind: "busy", doing: "Checking whether the client account already holds this budget funded" });
     try {
-      const transaction = fundedIn ?? (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })));
+      const known = (await fundedOnChain(wallet.account, id)) ?? fundedIn;
+      if (known !== undefined) signed.push({ label: "Fund the budget", id: known });
+      setFunding({ kind: "busy", doing: known === undefined ? "Sign the approval, then the funding, in your wallet" : "Recording the funding" });
+      const transaction = known ?? (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })));
       setFundedFor({ repository, transaction });
       setFunding({ kind: "busy", doing: confirming });
       await recordFunding(id, transaction);
       setFunding({ kind: "done", transactions: signed });
     } catch (error) {
+      if (error instanceof NotFunding) setFundedFor(undefined);
       setFunding({ kind: "failed", error: errorText(error), transactions: signed });
     }
   };

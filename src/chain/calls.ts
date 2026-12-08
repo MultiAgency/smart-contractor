@@ -1,6 +1,7 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import type { Shown } from "./lane.ts";
+import type { Rpc } from "./rpc.ts";
 
 export interface ContractCall {
   readonly label: string;
@@ -154,6 +155,31 @@ export interface AccountBudget {
 export const accountBudgetOf = (answer: string): AccountBudget | undefined => {
   const words = answer.replace(/^0x/, "").match(/.{64}/g) ?? [];
   return words.length < 7 ? undefined : { status: Number(BigInt(`0x${words[0]}`)), periodEnd: Number(BigInt(`0x${words[1]}`)), uncommitted: BigInt(`0x${words[3]}`) };
+};
+
+export const FUNDED = "0x42f714e74dfd5b4c6381a5b2fcd57cee62b8cf60405b37c44c64d73674f55c3b";
+
+// spec/index.md, "Story: Fund a budget"
+export const fundingIn = async (chain: Rpc, account: string, customer: string, budgetKey: BudgetKey): Promise<string | undefined> => {
+  const fundedAt = async (block: string) => (accountBudgetOf(await chain.call(account, budgetsData(customer, budgetKey), block))?.status ?? 0) !== 0;
+  const at = (block: bigint) => fundedAt(`0x${block.toString(16)}`);
+  if (!(await fundedAt("latest"))) return undefined;
+  const tip = BigInt((await chain.block()).number);
+  let funded = tip;
+  let unfunded: bigint | undefined;
+  for (let back = 1n; unfunded === undefined && funded > 0n; back *= 2n) {
+    const block = tip > back ? tip - back : 0n;
+    if (await at(block)) funded = block;
+    else unfunded = block;
+  }
+  while (unfunded !== undefined && funded - unfunded > 1n) {
+    const middle = (unfunded + funded) / 2n;
+    if (await at(middle)) funded = middle;
+    else unfunded = middle;
+  }
+  const [event] = unfunded === undefined ? [] : await chain.logs({ address: account, topics: [FUNDED, `0x${budgetKey}`, `0x${addressWord(customer)}`], fromBlock: funded, toBlock: funded });
+  if (event === undefined) throw new Error(`the client account holds this budget funded by ${customer}, but its Funded event was not found`);
+  return event.transactionHash;
 };
 
 export const accountSettledOf = (answer: string): boolean | undefined => {

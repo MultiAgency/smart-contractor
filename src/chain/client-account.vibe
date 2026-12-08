@@ -1,9 +1,7 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
 import type { Lane } from "./lane.ts"
 import { type Log, rpc } from "./rpc.ts"
-import { type AccountAt, type AccountBudget, type ClientAccountSettings, SELECTORS, budgetsData, clientAccountsIn, accountBudgetOf, accountSettledOf, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
-
-export const FUNDED = "0x42f714e74dfd5b4c6381a5b2fcd57cee62b8cf60405b37c44c64d73674f55c3b"
+import { type AccountAt, type AccountBudget, type ClientAccountSettings, FUNDED, SELECTORS, budgetsData, clientAccountsIn, accountBudgetOf, accountSettledOf, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
 
 export const STOPPED = "0xc167316d53fbdff5ab2c8e45514426acd104c84efb1e239fe4b517ebb32ba88e"
 

@@ -1,4 +1,5 @@
 // spec/index.md, "Story: Trust the money"
+import { Effect } from "effect";
 
 import { logRange } from "../../gen/index.ts";
 
@@ -53,12 +54,19 @@ const lower = (log: Log): Log => ({ address: log.address.toLowerCase(), topics: 
 
 export const word = (value: bigint): string => value.toString(16).padStart(64, "0");
 
+const RATE_WAITS_MS = [250, 500, 1000, 2000];
+
 export const rpc = (url: string) => {
   let id = 0;
-  const ask = async (method: string, params: readonly unknown[]): Promise<unknown> => {
+  const ask = async (method: string, params: readonly unknown[], waits = RATE_WAITS_MS): Promise<unknown> => {
     const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) });
-    if (!response.ok) throw new RpcError(method, undefined, `HTTP ${response.status}`);
-    const answer = (await response.json()) as { result?: unknown; error?: { code?: number; message?: string } };
+    const answer = response.ok ? ((await response.json()) as { result?: unknown; error?: { code?: number; message?: string } }) : undefined;
+    const [wait, ...later] = waits;
+    if (wait !== undefined && (response.status === 429 || answer?.error?.code === -32007)) {
+      await Effect.runPromise(Effect.sleep(`${wait} millis`));
+      return ask(method, params, later);
+    }
+    if (answer === undefined) throw new RpcError(method, undefined, `HTTP ${response.status}`);
     if (answer.error !== undefined) throw new RpcError(method, answer.error.code, answer.error.message ?? "failed");
     return answer.result;
   };

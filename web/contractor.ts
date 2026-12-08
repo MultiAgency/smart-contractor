@@ -5,7 +5,7 @@ import { type PaymentRequirements, paymentHeaders, paymentRequired, settlement }
 
 export type { PaymentRequirements } from "./x402.ts";
 
-import { type ContractCall, fundingRefusal, refundRefusal, stopCall } from "../src/chain/calls.ts";
+import { type ContractCall, fundingIn, fundingRefusal, refundRefusal, stopCall } from "../src/chain/calls.ts";
 import { TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { confirmed } from "../src/chain/confirmed.vibe";
 
@@ -92,6 +92,15 @@ export async function fundBudget(wallet: Wallet, id: string, repository: string,
   return funded;
 }
 
+// spec/index.md, "Story: Fund a budget"
+export async function fundedOnChain(account: string, id: string): Promise<string | undefined> {
+  if (config.clientAccountAddress === "") throw new Error("No client account contract is configured to fund");
+  const key = await budgetKey(id);
+  return fundingIn(rpc(config.chain.rpc), config.clientAccountAddress, account, key).catch((error: unknown) => {
+    throw new Error(`Couldn't read whether the client account already holds this budget funded, so nothing was signed: ${error instanceof Error ? error.message : String(error)}`);
+  });
+}
+
 export interface Held {
   readonly account?: string;
   readonly active: boolean;
@@ -118,8 +127,11 @@ export async function payBack(wallet: Wallet, calls: readonly ContractCall[], on
   for (const call of calls) onSigned(call, await executeCall(wallet, call));
 }
 
+export class NotFunding extends Error {}
+
 export async function recordFunding(id: string, transaction: string): Promise<void> {
   const recorded = await postConfirmed(budgetPath(id, "fund"), { transaction });
+  if (recorded.status === 400) throw new NotFunding((await refusal(recorded, `${transaction} funds nothing here`)).message);
   if (!recorded.ok) throw await refusal(recorded, `Funded in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);
 }
 
