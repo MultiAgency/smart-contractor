@@ -329,6 +329,8 @@ settle and refund. The site reads `VITE_CHAIN` (and, off Base, `VITE_CHAIN_RPC`,
 `VITE_USDC_NAME` and `VITE_USDC_VERSION`), `VITE_CLIENT_ACCOUNT_ADDRESS`, `VITE_RETIRED_CLIENT_ACCOUNTS`
 (comma-separated), `VITE_COMMERCE_ADDRESS`, `VITE_BOOKS_ADDRESS` and `VITE_MULTIAGENCY_ACCOUNT`, the account retainers
 are paid to, all built into the page, and connects whatever wallet the browser offers.
+A `CHAIN_RPC` the deploy is given is bound to the Worker as a secret, since a provider's URL carries its key; the site
+reads the chain's public RPC or `VITE_CHAIN_RPC`, never this one.
 
 ## Contributing
 

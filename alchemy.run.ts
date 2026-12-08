@@ -26,13 +26,13 @@ const chainSettings = () => {
   const chain = process.env.CHAIN ?? DEFAULT_CHAIN;
   const known = CHAINS[chain];
   const setting = (variable: string, fallback: string | undefined): string => {
-    const value = process.env[variable] ?? fallback;
+    const value = process.env[variable] || fallback;
     if (value === undefined) throw new Error(`${variable} is not set, and ${chain} is not a chain with a default for it`);
     return value;
   };
   return {
     CHAIN: chain,
-    CHAIN_RPC: setting("CHAIN_RPC", known?.rpc),
+    CHAIN_RPC: process.env.CHAIN_RPC ? Redacted.make(process.env.CHAIN_RPC) : setting("CHAIN_RPC", known?.rpc),
     USDC_ADDRESS: setting("USDC_ADDRESS", known?.usdc.address),
     USDC_NAME: setting("USDC_NAME", known?.usdc.name),
     USDC_VERSION: setting("USDC_VERSION", known?.usdc.version),
