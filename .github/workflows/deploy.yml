@@ -44,6 +44,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CHAIN: ${{ vars.CHAIN }}
+      CHAIN_RPC: ${{ secrets.CHAIN_RPC }}
       CONTRACTOR_ACCOUNT: ${{ vars.CONTRACTOR_ACCOUNT }}
       OPERATOR_KEY: ${{ secrets.OPERATOR_KEY }}
       CUSTOMER_ACCOUNT: ${{ vars.CUSTOMER_ACCOUNT }}
