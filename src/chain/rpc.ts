@@ -1,5 +1,7 @@
 // spec/index.md, "Story: Trust the money"
 
+import { logRange } from "../../gen/index.ts";
+
 export interface Log {
   readonly address: string;
   readonly topics: readonly string[];
@@ -20,7 +22,9 @@ export const TRANSACTION_HASH = /^0x[0-9a-f]{64}$/;
 
 const HEX = /^0x[0-9a-f]*$/i;
 
-export const LOG_RANGE = 200n;
+export const LOG_RANGE = BigInt(logRange);
+
+const LOG_READERS = 4;
 
 export class RpcError extends Error {
   constructor(
@@ -101,12 +105,18 @@ export const rpc = (url: string) => {
       });
     },
     async logs(filter: { readonly address: string; readonly topics: readonly (string | readonly string[] | null)[]; readonly fromBlock: bigint; readonly toBlock: bigint }): Promise<readonly Log[]> {
-      const windows: Promise<unknown>[] = [];
-      for (let from = filter.fromBlock; from <= filter.toBlock; from += LOG_RANGE) {
-        const to = from + LOG_RANGE - 1n < filter.toBlock ? from + LOG_RANGE - 1n : filter.toBlock;
-        windows.push(ask("eth_getLogs", [{ address: filter.address, topics: filter.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }]));
-      }
-      return (await Promise.all(windows)).flatMap((found) => (Array.isArray(found) ? found.filter(isLog).map(lower) : []));
+      const windows: { readonly from: bigint; readonly to: bigint }[] = [];
+      for (let from = filter.fromBlock; from <= filter.toBlock; from += LOG_RANGE) windows.push({ from, to: from + LOG_RANGE - 1n < filter.toBlock ? from + LOG_RANGE - 1n : filter.toBlock });
+      const found: unknown[] = [];
+      let next = 0;
+      const reader = async (): Promise<void> => {
+        for (let index = next++; index < windows.length; index = next++) {
+          const { from, to } = windows[index];
+          found[index] = await ask("eth_getLogs", [{ address: filter.address, topics: filter.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }]);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(LOG_READERS, windows.length) }, reader));
+      return found.flatMap((each) => (Array.isArray(each) ? each.filter(isLog).map(lower) : []));
     },
   };
 };

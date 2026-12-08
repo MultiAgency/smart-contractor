@@ -31,6 +31,7 @@ import { type Budget, grace, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/chain/books.vibe";
 import { type ContractCall, SETTLE_GAS, decodeCall, fundingRefusal, refundRefusal, settleData, submitData } from "../src/chain/calls.ts";
 import { TRANSACTION_HASH } from "../src/chain/rpc.ts";
+import { EVERY_QUARTER_HOUR } from "./crons.ts";
 import { present } from "../src/present.ts";
 import { clientAccountCaps, compile } from "../src/chain/solidity.ts";
 import { budgetId, parseRepository } from "../src/github/repository.ts";
@@ -191,6 +192,7 @@ const holdSafe = () =>
     return Effect.sync(() => void (safeHeld = undefined));
   });
 const GET_JOB = present(commerceAbi.getFunction("getJob"), "getJob").selector;
+const logReads = { refused: false, reading: 0, most: 0, windows: 0 };
 const relayed = async (body: string) => (await fetch(ANVIL, { method: "POST", headers: { "content-type": "application/json" }, body })).text();
 const chainProxy = createServer((request, response) => {
   let raw = "";
@@ -199,11 +201,19 @@ const chainProxy = createServer((request, response) => {
     void (async () => {
       const asked = JSON.parse(raw) as { id: unknown; method: string; params: unknown[] };
       const answer = (text: string) => response.writeHead(200, { "content-type": "application/json" }).end(text);
-      if (asked.method === "eth_getLogs") {
+      const reading = asked.method === "eth_getLogs";
+      if (reading) {
+        logReads.reading += 1;
+        logReads.most = Math.max(logReads.most, logReads.reading);
+        logReads.windows += 1;
         const { fromBlock = "earliest", toBlock = "latest" } = asked.params[0] as { fromBlock?: string; toBlock?: string };
         const tip = await chain.getBlockNumber();
         const at = (tag: string) => (tag === "earliest" ? 0 : /^0x/.test(tag) ? Number(tag) : tip);
-        if (at(toBlock) - at(fromBlock) > 200) return answer(JSON.stringify({ jsonrpc: "2.0", id: asked.id, error: { code: -32614, message: "eth_getLogs is limited to a 200 range" } }));
+        const refusal = at(toBlock) - at(fromBlock) > 200 ? "eth_getLogs is limited to a 200 range" : logReads.refused ? "over rate limit" : undefined;
+        if (refusal !== undefined) {
+          logReads.reading -= 1;
+          return answer(JSON.stringify({ jsonrpc: "2.0", id: asked.id, error: { code: -32614, message: refusal } }));
+        }
       }
       if (asked.method === "eth_sendRawTransaction") {
         const transaction = Transaction.from(asked.params[0] as string);
@@ -226,6 +236,7 @@ const chainProxy = createServer((request, response) => {
       }
       const safe = asked.method === "eth_getBlockByNumber" && asked.params[0] === "safe" && safeHeld !== undefined;
       const text = await relayed(safe ? JSON.stringify({ ...asked, params: [safeHeld, ...asked.params.slice(1)] }) : raw);
+      if (reading) logReads.reading -= 1;
       const call = asked.method === "eth_call" ? (asked.params[0] as { to?: string; data?: string }) : undefined;
       if (call?.to?.toLowerCase() !== COMMERCE || !call.data?.startsWith(GET_JOB)) return answer(text);
       const [jobId] = commerceAbi.decodeFunctionData("getJob", call.data) as unknown as [bigint];
@@ -2349,7 +2360,7 @@ test(
 );
 
 test(
-  `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on gas, its allowance below a week's retainer, books writes and payouts that keep failing, and a call the client account reverted; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
+  `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on gas, its allowance below a week's retainer, books writes and payouts that keep failing, a call the client account reverted, and a USDC transfer into the revenue account that matches no retainer, read 200 blocks at a time and at most four at once, and a read of them that keeps failing; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"; spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -2439,6 +2450,48 @@ test(
     expect(refused).toEqual([expect.objectContaining({ job: 2, ran: false })]);
     expect(reverted.body).toContain(`The client account reverted the commit call for job 2 of budget \`${key}\`, transaction \`${present(refused[0], "the refused commit call").transaction}\``);
     expect(alertsTitled(`Client account calls keep failing for budget ${key}`)).toEqual([]);
+
+    const readRevenue = HttpClient.get(`${base}/cdn-cgi/handler/scheduled?cron=${encodeURIComponent(EVERY_QUARTER_HOUR)}`).pipe(Effect.flatMap((response) => response.text));
+    const strayTitle = (transaction: string) => `Transfer ${transaction} into ${REVENUE_ADDRESS} matches no retainer`;
+    const readUntilTold = (title: string) =>
+      readRevenue.pipe(
+        Effect.andThen(Effect.sync(() => alertsTitled(title))),
+        Effect.filterOrFail((found) => found.length > 0, () => new Error(`no alert titled ${title}`)),
+        Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 40 }),
+      );
+    const gift = (units: bigint) => Effect.promise(() => mined(STRANGER_WALLET, USDC, usdcAbi.encodeFunctionData("transfer", [REVENUE.address, units])));
+    const STRANGER = addressOf(STRANGER_WALLET);
+    yield* readRevenue;
+    const retained = yield* retainAs(base, yield* installRepository(base, `acme/revenue-${Date.now()}`), CUSTOMER_WALLET);
+    expect(retained.status).toBe(200);
+    const credited = String(retained.body.transaction);
+    expect(credited).toMatch(TRANSACTION_HASH);
+    const unmatched = yield* gift(1_230_000n);
+    const [stray] = yield* readUntilTold(strayTitle(unmatched));
+    expect(stray).toMatchObject({ state: "open", labels: ["alert"], comments: [] });
+    expect(stray.body).toContain(`1.23 USDC came from \`${STRANGER}\` into the revenue account \`${REVENUE_ADDRESS}\` in transaction \`${unmatched}\``);
+    expect(stray.body).toContain(`refund it to \`${STRANGER}\``);
+    yield* readRevenue;
+    yield* readRevenue;
+    expect(alertsTitled(stray.title)).toEqual([stray]);
+    expect(stray.comments).toEqual([]);
+    expect(alertsTitled(strayTitle(credited))).toEqual([]);
+
+    logReads.refused = true;
+    yield* Effect.promise(() => chain.send("anvil_mine", [`0x${(1200).toString(16)}`, "0x0"]));
+    const backlogged = yield* gift(2_000_000n);
+    const [stalled] = yield* readUntilTold(`Reading transfers into ${REVENUE_ADDRESS} keeps failing`);
+    expect(stalled.body).toContain(`USDC transfers into the revenue account \`${REVENUE_ADDRESS}\``);
+    expect(alertsTitled(strayTitle(backlogged))).toEqual([]);
+    logReads.refused = false;
+    Object.assign(logReads, { most: 0, windows: 0 });
+    const [late] = yield* readUntilTold(strayTitle(backlogged));
+    expect(late.body).toContain(`2.00 USDC came from \`${STRANGER}\``);
+    expect(logReads.windows).toBeGreaterThanOrEqual(6);
+    expect(logReads.most).toBeLessThanOrEqual(4);
+    expect(alertsTitled(stray.title)).toEqual([stray]);
+    expect(alertsTitled(stalled.title)).toEqual([stalled]);
+    expect(stalled.comments).toEqual([]);
   }),
 );
 
