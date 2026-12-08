@@ -279,10 +279,17 @@ export const publicIssue = async (env: Pick<GitHubEnv, "GITHUB_API">, token: str
   return raw === undefined ? undefined : raw === "missing" ? raw : (issueOf(raw) ?? "missing");
 };
 
-export const postedJobs = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, login: string): Promise<Issue[] | undefined> => {
+const postedBy = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, login: string): Promise<Issue[] | undefined> => {
   const query = encodeURIComponent(`label:agent-ready is:issue is:open author:${login} "Contractor budget"`);
   const found = await readJson(env, token, `/search/issues?q=${query}&sort=updated&per_page=100`);
   return isRecord(found) && Array.isArray(found.items) ? issuesIn(found.items) : undefined;
+};
+
+export const postedJobs = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, logins: readonly string[]): Promise<Issue[] | undefined> => {
+  const found = await Promise.all(logins.map((login) => postedBy(env, token, login)));
+  if (found.some((issues) => issues === undefined)) return undefined;
+  const byUrl = new Map(found.flatMap((issues) => issues ?? []).map((issue) => [issue.url, issue]));
+  return [...byUrl.values()].sort((a, b) => b.updated.localeCompare(a.updated));
 };
 export const isAdmin = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<boolean> =>
   (await permissionOf(env, token, slug, user)) === "admin";
