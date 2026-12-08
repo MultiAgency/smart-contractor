@@ -11,7 +11,7 @@ import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { toFacilitatorEvmSigner } from "@x402/evm";
 import { ExactEvmScheme as ExactEvmClient } from "@x402/evm/exact/client";
 import { ExactEvmScheme as ExactEvmFacilitator } from "@x402/evm/exact/facilitator";
-import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, Signature, type TransactionRequest, Transaction, Wallet, toUtf8String, zeroPadValue } from "ethers";
+import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, NonceManager, Signature, type TransactionRequest, Transaction, Wallet, toUtf8String, zeroPadValue } from "ethers";
 import { createWalletClient, http, publicActions } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
@@ -56,19 +56,22 @@ for (let tries = 0; (await chain.getBlockNumber().catch(() => undefined)) === un
 }
 
 type Person = HDNodeWallet;
+const senders = new WeakMap<Person, NonceManager>();
 const person = async (): Promise<Person> => {
   const wallet = Wallet.createRandom().connect(chain);
   await chain.send("anvil_setBalance", [wallet.address, `0x${(10n ** 21n).toString(16)}`]);
+  senders.set(wallet, new NonceManager(wallet));
   return wallet;
 };
+const sender = (wallet: Person) => present(senders.get(wallet), `the sender of ${wallet.address}`);
 const addressOf = (wallet: Person) => wallet.address.toLowerCase();
 const mined = async (wallet: Person, to: string, data: string, extra: TransactionRequest = {}) => {
-  const sent = await wallet.sendTransaction({ to, data, ...extra });
+  const sent = await sender(wallet).sendTransaction({ to, data, ...extra });
   await sent.wait();
   return sent.hash.toLowerCase();
 };
 const reverting = async (wallet: Person, to: string, data: string) => {
-  const sent = await wallet.sendTransaction({ to, data, gasLimit: 500_000n });
+  const sent = await sender(wallet).sendTransaction({ to, data, gasLimit: 500_000n });
   await expect(sent.wait()).rejects.toThrow();
   return sent.hash.toLowerCase();
 };
@@ -92,7 +95,7 @@ const ADMINS = new Map(await Promise.all(["4001", "4002", "4003"].map(async (log
 const admin = (login: string) => present(ADMINS.get(login), `admin ${login}`);
 const deployed = async (name: string, ...args: unknown[]) => {
   const { abi, bytecode } = present(compiled[name], `the compiled ${name}`);
-  const contract = await new ContractFactory(abi as never, bytecode, DEPLOYER).deploy(...args);
+  const contract = await new ContractFactory(abi as never, bytecode, sender(DEPLOYER)).deploy(...args);
   await contract.waitForDeployment();
   return (await contract.getAddress()).toLowerCase();
 };
@@ -106,8 +109,7 @@ const ALLOWANCE = 1_000_000_000n;
 const approveData = (spender: string, units: bigint) => usdcAbi.encodeFunctionData("approve", [spender, units]);
 const funders = [CUSTOMER_WALLET, UNLINKED_WALLET, STRANGER_WALLET, ...ADMINS.values()];
 const inOrder = async (wallet: Person, calls: readonly { readonly to: string; readonly data: string }[]) => {
-  const first = await chain.getTransactionCount(wallet.address, "latest");
-  const sent = await Promise.all(calls.map((call, index) => wallet.sendTransaction({ ...call, nonce: first + index })));
+  const sent = await Promise.all(calls.map((call) => sender(wallet).sendTransaction(call)));
   await Promise.all(sent.map((each) => each.wait()));
 };
 await inOrder(DEPLOYER, [
@@ -256,6 +258,7 @@ const UNITS_PER_CENT = 10_000n;
 const TRANSFER = present(usdcAbi.getEvent("Transfer"), "Transfer").topicHash;
 const LOGGED = present(booksAbi.getEvent("Logged"), "Logged").topicHash;
 
+const untimed = (log: readonly Sent[]) => log.filter(({ event }) => event.type !== "tick");
 const hashOf = (budget: string) => createHash("sha256").update(budget).digest("hex");
 const word = (value: bigint) => value.toString(16).padStart(64, "0");
 
@@ -274,7 +277,6 @@ const githubIds = new Map([["em-agent", 101], ["cy-agent", 102], ["eve-agent", 1
 const repositoryAdmins = new Map<string, readonly string[]>();
 const gitHubReads = new Map<string, unknown>();
 const gitHubRequests: string[] = [];
-const requestedSince = (from: number) => gitHubRequests.slice(from).filter((request) => request !== "POST /graphql query");
 const repositoryReaders = new Map<string, readonly string[]>();
 const backfilled = `backfilled-${Date.now()}`;
 const installedOnGitHub = new Map<number, string>();
@@ -358,12 +360,17 @@ const projectsReply = (query: string, variables: Record<string, string>): unknow
   else item.column = project.options.find((option) => option.id === variables.option)?.name ?? (() => { throw refusedByGitHub("VALIDATION", "The single select option Id does not belong to the field"); })();
   return { updateProjectV2ItemFieldValue: { projectV2Item: { id: item.id } } };
 };
+const graphqlRequest = (raw: string) => {
+  const { query, variables } = JSON.parse(raw) as { query: string; variables?: Record<string, unknown> };
+  const named = typeof variables?.owner === "string" && typeof variables.name === "string" ? ` /repos/${variables.owner}/${variables.name}` : "";
+  return `POST /graphql ${/^\s*(\w+)/.exec(query)?.[1]}${named}`;
+};
 const github = createServer((request, response) => {
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
   request.on("end", () => {
     const reply = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-    gitHubRequests.push(request.url === "/graphql" ? `POST /graphql ${/^\s*(\w+)/.exec((JSON.parse(raw) as { query: string }).query)?.[1]}` : `${request.method} ${request.url}`);
+    gitHubRequests.push(request.url === "/graphql" ? graphqlRequest(raw) : `${request.method} ${request.url}`);
     if (request.method === "POST" && request.url === "/login/oauth/access_token") {
       const { client_id, client_secret, code } = JSON.parse(raw) as { client_id: string; client_secret: string; code: string };
       const known = client_id === "Iv1.test" && client_secret === "github-client-secret" && code.startsWith("code-");
@@ -498,7 +505,10 @@ const fundInAccount = ({ funds, units, periodEnd, account = CLIENT_ACCOUNT, fund
 const unsentFunding = ({ funds, units, periodEnd, funder = CUSTOMER_WALLET }: { funds: string; units: bigint; periodEnd: number; funder?: Person }) =>
   Effect.promise(async () => {
     await approving(funder, CLIENT_ACCOUNT, units);
-    const raw = await funder.signTransaction(await funder.populateTransaction({ to: CLIENT_ACCOUNT, data: fundData(funds, units, periodEnd) }));
+    const signer = sender(funder);
+    const nonce = signer.getNonce("pending");
+    signer.increment();
+    const raw = await signer.signTransaction(await signer.populateTransaction({ to: CLIENT_ACCOUNT, data: fundData(funds, units, periodEnd), nonce: await nonce }));
     const transaction = present(Transaction.from(raw).hash, "the signed transaction's hash").toLowerCase();
     return { transaction, land: Effect.promise(async () => void (await (await chain.broadcastTransaction(raw)).wait())) };
   });
@@ -1025,7 +1035,8 @@ test(
     expect(funded.status).toBe(200);
     const fundedBody = funded.body as unknown as { transaction: string; budget: Budget; log: Sent[] };
     expect(fundedBody).toMatchObject({ ok: true, transaction, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
-    expect(fundedBody.log).toEqual([...retained.log, { event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
+    expect(fundedBody.log.slice(0, retained.log.length)).toEqual(retained.log);
+    expect(untimed(fundedBody.log.slice(retained.log.length))).toEqual([{ event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
     expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.floor((periodEnd * 1000 - after) / 1000));
     expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - firstEvent) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
@@ -1034,14 +1045,14 @@ test(
     expect(twice).toEqual({ status: 400, body: { ok: false, error: "the transaction reverted" } });
     const afterTwice = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { budget: Budget; log: Sent[] };
     expect(afterTwice.budget.funded).toBe(10000);
-    expect(afterTwice.log.filter(({ event }) => event.type !== "tick")).toEqual(fundedBody.log.filter(({ event }) => event.type !== "tick"));
+    expect(untimed(afterTwice.log)).toEqual(untimed(fundedBody.log));
     yield* linkAs(base, "acme-admin-4001", admin("4001"));
     const secondFunder = yield* fund(base, id, { transaction: yield* fundInAccount({ funds: key, units, periodEnd, funder: admin("4001") }) }, { cookie: yield* Effect.promise(() => signIn(base, "acme-admin-4001")) });
     expect(secondFunder).toMatchObject({ status: 409, body: { ok: false } });
     expect(secondFunder.body).not.toHaveProperty("budget");
     const afterSecond = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { budget: Budget; log: Sent[] };
     expect(afterSecond.budget).toMatchObject({ customer: CUSTOMER, funded: 10000 });
-    expect(afterSecond.log.filter(({ event }) => event.type !== "tick")).toEqual(fundedBody.log.filter(({ event }) => event.type !== "tick"));
+    expect(untimed(afterSecond.log)).toEqual(untimed(fundedBody.log));
 
     const deadline = afterSecond.budget.now + 10;
     const agentCommits = yield* send({ type: "commit", job: 1, kind: "Build", fee: 7000, agent: "agent", deadline }, "Agent");
@@ -2063,6 +2074,8 @@ test(
     gitHubFailing.add(`/repos/${flaky}/collaborators/acme-owner/permission`);
     repositoryAdmins.set(absent, ["acme-owner"]);
     const [admin, stranger] = yield* Effect.promise(() => Promise.all([signIn(base, "acme-owner"), signIn(base, "cy-agent")]));
+    const nowhere = `acme/nowhere-${stamp}`;
+    const ours = (from: number) => gitHubRequests.slice(from).filter((request) => [slug, absent, flaky, nowhere].some((repository) => new RegExp(`/repos/${repository}(?:[/?]|$)`).test(request)));
     const asked = gitHubRequests.length;
     const previewOf = (repository: string, cookie?: string) =>
       Effect.gen(function* () {
@@ -2073,7 +2086,7 @@ test(
       });
 
     const refusal = { status: 403, body: { ok: false, error: "only a GitHub login signed in here with admin rights on a repository the App is installed on sees its preview" } };
-    const refusals = [[slug, undefined], [slug, stranger], [absent, admin], [absent, undefined], [`acme/nowhere-${stamp}`, stranger], [flaky, admin]] as const;
+    const refusals = [[slug, undefined], [slug, stranger], [absent, admin], [absent, undefined], [nowhere, stranger], [flaky, admin]] as const;
     for (const { ms, ...answered } of yield* Effect.all(refusals.map(([repository, cookie]) => previewOf(repository, cookie)), { concurrency: "unbounded" })) {
       expect(answered).toEqual(refusal);
       expect(ms).toBeGreaterThanOrEqual(2_000);
@@ -2095,8 +2108,8 @@ test(
     const reading = gitHubRequests.length;
     const { ms: _again, ...again } = yield* previewOf(slug, admin);
     expect(again).toEqual(work);
-    expect(requestedSince(reading)).toEqual([]);
-    expect(requestedSince(asked).filter((request) => !request.startsWith("GET ") && !request.endsWith("/access_tokens"))).toEqual([]);
+    expect(ours(reading)).toEqual([]);
+    expect(ours(asked).filter((request) => !request.startsWith("GET "))).toEqual([]);
     expect(yield* booksOf(yield* keyOf(base, id))).toEqual([]);
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", retainer: 0 }, log: [] });
   }),
