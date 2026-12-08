@@ -8,7 +8,7 @@ import { useBooks } from "./books.ts";
 import { openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
 import { errorText } from "./errors.ts";
-import { Money, type StepState, type Transaction } from "./ui.tsx";
+import { Money, type StepState, type Transaction, WalletConnectButton } from "./ui.tsx";
 import { Input, Textarea } from "./ui/fields.tsx";
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
@@ -296,10 +296,10 @@ export function Setup() {
             n={2}
             icon="wallet"
             title="Connect wallet"
-            hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : `A browser wallet with an account on ${config.chain.name}, holding USDC and a little of the chain's coin for gas.`}
+            hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : `A wallet with an account on ${config.chain.name}, holding USDC and a little of the chain's coin for gas.`}
             state={connecting}
             current={current === 0}
-            action={<button type="button" className="action px-4 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button>}
+            action={<span className="flex flex-wrap gap-2"><button type="button" className="action px-4 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button><WalletConnectButton onClick={() => void connect("walletconnect")} disabled={connecting.kind === "busy"} /></span>}
             outcome={wallet && (
               <span className="flex flex-wrap items-baseline gap-x-3">
                 <a className="font-mono text-foreground underline underline-offset-4" href={explorer.address(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>

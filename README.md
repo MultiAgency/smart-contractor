@@ -327,8 +327,9 @@ GitHub sign-in linked to it. Without both, `fund` answers 503 `client_account_no
 `RETIRED_CLIENT_ACCOUNTS` lists earlier client accounts as JSON, `[{"address", "commerce"}]`, so their budgets still
 settle and refund. The site reads `VITE_CHAIN` (and, off Base, `VITE_CHAIN_RPC`, `VITE_EXPLORER`, `VITE_USDC_ADDRESS`,
 `VITE_USDC_NAME` and `VITE_USDC_VERSION`), `VITE_CLIENT_ACCOUNT_ADDRESS`, `VITE_RETIRED_CLIENT_ACCOUNTS`
-(comma-separated), `VITE_COMMERCE_ADDRESS`, `VITE_BOOKS_ADDRESS` and `VITE_MULTIAGENCY_ACCOUNT`, the account retainers
-are paid to, all built into the page, and connects whatever wallet the browser offers.
+(comma-separated), `VITE_COMMERCE_ADDRESS`, `VITE_BOOKS_ADDRESS`, `VITE_MULTIAGENCY_ACCOUNT`, the account retainers
+are paid to, and `VITE_WALLETCONNECT_PROJECT_ID`, all built into the page. It connects whatever wallet the browser
+offers and, with a WalletConnect project id, phone and app wallets too; production's smoke check fails without one.
 A `CHAIN_RPC` the deploy is given is bound to the Worker as a secret, since a provider's URL carries its key; the site
 reads the chain's public RPC or `VITE_CHAIN_RPC`, never this one.
 

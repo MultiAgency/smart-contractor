@@ -1,7 +1,7 @@
 import { createContext, use } from "react";
 import type { StepState } from "./ui.tsx";
 import type { Repository } from "./contractor.ts";
-import type { Wallet } from "./wallet.ts";
+import type { Via, Wallet } from "./wallet.ts";
 
 export interface Account {
   readonly repository: string;
@@ -9,7 +9,7 @@ export interface Account {
   readonly repo: Repository | undefined;
   readonly wallet: Wallet | undefined;
   readonly connecting: StepState;
-  readonly connect: () => Promise<void>;
+  readonly connect: (via?: Via) => Promise<void>;
 }
 
 export const AccountContext = createContext<Account | undefined>(undefined);

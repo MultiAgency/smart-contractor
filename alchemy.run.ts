@@ -170,6 +170,7 @@ const VerifyDeploy = Alchemy.Action(
     versionId: string | undefined;
     readOnly: boolean;
     clientAccount: boolean;
+    walletConnectProjectId: string;
     customer: Redacted.Redacted<string>;
   }) =>
     Effect.gen(function* () {
@@ -188,8 +189,11 @@ const VerifyDeploy = Alchemy.Action(
       const expectStatus = (step: string, status: number) => (res: { status: number }) =>
         res.status === status ? Effect.void : Effect.fail(new Error(`${step}: expected ${status}, got ${res.status}`));
       if (input.readOnly) {
-        const page = yield* HttpClient.get(base).pipe(Effect.map((response) => ({ status: response.status })));
+        const page = yield* HttpClient.get(base).pipe(Effect.flatMap((response) => Effect.map(response.text, (html) => ({ status: response.status, html }))));
         yield* expectStatus("page", 200)(page);
+        if (input.walletConnectProjectId === "" || !page.html.includes(`content="${input.walletConnectProjectId}"`)) {
+          return yield* Effect.fail(new Error("page: VITE_WALLETCONNECT_PROJECT_ID is not built into the page, so phone and app wallets can't connect"));
+        }
         yield* expectStatus("unpaid retainer", 402)(yield* requestJson(`${base}/api/budgets/${budgetId}/retain`, "POST", {}));
         return { verified: true, healthStatus: health.status, budgetId, finalStatus: "read only", buildPaid: 0 };
       }
@@ -257,6 +261,7 @@ export default Alchemy.Stack(
       versionId: worker.versionId,
       readOnly: stageTarget.kind === "production",
       clientAccount: Boolean(process.env.CLIENT_ACCOUNT_ADDRESS && process.env.COMMERCE_ADDRESS),
+      walletConnectProjectId: process.env.VITE_WALLETCONNECT_PROJECT_ID ?? "",
       customer: bearerTokens.Customer,
     });
     return {

@@ -4,7 +4,8 @@ import { config } from "./config.ts";
 import { type Held, confirming, payBack, recordStop, signStop } from "./contractor.ts";
 import { type Read } from "./github.ts";
 import { errorText } from "./errors.ts";
-import { type StepState, type Transaction, Button, Step, Steps } from "./ui.tsx";
+import { type StepState, type Transaction, Button, Step, Steps, WalletConnectButton } from "./ui.tsx";
+import type { Via } from "./wallet.ts";
 
 // spec/index.md, "Story: Get back what is not spent"
 export function Stop({ id, customer, held }: { readonly id: string; readonly customer: string; readonly held: Read<Held> | undefined }) {
@@ -12,14 +13,14 @@ export function Stop({ id, customer, held }: { readonly id: string; readonly cus
   const [stoppedIn, setStoppedIn] = useState<string>();
   const account = held?.kind === "found" && held.value.active ? held.value.account : undefined;
   if (account === undefined && stoppedIn === undefined) return null;
-  const stopNow = async () => {
+  const stopNow = async (via?: Via) => {
     const signed: Transaction[] = stoppedIn === undefined ? [] : [{ label: "Stop the budget", id: stoppedIn }];
     setState({ kind: "busy", doing: stoppedIn === undefined ? "Sign the stop in the wallet that funded the budget" : "Recording the stop" });
     try {
       let transaction = stoppedIn;
       if (transaction === undefined) {
-        const { connectWallet, restoreWallet } = await import("./wallet.ts");
-        const wallet = (await restoreWallet()) ?? (await connectWallet());
+        const { walletFor } = await import("./wallet.ts");
+        const wallet = await walletFor(via);
         transaction = await signStop(wallet, id, present(account, "the account that funded the budget"), customer);
         setStoppedIn(transaction);
         signed.push({ label: "Stop the budget", id: transaction });
@@ -37,7 +38,10 @@ export function Stop({ id, customer, held }: { readonly id: string; readonly cus
       <p className="text-sm text-muted-foreground">Nothing more is hired, and what no job holds comes back to the wallet that funded it at once. Jobs already hired are still paid on merge.</p>
       <Steps>
         <Step n={1} title="Stop the budget" state={state} outcome={<p className="text-sm">Done: the budget is stopped and what no job held is back in your wallet.</p>}>
-          <Button disabled={state.kind === "busy"} onClick={() => void stopNow()}>{stoppedIn === undefined ? "Sign the stop in your wallet" : "Record the stop again"}</Button>
+          <span className="flex flex-wrap gap-2">
+            <Button disabled={state.kind === "busy"} onClick={() => void stopNow()}>{stoppedIn === undefined ? "Sign the stop in your wallet" : "Record the stop again"}</Button>
+            {stoppedIn === undefined && <WalletConnectButton disabled={state.kind === "busy"} onClick={() => void stopNow("walletconnect")}>Sign with a phone or app wallet</WalletConnectButton>}
+          </span>
         </Step>
       </Steps>
     </section>
@@ -49,12 +53,12 @@ export function Refunds({ held }: { readonly held: Read<Held> | undefined }) {
   const [state, setState] = useState<StepState>({ kind: "ready" });
   if (held?.kind !== "found" || (held.value.calls.length === 0 && state.kind === "ready")) return null;
   const { calls } = held.value;
-  const payBackNow = async () => {
+  const payBackNow = async (via?: Via) => {
     const signed: Transaction[] = [];
     setState({ kind: "busy", doing: "Sign each call in your wallet" });
     try {
-      const { connectWallet, restoreWallet } = await import("./wallet.ts");
-      const wallet = (await restoreWallet()) ?? (await connectWallet());
+      const { walletFor } = await import("./wallet.ts");
+      const wallet = await walletFor(via);
       await payBack(wallet, calls, (call, transactionId) => signed.push({ label: call.label, id: transactionId }));
       setState({ kind: "done", transactions: signed });
     } catch (error) {
@@ -67,9 +71,12 @@ export function Refunds({ held }: { readonly held: Read<Held> | undefined }) {
       <p className="text-sm text-muted-foreground">The Contractor asks for it on its own. If it hasn't yet, any wallet on {config.chain.name} can: it is paid only to the budget's customer.</p>
       <Steps>
         <Step n={1} title={calls.map((call) => call.label).join(", ")} state={state} outcome={<p className="text-sm">Done: the customer was paid back.</p>}>
-          <Button disabled={state.kind === "busy"} onClick={() => void payBackNow()}>
-            {calls.length === 1 ? "Sign the call in your wallet" : `Sign the ${calls.length} calls in your wallet`}
-          </Button>
+          <span className="flex flex-wrap gap-2">
+            <Button disabled={state.kind === "busy"} onClick={() => void payBackNow()}>
+              {calls.length === 1 ? "Sign the call in your wallet" : `Sign the ${calls.length} calls in your wallet`}
+            </Button>
+            <WalletConnectButton disabled={state.kind === "busy"} onClick={() => void payBackNow("walletconnect")}>Sign with a phone or app wallet</WalletConnectButton>
+          </span>
         </Step>
       </Steps>
     </section>

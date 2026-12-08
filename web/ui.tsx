@@ -207,6 +207,15 @@ export function Steps({ children }: { readonly children: ReactNode }) {
   return <ol className="relative before:absolute before:top-4 before:bottom-4 before:left-4 before:w-px before:bg-border">{children}</ol>;
 }
 
+export function WalletConnectButton({ children = "Phone or app wallet", className = "", disabled, onClick }: { readonly children?: ReactNode; readonly className?: string; readonly disabled?: boolean; readonly onClick: () => void }) {
+  if (config.walletConnectProjectId === "") return null;
+  return (
+    <button type="button" className={`ghost px-4 py-2 ${className}`} disabled={disabled} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
 export function Button({ children, disabled, onClick }: { readonly children: ReactNode; readonly disabled?: boolean; readonly onClick: () => void }) {
   return (
     <button type="button" className="action self-start" disabled={disabled} onClick={onClick}>

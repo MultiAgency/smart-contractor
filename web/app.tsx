@@ -3,7 +3,7 @@ import { type Books, type Sent, cents, describe, prefetchBooks, useBooks } from 
 import { config, explorer } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
 import { type Issue, openJobIssues, prefetch, repositoryIssues, stage, useRead } from "./github.ts";
-import type { Wallet } from "./wallet.ts";
+import type { Via, Wallet } from "./wallet.ts";
 import { CountMoney, CountNumber, Icon, type IconName, LiveDot, Scene, type SceneName } from "./alive.tsx";
 import { usePath } from "./navigation.ts";
 import { Link } from "./router.tsx";
@@ -11,7 +11,7 @@ import { BudgetView, RepositoryJobsView } from "./public.tsx";
 import { Setup } from "./setup.tsx";
 import { AccountContext, useAccount } from "./account.ts";
 import { errorText } from "./errors.ts";
-import { Logo, Money, type StepState } from "./ui.tsx";
+import { Logo, Money, type StepState, WalletConnectButton } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
 import { CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable } from "./work.tsx";
 import { agentColumn, checkColumn, rewardColumn, statusColumn, updatedColumn } from "./columns.tsx";
@@ -42,11 +42,11 @@ function AccountProvider({ children }: { readonly children: ReactNode }) {
     };
   }, []);
 
-  const connect = async () => {
+  const connect = async (via?: Via) => {
     setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
     try {
       const { connectWallet } = await import("./wallet.ts");
-      setWallet(await connectWallet());
+      setWallet(await connectWallet(via));
       setConnecting({ kind: "done", transactions: [] });
     } catch (error) {
       setConnecting({ kind: "failed", error: errorText(error), transactions: [] });
@@ -113,10 +113,13 @@ function WalletChip() {
     <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 text-sm">
       {repo !== undefined && <span className="truncate font-mono text-xs text-muted-foreground">{repo.owner}/{repo.name}</span>}
       {wallet === undefined ? (
-        <button type="button" className="action w-full px-3 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>
-          <Icon name="wallet" />
-          {connecting.kind === "busy" ? "Waiting for wallet…" : "Connect wallet"}
-        </button>
+        <>
+          <button type="button" className="action w-full px-3 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>
+            <Icon name="wallet" />
+            {connecting.kind === "busy" ? "Waiting for wallet…" : "Connect wallet"}
+          </button>
+          <WalletConnectButton className="w-full" onClick={() => void connect("walletconnect")} disabled={connecting.kind === "busy"} />
+        </>
       ) : (
         <a className="flex items-center gap-2 truncate font-mono" href={explorer.address(wallet.account)} target="_blank" rel="noreferrer">
           <LiveDot />

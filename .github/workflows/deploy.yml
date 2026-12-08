@@ -61,6 +61,7 @@ jobs:
       VITE_COMMERCE_ADDRESS: ${{ vars.COMMERCE_ADDRESS }}
       VITE_BOOKS_ADDRESS: ${{ vars.BOOKS_ADDRESS }}
       VITE_MULTIAGENCY_ACCOUNT: ${{ vars.CONTRACTOR_ACCOUNT }}
+      VITE_WALLETCONNECT_PROJECT_ID: ${{ vars.VITE_WALLETCONNECT_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
         with:

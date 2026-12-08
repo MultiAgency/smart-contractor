@@ -8,9 +8,12 @@ export interface Wallet {
   readonly provider: Eip1193;
 }
 
+export type Via = "browser" | "walletconnect";
+
 const SIGNATURE = /^0x[0-9a-f]{130}$/;
 const VALID_FROM_SECONDS = 600;
 const UNKNOWN_CHAIN = 4902;
+const CONNECTED_VIA = "wallet.via";
 
 const hexOf = (value: number | bigint) => `0x${value.toString(16)}`;
 const hexBytes = (bytes: Uint8Array) => `0x${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
@@ -18,6 +21,30 @@ const hexBytes = (bytes: Uint8Array) => `0x${[...bytes].map((byte) => byte.toStr
 const browserWallet = (): Eip1193 => {
   if (window.ethereum === undefined) throw new Error(`No browser wallet found. Install one that holds an account on ${config.chain.name}.`);
   return window.ethereum;
+};
+
+let walletConnect: ReturnType<typeof startWalletConnect> | undefined;
+
+const startWalletConnect = async () => {
+  const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
+  const provider = await EthereumProvider.init({
+    projectId: config.walletConnectProjectId,
+    chains: [config.chain.id],
+    rpcMap: { [config.chain.id]: config.chain.rpc },
+    showQrModal: true,
+    metadata: { name: "Smart Contractor", description: "An agency for software repositories, paid in USDC on-chain", url: location.origin, icons: [`${location.origin}/icon.svg`] },
+  });
+  provider.on("disconnect", () => localStorage.removeItem(CONNECTED_VIA));
+  return provider;
+};
+
+const appWallet = () => {
+  if (config.walletConnectProjectId === "") throw new Error("This site has no WalletConnect project id, so only a browser wallet can connect.");
+  walletConnect ??= startWalletConnect().catch((error: unknown) => {
+    walletConnect = undefined;
+    throw error;
+  });
+  return walletConnect;
 };
 
 const accountOf = (answer: unknown): string | undefined => {
@@ -34,18 +61,41 @@ async function onChain(provider: Eip1193): Promise<void> {
   });
 }
 
-export async function connectWallet(): Promise<Wallet> {
-  const provider = browserWallet();
-  const account = accountOf(await provider.request({ method: "eth_requestAccounts" }));
+async function requestAccounts(via: Via): Promise<{ readonly provider: Eip1193; readonly accounts: unknown }> {
+  if (via === "browser") {
+    const provider = browserWallet();
+    return { provider, accounts: await provider.request({ method: "eth_requestAccounts" }) };
+  }
+  const provider = await appWallet();
+  return { provider, accounts: await provider.enable() };
+}
+
+export async function connectWallet(via: Via = window.ethereum === undefined && config.walletConnectProjectId !== "" ? "walletconnect" : "browser"): Promise<Wallet> {
+  const { provider, accounts } = await requestAccounts(via);
+  const account = accountOf(accounts);
   if (account === undefined) throw new Error("The wallet connected no account");
   await onChain(provider);
+  localStorage.setItem(CONNECTED_VIA, via);
   return { account, provider };
 }
 
+async function restoreAppWallet(): Promise<Wallet | undefined> {
+  if (localStorage.getItem(CONNECTED_VIA) !== "walletconnect" || config.walletConnectProjectId === "") return undefined;
+  const provider = await appWallet().catch(() => undefined);
+  const account = provider?.session === undefined ? undefined : accountOf(provider.accounts);
+  return provider === undefined || account === undefined ? undefined : { account, provider };
+}
+
 export async function restoreWallet(): Promise<Wallet | undefined> {
+  const restored = await restoreAppWallet();
+  if (restored !== undefined) return restored;
   const provider = window.ethereum;
   const account = provider === undefined ? undefined : accountOf(await provider.request({ method: "eth_accounts" }));
   return provider === undefined || account === undefined ? undefined : { account, provider };
+}
+
+export async function walletFor(via?: Via): Promise<Wallet> {
+  return via === undefined ? ((await restoreWallet()) ?? (await connectWallet())) : connectWallet(via);
 }
 
 export async function executeCall(wallet: Wallet, call: ContractCall): Promise<string> {

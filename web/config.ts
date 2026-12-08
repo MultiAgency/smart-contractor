@@ -29,6 +29,7 @@ export const config = {
   commerceAddress: address(env.VITE_COMMERCE_ADDRESS),
   booksAddress: address(env.VITE_BOOKS_ADDRESS),
   multiAgencyAccount: address(env.VITE_MULTIAGENCY_ACCOUNT),
+  walletConnectProjectId: env.VITE_WALLETCONNECT_PROJECT_ID ?? "",
   contractorLogin: import.meta.env.VITE_CONTRACTOR_LOGIN ?? "",
   retainer: { usdc: 8, per: "week" },
   githubApp: { name: "General Contractor", install: "https://github.com/apps/general-contractor/installations/new" },

@@ -1,9 +1,9 @@
 import { Suspense, use, useState } from "react";
 import { config, explorer } from "./config.ts";
 import { githubLink, githubSignIn, linkAccount } from "./contractor.ts";
-import type { Wallet } from "./wallet.ts";
+import type { Via, Wallet } from "./wallet.ts";
 import { errorText } from "./errors.ts";
-import { Button, Shell, Step, type StepState, Steps } from "./ui.tsx";
+import { Button, Shell, Step, type StepState, Steps, WalletConnectButton } from "./ui.tsx";
 
 const session = githubLink().then((found) => found?.login);
 
@@ -13,11 +13,11 @@ function LinkAccount() {
   const [connecting, setConnecting] = useState<StepState>({ kind: "ready" });
   const [linking, setLinking] = useState<StepState>({ kind: "ready" });
 
-  const connect = async () => {
+  const connect = async (via?: Via) => {
     setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
     try {
       const { connectWallet } = await import("./wallet.ts");
-      setWallet(await connectWallet());
+      setWallet(await connectWallet(via));
       setConnecting({ kind: "done", transactions: [] });
     } catch (error) {
       setConnecting({ kind: "failed", error: errorText(error), transactions: [] });
@@ -52,7 +52,10 @@ function LinkAccount() {
           </a>
         )}
       >
-        <Button onClick={() => void connect()} disabled={connecting.kind === "busy"}>Connect wallet</Button>
+        <span className="flex flex-wrap gap-2">
+          <Button onClick={() => void connect()} disabled={connecting.kind === "busy"}>Connect wallet</Button>
+          <WalletConnectButton onClick={() => void connect("walletconnect")} disabled={connecting.kind === "busy"} />
+        </span>
       </Step>
       <Step
         n={3}
