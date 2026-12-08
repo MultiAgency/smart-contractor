@@ -306,15 +306,20 @@
         "a2efcf8a9b64"
       ],
       "## Story: Be told before money stops moving": [
-        "3317ff8f8b22"
+        "a7ada71f3707"
       ],
       "Story: Be told before money stops moving / The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer": [
         "839a61fea51b",
         "ddf3f2309c7a"
       ],
-      "Story: Be told before money stops moving / A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once": [
-        "a6c76be04cd6",
+      "Story: Be told before money stops moving / A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once": [
+        "b3acd16c9469",
         "cb8520e6a624"
+      ],
+      "Story: Be told before money stops moving / A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it": [
+        "53c7a9edc476",
+        "7c3b6faf94c3",
+        "df84419dd9ac"
       ],
       "Story: Be told before money stops moving / A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared": [
         "f1fc8cd45c6d",
