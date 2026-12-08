@@ -1630,7 +1630,7 @@ const readGitHub = async <A, E>(env: GitHubReader, installation: number, read: E
   return { ok: false, answer: GITHUB_UNAVAILABLE };
 };
 
-const contractors = (env: SmartContractorEnv): string[] => [`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])];
+const contractors = (env: SmartContractorEnv): string[] => [...new Set([`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])])];
 
 const readPasses = async (
   env: MergesEnv,
@@ -2655,8 +2655,7 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
   const open = (await env.INSTALLATIONS.getByName("installations").installed()).filter((repository) => issuesShown(true, repository.private));
   const [first] = open;
   if (first === undefined) return { status: 200, body: { jobs: [] } };
-  const login = env.CONTRACTOR_LOGIN ?? `${env.GITHUB_APP_SLUG}[bot]`;
-  const read = await keptIssues(env, first.installation, env.PREVIEWS.getByName("jobs"), "jobs", (token) => postedJobs(env, token, login));
+  const read = await keptIssues(env, first.installation, env.PREVIEWS.getByName("jobs"), "jobs", (token) => postedJobs(env, token, contractors(env)));
   if (!read.ok) return read.answer;
   const slugs = new Set(open.map(({ slug }) => slug));
   return { status: 200, body: { jobs: read.value.filter((issue) => isOpenJob(issue) && slugs.has(`${issue.owner}/${issue.repo}`.toLowerCase())) } };
