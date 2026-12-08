@@ -191,7 +191,7 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
 export const collect = async (env: RetainerEnv, held: Held): Promise<ProcessSettleResultResponse> =>
   (await paywall(env)).processSettlement(held.payload, held.requirements);
 
-export const refusedBeforeSubmitting = (settlement: ProcessSettleResultResponse | undefined): boolean =>
+export const refusedOutright = (settlement: ProcessSettleResultResponse | undefined): boolean =>
   settlement !== undefined && !settlement.success && settlement.errorReason.startsWith("invalid_");
 
 export const settlementOf = (settlement: ProcessSettleResultResponse | undefined): string | undefined => {
