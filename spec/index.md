@@ -994,7 +994,8 @@ The Worker watches, once a day on its own clock, the operator's balance of the
 chain's own coin, which pays the gas of every transaction it sends, and what is left of the USDC allowance the revenue
 account granted the operator, which pays every write and starter fee. It also
 watches, as it retries them, each budget's payouts, client account calls, books
-writes and check reads. A trouble is told as an issue the GitHub App opens on
+writes and check reads, and, every quarter of an hour, the USDC transfers into
+the revenue account. A trouble is told as an issue the GitHub App opens on
 MultiAgency's own repository, titled by the trouble and the account or budget
 it concerns, which names a budget only by its key; it says what is wrong and
 what to do.
@@ -1029,12 +1030,13 @@ pure val callsValues = Set(0, 49, 50)
 pure val centsValues = Set(0, 799, 800)
 ```
 
-### A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once
+### A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once
 
 A ninety-sixth of a day is a quarter of an hour: payouts, calls and writes
 are retried after a second, then twice as long each time up to five minutes,
-and check reads after a minute of the Worker's day, so a trouble is told only
-past several retries, and a single failure never is. A call the client account
+check reads after a minute of the Worker's day, and the read of the transfers
+into the revenue account every quarter of an hour, so a trouble is told only
+past several retries, or two failed reads running, and a single failure never is. A call the client account
 reverted is retried only the next day, so it is told at once.
 
 ```quint
@@ -1051,6 +1053,54 @@ pure def lawASingleFailureIsNeverTold(at: int, dayLength: int): bool =
 pure def lawARevertIsToldAtOnce(at: int, dayLength: int): bool = keepsFailing({ first: at, last: at, reverted: true }, dayLength)
 
 pure val dayLengthValues = Set(96, 1000, 86400000)
+```
+
+### A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it
+
+Every retainer is paid into the revenue account, so money there that no
+budget credited is a customer's retainer the Worker lost, or money nobody
+expected. The Worker reads the transfers from the block after the last it read
+up to the safe block, at most 6,000 blocks a time, so it catches up over
+several reads once it falls behind: the chain makes about 4,500 blocks a quarter of an hour, so a long outage of the Worker or the RPC takes about three times as long to catch up, until the RPC answers for wider ranges. Its first read starts at the safe block.
+The chain's RPC answers for at most 200 blocks at once, so a read asks for
+the safe block, then for at most 30 windows of 200 blocks, then asks which
+transfers were credited: 32 requests, well under the 50 a Worker may send at
+once, leaving room to tell what it found.
+A transfer matches a retainer the Worker credited from the same payer in the
+same transaction. A retainer is credited only once its transaction is safe,
+and a customer may send a retain again that the Worker could not yet confirm,
+so a transfer is told only once it has matched nothing for a quarter of an
+hour. Nothing on the chain tells a lost retainer from MultiAgency's own
+transfer or a gift, so each is told, and a person decides.
+
+```quint
+pure val maxScanBlocks = 6000
+pure val logRange = 200
+pure val maxScanRequests = 32
+
+pure def scanTo(scanned: int, safe: int): int = if (safe - scanned > maxScanBlocks) scanned + maxScanBlocks else safe
+
+pure def strayTold(credited: bool, seen: int, now: int, dayLength: int): bool =
+  not(credited) and now - seen >= dayLength / patience
+
+pure def lawATransferIsReadOnlyOnceSafe(scanned: int, safe: int): bool = scanTo(scanned, safe) <= safe
+
+pure def lawAReadIsBounded(scanned: int, safe: int): bool = scanTo(scanned, safe) - scanned <= maxScanBlocks
+
+pure def lawAReadStaysWellUnderFiftyRequests(scanned: int, safe: int): bool =
+  (scanTo(scanned, safe) - scanned + logRange - 1) / logRange + 2 <= maxScanRequests
+
+pure def lawAReadCatchesUp(scanned: int, safe: int): bool = scanned < safe implies scanTo(scanned, safe) > scanned
+
+pure def lawACreditedTransferIsNeverTold(seen: int, now: int, dayLength: int): bool = not(strayTold(true, seen, now, dayLength))
+
+pure def lawAnUnmatchedTransferIsNotToldAtOnce(seen: int, dayLength: int): bool =
+  dayLength >= patience implies not(strayTold(false, seen, seen, dayLength))
+
+pure def lawAnUnmatchedTransferIsToldAfterAQuarterHour(seen: int, dayLength: int): bool = strayTold(false, seen, seen + dayLength / patience, dayLength)
+
+pure val scannedValues = Set(0, 5999, 6000)
+pure val safeValues = Set(0, 6000, 6001, 12001)
 ```
 
 ### A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared

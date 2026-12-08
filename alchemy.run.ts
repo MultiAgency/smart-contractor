@@ -20,6 +20,7 @@ import {
 } from "vibestack/alchemy";
 import type { AccountLinksDO, AlertsDO, BoardsDO, BudgetLedgerDO, InstallationsDO, JobPostsDO, MergeWatchDO, PaymentClaimsDO, PreviewsDO, SenderDO } from "./deploy/worker.ts";
 import { CHAINS, DEFAULT_CHAIN } from "./src/chain/chains.ts";
+import { DAILY_AT_NOON_UTC, EVERY_QUARTER_HOUR } from "./deploy/crons.ts";
 
 const chainSettings = () => {
   const chain = process.env.CHAIN ?? DEFAULT_CHAIN;
@@ -55,8 +56,6 @@ const GITHUB_APP = { id: "6062487", slug: "general-contractor" } as const;
 
 const ALERT_REPOSITORY = "MultiAgency/smart-contractor";
 
-const DAILY_AT_NOON_UTC = "0 12 * * *";
-
 interface GitHubSecrets {
   readonly webhookSecret: Option.Option<Redacted.Redacted<string>>;
   readonly appKey: Option.Option<Redacted.Redacted<string>>;
@@ -77,7 +76,7 @@ const SmartContractor = (
     main: "./deploy/dist/deploy/worker.js",
     ...(production ? PRODUCTION : {}),
     workersDev: true,
-    crons: [DAILY_AT_NOON_UTC],
+    crons: [DAILY_AT_NOON_UTC, EVERY_QUARTER_HOUR],
     assets: { directory: "./web/dist", runWorkerFirst: ["/api/*", "/llms.txt"], notFoundHandling: "single-page-application" },
     env: {
       ...chainSettings(),

@@ -11,7 +11,7 @@ import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { toFacilitatorEvmSigner } from "@x402/evm";
 import { ExactEvmScheme as ExactEvmClient } from "@x402/evm/exact/client";
 import { ExactEvmScheme as ExactEvmFacilitator } from "@x402/evm/exact/facilitator";
-import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, Signature, type TransactionRequest, Transaction, Wallet, toUtf8String, zeroPadValue } from "ethers";
+import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, NonceManager, Signature, type TransactionRequest, Transaction, Wallet, toUtf8String, zeroPadValue } from "ethers";
 import { createWalletClient, http, publicActions } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
@@ -31,6 +31,7 @@ import { type Budget, grace, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/chain/books.vibe";
 import { type ContractCall, SETTLE_GAS, decodeCall, fundingIn, fundingRefusal, refundRefusal, settleData, submitData } from "../src/chain/calls.ts";
 import { TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
+import { EVERY_QUARTER_HOUR } from "./crons.ts";
 import { present } from "../src/present.ts";
 import { clientAccountCaps, compile } from "../src/chain/solidity.ts";
 import { budgetId, parseRepository } from "../src/github/repository.ts";
@@ -58,19 +59,22 @@ for (let tries = 0; (await chain.getBlockNumber().catch(() => undefined)) === un
 await chain.send("anvil_mine", [`0x${HISTORY.toString(16)}`, "0x1"]);
 
 type Person = HDNodeWallet;
+const senders = new WeakMap<Person, NonceManager>();
 const person = async (): Promise<Person> => {
   const wallet = Wallet.createRandom().connect(chain);
   await chain.send("anvil_setBalance", [wallet.address, `0x${(10n ** 21n).toString(16)}`]);
+  senders.set(wallet, new NonceManager(wallet));
   return wallet;
 };
+const sender = (wallet: Person) => present(senders.get(wallet), `the sender of ${wallet.address}`);
 const addressOf = (wallet: Person) => wallet.address.toLowerCase();
 const mined = async (wallet: Person, to: string, data: string, extra: TransactionRequest = {}) => {
-  const sent = await wallet.sendTransaction({ to, data, ...extra });
+  const sent = await sender(wallet).sendTransaction({ to, data, ...extra });
   await sent.wait();
   return sent.hash.toLowerCase();
 };
 const reverting = async (wallet: Person, to: string, data: string) => {
-  const sent = await wallet.sendTransaction({ to, data, gasLimit: 500_000n });
+  const sent = await sender(wallet).sendTransaction({ to, data, gasLimit: 500_000n });
   await expect(sent.wait()).rejects.toThrow();
   return sent.hash.toLowerCase();
 };
@@ -94,7 +98,7 @@ const ADMINS = new Map(await Promise.all(["4001", "4002", "4003"].map(async (log
 const admin = (login: string) => present(ADMINS.get(login), `admin ${login}`);
 const deployed = async (name: string, ...args: unknown[]) => {
   const { abi, bytecode } = present(compiled[name], `the compiled ${name}`);
-  const contract = await new ContractFactory(abi as never, bytecode, DEPLOYER).deploy(...args);
+  const contract = await new ContractFactory(abi as never, bytecode, sender(DEPLOYER)).deploy(...args);
   await contract.waitForDeployment();
   return (await contract.getAddress()).toLowerCase();
 };
@@ -108,8 +112,7 @@ const ALLOWANCE = 1_000_000_000n;
 const approveData = (spender: string, units: bigint) => usdcAbi.encodeFunctionData("approve", [spender, units]);
 const funders = [CUSTOMER_WALLET, UNLINKED_WALLET, STRANGER_WALLET, ...ADMINS.values()];
 const inOrder = async (wallet: Person, calls: readonly { readonly to: string; readonly data: string }[]) => {
-  const first = await chain.getTransactionCount(wallet.address, "latest");
-  const sent = await Promise.all(calls.map((call, index) => wallet.sendTransaction({ ...call, nonce: first + index })));
+  const sent = await Promise.all(calls.map((call) => sender(wallet).sendTransaction(call)));
   await Promise.all(sent.map((each) => each.wait()));
 };
 await inOrder(DEPLOYER, [
@@ -194,6 +197,7 @@ const holdSafe = () =>
 const GET_JOB = present(commerceAbi.getFunction("getJob"), "getJob").selector;
 let rateLimited = 0;
 const limitRate = (requests: number) => void (rateLimited = requests);
+const logReads = { refused: false, reading: 0, most: 0, windows: 0 };
 const relayed = async (body: string) => (await fetch(ANVIL, { method: "POST", headers: { "content-type": "application/json" }, body })).text();
 const chainProxy = createServer((request, response) => {
   let raw = "";
@@ -207,11 +211,19 @@ const chainProxy = createServer((request, response) => {
         if (rateLimited % 2 === 0) return response.writeHead(429).end();
         return answer(JSON.stringify({ jsonrpc: "2.0", id: asked.id, error: { code: -32007, message: "25/second request limit reached" } }));
       }
-      if (asked.method === "eth_getLogs") {
+      const reading = asked.method === "eth_getLogs";
+      if (reading) {
+        logReads.reading += 1;
+        logReads.most = Math.max(logReads.most, logReads.reading);
+        logReads.windows += 1;
         const { fromBlock = "earliest", toBlock = "latest" } = asked.params[0] as { fromBlock?: string; toBlock?: string };
         const tip = await chain.getBlockNumber();
         const at = (tag: string) => (tag === "earliest" ? 0 : /^0x/.test(tag) ? Number(tag) : tip);
-        if (at(toBlock) - at(fromBlock) > 200) return answer(JSON.stringify({ jsonrpc: "2.0", id: asked.id, error: { code: -32614, message: "eth_getLogs is limited to a 200 range" } }));
+        const refusal = at(toBlock) - at(fromBlock) > 200 ? "eth_getLogs is limited to a 200 range" : logReads.refused ? "over rate limit" : undefined;
+        if (refusal !== undefined) {
+          logReads.reading -= 1;
+          return answer(JSON.stringify({ jsonrpc: "2.0", id: asked.id, error: { code: -32614, message: refusal } }));
+        }
       }
       if (asked.method === "eth_sendRawTransaction") {
         const transaction = Transaction.from(asked.params[0] as string);
@@ -234,6 +246,7 @@ const chainProxy = createServer((request, response) => {
       }
       const safe = asked.method === "eth_getBlockByNumber" && asked.params[0] === "safe" && safeHeld !== undefined;
       const text = await relayed(safe ? JSON.stringify({ ...asked, params: [safeHeld, ...asked.params.slice(1)] }) : raw);
+      if (reading) logReads.reading -= 1;
       const call = asked.method === "eth_call" ? (asked.params[0] as { to?: string; data?: string }) : undefined;
       if (call?.to?.toLowerCase() !== COMMERCE || !call.data?.startsWith(GET_JOB)) return answer(text);
       const [jobId] = commerceAbi.decodeFunctionData("getJob", call.data) as unknown as [bigint];
@@ -272,10 +285,11 @@ const UNITS_PER_CENT = 10_000n;
 const TRANSFER = present(usdcAbi.getEvent("Transfer"), "Transfer").topicHash;
 const LOGGED = present(booksAbi.getEvent("Logged"), "Logged").topicHash;
 
+const untimed = (log: readonly Sent[]) => log.filter(({ event }) => event.type !== "tick");
 const hashOf = (budget: string) => createHash("sha256").update(budget).digest("hex");
 const word = (value: bigint) => value.toString(16).padStart(64, "0");
 
-const CONTRACTOR_LOGIN = "general-contractor[bot]";
+const CONTRACTOR_LOGIN = "acme-contractor";
 process.env.CONTRACTOR_LOGIN = CONTRACTOR_LOGIN;
 process.env.GITHUB_CLIENT_ID = "Iv1.test";
 process.env.GITHUB_CLIENT_SECRET = "github-client-secret";
@@ -290,7 +304,6 @@ const githubIds = new Map([["em-agent", 101], ["cy-agent", 102], ["eve-agent", 1
 const repositoryAdmins = new Map<string, readonly string[]>();
 const gitHubReads = new Map<string, unknown>();
 const gitHubRequests: string[] = [];
-const requestedSince = (from: number) => gitHubRequests.slice(from).filter((request) => request !== "POST /graphql query");
 const repositoryReaders = new Map<string, readonly string[]>();
 const backfilled = `backfilled-${Date.now()}`;
 const installedOnGitHub = new Map<number, string>();
@@ -374,12 +387,17 @@ const projectsReply = (query: string, variables: Record<string, string>): unknow
   else item.column = project.options.find((option) => option.id === variables.option)?.name ?? (() => { throw refusedByGitHub("VALIDATION", "The single select option Id does not belong to the field"); })();
   return { updateProjectV2ItemFieldValue: { projectV2Item: { id: item.id } } };
 };
+const graphqlRequest = (raw: string) => {
+  const { query, variables } = JSON.parse(raw) as { query: string; variables?: Record<string, unknown> };
+  const named = typeof variables?.owner === "string" && typeof variables.name === "string" ? ` /repos/${variables.owner}/${variables.name}` : "";
+  return `POST /graphql ${/^\s*(\w+)/.exec(query)?.[1]}${named}`;
+};
 const github = createServer((request, response) => {
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
   request.on("end", () => {
     const reply = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-    gitHubRequests.push(request.url === "/graphql" ? `POST /graphql ${/^\s*(\w+)/.exec((JSON.parse(raw) as { query: string }).query)?.[1]}` : `${request.method} ${request.url}`);
+    gitHubRequests.push(request.url === "/graphql" ? graphqlRequest(raw) : `${request.method} ${request.url}`);
     if (request.method === "POST" && request.url === "/login/oauth/access_token") {
       const { client_id, client_secret, code } = JSON.parse(raw) as { client_id: string; client_secret: string; code: string };
       const known = client_id === "Iv1.test" && client_secret === "github-client-secret" && code.startsWith("code-");
@@ -514,7 +532,10 @@ const fundInAccount = ({ funds, units, periodEnd, account = CLIENT_ACCOUNT, fund
 const unsentFunding = ({ funds, units, periodEnd, funder = CUSTOMER_WALLET }: { funds: string; units: bigint; periodEnd: number; funder?: Person }) =>
   Effect.promise(async () => {
     await approving(funder, CLIENT_ACCOUNT, units);
-    const raw = await funder.signTransaction(await funder.populateTransaction({ to: CLIENT_ACCOUNT, data: fundData(funds, units, periodEnd) }));
+    const signer = sender(funder);
+    const nonce = signer.getNonce("pending");
+    signer.increment();
+    const raw = await signer.signTransaction(await signer.populateTransaction({ to: CLIENT_ACCOUNT, data: fundData(funds, units, periodEnd), nonce: await nonce }));
     const transaction = present(Transaction.from(raw).hash, "the signed transaction's hash").toLowerCase();
     return { transaction, land: Effect.promise(async () => void (await (await chain.broadcastTransaction(raw)).wait())) };
   });
@@ -1070,7 +1091,8 @@ test(
     expect(funded.status).toBe(200);
     const fundedBody = funded.body as unknown as { transaction: string; budget: Budget; log: Sent[] };
     expect(fundedBody).toMatchObject({ ok: true, transaction, budget: { status: "Active", customer: CUSTOMER, funded: 10000, uncommitted: 10000 } });
-    expect(fundedBody.log).toEqual([...retained.log, { event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
+    expect(fundedBody.log.slice(0, retained.log.length)).toEqual(retained.log);
+    expect(untimed(fundedBody.log.slice(retained.log.length))).toEqual([{ event: { type: "fund", amount: 10000, periodEnd: fundedBody.budget.periodEnd, who: CUSTOMER }, by: "Customer" }]);
     expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.floor((periodEnd * 1000 - after) / 1000));
     expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - firstEvent) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
@@ -1079,14 +1101,14 @@ test(
     expect(twice).toEqual({ status: 400, body: { ok: false, error: "the transaction reverted" } });
     const afterTwice = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { budget: Budget; log: Sent[] };
     expect(afterTwice.budget.funded).toBe(10000);
-    expect(afterTwice.log.filter(({ event }) => event.type !== "tick")).toEqual(fundedBody.log.filter(({ event }) => event.type !== "tick"));
+    expect(untimed(afterTwice.log)).toEqual(untimed(fundedBody.log));
     yield* linkAs(base, "acme-admin-4001", admin("4001"));
     const secondFunder = yield* fund(base, id, { transaction: yield* fundInAccount({ funds: key, units, periodEnd, funder: admin("4001") }) }, { cookie: yield* Effect.promise(() => signIn(base, "acme-admin-4001")) });
     expect(secondFunder).toMatchObject({ status: 409, body: { ok: false } });
     expect(secondFunder.body).not.toHaveProperty("budget");
     const afterSecond = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { budget: Budget; log: Sent[] };
     expect(afterSecond.budget).toMatchObject({ customer: CUSTOMER, funded: 10000 });
-    expect(afterSecond.log.filter(({ event }) => event.type !== "tick")).toEqual(fundedBody.log.filter(({ event }) => event.type !== "tick"));
+    expect(untimed(afterSecond.log)).toEqual(untimed(fundedBody.log));
 
     const deadline = afterSecond.budget.now + 10;
     const agentCommits = yield* send({ type: "commit", job: 1, kind: "Build", fee: 7000, agent: "agent", deadline }, "Agent");
@@ -1854,7 +1876,7 @@ test(
     const opened = (issue: number, job: number, kind: "" | "write " = "", author = CONTRACTOR_LOGIN, budget = id) => webhook("issues", openedIssue(onRepository.repository, issue, budget, job, kind, author));
     expect(yield* opened(1, 1)).toMatchObject({ status: 200, body: { posted: { issue: 1, budget: id, job: 1, kind: "Build" }, recorded: true } });
     expect(yield* opened(2, 2, "write ")).toMatchObject({ status: 200, body: { posted: { issue: 2, job: 2, kind: "Write" }, recorded: true } });
-    expect(yield* opened(3, 3)).toMatchObject({ status: 200, body: { recorded: true } });
+    expect(yield* opened(3, 3, "", "general-contractor[bot]")).toMatchObject({ status: 200, body: { posted: { issue: 3, job: 3, kind: "Build" }, recorded: true } });
     expect(yield* opened(8, 1)).toMatchObject({ status: 200, body: { posted: { issue: 8, job: 1 }, recorded: false } });
     const inPlace = { action: "created", ...onRepository, issue: { number: 4, node_id: "I_4", state: "open", labels: [], user: { login: "acme-owner" }, body: "It breaks.", html_url: `https://github.com/${repository}/issues/4` }, comment: { body: `### Fix it\n\nContractor budget ${id} write job 4`, user: { login: CONTRACTOR_LOGIN.toUpperCase(), id: 1, type: "Bot" } } };
     expect(yield* webhook("issue_comment", inPlace)).toMatchObject({ status: 200, body: { posted: { issue: 4, job: 4, kind: "Write" }, recorded: true } });
@@ -2114,6 +2136,8 @@ test(
     gitHubFailing.add(`/repos/${flaky}/collaborators/acme-owner/permission`);
     repositoryAdmins.set(absent, ["acme-owner"]);
     const [admin, stranger] = yield* Effect.promise(() => Promise.all([signIn(base, "acme-owner"), signIn(base, "cy-agent")]));
+    const nowhere = `acme/nowhere-${stamp}`;
+    const ours = (from: number) => gitHubRequests.slice(from).filter((request) => [slug, absent, flaky, nowhere].some((repository) => new RegExp(`/repos/${repository}(?:[/?]|$)`).test(request)));
     const asked = gitHubRequests.length;
     const previewOf = (repository: string, cookie?: string) =>
       Effect.gen(function* () {
@@ -2124,7 +2148,7 @@ test(
       });
 
     const refusal = { status: 403, body: { ok: false, error: "only a GitHub login signed in here with admin rights on a repository the App is installed on sees its preview" } };
-    const refusals = [[slug, undefined], [slug, stranger], [absent, admin], [absent, undefined], [`acme/nowhere-${stamp}`, stranger], [flaky, admin]] as const;
+    const refusals = [[slug, undefined], [slug, stranger], [absent, admin], [absent, undefined], [nowhere, stranger], [flaky, admin]] as const;
     for (const { ms, ...answered } of yield* Effect.all(refusals.map(([repository, cookie]) => previewOf(repository, cookie)), { concurrency: "unbounded" })) {
       expect(answered).toEqual(refusal);
       expect(ms).toBeGreaterThanOrEqual(2_000);
@@ -2146,8 +2170,8 @@ test(
     const reading = gitHubRequests.length;
     const { ms: _again, ...again } = yield* previewOf(slug, admin);
     expect(again).toEqual(work);
-    expect(requestedSince(reading)).toEqual([]);
-    expect(requestedSince(asked).filter((request) => !request.startsWith("GET ") && !request.endsWith("/access_tokens"))).toEqual([]);
+    expect(ours(reading)).toEqual([]);
+    expect(ours(asked).filter((request) => !request.startsWith("GET "))).toEqual([]);
     expect(yield* booksOf(yield* keyOf(base, id))).toEqual([]);
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded", retainer: 0 }, log: [] });
   }),
@@ -2186,6 +2210,9 @@ test(
     gitHubReads.set(`/repos/${hidden}/issues/1`, hiddenJob);
     const search = `/search/issues?q=${encodeURIComponent(`label:agent-ready is:issue is:open author:${CONTRACTOR_LOGIN} "Contractor budget"`)}&sort=updated&per_page=100`;
     gitHubReads.set(search, { total_count: 3, items: [job, hiddenJob, raw("someone/else", 9, "Elsewhere", posted)] });
+    const botJob = raw(slug, 5, "Cache the jobs board", { ...posted, user: { login: "general-contractor[bot]" }, body: "Contractor budget B1 job 2" });
+    const botSearch = `/search/issues?q=${encodeURIComponent(`label:agent-ready is:issue is:open author:general-contractor[bot] "Contractor budget"`)}&sort=updated&per_page=100`;
+    gitHubReads.set(botSearch, { total_count: 1, items: [botJob] });
     yield* installRepository(base, slug);
     yield* installRepository(base, hidden, ["acme-owner"], true);
     const read = (path: string) =>
@@ -2210,14 +2237,15 @@ test(
       expect(issues.map(({ number, state }) => [number, state])).toEqual([[4, "open"], [3, "open"], [1, "closed"]]);
       expect(issues[1]).toEqual(shown);
       expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: shown });
-      expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [shown] } });
+      const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: "Contractor budget B1 job 2", updated: "2026-12-05T00:00:00Z" };
+      expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [botShown, shown] } });
     });
     const ours = (from: number) =>
-      gitHubRequests.slice(from).filter((request) => [slug, hidden, absent].some((repository) => request.includes(`/repos/${repository}/`)) || request === `GET ${search}`);
+      gitHubRequests.slice(from).filter((request) => [slug, hidden, absent].some((repository) => request.includes(`/repos/${repository}/`)) || request === `GET ${search}` || request === `GET ${botSearch}`);
     const asked = gitHubRequests.length;
     yield* pages;
     expect(ours(asked).sort()).toEqual(
-      [`GET /repos/${slug}/issues?state=all&sort=updated&per_page=100`, `GET /repos/${slug}/issues?state=open&labels=agent-ready&per_page=100`, `GET /repos/${slug}/issues/3`, `GET ${search}`].sort(),
+      [`GET /repos/${slug}/issues?state=all&sort=updated&per_page=100`, `GET /repos/${slug}/issues?state=open&labels=agent-ready&per_page=100`, `GET /repos/${slug}/issues/3`, `GET ${search}`, `GET ${botSearch}`].sort(),
     );
     const reloaded = gitHubRequests.length;
     yield* pages;
@@ -2376,7 +2404,7 @@ test(
 );
 
 test(
-  `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on gas, its allowance below a week's retainer, books writes and payouts that keep failing, and a call the client account reverted; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
+  `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on gas, its allowance below a week's retainer, books writes and payouts that keep failing, a call the client account reverted, and a USDC transfer into the revenue account that matches no retainer, read 200 blocks at a time and at most four at once, and a read of them that keeps failing; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"; spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -2466,6 +2494,48 @@ test(
     expect(refused).toEqual([expect.objectContaining({ job: 2, ran: false })]);
     expect(reverted.body).toContain(`The client account reverted the commit call for job 2 of budget \`${key}\`, transaction \`${present(refused[0], "the refused commit call").transaction}\``);
     expect(alertsTitled(`Client account calls keep failing for budget ${key}`)).toEqual([]);
+
+    const readRevenue = HttpClient.get(`${base}/cdn-cgi/handler/scheduled?cron=${encodeURIComponent(EVERY_QUARTER_HOUR)}`).pipe(Effect.flatMap((response) => response.text));
+    const strayTitle = (transaction: string) => `Transfer ${transaction} into ${REVENUE_ADDRESS} matches no retainer`;
+    const readUntilTold = (title: string) =>
+      readRevenue.pipe(
+        Effect.andThen(Effect.sync(() => alertsTitled(title))),
+        Effect.filterOrFail((found) => found.length > 0, () => new Error(`no alert titled ${title}`)),
+        Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 40 }),
+      );
+    const gift = (units: bigint) => Effect.promise(() => mined(STRANGER_WALLET, USDC, usdcAbi.encodeFunctionData("transfer", [REVENUE.address, units])));
+    const STRANGER = addressOf(STRANGER_WALLET);
+    yield* readRevenue;
+    const retained = yield* retainAs(base, yield* installRepository(base, `acme/revenue-${Date.now()}`), CUSTOMER_WALLET);
+    expect(retained.status).toBe(200);
+    const credited = String(retained.body.transaction);
+    expect(credited).toMatch(TRANSACTION_HASH);
+    const unmatched = yield* gift(1_230_000n);
+    const [stray] = yield* readUntilTold(strayTitle(unmatched));
+    expect(stray).toMatchObject({ state: "open", labels: ["alert"], comments: [] });
+    expect(stray.body).toContain(`1.23 USDC came from \`${STRANGER}\` into the revenue account \`${REVENUE_ADDRESS}\` in transaction \`${unmatched}\``);
+    expect(stray.body).toContain(`refund it to \`${STRANGER}\``);
+    yield* readRevenue;
+    yield* readRevenue;
+    expect(alertsTitled(stray.title)).toEqual([stray]);
+    expect(stray.comments).toEqual([]);
+    expect(alertsTitled(strayTitle(credited))).toEqual([]);
+
+    logReads.refused = true;
+    yield* Effect.promise(() => chain.send("anvil_mine", [`0x${(1200).toString(16)}`, "0x0"]));
+    const backlogged = yield* gift(2_000_000n);
+    const [stalled] = yield* readUntilTold(`Reading transfers into ${REVENUE_ADDRESS} keeps failing`);
+    expect(stalled.body).toContain(`USDC transfers into the revenue account \`${REVENUE_ADDRESS}\``);
+    expect(alertsTitled(strayTitle(backlogged))).toEqual([]);
+    logReads.refused = false;
+    Object.assign(logReads, { most: 0, windows: 0 });
+    const [late] = yield* readUntilTold(strayTitle(backlogged));
+    expect(late.body).toContain(`2.00 USDC came from \`${STRANGER}\``);
+    expect(logReads.windows).toBeGreaterThanOrEqual(6);
+    expect(logReads.most).toBeLessThanOrEqual(4);
+    expect(alertsTitled(stray.title)).toEqual([stray]);
+    expect(alertsTitled(stalled.title)).toEqual([stalled]);
+    expect(stalled.comments).toEqual([]);
   }),
 );
 

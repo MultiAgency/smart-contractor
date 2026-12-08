@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, scanTo, strayTold } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
@@ -10,12 +10,13 @@ import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
 import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, chainClientAccounts, chainAccountWriter } from "../src/chain/client-account.vibe";
-import { type AccountAt, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
+import { type AccountAt, TRANSFER, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
 import { present } from "../src/present.ts";
 import { CHAINS } from "../src/chain/chains.ts";
 import guide from "../web/llms.txt?raw";
 import { budgetId, isBudgetOf, parseRepository } from "../src/github/repository.ts";
-import { ADDRESS, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
+import { ADDRESS, type Rpc, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
+import { EVERY_QUARTER_HOUR } from "./crons.ts";
 import type { Lane, Outcome, Sender } from "../src/chain/lane.ts";
 import { type OperatorConfig, operatorAddress } from "../src/chain/operator.vibe";
 import { NotAnAddress, type Payer, type PayerConfig, type Signed, chainPayer } from "../src/chain/payout.vibe";
@@ -262,6 +263,7 @@ type BudgetEnv = RetainerEnv &
     readonly BUDGET_KEY_SECRET: string;
     readonly BOARDS: { getByName(name: string): { arrange(slug: string, repository: number, installation: number, wanted: readonly Wanted[]): Promise<Arranged> } };
     readonly POSTS: { getByName(name: string): { ofBudget(budget: string): Promise<readonly Posted[]> } };
+    readonly PAYMENTS: { getByName(name: string): { credit(transfer: Transfer): Promise<void> } };
   };
 
 const FIRST_RETRY_MS = 1_000;
@@ -293,6 +295,11 @@ class Backoff {
 export interface Alert {
   readonly title: string;
   readonly body: string;
+}
+
+interface Transfer {
+  readonly transaction: string;
+  readonly payer: string;
 }
 
 type Watched = "payout" | "account" | "books" | "check";
@@ -351,6 +358,18 @@ const operatorAlert = (operator: string, balance: bigint, costliest: bigint): Al
 const allowanceAlert = (revenue: string, operator: string, cents: number): Alert => ({
   title: `The allowance from ${revenue} to the operator ${operator} is low`,
   body: `${usdc(cents)} USDC is left of the allowance the revenue account \`${revenue}\` granted the operator \`${operator}\`, below a week's retainer of 8 USDC. Write and starter fees stop being paid once it runs out. Top it up from the revenue account.`,
+});
+
+const units = (value: bigint): string => `${value / 1_000_000n}.${(value % 1_000_000n).toString().padStart(6, "0").replace(/0{1,4}$/, "")}`;
+
+const strayAlert = (revenue: string, { transaction, payer }: Transfer, value: bigint): Alert => ({
+  title: `Transfer ${transaction} into ${revenue} matches no retainer`,
+  body: `${units(value)} USDC came from \`${payer}\` into the revenue account \`${revenue}\` in transaction \`${transaction}\`, and for a quarter of an hour after the Worker read it, once safe, no retainer was credited with it. If a customer paid it as a retainer, the Worker's logs under \`retain\` and \`retainer\` say why it was not credited: refund it to \`${payer}\` from the revenue account. If MultiAgency sent it, close this issue.`,
+});
+
+const revenueReadAlert = (revenue: string): Alert => ({
+  title: `Reading transfers into ${revenue} keeps failing`,
+  body: `The Worker has tried to read the USDC transfers into the revenue account \`${revenue}\` for a quarter of an hour of its day without reading them, so a transfer that matches no retainer goes untold. Check that the chain's RPC answers \`eth_getLogs\` and \`eth_getBlockByNumber\`; the Worker's logs say why under \`alert\`. It resumes from the last block it read.`,
 });
 
 const owed = (budget: Budget, who: string): number[] =>
@@ -794,7 +813,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     logError(what, { budget: this.name(), ...(key === undefined ? {} : { key }), ...about });
   }
 
-  // spec/index.md, "A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  // spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
   private async report(watched: Watched): Promise<void> {
     const failed = this.troubled.delete(watched);
     const worked = this.worked.delete(watched);
@@ -1404,6 +1423,9 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
     if (outcome.status === 200) {
       if (repository !== undefined) this.store.locate(repository);
+      await this.env.PAYMENTS.getByName("payments")
+        .credit({ transaction, payer: held.payer })
+        .catch((error: unknown) => this.failed("credit", { transaction, failure: error }));
       return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...(await this.snapshot(id)) }, headers });
     }
     if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
@@ -1570,7 +1592,19 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
 export class PaymentClaimsDO extends DurableObject<ChainEnv> {
   constructor(ctx: DurableObjectState, env: ChainEnv) {
     super(ctx, env);
-    onChain(ctx, env.CHAIN, ["CREATE TABLE IF NOT EXISTS claims (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, budget TEXT NOT NULL)"]);
+    onChain(ctx, env.CHAIN, [
+      "CREATE TABLE IF NOT EXISTS claims (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, budget TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS credits (settlement TEXT NOT NULL, payer TEXT NOT NULL, PRIMARY KEY (settlement, payer))",
+    ]);
+  }
+
+  // spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"
+  async credit({ transaction, payer }: Transfer): Promise<void> {
+    this.ctx.storage.sql.exec("INSERT INTO credits (settlement, payer) VALUES (?, ?) ON CONFLICT DO NOTHING", transaction, payer);
+  }
+
+  async credited(transfers: readonly Transfer[]): Promise<readonly boolean[]> {
+    return transfers.map(({ transaction, payer }) => this.ctx.storage.sql.exec("SELECT 1 FROM credits WHERE settlement = ? AND payer = ?", transaction, payer).toArray().length > 0);
   }
 
   // spec/index.md, "Story: Pay the retainer"
@@ -1630,7 +1664,7 @@ const readGitHub = async <A, E>(env: GitHubReader, installation: number, read: E
   return { ok: false, answer: GITHUB_UNAVAILABLE };
 };
 
-const contractors = (env: SmartContractorEnv): string[] => [`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])];
+const contractors = (env: SmartContractorEnv): string[] => [...new Set([`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])])];
 
 const readPasses = async (
   env: MergesEnv,
@@ -1782,7 +1816,7 @@ export class MergeWatchDO extends DurableObject<MergesEnv> {
     await this.schedule();
   }
 
-  // spec/index.md, "A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  // spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
   private async report(awaiting: readonly Awaiting[], read: boolean): Promise<void> {
     for (const budget of new Set(awaiting.map((waiting) => waiting.budget))) {
       const alert = WATCHED.check(await this.env.BUDGETS.getByName(budget).key());
@@ -1799,7 +1833,8 @@ export class MergeWatchDO extends DurableObject<MergesEnv> {
 }
 
 type AlertsEnv = GitHubReader &
-  OperatorConfig & {
+  OperatorConfig &
+  ChainEnv & {
     readonly CONTRACTOR_ACCOUNT: string;
     readonly CHAIN_RPC: string;
     readonly SENDER: { getByName(name: string): { costliest(): Promise<bigint> } };
@@ -1807,6 +1842,7 @@ type AlertsEnv = GitHubReader &
     readonly ALERT_REPOSITORY?: string;
     readonly DAY_LENGTH_MS: string;
     readonly INSTALLATIONS: { getByName(name: string): { installation(slug: string): Promise<{ readonly installation: number } | undefined> } };
+    readonly PAYMENTS: { getByName(name: string): { credited(transfers: readonly Transfer[]): Promise<readonly boolean[]> } };
   };
 
 const ALERT_LABEL = { name: "alert", color: "d93f0b", description: "Trouble the Worker found with the operator, its allowance or payments" };
@@ -1824,22 +1860,28 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS alerts (title TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL, reverted INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0)",
     );
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS revenue (chain TEXT PRIMARY KEY, scanned INTEGER NOT NULL)");
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS strays (chain TEXT NOT NULL, transaction_id TEXT NOT NULL, payer TEXT NOT NULL, value TEXT NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (chain, transaction_id, payer))",
+    );
   }
 
-  // spec/index.md, "A payout, client account call, books write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  // spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
   async failed(alert: Alert, reverted: boolean): Promise<void> {
-    await this.ctx.blockConcurrencyWhile(async () => {
-      const now = Date.now();
-      this.ctx.storage.sql.exec(
-        "INSERT INTO alerts (title, first, last, reverted) VALUES (?, ?, ?, ?) ON CONFLICT (title) DO UPDATE SET last = excluded.last, reverted = MAX(reverted, excluded.reverted)",
-        alert.title,
-        now,
-        now,
-        reverted ? 1 : 0,
-      );
-      const [failure] = this.ctx.storage.sql.exec<{ first: number; last: number; reverted: number }>("SELECT first, last, reverted FROM alerts WHERE title = ?", alert.title).toArray();
-      if (failure !== undefined && keepsFailing({ first: failure.first, last: failure.last, reverted: failure.reverted === 1 }, this.dayMs)) await this.tell(alert);
-    });
+    await this.ctx.blockConcurrencyWhile(() => this.failing(alert, reverted));
+  }
+
+  private async failing(alert: Alert, reverted: boolean): Promise<void> {
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "INSERT INTO alerts (title, first, last, reverted) VALUES (?, ?, ?, ?) ON CONFLICT (title) DO UPDATE SET last = excluded.last, reverted = MAX(reverted, excluded.reverted)",
+      alert.title,
+      now,
+      now,
+      reverted ? 1 : 0,
+    );
+    const [failure] = this.ctx.storage.sql.exec<{ first: number; last: number; reverted: number }>("SELECT first, last, reverted FROM alerts WHERE title = ?", alert.title).toArray();
+    if (failure !== undefined && keepsFailing({ first: failure.first, last: failure.last, reverted: failure.reverted === 1 }, this.dayMs)) await this.tell(alert);
   }
 
   async cleared(title: string): Promise<void> {
@@ -1877,20 +1919,76 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
     });
   }
 
+  // spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"; spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
+  async watchRevenue(): Promise<void> {
+    const revenue = this.env.CONTRACTOR_ACCOUNT.toLowerCase();
+    const chain = rpc(this.env.CHAIN_RPC);
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const reading = revenueReadAlert(revenue);
+      await this.scan(chain, revenue).then(
+        () => this.cleared(reading.title),
+        (error: unknown) => {
+          logError("alert", { step: "chain", account: revenue, failure: error });
+          return this.failing(reading, false);
+        },
+      );
+      const strays = this.ctx.storage.sql
+        .exec<{ transaction_id: string; payer: string; value: string; seen: number }>("SELECT transaction_id, payer, value, seen FROM strays WHERE chain = ?", this.env.CHAIN)
+        .toArray()
+        .map((row) => ({ transfer: { transaction: row.transaction_id, payer: row.payer }, value: BigInt(row.value), seen: row.seen }));
+      if (strays.length === 0) return;
+      const credited = await this.env.PAYMENTS.getByName("payments").credited(strays.map(({ transfer }) => transfer));
+      const now = Date.now();
+      for (const [index, { transfer, value, seen }] of strays.entries()) {
+        const alert = strayAlert(revenue, transfer, value);
+        const matched = credited[index] === true;
+        const told = strayTold(matched, seen, now, this.dayMs);
+        if (!matched && !told) continue;
+        if (told) {
+          this.ctx.storage.sql.exec("INSERT INTO alerts (title, first, last, reverted) VALUES (?, ?, ?, 0) ON CONFLICT (title) DO UPDATE SET last = excluded.last", alert.title, seen, now);
+          if (!(await this.tell(alert))) continue;
+        } else await this.cleared(alert.title);
+        this.ctx.storage.sql.exec("DELETE FROM strays WHERE chain = ? AND transaction_id = ? AND payer = ?", this.env.CHAIN, transfer.transaction, transfer.payer);
+      }
+    });
+  }
+
+  private async scan(chain: Rpc, revenue: string): Promise<void> {
+    const safe = Number(BigInt((await chain.block("safe")).number));
+    const [cursor] = this.ctx.storage.sql.exec<{ scanned: number }>("SELECT scanned FROM revenue WHERE chain = ?", this.env.CHAIN).toArray();
+    const scanned = cursor?.scanned ?? safe;
+    const to = scanTo(scanned, safe);
+    const logs = to > scanned ? await chain.logs({ address: this.env.USDC_ADDRESS.toLowerCase(), topics: [TRANSFER, null, addressTopic(revenue)], fromBlock: BigInt(scanned + 1), toBlock: BigInt(to) }) : [];
+    const seen = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      for (const log of logs) {
+        this.ctx.storage.sql.exec(
+          "INSERT INTO strays (chain, transaction_id, payer, value, seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+          this.env.CHAIN,
+          log.transactionHash,
+          `0x${present(log.topics[1], "the transfer's sender").slice(26)}`,
+          BigInt(log.data).toString(),
+          seen,
+        );
+      }
+      this.ctx.storage.sql.exec("INSERT INTO revenue (chain, scanned) VALUES (?, ?) ON CONFLICT (chain) DO UPDATE SET scanned = excluded.scanned", this.env.CHAIN, to > scanned ? to : scanned);
+    });
+  }
+
   // spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared"
-  private async tell(alert: Alert): Promise<void> {
+  private async tell(alert: Alert): Promise<boolean> {
     const [row] = this.ctx.storage.sql.exec<{ told: number }>("SELECT told FROM alerts WHERE title = ?", alert.title).toArray();
     const told = row?.told === 1;
-    if (told) return;
+    if (told) return true;
     const repository = this.env.ALERT_REPOSITORY;
     if (repository === undefined) {
       logError("alert", { alert: alert.title, body: alert.body, failure: "no repository to tell of it on" });
-      return;
+      return false;
     }
     const installed = await this.env.INSTALLATIONS.getByName("installations").installation(repository.toLowerCase());
     if (installed === undefined) {
       logError("alert", { alert: alert.title, repository, failure: "the App is not installed on the repository" });
-      return;
+      return false;
     }
     const posted = await readGitHub(
       this.env,
@@ -1908,6 +2006,7 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
       }),
     );
     if (posted.ok) this.ctx.storage.sql.exec("UPDATE alerts SET told = 1 WHERE title = ?", alert.title);
+    return posted.ok;
   }
 }
 
@@ -2655,17 +2754,17 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
   const open = (await env.INSTALLATIONS.getByName("installations").installed()).filter((repository) => issuesShown(true, repository.private));
   const [first] = open;
   if (first === undefined) return { status: 200, body: { jobs: [] } };
-  const login = env.CONTRACTOR_LOGIN ?? `${env.GITHUB_APP_SLUG}[bot]`;
-  const read = await keptIssues(env, first.installation, env.PREVIEWS.getByName("jobs"), "jobs", (token) => postedJobs(env, token, login));
+  const read = await keptIssues(env, first.installation, env.PREVIEWS.getByName("jobs"), "jobs", (token) => postedJobs(env, token, contractors(env)));
   if (!read.ok) return read.answer;
   const slugs = new Set(open.map(({ slug }) => slug));
   return { status: 200, body: { jobs: read.value.filter((issue) => isOpenJob(issue) && slugs.has(`${issue.owner}/${issue.repo}`.toLowerCase())) } };
 };
 
 const worker = {
-  // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"
-  scheduled(_controller: ScheduledController, env: SmartContractorEnv, ctx: ExecutionContext): void {
-    ctx.waitUntil(env.ALERTS.getByName("alerts").watch());
+  // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"
+  scheduled(controller: ScheduledController, env: SmartContractorEnv, ctx: ExecutionContext): void {
+    const alerts = env.ALERTS.getByName("alerts");
+    ctx.waitUntil(controller.cron === EVERY_QUARTER_HOUR ? alerts.watchRevenue() : alerts.watch());
   },
   async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
     const url = new URL(request.url);
