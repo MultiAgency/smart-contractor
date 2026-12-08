@@ -1063,11 +1063,11 @@ test(
     expect(yield* fund(base, id, { transaction: yield* fundInAccount({ funds: key, units: units + 1n, periodEnd, funder: admin("4002") }) })).toMatchObject({ status: 400, body: { error: expect.stringContaining("whole number of cents") } });
 
     const soon = yield* installRepository(base, `acme/soon-${Date.now()}`);
-    const soonRetained = Date.now();
-    const lastDayEnds = Math.floor(soonRetained / 1000) + 3;
+    const chainNow = Number(present(yield* Effect.promise(() => chain.getBlock("latest")), "the latest block").timestamp);
+    const lastDayEnds = Math.max(Math.floor(Date.now() / 1000), chainNow) + 6;
     const soonFunding = yield* fundInAccount({ funds: yield* keyOf(base, soon), units, periodEnd: lastDayEnds });
     yield* retainAsCustomer(base, soon);
-    yield* Effect.sleep(`${Math.max(0, soonRetained + 3100 - Date.now())} millis`);
+    yield* Effect.sleep(`${Math.max(0, lastDayEnds * 1000 + 100 - Date.now())} millis`);
     const tooLate = yield* fund(base, soon, { transaction: soonFunding });
     expect(tooLate).toMatchObject({ status: 409, body: { ok: false, error: `this budget's week ends at ${new Date(lastDayEnds * 1000).toISOString()}, too soon to hire anyone in it; fund next week's budget`, budget: { status: "Unfunded" } } });
     const retained = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { log: Sent[] };
