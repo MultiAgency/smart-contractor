@@ -29,8 +29,8 @@ import Stack from "../alchemy.run.ts";
 import { installationToken } from "./github.ts";
 import { type Budget, grace, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/chain/books.vibe";
-import { type ContractCall, SETTLE_GAS, decodeCall, fundingRefusal, refundRefusal, settleData, submitData } from "../src/chain/calls.ts";
-import { TRANSACTION_HASH } from "../src/chain/rpc.ts";
+import { type ContractCall, SETTLE_GAS, decodeCall, fundingIn, fundingRefusal, refundRefusal, settleData, submitData } from "../src/chain/calls.ts";
+import { TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { present } from "../src/present.ts";
 import { clientAccountCaps, compile } from "../src/chain/solidity.ts";
 import { budgetId, parseRepository } from "../src/github/repository.ts";
@@ -192,6 +192,8 @@ const holdSafe = () =>
     return Effect.sync(() => void (safeHeld = undefined));
   });
 const GET_JOB = present(commerceAbi.getFunction("getJob"), "getJob").selector;
+let rateLimited = 0;
+const limitRate = (requests: number) => void (rateLimited = requests);
 const relayed = async (body: string) => (await fetch(ANVIL, { method: "POST", headers: { "content-type": "application/json" }, body })).text();
 const chainProxy = createServer((request, response) => {
   let raw = "";
@@ -200,6 +202,11 @@ const chainProxy = createServer((request, response) => {
     void (async () => {
       const asked = JSON.parse(raw) as { id: unknown; method: string; params: unknown[] };
       const answer = (text: string) => response.writeHead(200, { "content-type": "application/json" }).end(text);
+      if (rateLimited > 0) {
+        rateLimited -= 1;
+        if (rateLimited % 2 === 0) return response.writeHead(429).end();
+        return answer(JSON.stringify({ jsonrpc: "2.0", id: asked.id, error: { code: -32007, message: "25/second request limit reached" } }));
+      }
       if (asked.method === "eth_getLogs") {
         const { fromBlock = "earliest", toBlock = "latest" } = asked.params[0] as { fromBlock?: string; toBlock?: string };
         const tip = await chain.getBlockNumber();
@@ -982,7 +989,7 @@ test(
 );
 
 test(
-  `funds a budget only from the client account's confirmed Funded event, once, for a period with a day left to hire in, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the books once, under the budget's keyed hash, after a write that failed (spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"; spec/index.md, "Story: Trust the money")`,
+  `funds a budget only from the client account's confirmed Funded event, which the page finds from what the client account holds, once, for a period with a day left to hire in, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the books once, under the budget's keyed hash, after a write that failed (spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"; spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1028,7 +1035,14 @@ test(
     expect(partCent.body).toEqual({ ok: false, error: "the client account emitted no Funded event for this budget in the transaction" });
     expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json).toMatchObject({ budget: { status: "Unfunded" }, log: [] });
 
+    const onChain = () => Effect.promise(() => fundingIn(rpc(present(process.env.CHAIN_RPC, "the chain proxy")), CLIENT_ACCOUNT, CUSTOMER, key));
+    expect(yield* onChain()).toBeUndefined();
     yield* unsent.land;
+    const landed = present(yield* Effect.promise(() => chain.getTransactionReceipt(transaction)), "the funding's receipt").blockNumber;
+    while ((yield* Effect.promise(() => chain.getBlockNumber())) < landed + 3) yield* Effect.sleep("250 millis");
+    limitRate(4);
+    expect(yield* onChain()).toBe(transaction);
+    expect(rateLimited).toBe(0);
     const notTheirs = yield* fund(base, id, { transaction: yield* fundInAccount({ funds: key, units, periodEnd, funder: UNLINKED_WALLET }) });
     expect(notTheirs).toEqual({ status: 400, body: { ok: false, error: "the client account emitted no Funded event for this budget in the transaction" } });
     expect(yield* fund(base, id, { transaction }, {})).toMatchObject({ status: 401, body: { ok: false } });
