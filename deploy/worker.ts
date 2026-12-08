@@ -31,7 +31,7 @@ import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { logError, loggedError } from "./logged.ts";
 import { type ChainEnv, onChain } from "./storage.ts";
 import { SAFE_ID, answer } from "./mcp.ts";
-import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, heldBefore, hold, refusedBeforeSubmitting, settlementOf } from "./retainer.ts";
+import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, heldBefore, hold, refusedOutright, settlementOf } from "./retainer.ts";
 import {
   type Checked,
   type Closed,
@@ -1390,10 +1390,11 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     });
     const settled = settlementOf(settlement);
     if (settled !== undefined) this.store.settledBy(held.identity, settled);
-    const transaction = !seen && refusedBeforeSubmitting(settlement) ? false : await this.landed(held);
+    const refused = !seen && refusedOutright(settlement);
+    const transaction = refused ? false : await this.landed(held);
     if (transaction === undefined) return UNCONFIRMED;
     if (!transaction) {
-      this.store.release(held.identity);
+      if (!refused) this.store.release(held.identity);
       if (settlement === undefined || settlement.success) return { status: 502, body: { error: "facilitator_unavailable" }, headers: {} };
       const error = { error: settlement.errorReason, message: settlement.errorMessage ?? "The payment could not be collected." };
       return { status: settlement.response.status, body: error, headers: settlement.headers };

@@ -119,7 +119,7 @@ await inOrder(DEPLOYER, [
 await inOrder(REVENUE, [{ to: USDC, data: approveData(OPERATOR.address, ALLOWANCE) }]);
 
 const settlements: string[] = [];
-const facilitatorFaults = new Map<string, "lose the reply" | "fail after landing">();
+const facilitatorFaults = new Map<string, "lose the reply" | "fail after landing" | "refuse after landing">();
 const lostReplies = new Map<string, { readonly payload: PaymentPayload; readonly requirements: PaymentRequirements }>();
 const facilitatorAccount = privateKeyToAccount(FACILITATOR.privateKey as `0x${string}`);
 const facilitatorClient = createWalletClient({ account: facilitatorAccount, chain: foundry, transport: http(ANVIL), pollingInterval: 100 }).extend(publicActions);
@@ -156,6 +156,7 @@ const facilitatorServer = createServer((request, response) => {
       }
       const settled = await facilitation.settle(paymentPayload, paymentRequirements);
       if (fault === "fail after landing") return reply({ success: false, errorReason: "transaction_failed", errorMessage: "the receipt timed out", transaction: "", network: paymentRequirements.network });
+      if (fault === "refuse after landing") return reply({ success: false, errorReason: "invalid_transaction_state", errorMessage: "the transaction state is invalid", transaction: "", network: paymentRequirements.network });
       return reply(settled);
     })();
   });
@@ -890,6 +891,18 @@ test(
     );
     expect(credited.budget).toMatchObject({ customer: addressOf(admin("4001")), retainer: 800 });
     expect(yield* retainOn(forgotten, dropped.payment)).toMatchObject({ status: 200, body: { ok: true, transaction: yield* paidIn(dropped) } });
+
+    const misreported = yield* installRepository(base, `acme/misreported-${stamp}`, admins);
+    const misreportedPayment = yield* Effect.promise(() => pay(requirements, admin("4001")));
+    facilitatorFaults.set(paymentNonce(misreportedPayment), "refuse after landing");
+    expect(yield* retainOn(misreported, misreportedPayment)).toMatchObject({ status: 402, body: { error: "invalid_transaction_state" } });
+    const misreportedPaid = { payment: misreportedPayment, nonce: paymentNonce(misreportedPayment), wallet: admin("4001") };
+    expect(yield* paidIn(misreportedPaid)).toMatch(TRANSACTION_HASH);
+    const creditedAfterRefusal = yield* read(misreported).pipe(
+      Effect.filterOrFail(({ budget }) => budget.retainer > 0, () => new Error("a payment that landed is not credited after the facilitator called it invalid")),
+      Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }),
+    );
+    expect(creditedAfterRefusal.budget).toMatchObject({ customer: addressOf(admin("4001")), retainer: 800 });
 
     const contested = yield* installRepository(base, `acme/contested-${stamp}`, admins);
     const landedFirst = yield* heldAfterLostReply(contested, admin("4002"));
