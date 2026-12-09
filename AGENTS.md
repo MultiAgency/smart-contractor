@@ -36,7 +36,11 @@ that section.
 - Logic belongs in the spec as a `pure def`. Hand-write `src/` only for what
   touches the outside world (VibeLang `.vibe` for effects, React `.tsx` for
   what a person sees) or what Quint cannot express.
-- Run `pnpm accept` only when the user asks.
+- Run `pnpm accept` automatically only when the user explicitly asked to
+  change a feature or how it works and the new or changed stories and rules
+  accurately reflect that request; do not auto-accept changes made beyond or
+  separate from the user's request, changes that might not be clear to the
+  user, or `pnpm accept unproved` (always the user's call).
 - Never edit `gen/`, `.spec-cache/`, `.studio/` or `spec/lock.json`, and add no
   Markdown documents: put what you learn in the spec, a test or an existing
   document.
@@ -96,9 +100,16 @@ the compiler and the type-checked lint carry the rest.
 
 ## Definition of done
 
-`pnpm check` and `pnpm lint` are green, and your summary names every rule you
-changed or removed. In the vibestack repository, a change to the tools passes
-`pnpm selftest`, with a case for each new kind of mistake it catches.
+`pnpm check` and `pnpm lint` are green (or only user acceptance remains), and
+at the end of the run always read out any new, changed, or removed stories,
+rules, or contracts with an explanation — whether you accepted them or not. Run
+`pnpm accept` when the user explicitly asked to change a feature or how it works
+and the rules accurately reflect their requested change; if changes go beyond or
+sit separate from what they asked, or might not be clear to them (or if unproved
+obligations need `pnpm accept unproved`), do not auto-accept — explain the
+changes and prompt the user to accept to finish. In the vibestack repository, a
+change to the tools passes `pnpm selftest`, with a case for each new kind of
+mistake it catches.
 
 ## Where the rest is
 

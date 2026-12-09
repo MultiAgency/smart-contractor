@@ -111,7 +111,7 @@ turn it back on.
 | After a pull request merges | `git fetch --prune`, delete the merged local/remote branch, then `vibestack clean` and `vibestack clean --apply` |
 | Easy/obvious change or CI fix | Merge directly into the integration branch (`develop` where the repo uses one, else `main`) instead of opening a PR |
 | After opening a PR with no other queued work | Wait for CI and merge it into `develop` (or `main`), or merge immediately when a trivial change will obviously pass CI |
-| At the end of a session | Ensure every pushed branch is merged or has a PR, prune finished branches, review stale agent branches (`fix/*`, `fix-*`, `claude/*`, `codex/*`, etc.), run `vibestack clean`, and say in your report what it can reclaim |
+| At the end of a session | Ensure every pushed branch is merged or has a PR, prune finished branches, review stale agent branches (`fix/*`, `fix-*`, `claude/*`, `codex/*`, etc.), run `vibestack clean`, say in your report what it can reclaim, and always read out any new, changed, or removed stories, rules, or contracts with an explanation — running `pnpm accept` / `vibestack accept` only when the user explicitly requested that feature or behavior change and the rules accurately reflect it, otherwise prompting the user to accept to finish |
 | The disk is filling up | `vibestack clean --idle --orphans --machine`; read every line before adding `--apply` |
 
 ## Classes
@@ -196,4 +196,11 @@ the integration branch is `develop`; otherwise it is `main`.
   enabled for remote boxes, run `vibestack-remote gc` after
   `vibestack clean --apply`, and leave `gc --yes` to the user
   ([`remote` skill](../remote/SKILL.md)).
+- Before wrapping up a session, always read out any new, changed, or removed
+  stories, rules, or contracts with an explanation — whether accepted or not.
+  Run `pnpm accept` / `vibestack accept` when the user explicitly asked to
+  change a feature or how it works and the rules accurately reflect their
+  requested change; if changes go beyond or sit separate from the request, might
+  not be clear to the user, or require `accept unproved`, do not auto-accept —
+  explain the changes and prompt the user to accept to finish.
 - `vibestack doctor` counts the stale worktrees; zero is the goal.
