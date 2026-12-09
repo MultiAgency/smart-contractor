@@ -68,15 +68,22 @@ const person = async (): Promise<Person> => {
 };
 const sender = (wallet: Person) => present(senders.get(wallet), `the sender of ${wallet.address}`);
 const addressOf = (wallet: Person) => wallet.address.toLowerCase();
+const sent = (wallet: Person, request: TransactionRequest) =>
+  sender(wallet)
+    .sendTransaction(request)
+    .catch((error: unknown) => {
+      sender(wallet).reset();
+      throw error;
+    });
 const mined = async (wallet: Person, to: string, data: string, extra: TransactionRequest = {}) => {
-  const sent = await sender(wallet).sendTransaction({ to, data, ...extra });
-  await sent.wait();
-  return sent.hash.toLowerCase();
+  const sending = await sent(wallet, { to, data, ...extra });
+  await sending.wait();
+  return sending.hash.toLowerCase();
 };
 const reverting = async (wallet: Person, to: string, data: string) => {
-  const sent = await sender(wallet).sendTransaction({ to, data, gasLimit: 500_000n });
-  await expect(sent.wait()).rejects.toThrow();
-  return sent.hash.toLowerCase();
+  const sending = await sent(wallet, { to, data, gasLimit: 500_000n });
+  await expect(sending.wait()).rejects.toThrow();
+  return sending.hash.toLowerCase();
 };
 
 const source = (file: string) => readFileSync(path.resolve(import.meta.dirname, "..", file), "utf8");
@@ -112,8 +119,8 @@ const ALLOWANCE = 1_000_000_000n;
 const approveData = (spender: string, units: bigint) => usdcAbi.encodeFunctionData("approve", [spender, units]);
 const funders = [CUSTOMER_WALLET, UNLINKED_WALLET, STRANGER_WALLET, ...ADMINS.values()];
 const inOrder = async (wallet: Person, calls: readonly { readonly to: string; readonly data: string }[]) => {
-  const sent = await Promise.all(calls.map((call) => sender(wallet).sendTransaction(call)));
-  await Promise.all(sent.map((each) => each.wait()));
+  const sending = await Promise.all(calls.map((call) => sent(wallet, call)));
+  await Promise.all(sending.map((each) => each.wait()));
 };
 await inOrder(DEPLOYER, [
   ...[...funders, REVENUE].map((wallet) => ({ to: USDC, data: usdcAbi.encodeFunctionData("mint", [wallet.address, 10n ** 12n]) })),
