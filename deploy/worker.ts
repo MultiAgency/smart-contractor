@@ -393,6 +393,8 @@ type AccountCallState = "sent" | "done" | "reverted";
 const ACCOUNT_CALL_STATES: readonly AccountCallState[] = ["sent", "done", "reverted"];
 const DAY_MS = 86_400_000;
 const GRACE_MS = 3 * DAY_MS;
+const STOP_CHECKS_A_DAY = 96;
+const STOP_RETRIES_A_DAY = 1440;
 
 // spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"
 const tooLate = (budget: Budget, account: string, cents: number, periodEnd: number, day: number): string | undefined =>
@@ -692,6 +694,8 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private paying: Promise<void> | undefined;
   private confirming: Promise<void> | undefined;
   private arranging: Promise<void> | undefined;
+  private noticing: Promise<void> | undefined;
+  private noticedAt = 0;
   private readonly writes = new Backoff();
   private readonly payouts = new Backoff();
   private readonly holds = new Backoff();
@@ -731,7 +735,47 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return this.confirm()
       .then(() => this.pay())
       .then(() => this.write())
-      .then(() => this.arrange());
+      .then(() => this.arrange())
+      .then(() => this.noticeStop());
+  }
+
+  private noticeStop(): Promise<void> {
+    if (Date.now() - this.noticedAt < this.dayMs / STOP_CHECKS_A_DAY) return Promise.resolve();
+    this.noticedAt = Date.now();
+    this.noticing ??= this.stopFromAccount().finally(() => {
+      this.noticing = undefined;
+    });
+    return this.noticing;
+  }
+
+  // spec/index.md, "Story: Get back what is not spent"
+  private async stopFromAccount(): Promise<void> {
+    const customer = this.store.accountFunder();
+    const at = this.account();
+    const { reader } = this;
+    if (customer === undefined || at === undefined || reader === undefined || (await this.current()).status !== "Active") return;
+    const key = await this.key();
+    const found = await Effect.runPromiseExit(
+      reader.stoppedIn(at, customer, key).pipe(
+        Effect.flatMap((transaction) => (transaction === undefined ? Effect.succeed(undefined) : reader.stopping(key, transaction))),
+        Effect.catchTag("Unconfirmed", () => Effect.succeed("unconfirmed" as const)),
+      ),
+    );
+    if (Exit.isFailure(found)) {
+      this.failed("account", { account: at.address, step: "stop", failure: found.cause });
+      return;
+    }
+    if (found.value === undefined) return;
+    if (found.value === "unconfirmed") {
+      this.noticedAt = 0;
+      const next = Date.now() + Math.max(this.dayMs / STOP_RETRIES_A_DAY, FIRST_RETRY_MS);
+      const set = await this.ctx.storage.getAlarm();
+      if (set === null || set > next) await this.ctx.storage.setAlarm(next);
+      return;
+    }
+    const id = this.name();
+    const stopping = found.value;
+    await this.gated(() => this.stopped(id, `/api/budgets/${id}/stop`, stopping));
   }
 
   private name(): string {
@@ -1542,20 +1586,22 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Story: Get back what is not spent"
-  async stop(id: string, pathname: string, stopping: Stopping): Promise<Answer> {
+  stop(id: string, pathname: string, stopping: Stopping): Promise<Answer> {
+    return this.gated(() => this.stopped(id, pathname, stopping));
+  }
+
+  private async stopped(id: string, pathname: string, stopping: Stopping): Promise<Answer> {
     const at = this.account();
-    return this.gated(async () => {
-      const seen = this.store.answered("stops", stopping.transaction);
-      if (seen !== undefined) return seen;
-      const funded = this.store.accountFunder();
-      if (funded !== undefined && (at?.address !== stopping.account || funded !== stopping.stopper)) return { status: 400, body: { ok: false, error: NOT_ITS_STOP }, headers: {} };
-      await this.settle();
-      const outcome = await this.step(pathname, Effect.succeed({}), funder(stopping.stopper));
-      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.shownTo(funder(stopping.stopper), id)) }, headers: {} };
-      if (outcome.status !== 200) throw new Error(`stop answered ${outcome.status}: ${outcome.error}`);
-      const body = { ok: true, transaction: stopping.transaction, ...(await this.shownTo(funder(stopping.stopper), id)) };
-      return this.store.answer("stops", stopping.transaction, { status: 200, body, headers: {} });
-    });
+    const seen = this.store.answered("stops", stopping.transaction);
+    if (seen !== undefined) return seen;
+    const funded = this.store.accountFunder();
+    if (funded !== undefined && (at?.address !== stopping.account || funded !== stopping.stopper)) return { status: 400, body: { ok: false, error: NOT_ITS_STOP }, headers: {} };
+    await this.settle();
+    const outcome = await this.step(pathname, Effect.succeed({}), funder(stopping.stopper));
+    if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.shownTo(funder(stopping.stopper), id)) }, headers: {} };
+    if (outcome.status !== 200) throw new Error(`stop answered ${outcome.status}: ${outcome.error}`);
+    const body = { ok: true, transaction: stopping.transaction, ...(await this.shownTo(funder(stopping.stopper), id)) };
+    return this.store.answer("stops", stopping.transaction, { status: 200, body, headers: {} });
   }
 
   private periodEndDay(periodEnd: number, origin: number): number {

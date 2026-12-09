@@ -663,6 +663,9 @@ A stop is recorded only from the client account's confirmed `Stopped` event
 for the budget, sent as the account that funded it. The request names only the
 transaction: the customer signs `stop` on the client account from that
 account, which refunds what is uncommitted to them in the same transaction.
+If nobody sends it, the Contractor's host records it itself once it sees the
+client account holds the budget stopped and the stop is confirmed, so a
+customer who signs it and leaves needs nobody's help.
 
 ### Time passes
 

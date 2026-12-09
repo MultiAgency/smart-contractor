@@ -159,28 +159,39 @@ export const accountBudgetOf = (answer: string): AccountBudget | undefined => {
 
 export const FUNDED = "0x42f714e74dfd5b4c6381a5b2fcd57cee62b8cf60405b37c44c64d73674f55c3b";
 
-// spec/index.md, "Story: Fund a budget"
-export const fundingIn = async (chain: Rpc, account: string, customer: string, budgetKey: BudgetKey): Promise<string | undefined> => {
-  const fundedAt = async (block: string) => (accountBudgetOf(await chain.call(account, budgetsData(customer, budgetKey), block))?.status ?? 0) !== 0;
-  const at = (block: bigint) => fundedAt(`0x${block.toString(16)}`);
-  if (!(await fundedAt("latest"))) return undefined;
+export const STOPPED = "0xc167316d53fbdff5ab2c8e45514426acd104c84efb1e239fe4b517ebb32ba88e";
+
+const ACCOUNT_STOPPED = 2;
+
+const eventIn = async (chain: Rpc, account: string, customer: string, budgetKey: BudgetKey, holds: (status: number) => boolean, topic: string, what: string): Promise<string | undefined> => {
+  const holdsAt = async (block: string) => holds(accountBudgetOf(await chain.call(account, budgetsData(customer, budgetKey), block))?.status ?? 0);
+  const at = (block: bigint) => holdsAt(`0x${block.toString(16)}`);
+  if (!(await holdsAt("latest"))) return undefined;
   const tip = BigInt((await chain.block()).number);
-  let funded = tip;
-  let unfunded: bigint | undefined;
-  for (let back = 1n; unfunded === undefined && funded > 0n; back *= 2n) {
+  let held = tip;
+  let before: bigint | undefined;
+  for (let back = 1n; before === undefined && held > 0n; back *= 2n) {
     const block = tip > back ? tip - back : 0n;
-    if (await at(block)) funded = block;
-    else unfunded = block;
+    if (await at(block)) held = block;
+    else before = block;
   }
-  while (unfunded !== undefined && funded - unfunded > 1n) {
-    const middle = (unfunded + funded) / 2n;
-    if (await at(middle)) funded = middle;
-    else unfunded = middle;
+  while (before !== undefined && held - before > 1n) {
+    const middle = (before + held) / 2n;
+    if (await at(middle)) held = middle;
+    else before = middle;
   }
-  const [event] = unfunded === undefined ? [] : await chain.logs({ address: account, topics: [FUNDED, `0x${budgetKey}`, `0x${addressWord(customer)}`], fromBlock: funded, toBlock: funded });
-  if (event === undefined) throw new Error(`the client account holds this budget funded by ${customer}, but its Funded event was not found`);
+  const [event] = before === undefined ? [] : await chain.logs({ address: account, topics: [topic, `0x${budgetKey}`, `0x${addressWord(customer)}`], fromBlock: held, toBlock: held });
+  if (event === undefined) throw new Error(`the client account holds this budget ${what} by ${customer}, but its event was not found`);
   return event.transactionHash;
 };
+
+// spec/index.md, "Story: Fund a budget"
+export const fundingIn = (chain: Rpc, account: string, customer: string, budgetKey: BudgetKey): Promise<string | undefined> =>
+  eventIn(chain, account, customer, budgetKey, (status) => status !== 0, FUNDED, "funded");
+
+// spec/index.md, "Story: Get back what is not spent"
+export const stoppingIn = (chain: Rpc, account: string, customer: string, budgetKey: BudgetKey): Promise<string | undefined> =>
+  eventIn(chain, account, customer, budgetKey, (status) => status === ACCOUNT_STOPPED, STOPPED, "stopped");
 
 export const accountSettledOf = (answer: string): boolean | undefined => {
   const words = answer.replace(/^0x/, "").match(/.{64}/g) ?? [];
