@@ -11,9 +11,16 @@ export interface Claimant {
   readonly issue: number;
 }
 
+export interface Stated {
+  readonly account: string;
+  readonly signature: string;
+  readonly at: number;
+}
+
 export interface Claim extends Claimant {
   readonly asked: JobKind;
   readonly link: string;
+  readonly stated?: Stated;
 }
 
 export interface NotAClaim {
@@ -25,7 +32,7 @@ export interface Posting extends JobPost {
   readonly content: string;
 }
 
-const COMMAND = /^\s*\/claim\s+(write|build)\s*$/im;
+const COMMAND = /^\s*\/claim\s+(write|build)(?:\s+(0x[0-9a-f]{40})\s+(0x[0-9a-f]{130}))?\s*$/im;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -60,5 +67,7 @@ export const claimIn = (delivery: unknown): Claim | NotAClaim => {
   const labels = Array.isArray(issue.labels) ? issue.labels.map((label) => (isRecord(label) ? text(label.name) : text(label))) : [];
   const posted: Posted = { labels: labels.flatMap((label) => (label === "proposed" ? ["Proposed" as const] : label === "agent-ready" ? ["AgentReady" as const] : [])), open: issue.state === "open" };
   if (!claimable(posted)) return { ignored: "only an open issue labelled agent-ready is claimed", from };
-  return { ...from, asked: command[1].toLowerCase() === "write" ? "Write" : "Build", link: text(issue.html_url) };
+  const at = Date.parse(text(comment.created_at));
+  const stated = command[2] !== undefined && command[3] !== undefined && Number.isFinite(at) ? { account: command[2].toLowerCase(), signature: command[3], at } : undefined;
+  return { ...from, asked: command[1].toLowerCase() === "write" ? "Write" : "Build", link: text(issue.html_url), ...(stated === undefined ? {} : { stated }) };
 };

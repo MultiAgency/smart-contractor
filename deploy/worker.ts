@@ -5,7 +5,7 @@ import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetSh
 import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
-import { CHALLENGE_MS, challengeText, signedBy } from "../src/chain/link.ts";
+import { CHALLENGE_MS, challengeText, signedBy, statementText } from "../src/chain/link.ts";
 import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
@@ -49,7 +49,6 @@ import {
   publicIssue,
   publicIssues,
   sessionUser,
-  signedInUser,
   signInConfigured,
   signedBy as signedByGitHub,
   slugOf,
@@ -2144,8 +2143,18 @@ const hireClaimant = async (
     const reason = other.issue === found.issue ? `this issue's job is a ${other.kind.toLowerCase()} job: comment /claim ${other.kind.toLowerCase()} to claim it` : "the Contractor posted no job on this issue";
     return refused(env, found, 202, { ok: true, ignored: reason }, reason);
   }
-  const agent = await env.LINKS.getByName("links").account(found.user);
-  if (agent === undefined) return refused(env, found, 409, { ok: false, error: "the login is linked to no account" }, `no account is linked to your login: link one at ${origin}/link, then claim again`);
+  const links = env.LINKS.getByName("links");
+  if (found.stated !== undefined) {
+    const { account, signature, at } = found.stated;
+    const statement = statementText(found.login, account);
+    if (!signedBy(account, statement, signature)) return refused(env, found, 401, { ok: false, error: "the signature is not the account's" }, `the signature is not ${account}'s personal_sign of "${statement}"`);
+    if (!(await links.stated(found.user, account, true, at))) return refused(env, found, 409, { ok: false, error: "a newer link stands" }, "your login was linked again after this comment was written: claim again with the account you want paid");
+  }
+  const agent = await links.account(found.user);
+  if (agent === undefined) {
+    const statement = statementText(found.login, "<your address>");
+    return refused(env, found, 409, { ok: false, error: "the login is linked to no account" }, `no account is linked to your login: sign "${statement}" with your account's key (personal_sign) and comment /claim ${found.asked.toLowerCase()} <your address> <signature>, or link one at ${origin}/link`);
+  }
   const { status, body } = await claim(env.BUDGETS.getByName(post.budget), post.budget, { job: post.job, asked: found.asked, agent });
   if (!isRecord(body)) return { status, body };
   if (status !== 200 || !isRecord(body.hired)) return typeof body.error === "string" ? refused(env, found, status, body, body.error) : { status, body };
@@ -2294,14 +2303,33 @@ export class JobPostsDO extends DurableObject<ChainEnv> {
   }
 }
 
-// spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"
+// spec/work/index.md, "A link is stored only when both GitHub's word for the login and the account's signature check out, and changes only with a newer one of each"
 export class AccountLinksDO extends DurableObject<ChainEnv> {
   constructor(ctx: DurableObjectState, env: ChainEnv) {
     super(ctx, env);
     onChain(ctx, env.CHAIN, [
       "CREATE TABLE IF NOT EXISTS links (user_id TEXT PRIMARY KEY, account TEXT NOT NULL)",
       "CREATE TABLE IF NOT EXISTS challenges (user_id TEXT PRIMARY KEY, account TEXT NOT NULL, challenge TEXT NOT NULL, expires INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS changed (user_id TEXT PRIMARY KEY, at INTEGER NOT NULL)",
     ]);
+  }
+
+  private relinked(user: string, account: string, signed: boolean, at: number): string {
+    const current = this.account(user) ?? "";
+    const after = linkAfter(current, { login: user, account, signed });
+    if (after !== current) this.ctx.storage.sql.exec("INSERT INTO links (user_id, account) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET account = excluded.account", user, after);
+    if (signed) this.ctx.storage.sql.exec("INSERT INTO changed (user_id, at) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET at = excluded.at", user, at);
+    return after;
+  }
+
+  private changedAt(user: string): number {
+    const [row] = this.ctx.storage.sql.exec<{ at: number }>("SELECT at FROM changed WHERE user_id = ?", user).toArray();
+    return row?.at ?? 0;
+  }
+
+  // spec/work/index.md, "Story: Link an agent's accounts"
+  stated(user: string, account: string, signed: boolean, at: number): boolean {
+    return this.ctx.storage.transactionSync(() => (at > this.changedAt(user) ? this.relinked(user, account, signed, at) === account : this.account(user) === account));
   }
 
   challenge(user: string, login: string, account: string): string {
@@ -2328,12 +2356,7 @@ export class AccountLinksDO extends DurableObject<ChainEnv> {
     return this.ctx.storage.transactionSync(() => {
       const fresh = signed && this.pending(user, account) === challenge;
       if (fresh) this.ctx.storage.sql.exec("DELETE FROM challenges WHERE user_id = ?", user);
-      const current = this.account(user) ?? "";
-      const after = linkAfter(current, { login: user, account, signed: fresh });
-      if (after !== current) {
-        this.ctx.storage.sql.exec("INSERT INTO links (user_id, account) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET account = excluded.account", user, after);
-      }
-      return fresh && after === account;
+      return fresh && this.relinked(user, account, fresh, Date.now()) === account;
     });
   }
 
@@ -2413,11 +2436,11 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     return secured(route === "GET /api/github/login" ? startSignIn(env, url) : await finishSignIn(env, request, url));
   }
   if (route === "GET /api/github/session") {
-    const user = await signedInUser(env, request);
+    const user = await sessionUser(env, request);
     return user === undefined ? signInFirst() : jsonResponse({ login: user.login, account: (await links().account(user.id)) ?? null });
   }
   if (route === "POST /api/link/challenge") {
-    const user = await signedInUser(env, request);
+    const user = await sessionUser(env, request);
     if (user === undefined) return signInFirst();
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
     const account = read.ok && isRecord(read.data) ? addressIn(read.data.account) : undefined;
@@ -2425,7 +2448,7 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     return jsonResponse({ challenge: await links().challenge(user.id, user.login, account) });
   }
   if (route === "POST /api/link") {
-    const user = await signedInUser(env, request);
+    const user = await sessionUser(env, request);
     if (user === undefined) return signInFirst();
     const body = linkedBody(await readJsonBounded(request, MAX_BODY_BYTES));
     if (body === undefined) return jsonResponse({ ok: false, error: LINK_BODY }, 400);
@@ -2446,6 +2469,7 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     if (caller?.by !== "Contractor") return jsonResponse({ ok: false, error: "a claim is relayed as the Contractor" }, caller === undefined ? 401 : 403);
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
     const found = claimIn(read.ok ? read.data : undefined);
+    if (!("ignored" in found) && found.stated !== undefined) return jsonResponse({ ok: false, error: "an account is linked only from a comment GitHub delivers" }, 403);
     const { status, body } = await hireClaimant(env, url.origin, found, (budget, id, hire) => budget.claim(id, authorization, hire));
     return jsonResponse(body, status);
   }
