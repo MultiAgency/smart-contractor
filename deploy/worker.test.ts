@@ -1291,6 +1291,8 @@ test(
   }),
 );
 
+const storeAt = (file: string) => new DatabaseSync(file, { timeout: 5_000 });
+
 const rewriteAccountPeriod = (id: string, transaction: string, statement: string) =>
   Effect.sync(() => {
     const local = path.resolve(import.meta.dirname, "../.alchemy/local");
@@ -1302,7 +1304,7 @@ const rewriteAccountPeriod = (id: string, transaction: string, statement: string
           .map((name) => path.join(local, dir.name, name)),
       );
     const forgotten = files.filter((file) => {
-      const db = new DatabaseSync(file);
+      const db = storeAt(file);
       try {
         const funded =
           db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'fundings'").get() !== undefined &&
@@ -1327,7 +1329,7 @@ const forgetBoard = (slug: string) =>
           .map((name) => path.join(local, dir.name, name)),
       );
     const forgotten = files.filter((file) => {
-      const db = new DatabaseSync(file);
+      const db = storeAt(file);
       try {
         const kept = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'board'").get() !== undefined && db.prepare("SELECT 1 FROM board WHERE slug = ?").get(slug) !== undefined;
         if (kept) db.exec("UPDATE board SET url = NULL, retry_ms = NULL; UPDATE board_cards SET placed = NULL");
@@ -1350,7 +1352,7 @@ const awaitWithoutMerge = (row: { budget: string; job: number; repository: numbe
           .map((name) => path.join(local, dir.name, name)),
       );
     const stored = files.filter((file) => {
-      const db = new DatabaseSync(file);
+      const db = storeAt(file);
       try {
         if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'awaiting'").get() === undefined) return false;
         db.prepare("INSERT INTO awaiting (budget, job, repository, sha, base, installation, slug, expires, tries, retry_at) VALUES (?, ?, ?, ?, 'main', ?, ?, ?, 0, NULL)").run(
