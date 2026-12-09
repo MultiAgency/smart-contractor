@@ -505,7 +505,7 @@ export effect function readClosing(slug: Slug, pull: number) {
 }
 
 schema CheckRunApp { id: number }
-schema CheckRunReply { name: string; status: string; conclusion: string | null; app?: CheckRunApp | null }
+schema CheckRunReply { id: number; name: string; status: string; conclusion: string | null; app?: CheckRunApp | null }
 schema CheckRunsReply { total_count: number; check_runs: CheckRunReply[] }
 schema StatusReply { context: string; state: string }
 schema CombinedStatusReply { total_count: number; statuses: StatusReply[] }
@@ -537,8 +537,10 @@ export effect function readChecks(slug: Slug, sha: string, branch: string) {
     getJson(`${base}/rules/branches/${ref}?per_page=100`, Schema.Array(RuleReply)),
     getJson(`${base}/branches/${ref}`, BranchReply),
   ]
+  const sameCheck = (one: CheckRunReply, other: CheckRunReply): boolean => one.name === other.name && (one.app?.id ?? 0) === (other.app?.id ?? 0)
+  const latest = runs.check_runs.filter((run) => !runs.check_runs.some((other) => sameCheck(run, other) && other.id > run.id))
   const results: CiRun[] = [
-    ...runs.check_runs.map((run) => ({ name: run.name, app: run.app?.id ?? 0, done: run.status === "completed", ok: succeeded.has(run.conclusion ?? "") })),
+    ...latest.map((run) => ({ name: run.name, app: run.app?.id ?? 0, done: run.status === "completed", ok: succeeded.has(run.conclusion ?? "") })),
     ...combined.statuses.map((status) => ({ name: status.context, app: 0, done: status.state !== "pending", ok: status.state === "success" })),
   ]
   const protection = protectedBranch.protection?.required_status_checks

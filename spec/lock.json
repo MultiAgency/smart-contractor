@@ -388,8 +388,8 @@
         "2d5dc55e08e5",
         "b5cc40e55db4"
       ],
-      "Story: Read merges and checks / A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them": [
-        "9632df07d027",
+      "Story: Read merges and checks / A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them": [
+        "b514b3b6087e",
         "93e4213609d6"
       ],
       "## Story: Prove an issue": [

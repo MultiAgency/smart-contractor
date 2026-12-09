@@ -493,7 +493,7 @@ const github = createServer((request, response) => {
     const ci = /^\/repos\/[^/]+\/[^/]+\/(?:commits\/([0-9a-f]{40})\/(check-runs|status)|rules\/branches\/main|branches\/main)(?:\?per_page=100)?$/.exec(request.url ?? "");
     if (request.method === "GET" && ci) {
       if (ci[2] === "check-runs" && gitHubFailing.has(ci[1] ?? "")) return reply(502, { message: "Server Error" });
-      if (ci[2] === "check-runs") return reply(200, { total_count: gitHubRuns.get(ci[1] ?? "")?.length ?? 0, check_runs: gitHubRuns.get(ci[1] ?? "") ?? [] });
+      if (ci[2] === "check-runs") return reply(200, { total_count: gitHubRuns.get(ci[1] ?? "")?.length ?? 0, check_runs: (gitHubRuns.get(ci[1] ?? "") ?? []).map((run, index) => ({ id: index + 1, ...run })) });
       if (ci[2] === "status") return reply(200, { state: "pending", total_count: 0, statuses: [] });
       return reply(200, request.url?.includes("/rules/") ? [] : { name: "main" });
     }
@@ -1568,7 +1568,7 @@ test(
 );
 
 test(
-  `records a check that passes after the deadline day of a job merged by it, until the job expires, read again by the alarm with no delivery repeated (spec/work/index.md, "Story: Read merges and checks"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them")`,
+  `records a check that passes after the deadline day of a job merged by it, until the job expires, read again by the alarm with no delivery repeated (spec/work/index.md, "Story: Read merges and checks"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/work/index.md, "A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1657,9 +1657,9 @@ test(
     expect(deliveredLater).toEqual({ status: 200, body: { ok: true, merged: [{ budget: id, job: 3 }], passed: [] } });
     yield* Effect.sleep("500 millis");
     expect(jobAt(yield* read, 3)).toMatchObject({ merged: true, passed: false });
-    gitHubRuns.set(taken, [{ name: "ci", status: "completed", conclusion: "success" }]);
+    gitHubRuns.set(taken, [{ name: "ci", status: "completed", conclusion: "failure" }, { name: "ci", status: "completed", conclusion: "success" }]);
     const passedLater = yield* read.pipe(
-      Effect.filterOrFail((budget) => jobAt(budget, 3).passed, () => new Error("the check of the merge the budget took is not recorded yet")),
+      Effect.filterOrFail((budget) => jobAt(budget, 3).passed, () => new Error("the check of the merge the budget took, failed once and passed on its rerun, is not recorded yet")),
       Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 20 }),
     );
     expect(jobAt(passedLater, 3).merged).toBe(true);
