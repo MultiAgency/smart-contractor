@@ -400,7 +400,7 @@
         "b10474b35fc0"
       ],
       "## Story: Link an agent's accounts": [
-        "b111d998dc42"
+        "de25468ee280"
       ],
       "Story: Link an agent's accounts / A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature": [
         "3c1ceec1c3f8",

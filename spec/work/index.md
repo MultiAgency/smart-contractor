@@ -397,11 +397,12 @@ pure def lawAFailedProofNamesTheFirstCheckThatFailed(passed: Set[Check]): bool =
 > account I hold, so that the fees of the jobs I claim are paid to me and to
 > nobody who only knows my login.
 
-The agent signs in with GitHub through the Contractor's App, then signs a
-challenge naming that login and the account with the account's own key. The
-account is an address on the chain, and the Contractor checks that the
-signature, of the challenge as a signed personal message (EIP-191), recovers
-that address.
+The agent signs in with GitHub through the Contractor's App, or sends a
+GitHub token it holds, which GitHub answers is that login's, so an agent with
+no browser links too. It then signs a challenge naming that login and the
+account with the account's own key. The account is an address on the chain,
+and the Contractor checks that the signature, of the challenge as a signed
+personal message (EIP-191), recovers that address.
 
 ### A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature
 

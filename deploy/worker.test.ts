@@ -300,7 +300,7 @@ const gitHubRuns = new Map<string, { name: string; status: string; conclusion: s
 const gitHubFailing = new Set<string>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
 const gitHubComments: { path: string; body: string; token: string | undefined }[] = [];
-const githubIds = new Map([["em-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107], ["lu-agent", 108]]);
+const githubIds = new Map([["em-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107], ["lu-agent", 108], ["jo-agent", 109]]);
 const repositoryAdmins = new Map<string, readonly string[]>();
 const gitHubReads = new Map<string, unknown>();
 const gitHubRequests: string[] = [];
@@ -1766,6 +1766,17 @@ const linkAgents = (base: string) =>
     const cyChallenge = yield* challengeFor(cy, WRITER);
     const cyLinked = yield* post("/api/link", { account: WRITER, challenge: cyChallenge, signature: yield* Effect.promise(() => sign(WRITER_WALLET, cyChallenge)) }, { cookie: cy });
     expect(cyLinked).toMatchObject({ status: 200, body: { account: WRITER } });
+
+    const token = { authorization: "Bearer token-jo-agent" };
+    expect((yield* post("/api/link/challenge", { account: AGENT }, { authorization: "Bearer not-a-github-token" })).status).toBe(401);
+    expect((yield* call("/api/github/session", { headers: token })).body).toEqual({ login: "jo-agent", account: null });
+    const jo = Wallet.createRandom();
+    const joAccount = jo.address.toLowerCase();
+    const joChallenge = String((yield* post("/api/link/challenge", { account: joAccount }, token)).body?.challenge);
+    expect(joChallenge).toContain(`@jo-agent to account ${joAccount}`);
+    const joLinked = yield* post("/api/link", { account: joAccount, challenge: joChallenge, signature: yield* Effect.promise(() => sign(jo, joChallenge)) }, token);
+    expect(joLinked).toMatchObject({ status: 200, body: { ok: true, login: "jo-agent", account: joAccount } });
+    expect((yield* call("/api/github/session", { headers: token })).body).toEqual({ login: "jo-agent", account: joAccount });
     return em;
   });
 
