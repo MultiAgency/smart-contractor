@@ -416,9 +416,3 @@ export const sessionUser = async (env: GitHubEnv, request: Request): Promise<Git
   if (!login || !id || !expires || !signature || !LOGIN.test(login) || !/^[1-9]\d*$/.test(id) || !(Number(expires) > Date.now())) return undefined;
   return sameText(signature, await hmac(env.SESSION_SECRET, `${login}.${id}.${expires}`)) ? { login, id } : undefined;
 };
-
-// spec/work/index.md, "Story: Link an agent's accounts"
-export const signedInUser = async (env: GitHubEnv, request: Request): Promise<GitHubUser | undefined> => {
-  const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
-  return (await sessionUser(env, request)) ?? (token === undefined ? undefined : await userFor(env, token));
-};

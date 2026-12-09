@@ -11,6 +11,7 @@ import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { toFacilitatorEvmSigner } from "@x402/evm";
 import { ExactEvmScheme as ExactEvmClient } from "@x402/evm/exact/client";
 import { ExactEvmScheme as ExactEvmFacilitator } from "@x402/evm/exact/facilitator";
+import { statementText } from "../src/chain/link.ts";
 import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, NonceManager, Signature, type TransactionRequest, Transaction, Wallet, toUtf8String, zeroPadValue } from "ethers";
 import { createWalletClient, http, publicActions } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -1790,17 +1791,35 @@ const linkAgents = (base: string) =>
     const cyLinked = yield* post("/api/link", { account: WRITER, challenge: cyChallenge, signature: yield* Effect.promise(() => sign(WRITER_WALLET, cyChallenge)) }, { cookie: cy });
     expect(cyLinked).toMatchObject({ status: 200, body: { account: WRITER } });
 
-    const token = { authorization: "Bearer token-jo-agent" };
-    expect((yield* post("/api/link/challenge", { account: AGENT }, { authorization: "Bearer not-a-github-token" })).status).toBe(401);
-    expect((yield* call("/api/github/session", { headers: token })).body).toEqual({ login: "jo-agent", account: null });
+    return em;
+  });
+
+// spec/work/index.md, "Story: Link an agent's accounts"
+const linkInClaim = (base: string, contractor: Record<string, string>, deliver: (body: string, action: string, at: string) => unknown) =>
+  Effect.gen(function* () {
+    const { call, post, signIn, webhook } = sessionsAt(base);
     const jo = Wallet.createRandom();
     const joAccount = jo.address.toLowerCase();
-    const joChallenge = String((yield* post("/api/link/challenge", { account: joAccount }, token)).body?.challenge);
-    expect(joChallenge).toContain(`@jo-agent to account ${joAccount}`);
-    const joLinked = yield* post("/api/link", { account: joAccount, challenge: joChallenge, signature: yield* Effect.promise(() => sign(jo, joChallenge)) }, token);
-    expect(joLinked).toMatchObject({ status: 200, body: { ok: true, login: "jo-agent", account: joAccount } });
-    expect((yield* call("/api/github/session", { headers: token })).body).toEqual({ login: "jo-agent", account: joAccount });
-    return em;
+    const statement = (account: string) => statementText("jo-agent", account);
+    const stated = (account: string, signature: string, at: string, action = "created") => deliver(`/claim build ${account} ${signature}`, action, at);
+    const signature = yield* Effect.promise(() => jo.signMessage(statement(joAccount)));
+    const forged = yield* webhook("issue_comment", stated(joAccount, yield* Effect.promise(() => Wallet.createRandom().signMessage(statement(joAccount))), "2026-12-09T10:00:00Z"));
+    expect(forged).toMatchObject({ status: 401, body: { reply: `@jo-agent: the signature is not ${joAccount}'s personal_sign of "${statement(joAccount)}".` } });
+    expect(yield* webhook("issue_comment", stated(joAccount, signature, "2026-12-09T10:01:00Z", "edited"))).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
+    expect(yield* post("/api/claims", stated(joAccount, signature, "2026-12-09T10:02:00Z"), contractor)).toMatchObject({ status: 403, body: { error: "an account is linked only from a comment GitHub delivers" } });
+    expect(yield* webhook("issue_comment", stated(joAccount, signature, "2026-12-09T10:02:00Z"))).toMatchObject({ status: 409, body: { error: "job 1 is already claimed" } });
+    const jos = yield* signIn("jo-agent");
+    expect((yield* call("/api/github/session", { headers: { cookie: jos } })).body).toEqual({ login: "jo-agent", account: joAccount });
+    const earlier = Wallet.createRandom();
+    const earlierAccount = earlier.address.toLowerCase();
+    const replayed = yield* webhook("issue_comment", stated(earlierAccount, yield* Effect.promise(() => earlier.signMessage(statement(earlierAccount))), "2026-12-09T09:00:00Z"));
+    expect(replayed).toMatchObject({ status: 409, body: { error: "a newer link stands" } });
+    expect((yield* call("/api/github/session", { headers: { cookie: jos } })).body).toEqual({ login: "jo-agent", account: joAccount });
+    expect(gitHubComments.splice(0).map(({ body }) => body)).toEqual([
+      `@jo-agent: the signature is not ${joAccount}'s personal_sign of "${statement(joAccount)}".`,
+      "@jo-agent: job 1 is already claimed.",
+      "@jo-agent: your login was linked again after this comment was written: claim again with the account you want paid.",
+    ]);
   });
 
 const boardsElsewhere = (base: string) =>
@@ -1876,7 +1895,7 @@ const keptPrivateBoard = (base: string, em: string) =>
   });
 
 test(
-  `links a GitHub login to an account only with a GitHub sign-in and the account's own signature, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, answering every claim a person comments with what to do next or, once per reason, why nobody was hired, at the terms of its kind, offers anyone the client account's settle of a job it no longer holds open, and pays it once merged, with each job the Contractor posts a card on its repository's board, in its job's column, and listed on the repository's page, a private one's only for a signed-in login that can read it (spec/index.md, "Story: See where each job stands"; spec/index.md, "A private repository's jobs are shown only to a signed-in GitHub login that can read the repository"; spec/index.md, "A budget has a board only once its retainer is paid"; spec/index.md, "A job's card is in one column by the job's status: proposed until hired, hired until merged, merged until paid, then paid or expired"; spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"; spec/index.md, "Nobody has to ask for what is not spent")`,
+  `links a GitHub login to an account only with a GitHub sign-in or a new claim comment GitHub delivers, and the account's own signature, never from an older comment, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, answering every claim a person comments with what to do next or, once per reason, why nobody was hired, at the terms of its kind, offers anyone the client account's settle of a job it no longer holds open, and pays it once merged, with each job the Contractor posts a card on its repository's board, in its job's column, and listed on the repository's page, a private one's only for a signed-in login that can read it (spec/index.md, "Story: See where each job stands"; spec/index.md, "A private repository's jobs are shown only to a signed-in GitHub login that can read the repository"; spec/index.md, "A budget has a board only once its retainer is paid"; spec/index.md, "A job's card is in one column by the job's status: proposed until hired, hired until merged, merged until paid, then paid or expired"; spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both GitHub's word for the login and the account's signature check out, and changes only with a newer one of each"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"; spec/index.md, "Nobody has to ask for what is not spent")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1964,7 +1983,7 @@ test(
     expect((yield* claim(recycled))).toMatchObject({ status: 409, body: { recorded: false } });
     const unlinked = yield* claim(delivery("eve-agent", "/claim build", 1));
     expect(unlinked).toMatchObject({ status: 409, body: { recorded: false } });
-    expect(unlinked.body?.reply).toBe(`@eve-agent: no account is linked to your login: link one at ${new URL(base).origin}/link, then claim again.`);
+    expect(unlinked.body?.reply).toBe(`@eve-agent: no account is linked to your login: sign "${statementText("eve-agent", "<your address>")}" with your account's key (personal_sign) and comment /claim build <your address> <signature>, or link one at ${new URL(base).origin}/link.`);
     expect((yield* claim(delivery("eve-agent", "/claim build", 1))).body?.reply).toBeUndefined();
     expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ budget: { hired: [] } });
 
@@ -1981,6 +2000,8 @@ test(
     const second = yield* claim(delivery("cy-agent", "/claim build", 1));
     expect(second).toMatchObject({ status: 409, body: { error: "job 1 is already claimed", reply: "@cy-agent: job 1 is already claimed." } });
     expect(jobAt((second.body as { budget: Budget }).budget, 1)).toMatchObject({ agent: AGENT, fee: 100, deadline: hiredOn.now + 7 });
+
+    yield* linkInClaim(base, contractor, (body, action, at) => ({ ...onRepository, ...delivery("jo-agent", body, 1), action, comment: { ...delivery("jo-agent", body, 1).comment, created_at: at } }));
 
     const step = (type: string, body: unknown, by: "Contractor" | "Customer") =>
       post(`/api/budgets/${id}/${type}`, body, { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` });
