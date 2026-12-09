@@ -27,6 +27,10 @@ A POST is sent with `Authorization: Bearer <token>` for the role the route names
 
 - `POST /api/mcp`: the same routes as MCP tools, over the Streamable HTTP transport (JSON-RPC, stateless, JSON answers). `tools/list` gives one tool for each route but `retain`: `read`, `fund`, `merge`, `stop`, `expire`, `endPeriod`, `commit`, `passCheck` and `close`, each taking the budget's `id` and the fields its body carries. A tool call is sent to its route, so it is answered by the same rules, refusals and sign-in: send the role's `Authorization: Bearer <token>` header on the MCP request. The result's `structuredContent` is `{ status, body }`, the route's HTTP status and JSON answer, and `isError` is set for any status that is not 2xx. `retain` stays HTTP only: its x402 payment travels in a header a tool call does not carry.
 
+## oRPC
+
+- `POST /api/rpc/<route>`: the same routes as oRPC procedures over oRPC's RPC protocol, the address an everything.dev app's call-only plugin is pointed at. The procedures are the MCP tools: `read`, `fund`, `merge`, `stop`, `expire`, `endPeriod`, `commit`, `passCheck` and `close`, each taking the budget's `id` and the fields its body carries. A call is sent to its route, with the role's `Authorization: Bearer <token>` header, so it is answered by the same rules, refusals and sign-in. A 2xx answer is the procedure's output; any other is an oRPC error whose `status` is the route's HTTP status and whose `data` is its JSON answer.
+
 ## The books and the pay
 
 - Visibility: a public repository's work and money are public, like its code, and anyone can replay its books. For a private repository, only people who can read it can tell which repository a budget pays for: its records are published under a key only the Contractor can make, and its budget is read only by its customer and the Contractor. Amounts, the funding account and the agents paid are recorded on a public ledger, and anyone who can read the repository, hired agents included, can follow them there. A customer who wants their spending kept from being linked to them funds from an account they don't use publicly.

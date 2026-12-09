@@ -5,6 +5,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { ORPCError, createORPCClient } from "@orpc/client";
+import { RPCLink } from "@orpc/client/fetch";
+import type { ContractRouterClient } from "@orpc/contract";
 import { x402Facilitator } from "@x402/core/facilitator";
 import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
@@ -32,6 +35,7 @@ import type { Message } from "../src/chain/books.vibe";
 import { type ContractCall, SETTLE_GAS, decodeCall, fundingIn, fundingRefusal, refundRefusal, settleData, submitData } from "../src/chain/calls.ts";
 import { TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { EVERY_QUARTER_HOUR } from "./crons.ts";
+import type { contract } from "./orpc.ts";
 import { present } from "../src/present.ts";
 import { clientAccountCaps, compile } from "../src/chain/solidity.ts";
 import { budgetId, parseRepository } from "../src/github/repository.ts";
@@ -994,6 +998,7 @@ test(
     const guide = yield* llms.text;
     expect(guide).toContain("POST /api/budgets/:id/retain");
     expect(guide).toContain("POST /api/mcp");
+    expect(guide).toContain("POST /api/rpc/<route>");
     expect(guide).toContain(`USDC \`${USDC}\``);
     expect(guide).toContain(`the client account is \`${CLIENT_ACCOUNT}\`, the ERC-8183 kernel is \`${COMMERCE}\` and the books contract is \`${BOOKS}\`.`);
     expect(guide).not.toContain("{{");
@@ -2400,6 +2405,54 @@ test(
 
     expect((yield* rpc("tools/call", { name: "retain", arguments: { id } })).body.error).toMatchObject({ code: -32602 });
     expect((yield* rpc("resources/list", {})).body.error).toMatchObject({ code: -32601 });
+  }),
+);
+
+test(
+  'serves each route of the spec but retain as an oRPC procedure, answered exactly as its HTTP route answers it (spec/index.md, "Story: Reach the Contractor over HTTP")',
+  Effect.gen(function* () {
+    const { url, bearerTokens } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const id = `acme-rpc-${Date.now()}`;
+    const customer = { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` };
+    const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };
+    const client = (headers: Record<string, string> = {}): ContractRouterClient<typeof contract> => createORPCClient(new RPCLink({ url: `${base}/api/rpc`, headers }));
+    const settled = (answering: Promise<unknown>) =>
+      Effect.promise(() =>
+        answering.then(
+          (body) => ({ status: 200, body }),
+          (error: unknown) => (error instanceof ORPCError ? { status: error.status, body: error.data } : { status: 0, body: error }),
+        ),
+      );
+    const http = (path: string, body?: unknown, headers: Record<string, string> = {}) =>
+      (body === undefined ? HttpClient.get(`${base}/api/budgets/${id}${path}`, { headers }) : HttpClient.post(`${base}/api/budgets/${id}${path}`, { body: HttpBody.jsonUnsafe(body), headers })).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json }))),
+      );
+
+    const listed = yield* HttpClient.post(`${base}/api/mcp`, { body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) }).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.map((json) => (json as { readonly result: { readonly tools: readonly { readonly name: string }[] } }).result.tools.map(({ name }) => name)),
+    );
+    for (const name of listed) {
+      expect((yield* HttpClient.post(`${base}/api/rpc/${name}`, { body: HttpBody.jsonUnsafe({ json: { id } }) })).status).not.toBe(404);
+    }
+
+    const read = yield* settled(client(contractor).read({ id }));
+    expect(read).toEqual(yield* http("", undefined, contractor));
+    expect(read.body).toMatchObject({ id, key: expect.stringMatching(/^[0-9a-f]{64}$/), budget: { status: "Unfunded" }, log: [] });
+    expect(yield* settled(client().read({ id }))).toEqual(yield* http("", undefined, {}));
+
+    for (const headers of [{}, { authorization: "Bearer forged" }, customer]) {
+      expect(yield* settled(client(headers).merge({ id, job: 1 }))).toEqual(yield* http("/merge", { job: 1 }, headers));
+    }
+    const wrongSender = yield* settled(client(customer).commit({ id, job: 1, kind: "Starter", fee: 50, agent: "agent", deadline: 7 }));
+    expect(wrongSender).toEqual({ status: 403, body: { ok: false, error: "/api/budgets/:id/commit is sent as Contractor" } });
+    for (const unsafe of ["..", "a/b", ""]) {
+      expect(yield* settled(client(customer).merge({ id: unsafe, job: 1 }))).toMatchObject({ status: 400 });
+    }
+
+    expect((yield* HttpClient.post(`${base}/api/rpc/retain`, { body: HttpBody.jsonUnsafe({ json: { id } }), headers: customer })).status).toBe(404);
+    expect((yield* HttpClient.get(`${base}/api/rpc/read`)).status).toBe(405);
   }),
 );
 

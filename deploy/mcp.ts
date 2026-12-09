@@ -40,7 +40,11 @@ const named = (endpoint: Endpoint): string => {
 
 const BUDGET_ID = { type: "string", description: "The budget's id: `<owner>-<repo>-<yyyy-ww>`.", pattern: SAFE_ID.source };
 
-const FROM_CHAIN: Partial<Record<string, string>> = { fund: "Funded", stop: "Stopped" };
+const FROM_CHAIN = { fund: "Funded", stop: "Stopped" } as const;
+
+export type FromChain = keyof typeof FROM_CHAIN;
+
+const fromChain = (does: string): does is FromChain => Object.hasOwn(FROM_CHAIN, does);
 
 const accountTransaction = (does: string) => ({
   ...jsonSchema(StandardJsonSchemas.TxId),
@@ -86,7 +90,7 @@ export const tools: readonly Tool[] = (() => {
     }
     const variant = events.get(endpoint.does);
     if (variant === undefined) throw new Error(`the spec's Event has no ${endpoint.does}`);
-    const event = FROM_CHAIN[endpoint.does];
+    const event = fromChain(endpoint.does) ? FROM_CHAIN[endpoint.does] : undefined;
     const body = event === undefined ? carries(variant) : { properties: { transaction: accountTransaction(endpoint.does) }, required: ["transaction"] };
     const description = `${endpoint.method.toUpperCase()} ${endpoint.path}: sends \`${endpoint.does}\` as the ${endpoint.as}${event === undefined ? ", with the bearer token of that role" : `, recorded from the client account's confirmed ${event} event, sent by the account that signed it, with a customer bearer token or a GitHub sign-in linked to that account`}.`;
     return [{ name: named(endpoint), description, inputSchema: objectSchema(body), endpoint }];
@@ -108,7 +112,27 @@ const routed = (tool: Tool, args: Record<string, unknown>, origin: string, autho
   return new Request(url, { method: tool.endpoint.method.toUpperCase(), headers, body: JSON.stringify(body) });
 };
 
-export const answer = async (message: unknown, origin: string, authorization: string | null, serve: (request: Request) => Promise<Response>) => {
+export type Serve = (request: Request) => Promise<Response>;
+
+export interface Sent {
+  readonly status: number;
+  readonly ok: boolean;
+  readonly text: string;
+  readonly body: unknown;
+}
+
+export const send = async (tool: Tool, args: Record<string, unknown>, origin: string, authorization: string | null, serve: Serve, surface: string): Promise<Sent | string> => {
+  const request = routed(tool, args, origin, authorization);
+  if (typeof request === "string") return request;
+  const response = await serve(request).catch((error: unknown) => {
+    logError(surface, { tool: tool.name, failure: error });
+    return new Response(JSON.stringify({ error: "internal error" }), { status: 500 });
+  });
+  const text = await response.text();
+  return { status: response.status, ok: response.ok, text, body: JSON.parse(text) };
+};
+
+export const answer = async (message: unknown, origin: string, authorization: string | null, serve: Serve) => {
   if (!isRecord(message) || message.jsonrpc !== "2.0") return failure(null, -32600, "not a JSON-RPC 2.0 request");
   if (typeof message.method !== "string") return "result" in message || "error" in message ? undefined : failure(null, -32600, "not a JSON-RPC 2.0 request");
   if (!("id" in message)) return undefined;
@@ -131,15 +155,9 @@ export const answer = async (message: unknown, origin: string, authorization: st
     case "tools/call": {
       const tool = tools.find(({ name }) => name === params.name);
       if (tool === undefined) return failure(id, -32602, `no tool ${String(params.name)}`);
-      const request = routed(tool, isRecord(params.arguments) ? params.arguments : {}, origin, authorization);
-      if (typeof request === "string") return failure(id, -32602, request);
-      const response = await serve(request).catch((error: unknown) => {
-        logError("mcp", { tool: tool.name, failure: error });
-        return new Response(JSON.stringify({ error: "internal error" }), { status: 500 });
-      });
-      const text = await response.text();
-      const body: unknown = JSON.parse(text);
-      return reply(id, { content: [{ type: "text", text }], structuredContent: { status: response.status, body }, isError: !response.ok });
+      const sent = await send(tool, isRecord(params.arguments) ? params.arguments : {}, origin, authorization, serve, "mcp");
+      if (typeof sent === "string") return failure(id, -32602, sent);
+      return reply(id, { content: [{ type: "text", text: sent.text }], structuredContent: { status: sent.status, body: sent.body }, isError: !sent.ok });
     }
     default:
       return failure(id, -32601, `no method ${message.method}`);

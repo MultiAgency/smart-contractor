@@ -32,6 +32,7 @@ import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { logError, loggedError } from "./logged.ts";
 import { type ChainEnv, onChain } from "./storage.ts";
 import { SAFE_ID, answer } from "./mcp.ts";
+import { PREFIX, called } from "./orpc.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, heldBefore, hold, refusedOutright, settlementOf } from "./retainer.ts";
 import {
   type Checked,
@@ -2809,6 +2810,15 @@ const worker = {
       if (!read.ok) return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: read.error } }, read.status);
       const answered = await answer(read.data, url.origin, request.headers.get("authorization"), (routed) => worker.fetch(routed, env));
       return answered === undefined ? new Response(null, { status: 202, headers: securityHeaders }) : jsonResponse(answered);
+    }
+    if (url.pathname.startsWith(`${PREFIX}/`)) {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405, { allow: "POST" });
+      const read = await readBounded(request, MAX_BODY_BYTES);
+      if (!read.ok) return jsonResponse({ error: read.error }, read.status);
+      const body = new Request(request.url, { method: "POST", headers: request.headers, body: read.bytes });
+      const answered = await called(body, { origin: url.origin, authorization: request.headers.get("authorization"), serve: (routed) => worker.fetch(routed, env) });
+      if (answered === undefined) return jsonResponse({ error: "not found" }, 404);
+      return new Response(answered.body, { status: answered.status, headers: { ...Object.fromEntries(answered.headers), ...securityHeaders } });
     }
     const route = parseBudgetPath(request.method, url.pathname);
     if (route.kind === "invalid") {
