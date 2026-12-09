@@ -1504,7 +1504,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return origin === undefined || !budget.hired.includes(job) ? undefined : origin + (jobAt(budget, job).deadline + grace + 1) * this.dayMs;
   }
 
-  // spec/index.md, "Only the Contractor records that its check of a hired job's pull request passed"; spec/work/index.md, "A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"
+  // spec/index.md, "Only the Contractor records that its check of a hired job's pull request passed"; spec/work/index.md, "A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"
   async passMergedCheck(job: number, app: string): Promise<PassOutcome> {
     return this.gated(async () => {
       await this.settle();
