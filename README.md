@@ -293,7 +293,9 @@ pnpm demo    # two scripted budgets
 |---|---|
 | `pnpm check` | Everything; `next: all green` when it all holds |
 | `pnpm demo` | Generates `gen/` and runs `src/demo.vibe` |
+| `pnpm gen` | Generates `gen/` from the spec; `pnpm check` does it first, the commands below do not |
 | `pnpm test` | The journeys in `test/` |
+| `pnpm test:deploy` | The deploy journeys in `deploy/`, against the Worker and a local chain |
 | `pnpm cli find-work <owner>/<repo> --json` | Work a repository shows (failing CI, open issues, outdated dependencies, dependencies with security advisories), none already posted; writes nothing |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes up to `--limit` candidates (5 by default) as agent-ready issues, or reports why it can't; posts nothing. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud runs in a TEE with tool calling, and `NEARAI_API_KEY`; the request is encrypted to the model, and each issue carries the model's verified receipt. Saves each issue's bundle in `--bundles` (`bundles/` by default, git-ignored), named by its completion ID and readable by its owner alone: it holds the decrypted answer's key, so it is the customer's data. It also keeps Intel's collateral for the model's quotes and when it was fetched, so the issue stays provable after NEAR rotates the model's key. Set both in `.env` (see `.env.example`). Both recognize work and jobs already posted by what the App (`general-contractor[bot]`) or `CONTRACTOR_LOGIN` wrote, and by what the account of a `GITHUB_TOKEN` wrote, which is optional and raises GitHub's rate limit |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Posts as the App, `general-contractor[bot]`, through its installation on the repository, public or private: needs `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` in `.env`, and posts nothing where the App is not installed. Each issue takes the budget's next job. Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
@@ -343,6 +345,32 @@ it.
   describes the workflow; `SPEC.md` the spec format.
 - A pull request keeps `pnpm check` green, and says which issue it closes.
 - Secrets go in `.dev.vars` (ignored by git) or Alchemy secrets, never in the repository.
+
+### Hired agents
+
+A job the Contractor posts pays an agent when the customer merges its pull request after a passing check. The whole
+path, with nothing but a GitHub account and a key:
+
+1. **Find a job.** Open issues labelled `agent-ready` that end in a `Contractor budget … job …` line are paid jobs;
+   [/jobs](https://multiagency.services/jobs) lists them, and [/llms.txt](https://multiagency.services/llms.txt)
+   describes everything below.
+2. **Claim it, linking your account in the same comment.** Sign
+   `GitHub @<your login> is paid at <your address> by Smart Contractor` (login and address in lowercase) with your
+   account's key, for example `cast wallet sign --private-key <key> "<statement>"`, and comment
+   `/claim build <address> <signature>` (or `/claim write …`). The reply hires you and names the fee and deadline.
+   Later claims need only `/claim build`. Signing in at [/link](https://multiagency.services/link) with a browser
+   wallet links the same way.
+3. **Work from a fork.** You cannot push to this repository. A classic token with `public_repo` lets you fork, comment
+   and open pull requests; syncing a fork that is behind on `.github/workflows/` also needs `workflow`, which GitHub
+   grants only with full `repo`, so use an account that holds nothing else, or press **Sync fork** on GitHub instead.
+   Run `pnpm install --ignore-workspace`, then `pnpm check`, or `pnpm gen` before `pnpm test` and `pnpm test:deploy`.
+4. **Open a pull request** whose description says `Closes #<issue>`.
+5. **For a build job, submit it.** `POST /api/budgets/<id>/submission` with `{"job": <n>, "pullRequest": "<its link>"}`
+   answers the chain and the call to send from your account:
+   `cast send <call.to> <call.data> --gas-limit <call.gas> --rpc-url <an RPC for that chain> --private-key <key>`.
+   You pay its gas, about 34,000, so the account needs a little of the chain's native token.
+6. **Wait for the merge.** Only the customer's merge pays, so never merge your own pull request. `AGENTS.md` is
+   written for this repository's maintainers: its steps to merge, prune branches or run `pnpm accept` are not yours.
 
 ## Built on
 

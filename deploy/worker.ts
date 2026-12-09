@@ -1158,12 +1158,12 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Story: Pay what is owed"
-  async submission(job: number, pullRequest: string): Promise<{ readonly jobId: string; readonly call: AccountCall } | { readonly error: string }> {
+  async submission(job: number, pullRequest: string): Promise<{ readonly jobId: string; readonly chain: string; readonly call: AccountCall } | { readonly error: string }> {
     const jobId = await this.accountJob(job);
     const at = this.account();
     if (jobId === undefined || at === undefined) return { error: `job ${job} has no ERC-8183 job in the client account yet` };
     const deliverable = await keyedHash(await this.key(), pullRequest);
-    return { jobId: String(jobId), call: { label: `Submit job ${job}`, to: at.commerce, data: submitData(jobId, deliverable), gas: SUBMIT_GAS } };
+    return { jobId: String(jobId), chain: this.env.CHAIN, call: { label: `Submit job ${job}`, to: at.commerce, data: submitData(jobId, deliverable), gas: SUBMIT_GAS } };
   }
 
   private write(): Promise<void> {
@@ -2191,6 +2191,7 @@ const hireClaimant = async (
     return refused(env, found, 202, { ok: true, ignored: reason }, reason);
   }
   const links = env.LINKS.getByName("links");
+  const before = await links.account(found.user);
   if (found.stated !== undefined) {
     const { account, signature, at } = found.stated;
     const statement = statementText(found.login, account);
@@ -2204,7 +2205,8 @@ const hireClaimant = async (
   }
   const { status, body } = await claim(env.BUDGETS.getByName(post.budget), post.budget, { job: post.job, asked: found.asked, agent });
   if (!isRecord(body)) return { status, body };
-  if (status !== 200 || !isRecord(body.hired)) return typeof body.error === "string" ? refused(env, found, status, body, body.error) : { status, body };
+  const reason = (error: string) => (agent === before ? error : `your login is now linked to ${agent}, but ${error}`);
+  if (status !== 200 || !isRecord(body.hired)) return typeof body.error === "string" ? refused(env, found, status, body, reason(body.error)) : { status, body };
   return { status, body: { ...body, reply: hiredReply(origin, found, post.budget, body.hired as { job: number; kind: JobKind; fee: number; due: string; agent: string }) } };
 };
 

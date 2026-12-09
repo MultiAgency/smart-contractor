@@ -1853,7 +1853,7 @@ const linkInClaim = (base: string, contractor: Record<string, string>, deliver: 
     expect((yield* call("/api/github/session", { headers: { cookie: jos } })).body).toEqual({ login: "jo-agent", account: joAccount });
     expect(gitHubComments.splice(0).map(({ body }) => body)).toEqual([
       `@jo-agent: the signature is not ${joAccount}'s personal_sign of "${statement(joAccount)}".`,
-      "@jo-agent: job 1 is already claimed.",
+      `@jo-agent: your login is now linked to ${joAccount}, but job 1 is already claimed.`,
       "@jo-agent: your login was linked again after this comment was written: claim again with the account you want paid.",
     ]);
   });
@@ -2136,7 +2136,7 @@ test(
     expect((yield* submission({ job: 2, pullRequest: merge.pullRequest }))).toMatchObject({ status: 409, body: { ok: false } });
     const toSubmit = yield* submission({ job: 3, pullRequest: merge.pullRequest });
     const deliverable = createHmac("sha256", key).update(merge.pullRequest).digest("hex");
-    expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), call: { to: COMMERCE, data: submitData(jobId, deliverable) } } });
+    expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), chain: "eip155:31337", call: { to: COMMERCE, data: submitData(jobId, deliverable) } } });
     const submit = (toSubmit.body as { call: ContractCall }).call;
     const releaseSafe = yield* holdSafe();
     yield* Effect.promise(() => mined(AGENT_WALLET, submit.to, submit.data, { gasLimit: BigInt(submit.gas) }));
