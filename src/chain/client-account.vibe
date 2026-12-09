@@ -1,9 +1,7 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
 import type { Lane } from "./lane.ts"
 import { type Log, rpc } from "./rpc.ts"
-import { type AccountAt, type AccountBudget, type ClientAccountSettings, FUNDED, SELECTORS, budgetsData, clientAccountsIn, accountBudgetOf, accountSettledOf, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
-
-export const STOPPED = "0xc167316d53fbdff5ab2c8e45514426acd104c84efb1e239fe4b517ebb32ba88e"
+import { type AccountAt, type AccountBudget, type ClientAccountSettings, FUNDED, SELECTORS, STOPPED, stoppingIn, budgetsData, clientAccountsIn, accountBudgetOf, accountSettledOf, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
 
 export interface Stopping {
   readonly transaction: string
@@ -31,6 +29,7 @@ export interface ClientAccounts {
   readonly known: readonly AccountAt[]
   funding(budget: string, transaction: string): Funding!(Unconfirmed | NotFunding | Unreachable)
   stopping(budget: string, transaction: string): Stopping!(Unconfirmed | NotStopping | Unreachable)
+  stoppedIn(at: AccountAt, customer: string, budget: string): (string | undefined)!Unreachable
   jobId(at: AccountAt, customer: string, budget: string, job: number): bigint!Unreachable
   settled(at: AccountAt, customer: string, budget: string, job: number): boolean!Unreachable
   budget(at: AccountAt, customer: string, budget: string): AccountBudget!Unreachable
@@ -97,6 +96,9 @@ export function chainClientAccounts(config: ClientAccountConfig): ClientAccounts
     },
     effect stopping(budget, transaction) {
       return try retry(stopped(budget, transaction), { schedule: Schedule.spaced("1 second"), times: ATTEMPTS - 1, while: (error) => error._tag === "Unconfirmed" })
+    },
+    effect stoppedIn(at, customer, budget) {
+      return try ask(() => stoppingIn(chain, at.address, customer, budget))
     },
     effect now() {
       const { timestamp } = try ask(() => chain.block())

@@ -1010,7 +1010,7 @@ test(
 );
 
 test(
-  `funds a budget only from the client account's confirmed Funded event, which the page finds from what the client account holds, once, for a period with a day left to hire in, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the books once, under the budget's keyed hash, after a write that failed (spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"; spec/index.md, "Story: Trust the money")`,
+  `funds a budget only from the client account's confirmed Funded event, which the page finds from what the client account holds, once, for a period with a day left to hire in, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the books once, under the budget's keyed hash, after a write that failed, and records a stop its customer signed in the client account but never sent (spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"; spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1183,6 +1183,22 @@ test(
       Effect.filterOrFail((served) => JSON.stringify((served as { written: string[] }).written) === JSON.stringify(writtenIn), () => new Error("the budget does not name every books write yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 25 }),
     );
+
+    const quiet = yield* installRepository(base, `acme/quiet-${Date.now()}`);
+    const quietKey = yield* keyOf(base, quiet);
+    yield* retainAsCustomer(base, quiet);
+    expect((yield* fund(base, quiet, { transaction: yield* fundInAccount({ funds: quietKey, units, periodEnd: Math.floor(Date.now() / 1000) + 120 }) })).status).toBe(200);
+    const quietStop = yield* stopInAccount({ key: quietKey });
+    const recorded = yield* HttpClient.get(`${base}/api/budgets/${quiet}`).pipe(
+      Effect.flatMap((answer) => answer.json),
+      Effect.map((served) => served as unknown as { budget: Budget; log: Sent[] }),
+      Effect.filterOrFail(({ budget }) => budget.status === "Stopped", () => new Error("the stop is not recorded yet")),
+      Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }),
+    );
+    expect(recorded.budget).toMatchObject({ status: "Stopped", funded: 10000, uncommitted: 0, refunded: 10000 });
+    expect(untimed(recorded.log).slice(-1)).toEqual([{ event: { type: "stop", who: CUSTOMER }, by: "Customer" }]);
+    const sentLate = yield* HttpClient.post(`${base}/api/budgets/${quiet}/stop`, { body: HttpBody.jsonUnsafe({ transaction: quietStop }), headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` } });
+    expect({ status: sentLate.status, body: yield* sentLate.json }).toMatchObject({ status: 200, body: { ok: true, transaction: quietStop, budget: { status: "Stopped" } } });
   }),
 );
 
@@ -1661,7 +1677,7 @@ test(
 );
 
 test(
-  `expires a build job whose commit a stop in the client account beat, merged or not, so the books refund its fee as the client account did (spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer")`,
+  `expires a build job whose commit a stop in the client account beat, merged or not, and records that stop though nobody sent it, so the books refund the whole budget as the client account did (spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -1689,10 +1705,10 @@ test(
     expect((yield* send({ type: "merge", job: 1 }, "Customer")).status).toBe(200);
 
     const expired = yield* read.pipe(
-      Effect.filterOrFail((budget) => jobAt(budget, 1).status === "Expired", () => new Error("the job has not expired yet")),
+      Effect.filterOrFail((budget) => jobAt(budget, 1).status === "Expired" && budget.status === "Stopped", () => new Error("the job has not expired, or the stop is not recorded, yet")),
       Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 30 }),
     );
-    expect(expired).toMatchObject({ status: "Active", refunded: 2000, buildCommitted: 0, buildPaid: 0, jobs: { 1: { merged: true, passed: true, status: "Expired" } } });
+    expect(expired).toMatchObject({ status: "Stopped", uncommitted: 0, refunded: 5000, buildCommitted: 0, buildPaid: 0, jobs: { 1: { merged: true, passed: true, status: "Expired" } } });
     expect((yield* accountCalls(key)).filter(({ fn }) => fn !== "commit")).toEqual([]);
   }),
 );
