@@ -49,6 +49,7 @@ import {
   publicIssue,
   publicIssues,
   sessionUser,
+  signedInUser,
   signInConfigured,
   signedBy as signedByGitHub,
   slugOf,
@@ -2412,11 +2413,11 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     return secured(route === "GET /api/github/login" ? startSignIn(env, url) : await finishSignIn(env, request, url));
   }
   if (route === "GET /api/github/session") {
-    const user = await sessionUser(env, request);
+    const user = await signedInUser(env, request);
     return user === undefined ? signInFirst() : jsonResponse({ login: user.login, account: (await links().account(user.id)) ?? null });
   }
   if (route === "POST /api/link/challenge") {
-    const user = await sessionUser(env, request);
+    const user = await signedInUser(env, request);
     if (user === undefined) return signInFirst();
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
     const account = read.ok && isRecord(read.data) ? addressIn(read.data.account) : undefined;
@@ -2424,7 +2425,7 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     return jsonResponse({ challenge: await links().challenge(user.id, user.login, account) });
   }
   if (route === "POST /api/link") {
-    const user = await sessionUser(env, request);
+    const user = await signedInUser(env, request);
     if (user === undefined) return signInFirst();
     const body = linkedBody(await readJsonBounded(request, MAX_BODY_BYTES));
     if (body === undefined) return jsonResponse({ ok: false, error: LINK_BODY }, 400);
