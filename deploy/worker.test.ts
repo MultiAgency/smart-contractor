@@ -1794,6 +1794,42 @@ const linkAgents = (base: string) =>
     return em;
   });
 
+// spec/index.md, "Story: Pay what is owed"
+const mergePullOnGitHub = (
+  base: string,
+  on: { readonly onRepository: object; readonly repository: string; readonly repositoryId: number },
+  number: number,
+  issue: number,
+  head: string,
+) => {
+  const pull = `https://github.com/${on.repository}/pull/${number}`;
+  gitHubClosing.set(`${on.repository}#${number}`, [{ number: issue, repository: { databaseId: on.repositoryId } }]);
+  gitHubRuns.set(head, [{ name: "ci", status: "completed", conclusion: "success" }]);
+  const merged = { number, merged: true, merged_by: { id: githubIds.get("acme-owner"), login: "acme-owner" }, head: { sha: head }, base: { ref: "main" }, html_url: pull, merge_commit_sha: String(number).repeat(40).slice(0, 40), merged_at: "2026-12-06T09:00:00Z" };
+  return sessionsAt(base).webhook("pull_request", { action: "closed", ...on.onRepository, pull_request: merged }).pipe(
+    Effect.tap((answer) => Effect.sync(() => expect(answer).toMatchObject({ status: 200, body: { merged: [{ job: issue }] } }))),
+    Effect.map(() => ({ pull })),
+  );
+};
+
+// spec/index.md, "Story: Pay what is owed"
+const writeJobPaid = (at: {
+  readonly opened: Effect.Effect<unknown>;
+  readonly claimed: Effect.Effect<unknown>;
+  readonly merged: Effect.Effect<{ readonly pull: string }>;
+  readonly budget: Effect.Effect<Budget, unknown>;
+}) =>
+  Effect.gen(function* () {
+    expect(yield* at.opened).toMatchObject({ status: 200, body: { posted: { job: 5, kind: "Write" }, recorded: true } });
+    expect(yield* at.claimed).toMatchObject({ status: 200, body: { hired: { job: 5, kind: "Write", agent: WRITER } } });
+    const merged = yield* at.merged;
+    yield* at.budget.pipe(
+      Effect.filterOrFail((budget) => jobAt(budget, 5).status === "Paid", () => new Error("the write job is not paid yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+    );
+    return merged;
+  });
+
 // spec/work/index.md, "Story: Link an agent's accounts"
 const linkInClaim = (base: string, contractor: Record<string, string>, deliver: (body: string, action: string, at: string) => unknown) =>
   Effect.gen(function* () {
@@ -1939,8 +1975,7 @@ test(
       yield* opened(9, 9, "", CONTRACTOR_LOGIN, budgetId(present(parseRepository("acme/elsewhere"), "the repository acme/elsewhere"), new Date())),
     ];
     expect(notPosted.map(({ status, body }) => [status, body?.ignored])).toEqual([[202, "issues.edited"], [202, "not an issue_comment delivery"], [202, "not an issue_comment delivery"]]);
-    const week = id.slice(-7);
-    const card = (job: number, kind: string) => `${week} #${job} ${kind}`;
+    const card = (job: number, kind: string) => `${id.slice(-7)} #${job} ${kind}`;
     const boardOf = (budget: string) => call(`/api/budgets/${budget}`).pipe(Effect.map(({ body }) => gitHubBoards.projects.find((project) => project.url === body?.board)));
     const sorted = (cards: Record<string, unknown>) => JSON.stringify(Object.entries(cards).sort(([a], [b]) => a.localeCompare(b)));
     const onBoard = (columns: Record<string, string>) =>
@@ -2003,10 +2038,8 @@ test(
 
     yield* linkInClaim(base, contractor, (body, action, at) => ({ ...onRepository, ...delivery("jo-agent", body, 1), action, comment: { ...delivery("jo-agent", body, 1).comment, created_at: at } }));
 
-    const step = (type: string, body: unknown, by: "Contractor" | "Customer") =>
-      post(`/api/budgets/${id}/${type}`, body, { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` });
-    expect((yield* step("passCheck", { job: 1 }, "Contractor")).status).toBe(200);
-    expect((yield* step("merge", { job: 1 }, "Customer")).status).toBe(200);
+    const mergePull = (number: number, issue: number, head: string) => mergePullOnGitHub(base, { onRepository, repository, repositoryId }, number, issue, head);
+    const starterMerged = yield* mergePull(6, 1, "a".repeat(40));
     const paid = yield* call(`/api/budgets/${id}`).pipe(
       Effect.map(({ body }) => (body as { budget: Budget }).budget),
       Effect.filterOrFail((budget) => jobAt(budget, 1).status === "Paid", () => new Error("the starter job is not paid yet")),
@@ -2131,17 +2164,21 @@ test(
     expect(yield* onChain("commit")).toHaveLength(1);
     expect(yield* onChain("settle")).toEqual([]);
     expect((yield* relay({ ...merge, mergeCommit: "4".repeat(40) }, "Contractor")).status).toBe(409);
-    const finished = { [card(1, "build")]: "Paid", [card(2, "write")]: "Expired", [card(3, "build")]: "Paid", [card(4, "write")]: "Proposed" };
+    const writeMerged = yield* writeJobPaid({ opened: opened(5, 5, "write "), claimed: claim(delivery("cy-agent", "/claim write", 5)), merged: mergePull(7, 5, "b".repeat(40)), budget: call(`/api/budgets/${id}`).pipe(Effect.map(({ body }) => (body as { budget: Budget }).budget)) });
+    const finished = { [card(1, "build")]: "Paid", [card(2, "write")]: "Expired", [card(3, "build")]: "Paid", [card(4, "write")]: "Proposed", [card(5, "write")]: "Paid" };
     yield* onBoard(finished);
     const listed = yield* page(repository);
     expect(listed).toMatchObject({ status: 200, body: { ok: true, repository, private: false } });
     const jobs = listed.body?.jobs as { budget: string; job: number; kind: string; column: string; issue: string; pullRequest: string | null; paid: string | null }[];
     expect(jobs.map(({ budget, job, kind, column, issue }) => [budget, job, kind, column, issue])).toEqual([
-      [id, 1, "Build", "Paid", `https://github.com/${repository}/issues/1`],
+      [id, 1, "Starter", "Paid", `https://github.com/${repository}/issues/1`],
       [id, 2, "Write", "Expired", `https://github.com/${repository}/issues/2`],
       [id, 3, "Build", "Paid", `https://github.com/${repository}/issues/3`],
       [id, 4, "Write", "Proposed", `https://github.com/${repository}/issues/4`],
+      [id, 5, "Write", "Paid", `https://github.com/${repository}/issues/5`],
     ]);
+    expect(jobs.find(({ job }) => job === 1)).toMatchObject({ pullRequest: starterMerged.pull, paid: expect.any(String) });
+    expect(jobs.find(({ job }) => job === 5)).toMatchObject({ pullRequest: writeMerged.pull, paid: expect.any(String) });
     expect(jobs.find(({ job }) => job === 3)).toMatchObject({ pullRequest: merge.pullRequest, paid: expect.any(String) });
     expect(jobs.find(({ job }) => job === 4)).toMatchObject({ pullRequest: null, paid: null });
     expect(gitHubBoards.projects.filter((project) => project.title === board.title)).toHaveLength(1);

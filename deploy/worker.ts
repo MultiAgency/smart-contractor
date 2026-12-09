@@ -92,6 +92,7 @@ type Arranged =
 
 interface Standing {
   readonly job: number;
+  readonly kind: JobKind | null;
   readonly column: string;
   readonly status: string;
   readonly fee: number;
@@ -1378,7 +1379,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       const pulls = this.store.pulls();
       const standings = jobs.map((job) => {
         const at = jobAt(budget, job);
-        return { job, column: columns[column(at)], status: at.status, fee: at.fee, agent: at.agent, pullRequest: pulls.get(job) ?? null, paid: at.status === "Paid" && at.tx !== "" ? at.tx : null };
+        return { job, kind: at.status === "Unhired" ? null : at.kind, column: columns[column(at)], status: at.status, fee: at.fee, agent: at.agent, pullRequest: pulls.get(job) ?? null, paid: at.status === "Paid" && at.tx !== "" ? at.tx : null };
       });
       return { customer: budget.customer, standings };
     });
@@ -1621,8 +1622,8 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   // spec/index.md, "Story: Pay what is owed"
   async mergedAs(job: number, evidence: MergeEvidence): Promise<{ readonly evidence: string } | { readonly error: string }> {
     return this.gated(async () => {
-      const { kind, status } = jobAt(await this.settle(), job);
-      if (kind !== "Build" || status !== "Committed") return { error: `job ${job} is not a hired build job awaiting its fee` };
+      const { status } = jobAt(await this.settle(), job);
+      if (status !== "Committed") return { error: `job ${job} is not a hired job awaiting its fee` };
       const release = this.store.accountCall(job, "release")?.state;
       if (release !== "sent" && release !== "done") {
         this.store.merged(job, evidence);
@@ -2293,7 +2294,7 @@ const repositoryJobs = async (match: RegExpExecArray, request: Request, env: Sma
       }),
     ),
   );
-  const jobs = posts.map(({ budget, job, issue, kind }) => ({ ...standings.get(budget)?.get(job), budget, job, kind, issue: `https://github.com/${slug}/issues/${issue}` }));
+  const jobs = posts.map(({ budget, job, issue, kind }) => ({ ...standings.get(budget)?.get(job), budget, job, kind: standings.get(budget)?.get(job)?.kind ?? kind, issue: `https://github.com/${slug}/issues/${issue}` }));
   return jsonResponse({ ok: true, repository: slug, private: installed.private, jobs }, 200, installed.private ? hidden : {});
 };
 
