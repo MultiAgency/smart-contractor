@@ -504,6 +504,7 @@ pure val postsValues: Set[List[JobPost]] = Set(
 pure val postValues: Set[JobPost] = Set(
   noJobPost,
   { issue: 7, budget: "B1", job: 1, kind: Build },
+  { issue: 7, budget: "B1", job: 1, kind: Write },
   { issue: 7, budget: "B1", job: 3, kind: Build },
   { issue: 8, budget: "B1", job: 2, kind: Build },
 )
@@ -933,7 +934,10 @@ customer (by bearer token, or a GitHub sign-in linked to their account) and the
 Contractor (by bearer token) read it. A job's hired agent, signed in the same
 ways, also gets the call that submits its pull request. Anyone else gets the
 same answer as for a repository without the App, so it never learns whether a
-private repository exists.
+private repository exists. So for a private repository, a reader who is none of
+them is shown nothing: not the budget, a job's links, its issues or a
+submission; for a public repository with the App, every reader is shown all of
+them.
 
 ```quint
 import endpoint.* from "./kinds/endpoint"
