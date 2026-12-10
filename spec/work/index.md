@@ -10,11 +10,11 @@ customer to approve.
 ### A piece of work comes from one signal of the repository
 
 A signal is a failing CI run on the default branch, an open issue, an
-outdated dependency, or a dependency with a security advisory. Each candidate
-names its source and links to it.
+outdated dependency, a dependency with a security advisory, or an outdated
+GitHub Action. Each candidate names its source and links to it.
 
 ```quint
-type Source = FailingRun | OpenIssue | OutdatedDependency | Advisory
+type Source = FailingRun | OpenIssue | OutdatedDependency | Advisory | OutdatedAction
 type Candidate = { source: Source, link: str }
 ```
 
@@ -68,8 +68,8 @@ pure val dValues: Set[Draft] = Set(
 ## Story: Find work
 
 > As the Contractor, I want to find the work a customer's repository needs,
-> from its own failing CI, open issues, outdated dependencies and dependencies
-> with security advisories, so that I hire agents only for work the repository
+> from its own failing CI, open issues, outdated dependencies, dependencies
+> with security advisories and outdated GitHub Actions, so that I hire agents only for work the repository
 > shows and never for work I already posted.
 
 An outdated dependency is work only when the repository can take its latest
@@ -88,6 +88,15 @@ vulnerable range of every such advisory of the package that the repository can
 take, as for an outdated dependency; when it can take none, the lowest is
 reported as a warning naming what blocks it. A dependency that is both
 outdated and has an advisory is the advisory's work alone.
+
+A GitHub Action is outdated when a workflow on the default branch uses it,
+as `<owner>/<repo>` or a path in it, at a version tag (`v4`, `v4.2`,
+`v4.2.1`) whose major version is lower than that of the action's latest
+release on GitHub. Only majors count: `v4` is a tag that follows every `v4.x`,
+so `v4` is not outdated against `v4.2.1`. A local action, a Docker image, and a
+ref that is a branch or a commit SHA are never outdated. It is one piece of
+work however many steps or workflows use it, and it names the workflow files
+that pin the old tag.
 
 A preview reads only the first dependencies the manifest names, as many as
 one request to the Contractor can afford, and says how many of how many it
@@ -108,12 +117,13 @@ and a link only on a line that starts with `Source: `, which names the work the
 issue was written from; a link or a job line anywhere else, such as one the
 model quoted from the work, counts for nothing. An open issue counts as posted once
 any posted issue links it, open or closed. A failing workflow, an outdated
-package or a package with an advisory counts only while an open posted issue
-links it, since each can fail, fall behind or be found vulnerable again once
-that issue is closed. A candidate's link names the work, not one occurrence of
-it: the workflow that fails, not its run, and the package to upgrade, not its
-version or advisory, so a new failing run, a new release or a new advisory of
-work already posted is not new.
+package, a package with an advisory or an outdated action counts only while an
+open posted issue links it, since each can fail, fall behind or be found
+vulnerable again once that issue is closed. A candidate's link names the work,
+not one occurrence of it: the workflow that fails, not its run, the package to
+upgrade, not its version or advisory, and the action to upgrade, not its tag
+or the steps that use it, so a new failing run, a new release or a new
+advisory of work already posted is not new.
 
 ```quint
 pure def isNew(c: Candidate, postedLinks: Set[str]): bool = not(postedLinks.contains(c.link))
@@ -121,7 +131,7 @@ pure def isNew(c: Candidate, postedLinks: Set[str]): bool = not(postedLinks.cont
 pure def lawPostedWorkIsNotNew(c: Candidate, postedLinks: Set[str]): bool =
   postedLinks.contains(c.link) implies not(isNew(c, postedLinks))
 
-pure val cValues = Set({ source: FailingRun, link: "a" }, { source: OpenIssue, link: "b" }, { source: OutdatedDependency, link: "c" }, { source: Advisory, link: "c" })
+pure val cValues = Set({ source: FailingRun, link: "a" }, { source: OpenIssue, link: "b" }, { source: OutdatedDependency, link: "c" }, { source: Advisory, link: "c" }, { source: OutdatedAction, link: "c" })
 pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"), Set("a", "b", "c"))
 ```
 

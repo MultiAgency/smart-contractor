@@ -234,9 +234,46 @@ const advisoryReplies: Record<string, Reply[]> = {
   [advisories("vitest")]: [{ body: [advisory("GHSA-vt00-0000-0001", "low", false, [["vitest", ">= 2.0.0, < 2.1.10", "2.1.10"]])] }],
 }
 
+const comments = "GET https://api.github.com/repos/acme/widgets/issues/comments?sort=created&direction=desc&per_page=100"
+const latestRelease = (action: string) => `GET https://api.github.com/repos/${action}/releases/latest`
+
+const actionReplies: Record<string, Reply[]> = {
+  "GET https://api.github.com/repos/acme/widgets/contents/.github/workflows/ci.yml?ref=main": [{
+    body: [
+      "name: CI",
+      "on: [push, pull_request]",
+      "jobs:",
+      "  test:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - uses: actions/checkout@v4",
+      "      - uses: actions/setup-node@v4.1",
+      "      - uses: actions/cache@0c45773b623bea8c8e75f6c82b208c3cf94ea4f9 # v4",
+      "      - uses: actions/upload-artifact@main",
+      "      - uses: pnpm/action-setup@v2",
+      "      - uses: ./.github/actions/local",
+      "      - uses: docker://alpine:3.20",
+      "      - run: pnpm install --frozen-lockfile",
+      "      - run: pnpm lint",
+      "      - run: pnpm test",
+      "  lint:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - uses: 'actions/checkout@v4.2.1'",
+      "",
+    ].join("\n"),
+  }],
+  [latestRelease("actions/checkout")]: [{ body: { tag_name: "v5.0.0" } }],
+  [latestRelease("actions/setup-node")]: [{ body: { tag_name: "v4.4.0" } }],
+  [latestRelease("pnpm/action-setup")]: [{ body: { tag_name: "v4.1.0" } }],
+  [latestRelease("actions/cache")]: [{ body: { tag_name: "v5.0.0" } }],
+  [latestRelease("actions/upload-artifact")]: [{ body: { tag_name: "v5.0.0" } }],
+  [comments]: [{ body: [...widgets[comments][0].body, { body: "Upgrading pnpm.\n\nSource: https://github.com/pnpm/action-setup", issue_url: "https://api.github.com/repos/acme/widgets/issues/2", user: { login: "smart-contractor" } }] }],
+}
+
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
 it.effect("Find work: one candidate per signal of acme/widgets, none already posted, no upgrade another dependency blocks, runs GitHub refuses to list reported rather than failing, and nothing written", () => effect {
-  const { layer, asked } = widgetsRecorded("test-token", advisoryReplies)
+  const { layer, asked } = widgetsRecorded("test-token", { ...advisoryReplies, ...actionReplies })
   const limited = try effect {
     provide widgetsRecorded().layer {
       const failed = findWorkReport("acme/busy", []) catch (error) => match (error) {
@@ -255,12 +292,16 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
   provide layer {
     const all = try findWorkReport("acme/widgets", [])
     const docs = try findWorkReport("acme/widgets", ["docs"])
-    const zod = (try found(try slugOf("acme/widgets"), [], [try tokenAccount()].flatMap((login) => login === undefined ? [] : [login]), undefined)).candidates.find((candidate) => candidate.link === "https://www.npmjs.com/package/zod")
+    const every = (try found(try slugOf("acme/widgets"), [], [try tokenAccount()].flatMap((login) => login === undefined ? [] : [login]), undefined)).candidates
+    const zod = every.find((candidate) => candidate.link === "https://www.npmjs.com/package/zod")
+    const checkout = every.find((candidate) => candidate.link === "https://github.com/actions/checkout")
     const refused = findWorkReport("acme/../widgets", []) catch (error) => error._tag
     try Effect.try(() => assert.deepStrictEqual(
       [
         all,
         zod?.detail,
+        checkout?.detail,
+        [...new Set(asked.filter((request) => request.url.endsWith("/releases/latest")).map((request) => request.url))],
         asked.some((request) => request.url === "https://registry.npmjs.org/react-select"),
         docs.candidates.map((candidate) => candidate.link),
         refused,
@@ -279,6 +320,7 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
             { source: "OpenIssue", link: "https://github.com/acme/widgets/issues/5", title: "Document the config file" },
             { source: "Advisory", link: "https://www.npmjs.com/package/left-pad", title: "Patch left-pad: high advisory" },
             { source: "Advisory", link: "https://www.npmjs.com/package/zod", title: "Patch zod: high advisory" },
+            { source: "OutdatedAction", link: "https://github.com/actions/checkout", title: "Upgrade actions/checkout to v5.0.0" },
           ],
           warnings: [
             "GitHub truncated the file tree: a listed file missing from it is looked up on its own.",
@@ -288,8 +330,10 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
           ],
         },
         "https://github.com/acme/widgets/blob/main/package.json pins zod at ^3.22.0, which installs 3.25.76, within the vulnerable range of GHSA-zd00-0000-0001 (high, vulnerable >= 3.22.0, < 4.0.0, first patched in 4.0.0); GHSA-zd00-0000-0002 (medium, vulnerable <= 3.25.76, first patched in 3.25.77). The lowest release outside every advisory of zod that every other dependency accepts is 4.0.0.",
+        "https://github.com/acme/widgets/blob/main/.github/workflows/ci.yml pins actions/checkout at v4, v4.2.1; the latest release is v5.0.0.",
+        [latestRelease("actions/checkout").slice(4), latestRelease("actions/setup-node").slice(4), latestRelease("pnpm/action-setup").slice(4)],
         false,
-        ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/left-pad", "https://www.npmjs.com/package/zod"],
+        ["https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/left-pad", "https://www.npmjs.com/package/zod", "https://github.com/actions/checkout"],
         "NotASlug",
         ["https://api.github.com/repos/acme/busy", "2025-12-06T05:46:40.000Z", false],
         [["OpenIssue", "OpenIssue", "Advisory", "Advisory"], "GitHub refused to list the workflow runs, so failing CI is not checked: the App needs Actions: read."],

@@ -334,8 +334,8 @@
         "e3b0c44298fc"
       ],
       "Domain / A piece of work comes from one signal of the repository": [
-        "c06486900c76",
-        "e404f050602b"
+        "1cb8602277ca",
+        "f1ec2746fbe5"
       ],
       "Domain / An issue has seven sections": [
         "e3b0c44298fc",
@@ -347,12 +347,12 @@
         "8323ebd2d70b"
       ],
       "## Story: Find work": [
-        "3fe2a44649ed"
+        "7b1376d888ba"
       ],
       "Story: Find work / Work already posted is never found again": [
-        "5f33073bcf50",
-        "a751f9f208ec",
-        "1e5fe17c2846"
+        "9a8ab4be1d0c",
+        "925c0568b078",
+        "2560c0fb3b7f"
       ],
       "Story: Find work / An open issue someone is assigned to is not found": [
         "8eb915c15ec0",

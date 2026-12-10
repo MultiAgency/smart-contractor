@@ -44,6 +44,7 @@ schema TreeEntry { path: string; type: string }
 schema TreeReply { tree: TreeEntry[]; truncated?: boolean }
 schema ReleaseReply { version: string; dependencies?: Schema.Unknown; peerDependencies?: Schema.Unknown }
 schema PackumentReply { versions?: Record<string, Schema.Unknown> }
+schema LatestReleaseReply { tag_name: string }
 schema AdvisoryPackage { ecosystem: string; name: string | null }
 schema VulnerabilityReply { package: AdvisoryPackage | null; vulnerable_version_range: string | null; first_patched_version: string | null }
 schema AdvisoryReply { ghsa_id: string; severity: string; withdrawn_at: string | null; vulnerabilities: VulnerabilityReply[] | null }
@@ -379,6 +380,25 @@ export effect function publishedVersions(dependencies: readonly { name: string; 
   return new Map(named.flatMap(({ name }, index) => {
     const entry = found[index]
     return entry === undefined ? [] : [[name, entry] as const]
+  }))
+}
+
+effect function latestTag(url: string) {
+  const response = try fetch(url, false)
+  if (response.status === 404) return undefined
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  return (try decoded(url, response, LatestReleaseReply)).tag_name
+}
+
+const actionLookups = 8
+
+export effect function publishedActions(actions: readonly string[]) {
+  const access = try GitHubAccess
+  const named = actions.filter((action) => /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(action) && !action.includes(".."))
+  const found = try Effect.forEach(named, (action) => latestTag(`${access.api}/repos/${action}/releases/latest`), { concurrency: actionLookups })
+  return new Map(named.flatMap((action, index) => {
+    const tag = found[index]
+    return tag === undefined ? [] : [[action, tag] as const]
   }))
 }
 
