@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, scanTo, strayTold } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, scanBudget, scanReadTo, scanTo, strayTold } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
@@ -1969,7 +1969,7 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
   // spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"; spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"
   async watchRevenue(): Promise<void> {
     const revenue = this.env.CONTRACTOR_ACCOUNT.toLowerCase();
-    const chain = rpc(this.env.CHAIN_RPC);
+    const chain = rpc(this.env.CHAIN_RPC, scanBudget);
     await this.ctx.blockConcurrencyWhile(async () => {
       const reading = revenueReadAlert(revenue);
       await this.scan(chain, revenue).then(
@@ -2005,7 +2005,8 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
     const [cursor] = this.ctx.storage.sql.exec<{ scanned: number }>("SELECT scanned FROM revenue WHERE chain = ?", this.env.CHAIN).toArray();
     const scanned = cursor?.scanned ?? safe;
     const to = scanTo(scanned, safe);
-    const logs = to > scanned ? await chain.logs({ address: this.env.USDC_ADDRESS.toLowerCase(), topics: [TRANSFER, null, addressTopic(revenue)], fromBlock: BigInt(scanned + 1), toBlock: BigInt(to) }) : [];
+    const { logs, windows, failure } = to > scanned ? await chain.readLogs({ address: this.env.USDC_ADDRESS.toLowerCase(), topics: [TRANSFER, null, addressTopic(revenue)], fromBlock: BigInt(scanned + 1), toBlock: BigInt(to) }) : { logs: [], windows: 0, failure: undefined };
+    const read = scanReadTo(scanned, to, windows);
     const seen = Date.now();
     this.ctx.storage.transactionSync(() => {
       for (const log of logs) {
@@ -2018,8 +2019,9 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
           seen,
         );
       }
-      this.ctx.storage.sql.exec("INSERT INTO revenue (chain, scanned) VALUES (?, ?) ON CONFLICT (chain) DO UPDATE SET scanned = excluded.scanned", this.env.CHAIN, to > scanned ? to : scanned);
+      this.ctx.storage.sql.exec("INSERT INTO revenue (chain, scanned) VALUES (?, ?) ON CONFLICT (chain) DO UPDATE SET scanned = excluded.scanned", this.env.CHAIN, read);
     });
+    if (failure !== undefined) throw failure;
   }
 
   // spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared"

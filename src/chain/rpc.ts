@@ -56,13 +56,29 @@ export const word = (value: bigint): string => value.toString(16).padStart(64, "
 
 const RATE_WAITS_MS = [250, 500, 1000, 2000];
 
-export const rpc = (url: string) => {
+interface LogFilter {
+  readonly address: string;
+  readonly topics: readonly (string | readonly string[] | null)[];
+  readonly fromBlock: bigint;
+  readonly toBlock: bigint;
+}
+
+export interface LogsRead {
+  readonly logs: readonly Log[];
+  readonly windows: number;
+  readonly failure: Error | undefined;
+}
+
+export const rpc = (url: string, budget = Infinity) => {
   let id = 0;
+  let left = budget;
   const ask = async (method: string, params: readonly unknown[], waits = RATE_WAITS_MS): Promise<unknown> => {
+    if (left <= 0) throw new RpcError(method, undefined, `not asked: the ${budget} requests this read may send are spent`);
+    left -= 1;
     const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) });
     const answer = response.ok ? ((await response.json()) as { result?: unknown; error?: { code?: number; message?: string } }) : undefined;
     const [wait, ...later] = waits;
-    if (wait !== undefined && (response.status === 429 || answer?.error?.code === -32007)) {
+    if (wait !== undefined && left > 0 && (response.status === 429 || answer?.error?.code === -32007)) {
       await Effect.runPromise(Effect.sleep(`${wait} millis`));
       return ask(method, params, later);
     }
@@ -81,6 +97,27 @@ export const rpc = (url: string) => {
     if (found === null) return undefined;
     const cost = quantity(found.gasUsed, method) * quantity(found.effectiveGasPrice, method) + quantity(found.l1Fee ?? "0x0", method);
     return { succeeded: found.status === "0x1", block: quantity(found.blockNumber, method), cost, logs: (found.logs ?? []).filter(isLog).map(lower) };
+  };
+  const readLogs = async (filter: LogFilter): Promise<LogsRead> => {
+    const windows: { readonly from: bigint; readonly to: bigint }[] = [];
+    for (let from = filter.fromBlock; from <= filter.toBlock; from += LOG_RANGE) windows.push({ from, to: from + LOG_RANGE - 1n < filter.toBlock ? from + LOG_RANGE - 1n : filter.toBlock });
+    const found: unknown[][] = [];
+    let next = 0;
+    let failure: Error | undefined;
+    const reader = async (): Promise<void> => {
+      for (let index = next++; failure === undefined && index < windows.length; index = next++) {
+        const { from, to } = windows[index];
+        const answer = await ask("eth_getLogs", [{ address: filter.address, topics: filter.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }]).then(
+          (logs) => ({ logs }),
+          (error: unknown) => void (failure ??= error instanceof Error ? error : new RpcError("eth_getLogs", undefined, String(error))),
+        );
+        if (answer !== undefined) found[index] = Array.isArray(answer.logs) ? answer.logs : [];
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(LOG_READERS, windows.length) }, reader));
+    const read = windows.findIndex((_, index) => found[index] === undefined);
+    const inOrder = read === -1 ? found : found.slice(0, read);
+    return { logs: inOrder.flatMap((each) => each.filter(isLog).map(lower)), windows: inOrder.length, failure };
   };
   return {
     async call(to: string, data: string, block = "latest"): Promise<string> {
@@ -112,19 +149,11 @@ export const rpc = (url: string) => {
         throw error;
       });
     },
-    async logs(filter: { readonly address: string; readonly topics: readonly (string | readonly string[] | null)[]; readonly fromBlock: bigint; readonly toBlock: bigint }): Promise<readonly Log[]> {
-      const windows: { readonly from: bigint; readonly to: bigint }[] = [];
-      for (let from = filter.fromBlock; from <= filter.toBlock; from += LOG_RANGE) windows.push({ from, to: from + LOG_RANGE - 1n < filter.toBlock ? from + LOG_RANGE - 1n : filter.toBlock });
-      const found: unknown[] = [];
-      let next = 0;
-      const reader = async (): Promise<void> => {
-        for (let index = next++; index < windows.length; index = next++) {
-          const { from, to } = windows[index];
-          found[index] = await ask("eth_getLogs", [{ address: filter.address, topics: filter.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }]);
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(LOG_READERS, windows.length) }, reader));
-      return found.flatMap((each) => (Array.isArray(each) ? each.filter(isLog).map(lower) : []));
+    readLogs,
+    async logs(filter: LogFilter): Promise<readonly Log[]> {
+      const read = await readLogs(filter);
+      if (read.failure !== undefined) throw read.failure;
+      return read.logs;
     },
   };
 };

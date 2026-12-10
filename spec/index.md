@@ -1067,8 +1067,13 @@ up to the safe block, at most 6,000 blocks a time, so it catches up over
 several reads once it falls behind: the chain makes about 4,500 blocks a quarter of an hour, so a long outage of the Worker or the RPC takes about three times as long to catch up, until the RPC answers for wider ranges. Its first read starts at the safe block.
 The chain's RPC answers for at most 200 blocks at once, so a read asks for
 the safe block, then for at most 30 windows of 200 blocks, then asks which
-transfers were credited: 32 requests, well under the 50 a Worker may send at
-once, leaving room to tell what it found.
+transfers were credited: 32 requests when the RPC refuses none. A request the
+RPC refuses for its rate is asked again, and every retry counts against the
+same 32: once a read has sent 31 requests to the RPC it sends no more, keeps
+the transfers of the windows it read before the first it did not, and the
+next read starts after them. So a read never sends more than 32 requests,
+retries included, well under the 50 a Worker may send at once, leaving room to
+tell what it found.
 A transfer matches a retainer the Worker credited from the same payer in the
 same transaction. A retainer is credited only once its transaction is safe,
 and a customer may send a retain again that the Worker could not yet confirm,
@@ -1080,8 +1085,14 @@ transfer or a gift, so each is told, and a person decides.
 pure val maxScanBlocks = 6000
 pure val logRange = 200
 pure val maxScanRequests = 32
+pure val scanBudget = maxScanRequests - 1
 
 pure def scanTo(scanned: int, safe: int): int = if (safe - scanned > maxScanBlocks) scanned + maxScanBlocks else safe
+
+pure def scanSent(wanted: int): int = if (wanted > scanBudget) scanBudget else wanted
+
+pure def scanReadTo(scanned: int, end: int, windows: int): int =
+  if (end <= scanned or windows <= 0) scanned else if (scanned + windows * logRange > end) end else scanned + windows * logRange
 
 pure def strayTold(credited: bool, seen: int, now: int, dayLength: int): bool =
   not(credited) and now - seen >= dayLength / patience
@@ -1090,8 +1101,15 @@ pure def lawATransferIsReadOnlyOnceSafe(scanned: int, safe: int): bool = scanTo(
 
 pure def lawAReadIsBounded(scanned: int, safe: int): bool = scanTo(scanned, safe) - scanned <= maxScanBlocks
 
-pure def lawAReadStaysWellUnderFiftyRequests(scanned: int, safe: int): bool =
-  (scanTo(scanned, safe) - scanned + logRange - 1) / logRange + 2 <= maxScanRequests
+pure def lawAReadStaysWellUnderFiftyRequests(wanted: int): bool = scanSent(wanted) + 1 <= maxScanRequests
+
+pure def lawAReadTheRpcNeverRefusesFitsItsBudget(scanned: int, safe: int): bool =
+  (scanTo(scanned, safe) - scanned + logRange - 1) / logRange + 1 <= scanBudget
+
+pure def lawACutShortReadKeepsTheBlocksItRead(scanned: int, safe: int, windows: int): bool =
+  val end = scanTo(scanned, safe)
+  val read = scanReadTo(scanned, end, windows)
+  scanned <= read and (read <= end or read == scanned) and (windows > 0 and scanned < safe implies read > scanned)
 
 pure def lawAReadCatchesUp(scanned: int, safe: int): bool = scanned < safe implies scanTo(scanned, safe) > scanned
 
@@ -1104,6 +1122,8 @@ pure def lawAnUnmatchedTransferIsToldAfterAQuarterHour(seen: int, dayLength: int
 
 pure val scannedValues = Set(0, 5999, 6000)
 pure val safeValues = Set(0, 6000, 6001, 12001)
+pure val wantedValues = Set(0, 31, 32, 155)
+pure val windowsValues = Set(0, 1, 15, 30)
 ```
 
 ### A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared

@@ -28,7 +28,7 @@ import * as Schema from "effect/Schema";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
 import { installationToken } from "./github.ts";
-import { type Budget, grace, jobAt } from "../gen/index.ts";
+import { type Budget, grace, jobAt, scanBudget } from "../gen/index.ts";
 import type { Message } from "../src/chain/books.vibe";
 import { type ContractCall, SETTLE_GAS, decodeCall, fundingIn, fundingRefusal, refundRefusal, settleData, submitData } from "../src/chain/calls.ts";
 import { TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
@@ -205,7 +205,7 @@ const holdSafe = () =>
 const GET_JOB = present(commerceAbi.getFunction("getJob"), "getJob").selector;
 let rateLimited = 0;
 const limitRate = (requests: number) => void (rateLimited = requests);
-const logReads = { refused: false, reading: 0, most: 0, windows: 0 };
+const logReads = { refused: false, reading: 0, most: 0, windows: 0, refusedOnce: false, asked: [] as number[], answered: new Set<number>() };
 const relayed = async (body: string) => (await fetch(ANVIL, { method: "POST", headers: { "content-type": "application/json" }, body })).text();
 const chainProxy = createServer((request, response) => {
   let raw = "";
@@ -220,6 +220,12 @@ const chainProxy = createServer((request, response) => {
         return answer(JSON.stringify({ jsonrpc: "2.0", id: asked.id, error: { code: -32007, message: "25/second request limit reached" } }));
       }
       const reading = asked.method === "eth_getLogs";
+      if (reading && logReads.refusedOnce) {
+        const from = Number((asked.params[0] as { fromBlock: string }).fromBlock);
+        logReads.asked.push(from);
+        if (!logReads.asked.slice(0, -1).includes(from)) return response.writeHead(429).end();
+        logReads.answered.add(from);
+      }
       if (reading) {
         logReads.reading += 1;
         logReads.most = Math.max(logReads.most, logReads.reading);
@@ -2496,7 +2502,7 @@ test(
 );
 
 test(
-  `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on gas, its allowance below a week's retainer, books writes and payouts that keep failing, a call the client account reverted, and a USDC transfer into the revenue account that matches no retainer, read 200 blocks at a time and at most four at once, and a read of them that keeps failing; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"; spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
+  `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on gas, its allowance below a week's retainer, books writes and payouts that keep failing, a call the client account reverted, and a USDC transfer into the revenue account that matches no retainer, read 200 blocks at a time and at most four at once, a read that sends no more requests than its budget, retries included, and resumes after the blocks it read, and a read of them that keeps failing; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"; spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -2628,6 +2634,26 @@ test(
     expect(alertsTitled(stray.title)).toEqual([stray]);
     expect(alertsTitled(stalled.title)).toEqual([stalled]);
     expect(stalled.comments).toEqual([]);
+
+    yield* Effect.promise(() => chain.send("anvil_mine", [`0x${(30 * 200).toString(16)}`, "0x0"]));
+    const readRefusedOnce = Effect.gen(function* () {
+      Object.assign(logReads, { asked: [] });
+      yield* readRevenue;
+      return [...logReads.asked];
+    });
+    Object.assign(logReads, { refusedOnce: true, answered: new Set<number>() });
+    const first = yield* readRefusedOnce;
+    expect(first.length).toBeGreaterThan(1);
+    expect(first.length).toBeLessThanOrEqual(scanBudget - 1);
+    const start = Math.min(...first);
+    const second = yield* readRefusedOnce;
+    expect(second.length).toBeLessThanOrEqual(scanBudget - 1);
+    const resumed = Math.min(...second);
+    expect(resumed).toBeGreaterThan(start);
+    expect((resumed - start) % 200).toBe(0);
+    for (let from = start; from < resumed; from += 200) expect(logReads.answered).toContain(from);
+    logReads.refusedOnce = false;
+    yield* readRevenue;
   }),
 );
 
