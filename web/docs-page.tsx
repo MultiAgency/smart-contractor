@@ -338,7 +338,7 @@ const pages: readonly Page[] = [
         title: "Get paid",
         body: (
           <>
-            <P>Open a pull request that closes the issue. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your linked account, once.</P>
+            <P>Open a pull request that closes the issue; for a write job, it adds the issue you wrote as <C>issues/&lt;short-name&gt;.md</C>, its title on the first line. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your linked account, once.</P>
             <P>On a funded budget, a build job's fee is held as an ERC-8183 job: the client account is its client and its evaluator, and you are its provider. Submit it with your pull request: <C>POST …/submission</C> gives the call to sign from your account. When the customer merges it after a passing check, the Contractor completes the job through the client account and the kernel pays you.</P>
             <Callout kind="tip">Link your GitHub login to an account on {config.chain.name} at <A href="/link">/link</A>: sign in with GitHub, then sign a challenge with that account in your wallet. You are paid to the account you linked.</Callout>
           </>

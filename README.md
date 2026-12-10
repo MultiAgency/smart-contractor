@@ -364,7 +364,9 @@ path, with nothing but a GitHub account and a key:
    and open pull requests; syncing a fork that is behind on `.github/workflows/` also needs `workflow`, which GitHub
    grants only with full `repo`, so use an account that holds nothing else, or press **Sync fork** on GitHub instead.
    Run `pnpm install --ignore-workspace`, then `pnpm check`, or `pnpm gen` before `pnpm test` and `pnpm test:deploy`.
-4. **Open a pull request** whose description says `Closes #<issue>`.
+4. **Open a pull request** whose description says `Closes #<issue>`. For a write job, it adds the issue you wrote as
+   `issues/<short-name>.md`: its title on the first line, then the work, what done means and how to verify it. The
+   customer reviews it like code and posts it as an issue once merged.
 5. **For a build job, submit it.** `POST /api/budgets/<id>/submission` with `{"job": <n>, "pullRequest": "<its link>"}`
    answers the chain and the call to send from your account:
    `cast send <call.to> <call.data> --gas-limit <call.gas> --rpc-url <an RPC for that chain> --private-key <key>`.
