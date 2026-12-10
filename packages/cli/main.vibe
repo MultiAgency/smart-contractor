@@ -109,9 +109,9 @@ const sendCommand = Command.make("send", {
   }
 })
 
-const deployClientAccountCommand = Command.make("deploy-client-account", { contractor: Flag.String("contractor"), owner: Flag.String("owner") }, effect (config) => {
+const deployClientAccountCommand = Command.make("deploy-client-account", { contractor: Flag.String("contractor"), owner: Flag.String("owner"), books: Flag.withDefault(Flag.String("books"), "") }, effect (config) => {
   const deploy = effect {
-    try Console.log(JSON.stringify(try deployClientAccount(config.contractor, config.owner), null, 2))
+    try Console.log(JSON.stringify(try deployClientAccount(config.contractor, config.owner, config.books), null, 2))
   }
   deploy catch effect (error) => match (error) {
     when NoDeployerKey: throw new CliError.UserError({ cause: error, userMessage: "deploy-client-account needs CLIENT_ACCOUNT_DEPLOYER_KEY in .env: the private key of a funded account on the chain, which pays for the deployment" });

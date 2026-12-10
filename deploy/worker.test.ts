@@ -115,6 +115,8 @@ const COMMERCE = await deployed("AgenticCommerce", USDC);
 const CLIENT_ACCOUNT = await deployed("ClientAccount", USDC, OPERATOR.address, DEPLOYER.address, COMMERCE, clientAccountCaps.maxFeePerJob, clientAccountCaps.maxCommitPerDay);
 const UNLISTED_ACCOUNT = await deployed("ClientAccount", USDC, OPERATOR.address, DEPLOYER.address, COMMERCE, clientAccountCaps.maxFeePerJob, clientAccountCaps.maxCommitPerDay);
 const BOOKS = await deployed("Books", OPERATOR.address, DEPLOYER.address);
+const RETIRED_COMMERCE = await deployed("AgenticCommerce", USDC);
+const RETIRED_ACCOUNT = await deployed("ClientAccount", USDC, OPERATOR.address, DEPLOYER.address, RETIRED_COMMERCE, clientAccountCaps.maxFeePerJob, clientAccountCaps.maxCommitPerDay);
 
 const ALLOWANCE = 1_000_000_000n;
 const approveData = (spender: string, units: bigint) => usdcAbi.encodeFunctionData("approve", [spender, units]);
@@ -278,6 +280,7 @@ process.env.OPERATOR_KEY = OPERATOR.privateKey;
 process.env.BOOKS_ADDRESS = BOOKS;
 process.env.CLIENT_ACCOUNT_ADDRESS = CLIENT_ACCOUNT;
 process.env.COMMERCE_ADDRESS = COMMERCE;
+process.env.RETIRED_CLIENT_ACCOUNTS = JSON.stringify([{ address: RETIRED_ACCOUNT, commerce: RETIRED_COMMERCE }]);
 
 const AGENT = addressOf(AGENT_WALLET);
 
@@ -592,9 +595,9 @@ const accountCallsUntil = (key: string, found: (made: readonly AccountCallOnChai
     Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
   );
 
-const accountJob = (customer: string, key: string, job: number) =>
+const accountJob = (customer: string, key: string, job: number, account = CLIENT_ACCOUNT) =>
   Effect.promise(async () => {
-    const [jobId, status] = accountAbi.decodeFunctionResult("jobs", await chain.call({ to: CLIENT_ACCOUNT, data: accountAbi.encodeFunctionData("jobs", [customer, `0x${key}`, job]) })) as unknown as [bigint, bigint];
+    const [jobId, status] = accountAbi.decodeFunctionResult("jobs", await chain.call({ to: account, data: accountAbi.encodeFunctionData("jobs", [customer, `0x${key}`, job]) })) as unknown as [bigint, bigint];
     return { jobId, status: Number(status) };
   });
 const ACCOUNT_JOB = { Unhired: 0, Committed: 1, Released: 2, Refunded: 3 } as const;
@@ -1689,6 +1692,53 @@ test(
 
     const refunds = yield* HttpClient.get(`${base}/api/budgets/${id}/refunds`).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
     expect(refunds).toEqual({ status: 200, body: { calls: [] } });
+  }),
+);
+
+test(
+  `pays a build job of a budget funded in a retired client account through that account and its own kernel, and asks its refund there (spec/index.md, "Story: Pay what is owed")`,
+  Effect.gen(function* () {
+    const { url, bearerTokens } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const repository = `acme/retired-${Date.now()}`;
+    const id = yield* installRepository(base, repository);
+    const send = (type: string, carried: unknown, by: keyof typeof bearerTokens) =>
+      HttpClient.post(`${base}/api/budgets/${id}/${type}`, { body: HttpBody.jsonUnsafe(carried), headers: { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` } }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body: body as Record<string, unknown> }))),
+      );
+    const read = HttpClient.get(`${base}/api/budgets/${id}`).pipe(Effect.flatMap((response) => response.json), Effect.map((json) => (json as unknown as { budget: Budget }).budget));
+    yield* linkCustomer(base);
+    yield* retainAsCustomer(base, id);
+    const key = yield* keyOf(base, id);
+    const funding = { funds: key, units: 5000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 600 };
+    const transaction = yield* fundInAccount(funding);
+    expect((yield* fund(base, id, { transaction })).status).toBe(200);
+    yield* fundInAccount({ ...funding, account: RETIRED_ACCOUNT });
+    yield* rewriteAccountPeriod(id, transaction, `UPDATE escrow_period SET account = '${RETIRED_ACCOUNT}'`);
+
+    expect((yield* send("commit", { job: 1, kind: "Build", fee: 2000, agent: AGENT, deadline: (yield* read).now + 30 }, "Contractor")).status).toBe(200);
+    const { jobId } = yield* accountJob(CUSTOMER, key, 1, RETIRED_ACCOUNT).pipe(
+      Effect.filterOrFail(({ status }) => status === ACCOUNT_JOB.Committed, () => new Error("the job is not committed in the retired client account yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
+    );
+    expect(yield* accountJob(CUSTOMER, key, 1)).toEqual({ jobId: 0n, status: ACCOUNT_JOB.Unhired });
+    const pullRequest = `https://github.com/${repository}/pull/1`;
+    const toSubmit = yield* send("submission", { job: 1, pullRequest }, "Contractor");
+    expect(toSubmit).toMatchObject({ status: 200, body: { jobId: String(jobId), call: { to: RETIRED_COMMERCE } } });
+    const submit = (toSubmit.body as { call: ContractCall }).call;
+    yield* Effect.promise(() => mined(AGENT_WALLET, submit.to, submit.data, { gasLimit: BigInt(submit.gas) }));
+    expect((yield* send("passCheck", { job: 1 }, "Contractor")).status).toBe(200);
+    expect((yield* send("merge", { job: 1 }, "Customer")).status).toBe(200);
+    expect((yield* send("merged", { job: 1, pullRequest, mergeCommit: "1".repeat(40), mergedAt: "2026-12-10T10:00:00Z" }, "Contractor")).status).toBe(200);
+
+    const paid = yield* read.pipe(
+      Effect.filterOrFail((budget) => jobAt(budget, 1).status === "Paid", () => new Error("the job is not paid from the retired client account yet")),
+      Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }),
+    );
+    expect(yield* paidTo(AGENT)).toContainEqual({ transaction: jobAt(paid, 1).tx, sender: OPERATOR_ADDRESS, from: RETIRED_COMMERCE, value: 20_000_000n });
+    expect(yield* accountJob(CUSTOMER, key, 1, RETIRED_ACCOUNT)).toEqual({ jobId, status: ACCOUNT_JOB.Released });
+    const refunds = yield* HttpClient.get(`${base}/api/budgets/${id}/refunds`).pipe(Effect.flatMap((response) => response.json));
+    expect(refunds).toMatchObject({ account: RETIRED_ACCOUNT });
   }),
 );
 
