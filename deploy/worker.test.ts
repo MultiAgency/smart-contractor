@@ -353,7 +353,7 @@ const projectsReply = (query: string, variables: Record<string, string>): unknow
   if (query.includes("repositoryOwner(")) {
     gitHubBoards.owners.push(variables.owner);
     gitHubBoards.searched.push(variables.title);
-    if (!gitHubBoards.organizations.has(variables.owner)) return { repositoryOwner: { __typename: "User" } };
+    if (!gitHubBoards.organizations.has(variables.owner)) return { repository: { isPrivate: gitHubBoards.hidden.has(`${variables.owner}/${variables.name}`) }, repositoryOwner: { __typename: "User" } };
     const matching = gitHubBoards.projects.filter((each) => each.owner === variables.owner && each.title.includes(variables.title));
     const from = Number(variables.after ?? 0);
     const nodes = matching.slice(from, from + 100).map(projectNode);
