@@ -11,7 +11,7 @@ import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
 import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, chainClientAccounts, chainAccountWriter } from "../src/chain/client-account.vibe";
-import { type AccountAt, TRANSFER, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
+import { type AccountAt, TRANSFER, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, submissionSigner, submitTyped, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
 import { present } from "../src/present.ts";
 import { CHAINS } from "../src/chain/chains.ts";
 import guide from "../web/llms.txt?raw";
@@ -361,7 +361,7 @@ const owedBuild = (budget: Budget, who: string): number[] =>
 
 const UNITS_PER_CENT = 10_000n;
 
-const ACCOUNT_STEPS = ["commit", "release", "settle", "refund"] as const;
+const ACCOUNT_STEPS = ["commit", "submit", "release", "settle", "refund"] as const;
 type AccountStep = (typeof ACCOUNT_STEPS)[number];
 
 type AccountCallState = "sent" | "done" | "reverted";
@@ -396,6 +396,7 @@ const BUDGET_TABLES = [
   "CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL, funder TEXT NOT NULL, account TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, settled_ms INTEGER, PRIMARY KEY (job, step))",
   "CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS submissions (job INTEGER PRIMARY KEY, deliverable TEXT NOT NULL, signature TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS budget_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), slug TEXT NOT NULL, repository INTEGER NOT NULL, installation INTEGER NOT NULL, url TEXT, retry_ms INTEGER)",
   "CREATE TABLE IF NOT EXISTS board_cards (job INTEGER PRIMARY KEY, placed TEXT)",
@@ -481,6 +482,19 @@ class BudgetStore implements Logs, Outbox {
 
   holdsReverted(): boolean {
     return this.storage.sql.exec("SELECT 1 FROM escrow_calls WHERE done = ? LIMIT 1", ACCOUNT_CALL_STATES.indexOf("reverted")).toArray().length > 0;
+  }
+
+  signedSubmission(job: number): { readonly deliverable: string; readonly signature: string } | undefined {
+    const [row] = this.storage.sql.exec<{ deliverable: string; signature: string }>("SELECT deliverable, signature FROM submissions WHERE job = ?", job).toArray();
+    return row;
+  }
+
+  dropSubmission(job: number): void {
+    this.storage.sql.exec("DELETE FROM submissions WHERE job = ?", job);
+  }
+
+  signSubmission(job: number, deliverable: string, signature: string): void {
+    this.storage.sql.exec("INSERT INTO submissions (job, deliverable, signature) VALUES (?, ?, ?) ON CONFLICT (job) DO UPDATE SET deliverable = excluded.deliverable, signature = excluded.signature", job, deliverable, signature);
   }
 
   dropAccountCall(job: number, step: AccountStep): void {
@@ -813,6 +827,9 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       for (const job of this.toCommit(budget)) {
         if ((await this.commitInAccount(writer, budget, job)) === false) unpaid += 1;
       }
+      for (const job of this.toSubmit(budget)) {
+        if ((await this.submitInKernel(writer, job)) === false) unpaid += 1;
+      }
       for (const job of this.toRelease(budget, operator)) {
         if ((await this.releaseFromAccount(writer, operator, job)) === false) unpaid += 1;
       }
@@ -919,6 +936,10 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private toCommit(budget: Budget): number[] {
     if (this.store.accountPeriodEnd() === undefined) return [];
     return buildJobs(budget).filter((job) => this.accountDue(job, "commit"));
+  }
+
+  private toSubmit(budget: Budget): number[] {
+    return buildJobs(budget).filter((job) => jobAt(budget, job).status === "Committed" && this.store.accountCall(job, "commit")?.state === "done" && this.store.signedSubmission(job) !== undefined && this.accountDue(job, "submit"));
   }
 
   private toRelease(budget: Budget, operator: string): number[] {
@@ -1072,6 +1093,32 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return committed === "parked" ? committed : committed !== undefined;
   }
 
+  private async submitInKernel(writer: AccountWriter, job: number): Promise<boolean | "parked"> {
+    let already = false;
+    const submitted = await this.callAccount(writer, job, "submit", async () => {
+      const signed = this.store.signedSubmission(job);
+      const at = this.account();
+      const jobId = await this.accountJob(job);
+      if (signed === undefined || at === undefined || jobId === undefined || this.reader === undefined) return undefined;
+      const kernel = await Effect.runPromiseExit(this.reader.kernelJob(at, jobId));
+      if (Exit.isFailure(kernel)) {
+        this.trouble("account", { account: at.address, job, step: "status", failure: kernel.cause });
+        return undefined;
+      }
+      if (kernel.value.status !== KERNEL.funded) {
+        already = true;
+        return undefined;
+      }
+      return { label: `Smart Contractor submit job ${job}`, to: at.commerce, data: submitData(jobId, signed.deliverable, signed.signature), gas: SUBMIT_GAS };
+    });
+    if (already) {
+      this.store.dropSubmission(job);
+      return true;
+    }
+    if (submitted === "parked") await this.refused(job, "submit");
+    return submitted === "parked" ? submitted : submitted !== undefined;
+  }
+
   private async releaseFromAccount(writer: AccountWriter, operator: string, job: number): Promise<boolean | "parked"> {
     const released = await this.callAccount(writer, job, "release", async () => {
       const merge = this.store.merge(job);
@@ -1138,12 +1185,24 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Story: Pay what is owed"
-  async submission(job: number, pullRequest: string): Promise<{ readonly jobId: string; readonly chain: string; readonly call: AccountCall } | { readonly error: string }> {
+  async submission(job: number, pullRequest: string, signature?: string): Promise<{ readonly jobId: string; readonly chain: string; readonly sign: ReturnType<typeof submitTyped>; readonly call: AccountCall } | { readonly relayed: true } | { readonly error: string }> {
     const jobId = await this.accountJob(job);
     const at = this.account();
+    const chainId = Number(/^eip155:(\d+)$/.exec(this.env.CHAIN)?.[1]);
     if (jobId === undefined || at === undefined) return { error: `job ${job} has no ERC-8183 job in the client account yet` };
     const deliverable = await keyedHash(await this.key(), pullRequest);
-    return { jobId: String(jobId), chain: this.env.CHAIN, call: { label: `Submit job ${job}`, to: at.commerce, data: submitData(jobId, deliverable), gas: SUBMIT_GAS } };
+    const sign = submitTyped(chainId, at.commerce, jobId, deliverable);
+    if (signature === undefined) return { jobId: String(jobId), chain: this.env.CHAIN, sign, call: { label: `Submit job ${job}`, to: at.commerce, data: submitData(jobId, deliverable), gas: SUBMIT_GAS } };
+    return this.gated(async () => {
+      const { status, agent } = jobAt(await this.settle(), job);
+      if (status !== "Committed") return { error: `job ${job} is not a hired job awaiting its fee` };
+      if (submissionSigner(sign, signature) !== agent.toLowerCase()) return { error: `the signature is not job ${job}'s hired agent's, over this job and pull request` };
+      const taken = await rpc(this.env.CHAIN_RPC).call(at.commerce, submitData(jobId, deliverable, signature)).then(() => true, () => false);
+      if (!taken) return { error: `the ERC-8183 job ${jobId} does not take this signed submission now: send the call yourself` };
+      this.store.signSubmission(job, deliverable, signature);
+      this.payouts.succeeded();
+      return { relayed: true } as const;
+    });
   }
 
   private write(): Promise<void> {
@@ -1235,7 +1294,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private payAt(budget: Budget): number | undefined {
     if (this.operator === undefined) return undefined;
     const own = this.payer !== undefined && owed(budget, this.operator).length > 0;
-    const build = this.writer !== undefined && (this.toCommit(budget).length > 0 || this.toRelease(budget, this.operator).length > 0 || this.toSettle(budget).length > 0 || this.toRefund(budget));
+    const build = this.writer !== undefined && (this.toCommit(budget).length > 0 || this.toSubmit(budget).length > 0 || this.toRelease(budget, this.operator).length > 0 || this.toSettle(budget).length > 0 || this.toRefund(budget));
     const tomorrow = this.writer !== undefined && this.parked(budget) ? (Math.floor(Date.now() / DAY_MS) + 1) * DAY_MS : undefined;
     const expiry = this.writer === undefined ? undefined : this.nextExpiry(budget);
     const retry = own || build ? this.payouts.next() : undefined;
@@ -2524,7 +2583,7 @@ const fundingBody = (read: BodyRead) => {
 };
 
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
-const SUBMISSION_BODY = 'send { "job": <job number>, "pullRequest": "https://github.com/<owner>/<repo>/pull/<n>" }';
+const SUBMISSION_BODY = 'send { "job": <job number>, "pullRequest": "https://github.com/<owner>/<repo>/pull/<n>" }, with "signature": the hired agent\'s EIP-712 signature of what it answers to sign, for the Contractor to send it';
 
 const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv): Promise<Response | undefined> => {
   const match = /^\/api\/budgets\/([^/]+)\/(funding|merged|submission|refunds)$/.exec(url.pathname);
@@ -2553,13 +2612,15 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
   if (match[2] === "submission") {
     const job = read.ok && isRecord(read.data) && Number.isSafeInteger(read.data.job) && Number(read.data.job) >= 1 ? Number(read.data.job) : undefined;
     const pullRequest = read.ok && isRecord(read.data) && typeof read.data.pullRequest === "string" ? read.data.pullRequest : undefined;
-    if (job === undefined || pullRequest === undefined || parseEvidence({ pullRequest, mergeCommit: "0".repeat(40), mergedAt: "1970-01-01T00:00:00Z" }) === undefined) {
+    const signature = read.ok && isRecord(read.data) && typeof read.data.signature === "string" ? read.data.signature : read.ok && isRecord(read.data) && read.data.signature !== undefined ? null : undefined;
+    if (job === undefined || pullRequest === undefined || signature === null || parseEvidence({ pullRequest, mergeCommit: "0".repeat(40), mergedAt: "1970-01-01T00:00:00Z" }) === undefined) {
       return jsonResponse({ ok: false, error: SUBMISSION_BODY }, 400);
     }
     const shown = await shownBudget(request, env, id, job);
     if (shown instanceof Response) return shown;
-    const found = await budget.submission(job, pullRequest);
-    return "error" in found ? jsonResponse({ ok: false, error: found.error }, 409, shown.headers) : jsonResponse({ ok: true, ...found }, 200, shown.headers);
+    const found = await budget.submission(job, pullRequest, signature);
+    if ("error" in found) return jsonResponse({ ok: false, error: found.error }, 409, shown.headers);
+    return jsonResponse({ ok: true, ...found }, "relayed" in found ? 202 : 200, shown.headers);
   }
   const body = fundingBody(read);
   if (body === undefined) return jsonResponse({ ok: false, error: FUNDING_BODY }, 400);

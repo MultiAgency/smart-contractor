@@ -12,7 +12,7 @@ import { toFacilitatorEvmSigner } from "@x402/evm";
 import { ExactEvmScheme as ExactEvmClient } from "@x402/evm/exact/client";
 import { ExactEvmScheme as ExactEvmFacilitator } from "@x402/evm/exact/facilitator";
 import { statementText } from "../src/chain/link.ts";
-import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, NonceManager, Signature, type TransactionRequest, Transaction, Wallet, toUtf8String, zeroPadValue } from "ethers";
+import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, NonceManager, Signature, type TransactionRequest, Transaction, type TypedDataDomain, type TypedDataField, Wallet, toUtf8String, zeroPadValue } from "ethers";
 import { createWalletClient, http, publicActions } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
@@ -280,6 +280,12 @@ process.env.CLIENT_ACCOUNT_ADDRESS = CLIENT_ACCOUNT;
 process.env.COMMERCE_ADDRESS = COMMERCE;
 
 const AGENT = addressOf(AGENT_WALLET);
+
+const signedSubmission = (answer: unknown, wallet: Person, asked: { readonly job: number; readonly pullRequest: string }) =>
+  Effect.promise(async () => {
+    const { domain, types: { EIP712Domain: _, ...types }, message } = (answer as { sign: { domain: TypedDataDomain; types: Record<string, TypedDataField[]>; message: Record<string, string> } }).sign;
+    return { ...asked, signature: await wallet.signTypedData(domain, types, message) };
+  });
 const WRITER = addressOf(WRITER_WALLET);
 const REFUSED = addressOf(REFUSED_WALLET);
 const BROKEN = addressOf(BROKEN_WALLET);
@@ -2140,13 +2146,12 @@ test(
     const toSubmit = yield* submission({ job: 3, pullRequest: merge.pullRequest });
     const deliverable = createHmac("sha256", key).update(merge.pullRequest).digest("hex");
     expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), chain: "eip155:31337", call: { to: COMMERCE, data: submitData(jobId, deliverable) } } });
-    const submit = (toSubmit.body as { call: ContractCall }).call;
-    const releaseSafe = yield* holdSafe();
-    yield* Effect.promise(() => mined(AGENT_WALLET, submit.to, submit.data, { gasLimit: BigInt(submit.gas) }));
-    yield* onChain("complete").pipe(
-      Effect.filterOrFail((made) => made.some(({ ran }) => ran), () => new Error("the build job's complete has not run yet")),
-      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
-    );
+    expect(yield* submission(yield* signedSubmission(toSubmit.body, STRANGER_WALLET, { job: 3, pullRequest: merge.pullRequest }))).toMatchObject({ status: 409, body: { ok: false } });
+    const signed = yield* signedSubmission(toSubmit.body, AGENT_WALLET, { job: 3, pullRequest: merge.pullRequest });
+    expect(yield* submission({ ...signed, signature: `${signed.signature.slice(0, -2)}0${Number(signed.signature.endsWith("1c"))}` })).toMatchObject({ status: 409, body: { ok: false } });
+    const [agentEth, releaseSafe] = [yield* Effect.promise(() => chain.getBalance(AGENT)), yield* holdSafe()];
+    expect(yield* submission(signed)).toMatchObject({ status: 202, body: { ok: true, relayed: true } });
+    yield* onChain("complete").pipe(Effect.filterOrFail((made) => made.some(({ ran }) => ran), () => new Error("the build job's complete has not run yet")), Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }));
     yield* Effect.sleep("1500 millis");
     expect(jobAt(((yield* call(`/api/budgets/${id}`)).body as { budget: Budget }).budget, 3).status).toBe("Committed");
     yield* releaseSafe;
@@ -2160,6 +2165,7 @@ test(
     const releases = yield* onChain("complete");
     expect(releases).toEqual([expect.objectContaining({ ran: true, to: CLIENT_ACCOUNT, from: OPERATOR_ADDRESS, transaction: jobAt(built, 3).tx, words: [present(committed[0], "the commit call").words[0], key, word(3n), evidence] })]);
     expect(built).toMatchObject({ buildPaid: 200, buildCommitted: 0 });
+    expect(yield* Effect.promise(() => chain.getBalance(AGENT))).toBe(agentEth);
     expect(yield* accountJob(CUSTOMER, key, 3)).toEqual({ jobId, status: ACCOUNT_JOB.Released });
     expect(yield* paidTo(AGENT)).toContainEqual({ transaction: jobAt(built, 3).tx, sender: OPERATOR_ADDRESS, from: COMMERCE, value: 2_000_000n });
     yield* Effect.sleep("1500 millis");
