@@ -386,7 +386,9 @@ export effect function publishedVersions(dependencies: readonly { name: string; 
 effect function latestTag(action: string, url: string) {
   const response = try fetch(url, false)
   if (response.status !== 200) return { action, tag: undefined, unread: response.status !== 404 }
-  return { action, tag: (try decoded(url, response, LatestReleaseReply)).tag_name, unread: false }
+  const body: unknown = try Effect.orElseSucceed(response.json, () => undefined)
+  const reply = Option.getOrUndefined(Schema.decodeUnknownOption(LatestReleaseReply)(body))
+  return { action, tag: reply?.tag_name, unread: reply === undefined }
 }
 
 const actionLookups = 8

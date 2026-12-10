@@ -239,9 +239,11 @@ export function dependenciesRead(snapshot: Snapshot, most: number | undefined): 
   return { read, unread, warnings: unread > 0 ? [`Showing work from the first ${read.length} of ${named.length} dependencies.`] : [] }
 }
 
+const previewActions = 5
+
 export function actionsRead(snapshot: Snapshot, most: number | undefined): { read: string[]; warnings: string[] } {
   const named = [...new Set(actionsUsed(snapshot).map((use) => use.action))]
-  const read = most === undefined ? named : named.slice(0, most)
+  const read = most === undefined ? named : named.slice(0, Math.min(most, previewActions))
   return { read, warnings: read.length < named.length ? [`Showing outdated actions from the first ${read.length} of ${named.length} actions.`] : [] }
 }
 
