@@ -231,8 +231,9 @@ answers (`eth_getLogs`), decode each message, and replay `{ event, by }` in `seq
 
 Each event is kept in the budget's Durable Object, in the same SQLite write that accepts it, until its transaction
 lands; the answer to the request never waits for the write. A write that fails is retried from the Durable Object's
-alarm, after 1 second and then twice as long each time, up to 5 minutes. Without `BOOKS_ADDRESS` and the
-`OPERATOR_KEY` secret, as on personal dev stages, events wait in the Durable Object and nothing is sent.
+alarm, after 1 second and then twice as long each time, up to 5 minutes or a day of the Worker's clock if shorter.
+Without `BOOKS_ADDRESS` and the `OPERATOR_KEY` secret, as on personal dev stages, events wait in the Durable Object and
+nothing is sent.
 
 ### Paying agents
 

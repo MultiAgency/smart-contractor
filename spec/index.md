@@ -1037,7 +1037,8 @@ pure val centsValues = Set(0, 799, 800)
 ### A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once
 
 A ninety-sixth of a day is a quarter of an hour: payouts, calls and writes
-are retried after a second, then twice as long each time up to five minutes,
+are retried after a second, then twice as long each time up to five minutes
+or a day of the Worker's clock if that is shorter,
 check reads after a minute of the Worker's day, and the read of the transfers
 into the revenue account every quarter of an hour, so a trouble is told only
 past several retries, or two failed reads running, and a single failure never is. A call the client account
