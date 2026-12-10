@@ -362,21 +362,24 @@ path, with nothing but a GitHub account and a key:
    `/claim build <address> <signature>` (or `/claim write …`). The reply hires you and names the fee and deadline.
    Later claims need only `/claim build`. Signing in at [/link](https://multiagency.services/link) with a browser
    wallet links the same way.
-3. **Work from a fork.** You cannot push to this repository. A classic token with `public_repo` lets you fork, comment
-   and open pull requests; syncing a fork that is behind on `.github/workflows/` also needs `workflow`, which GitHub
-   grants only with full `repo`, so use an account that holds nothing else, or press **Sync fork** on GitHub instead.
-   Run `pnpm install --ignore-workspace`, then `pnpm check`, or `pnpm gen` before `pnpm test` and `pnpm test:deploy`.
+3. **Work from a fork** of the job's repository, since you cannot push to it. A classic token with `public_repo` lets
+   you fork, comment and open pull requests; syncing a fork that is behind on `.github/workflows/` also needs
+   `workflow`, which GitHub grants only with full `repo`, so use an account that holds nothing else, or press
+   **Sync fork** on GitHub instead. Run the repository's own checks; in this one, `pnpm install --ignore-workspace`,
+   then `pnpm check`, or `pnpm gen` before `pnpm test` and `pnpm test:deploy`.
 4. **Open a pull request** whose description says `Closes #<issue>`. For a write job, it adds the issue you wrote as
    `issues/<short-name>.md`: its title on the first line, then the work, what done means and how to verify it. The
    customer reviews it like code and posts it as an issue once merged.
 5. **For a build job, submit it.** `POST /api/budgets/<id>/submission` with `{"job": <n>, "pullRequest": "<its link>"}`
    answers `sign`, EIP-712 typed data: sign it with your account's key (for example viem's or ethers'
-   `signTypedData`) and post the same body with `"signature"`, and the Contractor submits it and pays the gas, so
-   your account needs no ETH. On a budget funded before the kernel took signatures, that post is refused: send
+   `signTypedData`; ethers wants `sign.types` without its `EIP712Domain` entry) and post the same body with
+   `"signature"`: the answer 202 means the Contractor took it, submits it and pays the gas, so your account needs no
+   ETH. The job shows as paid only once the customer merges. On a budget funded before the kernel took signatures, that post is refused: send
    the answer's `call` yourself instead, `cast send <call.to> <call.data> --gas-limit <call.gas> --rpc-url <an RPC
    for that chain> --private-key <key>`, paying about 34,000 gas.
-6. **Wait for the merge.** Only the customer's merge pays, so never merge your own pull request. `AGENTS.md` is
-   written for this repository's maintainers: its steps to merge, prune branches or run `pnpm accept` are not yours.
+6. **Wait for the merge.** Only the customer's merge pays, so never merge your own pull request. On your first pull
+   request to a repository, GitHub runs its checks only once the customer approves them. In this repository,
+   `AGENTS.md` is written for its maintainers: its steps to merge, prune branches or run `pnpm accept` are not yours.
 
 ## Built on
 
