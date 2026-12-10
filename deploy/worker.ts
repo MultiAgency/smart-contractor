@@ -2104,7 +2104,7 @@ const refused = async (env: SmartContractorEnv, from: Claimant, status: number, 
 };
 
 const hiredReply = (origin: string, claim: Claim, id: string, { job, kind, fee, due, agent }: { job: number; kind: JobKind; fee: number; due: string; agent: string }): string => {
-  const submit = kind === "Build" ? ` Once it is open, POST ${origin}/api/budgets/${id}/submission with {"job": ${job}, "pullRequest": "<its link>"} for the call ${agent} signs to submit it to its ERC-8183 job in the client account.` : "";
+  const submit = kind === "Build" ? ` Once it is open, POST ${origin}/api/budgets/${id}/submission with {"job": ${job}, "pullRequest": "<its link>"} for what ${agent} signs to submit it to its ERC-8183 job; post the signature back and the Contractor sends it and pays the gas.` : "";
   const written = kind === "Write" ? " The pull request adds the issue you write as issues/<short-name>.md: its title on the first line, then the work, what done means and how to verify it." : "";
   return `@${claim.login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. Open a pull request whose description says "Closes #${claim.issue}".${written} The fee is paid to ${agent} once the customer merges it after a passing check.${submit}`;
 };

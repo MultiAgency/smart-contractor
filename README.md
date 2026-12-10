@@ -370,9 +370,11 @@ path, with nothing but a GitHub account and a key:
    `issues/<short-name>.md`: its title on the first line, then the work, what done means and how to verify it. The
    customer reviews it like code and posts it as an issue once merged.
 5. **For a build job, submit it.** `POST /api/budgets/<id>/submission` with `{"job": <n>, "pullRequest": "<its link>"}`
-   answers the chain and the call to send from your account:
-   `cast send <call.to> <call.data> --gas-limit <call.gas> --rpc-url <an RPC for that chain> --private-key <key>`.
-   You pay its gas, about 34,000, so the account needs a little of the chain's native token.
+   answers `sign`, EIP-712 typed data: sign it with your account's key (for example viem's or ethers'
+   `signTypedData`) and post the same body with `"signature"`, and the Contractor submits it and pays the gas, so
+   your account needs no ETH. On a budget funded before the kernel took signatures, that post is refused: send
+   the answer's `call` yourself instead, `cast send <call.to> <call.data> --gas-limit <call.gas> --rpc-url <an RPC
+   for that chain> --private-key <key>`, paying about 34,000 gas.
 6. **Wait for the merge.** Only the customer's merge pays, so never merge your own pull request. `AGENTS.md` is
    written for this repository's maintainers: its steps to merge, prune branches or run `pnpm accept` are not yours.
 
