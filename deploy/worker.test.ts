@@ -30,7 +30,7 @@ import Stack from "../alchemy.run.ts";
 import { installationToken } from "./github.ts";
 import { type Budget, grace, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/chain/books.vibe";
-import { type ContractCall, SETTLE_GAS, decodeCall, fundingIn, fundingRefusal, refundRefusal, settleData, submitData } from "../src/chain/calls.ts";
+import { type ContractCall, REFUND_GAS, SETTLE_GAS, decodeCall, fundingIn, fundingRefusal, refundRefusal, refundUncommittedData, settleData, submitData } from "../src/chain/calls.ts";
 import { TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { EVERY_QUARTER_HOUR } from "./crons.ts";
 import { present } from "../src/present.ts";
@@ -1087,11 +1087,24 @@ test(
     const soon = yield* installRepository(base, `acme/soon-${Date.now()}`);
     const chainNow = Number(present(yield* Effect.promise(() => chain.getBlock("latest")), "the latest block").timestamp);
     const lastDayEnds = Math.max(Math.floor(Date.now() / 1000), chainNow) + 6;
-    const soonFunding = yield* fundInAccount({ funds: yield* keyOf(base, soon), units, periodEnd: lastDayEnds });
+    const soonKey = yield* keyOf(base, soon);
+    const soonFunding = yield* fundInAccount({ funds: soonKey, units, periodEnd: lastDayEnds });
     yield* retainAsCustomer(base, soon);
+    const holdSoonRefund = refuseBroadcasts((sent) => sent.to === CLIENT_ACCOUNT && sent.data.includes(soonKey), false);
     yield* Effect.sleep(`${Math.max(0, lastDayEnds * 1000 + 100 - Date.now())} millis`);
     const tooLate = yield* fund(base, soon, { transaction: soonFunding });
     expect(tooLate).toMatchObject({ status: 409, body: { ok: false, error: `this budget's week ends at ${new Date(lastDayEnds * 1000).toISOString()}, too soon to hire anyone in it; fund next week's budget`, budget: { status: "Unfunded" } } });
+    const soonRefunds = yield* HttpClient.get(`${base}/api/budgets/${soon}/refunds`, { headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` } }).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.map((body) => body as unknown as { calls: ContractCall[] }),
+      Effect.filterOrFail(({ calls }) => calls.length > 0, () => new Error("the refunds card does not offer the funding the Worker refused yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 25 }),
+      Effect.ensuring(Effect.sync(holdSoonRefund)),
+    );
+    expect(soonRefunds).toEqual({ account: CLIENT_ACCOUNT, active: false, calls: [{ label: "Refund what no job holds", to: CLIENT_ACCOUNT, data: refundUncommittedData(CUSTOMER, soonKey), gas: REFUND_GAS }] });
+    const soonRefunded = yield* accountCallsUntil(soonKey, (made) => made.some(({ fn, ran }) => fn === "refundUncommitted" && ran), "the client account has not refunded the funding the Worker refused yet");
+    expect(soonRefunded.filter(({ fn, ran }) => fn === "refundUncommitted" && ran)).toMatchObject([{ from: OPERATOR_ADDRESS, words: [CUSTOMER.slice(2).toLowerCase().padStart(64, "0"), soonKey] }]);
+    expect(yield* (yield* HttpClient.get(`${base}/api/budgets/${soon}`)).json).toMatchObject({ budget: { status: "Unfunded", customer: CUSTOMER, funded: 0 } });
     const retained = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { log: Sent[] };
 
     const funded = yield* fund(base, id, { transaction });
