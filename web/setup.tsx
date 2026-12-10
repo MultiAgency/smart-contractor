@@ -5,7 +5,7 @@ import { PageTitle } from "./app.tsx";
 import { config, explorer } from "./config.ts";
 import { type Repository, type WorkPreview, budgetId, checkoutSignIn, confirming, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
-import { openJobIssues, stage, useRead } from "./github.ts";
+import { type Read, openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
 import { errorText } from "./errors.ts";
 import { Money, type StepState, type Transaction } from "./ui.tsx";
@@ -81,8 +81,7 @@ function PaySheet({ open, onClose, onPay, busy, repository }: { readonly open: b
 
 const sourceName: Record<string, string> = { FailingRun: "Failing CI", OpenIssue: "Open issue", OutdatedDependency: "Outdated dependency" };
 
-function Preview({ repo }: { readonly repo: Repository }) {
-  const read = useRead<WorkPreview | undefined>(() => workPreview(repo), `preview:${repo.owner}/${repo.name}`);
+function Preview({ repo, read }: { readonly repo: Repository; readonly read: Read<WorkPreview | undefined> | undefined }) {
   if (read === undefined || (read.kind === "found" && read.value === undefined)) return null;
   return (
     <li className="flex flex-col gap-3 px-5 py-4" aria-labelledby="preview-title" data-proto-id="setup-preview">
@@ -236,13 +235,15 @@ export function Setup() {
     }
   };
 
+  const preview = useRead<WorkPreview | undefined>(repo === undefined || !github ? undefined : () => workPreview(repo), `preview:${repo?.owner}/${repo?.name}`);
   const linked = wallet !== undefined && github?.account === wallet.account;
   const retainState = retaining.kind !== "done" && wallet === undefined ? waiting : retaining;
   const linkState: StepState = retaining.kind !== "done" || wallet === undefined ? waiting : linked ? { kind: "done", transactions: [] } : linking.kind === "done" ? ready : linking;
   const fundState = retaining.kind === "done" && linked ? funding : waiting;
   const reviewState: StepState = funding.kind !== "done" ? waiting : approved !== undefined && approved > 0 ? { kind: "done", transactions: [] } : ready;
   const finished = retaining.kind === "done" && funding.kind === "done" && repo !== undefined;
-  const steps = [connecting, retainState, linkState, fundState, reviewState];
+  const installState: StepState = preview?.kind === "found" && preview.value !== undefined ? { kind: "done", transactions: [] } : ready;
+  const steps = [installState, connecting, retainState, linkState, fundState, reviewState];
   const done = steps.filter((step) => step.kind === "done").length;
   const current = steps.findIndex((step) => step.kind !== "done");
 
@@ -288,8 +289,8 @@ export function Setup() {
             icon="setup"
             title={`Install ${config.githubApp.name}`}
             hint="Install our GitHub App on the repository before you pay: it is how you grant us the repository, and uninstalling it takes the repository back."
-            state={ready}
-            current={false}
+            state={installState}
+            current={current === 0}
             action={<a className="action px-4 py-2" href={config.githubApp.install} target="_blank" rel="noreferrer">Install <span aria-hidden="true" className="nudge">→</span></a>}
           />
           <Row
@@ -298,7 +299,7 @@ export function Setup() {
             title="Connect wallet"
             hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : `A browser wallet with an account on ${config.chain.name}, holding USDC and a little of the chain's coin for gas.`}
             state={connecting}
-            current={current === 0}
+            current={current === 1}
             action={<button type="button" className="action px-4 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={wallet && (
               <span className="flex flex-wrap items-baseline gap-x-3">
@@ -307,14 +308,14 @@ export function Setup() {
               </span>
             )}
           />
-          {repo !== undefined && github !== undefined && retaining.kind !== "done" && (github === null ? <li className="px-5 py-4 text-sm text-muted-foreground"><a className="underline underline-offset-4" href={checkoutSignIn}>Sign in with GitHub</a> as an admin of {repo.owner}/{repo.name} to see the work the Contractor would propose before you pay.</li> : <Preview key={`${repo.owner}/${repo.name}`} repo={repo} />)}
+          {repo !== undefined && github !== undefined && retaining.kind !== "done" && (github === null ? <li className="px-5 py-4 text-sm text-muted-foreground"><a className="underline underline-offset-4" href={checkoutSignIn}>Sign in with GitHub</a> as an admin of {repo.owner}/{repo.name} to see the work the Contractor would propose before you pay.</li> : <Preview key={`${repo.owner}/${repo.name}`} repo={repo} read={preview} />)}
           <Row
             n={3}
             icon="coin"
             title="Pay retainer"
             hint={id === undefined ? "Enter the repository first." : `${config.retainer.usdc}.00 USDC for this ${config.retainer.per}, over x402.`}
             state={retainState}
-            current={current === 1}
+            current={current === 2}
             after="After step 2"
             action={<button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={id === undefined || retaining.kind === "busy"}>Pay <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={retaining.kind === "done" && retaining.transactions.length === 0 ? `Already paid for this ${config.retainer.per}.` : `Paid for this ${config.retainer.per}.`}
@@ -325,7 +326,7 @@ export function Setup() {
             title="Link GitHub repo"
             hint="Funds can only come from a wallet a GitHub login has signed for, so refunds and the books name a real person."
             state={linkState}
-            current={current === 2}
+            current={current === 3}
             after={retaining.kind === "done" ? "After step 2" : "After step 3"}
             action={github === null || github === undefined ? <a className="action px-4 py-2" href={checkoutSignIn}>Link <span aria-hidden="true" className="nudge">→</span></a> : <button type="button" className="action px-4 py-2" onClick={() => void link()} disabled={linking.kind === "busy"}>Link <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={github && `@${github.login} funds from ${github.account}`}
@@ -338,7 +339,7 @@ export function Setup() {
             title="Fund budget"
             hint="Two signatures: one approves this amount of USDC for the budget, the other moves it in."
             state={fundState}
-            current={current === 3}
+            current={current === 4}
             after="After step 4"
             action={<button type="button" className="action px-4 py-2" onClick={() => void fund()} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Fund" : "Record"}</button>}
             outcome="Funded and held in a smart contract."
@@ -358,7 +359,7 @@ export function Setup() {
             title="Approve first issues"
             hint="The Contractor writes drafts labelled proposed. Label one agent-ready on GitHub to open it to agents."
             state={reviewState}
-            current={current === 4}
+            current={current === 5}
             after="After step 5"
             action={<Link to="/app/issues" className="action px-4 py-2">Review <span aria-hidden="true" className="nudge">→</span></Link>}
             outcome={`${approved} open to agents.`}
