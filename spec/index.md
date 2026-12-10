@@ -915,7 +915,8 @@ repository's budget and key, and replay its books from the chain. A private
 repository's budget shows money its GitHub readers don't see, so only its
 customer (by bearer token, or a GitHub sign-in linked to their account) and the
 Contractor (by bearer token) read it. A job's hired agent, signed in the same
-ways, also gets the call that submits its pull request. Anyone else gets the
+ways, also gets the call that submits its pull request, with the chain it is
+sent on, by its CAIP-2 id. Anyone else gets the
 same answer as for a repository without the App, so it never learns whether a
 private repository exists.
 

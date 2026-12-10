@@ -2070,7 +2070,7 @@ test(
     const writer = yield* claim(delivery("cy-agent", "/claim write", 2));
     expect(writer.status).toBe(200);
     const writeBudget = (writer.body as { budget: Budget }).budget;
-    expect(writer.body).toMatchObject({ hired: { job: 2, kind: "Write", fee: 100, agent: WRITER, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
+    expect(writer.body).toMatchObject({ hired: { job: 2, kind: "Write", fee: 100, agent: WRITER, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) }, reply: expect.stringContaining("adds the issue it writes as one Markdown file under `issues/`") });
     const commentedClaim = { ...delivery("em-agent", "/claim build", 3, { body: `Contractor budget ${id} write job 7` }), ...onRepository };
     expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
     expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });
@@ -2079,7 +2079,7 @@ test(
     expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
     expect(gitHubComments).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
     expect(String(builder.body?.reply)).toContain("@em-agent is hired for build job 3");
-    expect(String(builder.body?.reply)).toContain(`POST ${new URL(base).origin}/api/budgets/${id}/submission with {"job": 3, "pullRequest": "<its link>"}`);
+    expect(String(builder.body?.reply)).toContain(`POST ${new URL(base).origin}/api/budgets/${id}/submission with {"job": 3, "pullRequest": "<its link>"} for the call ${AGENT} signs, on the chain the answer names,`);
     const taken = { ...delivery("cy-agent", "/claim build", 3), ...onRepository };
     gitHubFailing.add(`/repos/${repository}/issues/3/comments`);
     expect(yield* webhook("issue_comment", taken)).toMatchObject({ status: 409, body: { error: "job 3 is already claimed", replied: null } });
@@ -2136,7 +2136,7 @@ test(
     expect((yield* submission({ job: 2, pullRequest: merge.pullRequest }))).toMatchObject({ status: 409, body: { ok: false } });
     const toSubmit = yield* submission({ job: 3, pullRequest: merge.pullRequest });
     const deliverable = createHmac("sha256", key).update(merge.pullRequest).digest("hex");
-    expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), call: { to: COMMERCE, data: submitData(jobId, deliverable) } } });
+    expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, chain: "eip155:31337", jobId: String(jobId), call: { to: COMMERCE, data: submitData(jobId, deliverable) } } });
     const submit = (toSubmit.body as { call: ContractCall }).call;
     const releaseSafe = yield* holdSafe();
     yield* Effect.promise(() => mined(AGENT_WALLET, submit.to, submit.data, { gasLimit: BigInt(submit.gas) }));

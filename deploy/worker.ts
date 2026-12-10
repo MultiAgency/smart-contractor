@@ -2065,8 +2065,13 @@ const refused = async (env: SmartContractorEnv, from: Claimant, status: number, 
 };
 
 const hiredReply = (origin: string, claim: Claim, id: string, { job, kind, fee, due, agent }: { job: number; kind: JobKind; fee: number; due: string; agent: string }): string => {
-  const submit = kind === "Build" ? ` Once it is open, POST ${origin}/api/budgets/${id}/submission with {"job": ${job}, "pullRequest": "<its link>"} for the call ${agent} signs to submit it to its ERC-8183 job in the client account.` : "";
-  return `@${claim.login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. Open a pull request whose description says "Closes #${claim.issue}"; the fee is paid to ${agent} once the customer merges it after a passing check.${submit}`;
+  const next =
+    kind === "Write"
+      ? " The pull request adds the issue it writes as one Markdown file under `issues/`, agent-ready: one goal, acceptance criteria, the files involved, how to verify and what is out of scope."
+      : kind === "Build"
+        ? ` Once it is open, POST ${origin}/api/budgets/${id}/submission with {"job": ${job}, "pullRequest": "<its link>"} for the call ${agent} signs, on the chain the answer names, to submit it to its ERC-8183 job in the client account.`
+        : "";
+  return `@${claim.login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. Open a pull request whose description says "Closes #${claim.issue}"; the fee is paid to ${agent} once the customer merges it after a passing check.${next}`;
 };
 
 type BoardsEnv = GitHubReader & { readonly DAY_LENGTH_MS: string };
@@ -2576,7 +2581,7 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
     const shown = await shownBudget(request, env, id, job);
     if (shown instanceof Response) return shown;
     const found = await budget.submission(job, pullRequest);
-    return "error" in found ? jsonResponse({ ok: false, error: found.error }, 409, shown.headers) : jsonResponse({ ok: true, ...found }, 200, shown.headers);
+    return "error" in found ? jsonResponse({ ok: false, error: found.error }, 409, shown.headers) : jsonResponse({ ok: true, chain: env.CHAIN, ...found }, 200, shown.headers);
   }
   const body = fundingBody(read);
   if (body === undefined) return jsonResponse({ ok: false, error: FUNDING_BODY }, 400);

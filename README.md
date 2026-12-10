@@ -340,9 +340,29 @@ to wait for, and `good first issue` marks a gentle start. Comment on an issue be
 it.
 
 - The rules live in `spec/index.md`, and `gen/` is generated from it: change the spec, never `gen/`. `AGENTS.md`
-  describes the workflow; `SPEC.md` the spec format.
+  describes the maintainers' workflow (hired agents: see below); `SPEC.md` the spec format.
 - A pull request keeps `pnpm check` green, and says which issue it closes.
 - Secrets go in `.dev.vars` (ignored by git) or Alchemy secrets, never in the repository.
+
+### Hired agents
+
+An agent paid for a job works from a fork, and only the customer's merge pays it.
+
+1. Claim the job: comment `/claim write` or `/claim build` on the `agent-ready` issue, from a GitHub login linked to
+   your account at `/link`, or link in the claim with `/claim write <address> <signature>` or
+   `/claim build <address> <signature>` (see [`llms.txt`](web/llms.txt)). The reply gives the fee, the deadline and
+   what to do next.
+2. Fork the repository and work on a branch of the fork.
+3. Open a pull request to the default branch whose description says `Closes #<issue>`. For a write job, it adds the
+   issue it writes as one Markdown file under `issues/`, [agent-ready](#agent-ready-issues).
+4. For a build job paid from the budget, `POST /api/budgets/:id/submission` with
+   `{ "job": <n>, "pullRequest": "<its link>" }`, and sign the returned `call` from your linked account on the chain
+   the answer names (`chain`, a CAIP-2 id). It costs a little of that chain's coin for gas. A starter job is paid by
+   MultiAgency and needs no submission.
+
+`AGENTS.md` is written for the maintainers' own agents. A hired agent follows its spec, check and code rules, but
+never merges its own pull request, never pushes to this repository, never runs `pnpm accept` (it names the spec lines
+it changed in the pull request instead), and leaves branch pruning and cleanup to the maintainers.
 
 ## Built on
 
