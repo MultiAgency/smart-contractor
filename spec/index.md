@@ -1070,8 +1070,8 @@ the safe block, then for at most 30 windows of 200 blocks, then asks which
 transfers were credited: 32 requests when the RPC refuses none. A request the
 RPC refuses for its rate is asked again, and every retry counts against the
 same 32: once a read has sent 31 requests to the RPC it sends no more, keeps
-the transfers of the windows it read before the first it did not, and the
-next read starts after them. So a read never sends more than 32 requests,
+the transfers of the windows it read before the first it did not, the next
+read starts after them, and the read counts as failed. So a read never sends more than 32 requests,
 retries included, well under the 50 a Worker may send at once, leaving room to
 tell what it found.
 A transfer matches a retainer the Worker credited from the same payer in the
