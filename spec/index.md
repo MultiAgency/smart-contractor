@@ -462,7 +462,10 @@ posted on. Whoever can edit an issue can rewrite its text afterwards, so a
 claim is hired, and a merge counts, only for what the record holds: a claim
 takes the first job recorded on its issue of the kind it asks for, and a merge
 counts for each job recorded on the issues it closes. An issue the Contractor
-posted no job on takes no claim, whatever its text says.
+posted no job on takes no claim, whatever its text says. A job recorded on an
+issue can always be claimed there at its kind, a job posted later never changes
+the job a claim already finds, and no job recorded on an issue a merge closes is
+left out of what it counts.
 
 ```quint
 type JobPost = { issue: int, budget: str, job: int, kind: JobKind }
@@ -484,11 +487,27 @@ pure def lawAMergeCountsOnlyForJobsPostedOnTheIssuesItCloses(posts: List[JobPost
 pure def lawAnIssueWithNoPostTakesNoClaim(posts: List[JobPost], issue: int, asked: JobKind): bool =
   posts.foldl(true, (none, q) => none and q.issue != issue) implies claimedPost(posts, issue, asked) == noJobPost
 
+pure def lawAJobPostedOnAnIssueCanBeClaimedThereAtItsKind(posts: List[JobPost], post: JobPost): bool =
+  (post.issue > 0 and posts.foldl(false, (seen, q) => seen or q == post)) implies claimedPost(posts, post.issue, post.kind) != noJobPost
+
+pure def lawALaterPostNeverChangesAClaimAlreadyFound(posts: List[JobPost], later: JobPost, issue: int, asked: JobKind): bool =
+  claimedPost(posts, issue, asked) != noJobPost implies claimedPost(posts.append(later), issue, asked) == claimedPost(posts, issue, asked)
+
+pure def lawAMergeCountsForEveryJobPostedOnTheIssuesItCloses(posts: List[JobPost], post: JobPost, closed: Set[int]): bool =
+  (closed.contains(post.issue) and posts.foldl(false, (seen, q) => seen or q == post)) implies mergedPosts(posts, closed).foldl(false, (seen, q) => seen or q == post)
+
 pure val postsValues: Set[List[JobPost]] = Set(
   List(),
   List({ issue: 7, budget: "B1", job: 1, kind: Build }),
   List({ issue: 7, budget: "B1", job: 1, kind: Write }, { issue: 8, budget: "B1", job: 2, kind: Build }, { issue: 7, budget: "B1", job: 3, kind: Build }),
 )
+pure val postValues: Set[JobPost] = Set(
+  noJobPost,
+  { issue: 7, budget: "B1", job: 1, kind: Build },
+  { issue: 7, budget: "B1", job: 3, kind: Build },
+  { issue: 8, budget: "B1", job: 2, kind: Build },
+)
+pure val laterValues: Set[JobPost] = Set({ issue: 7, budget: "B2", job: 4, kind: Build }, { issue: 7, budget: "B2", job: 5, kind: Write })
 pure val issueValues = Set(7, 8, 9)
 pure val closedValues: Set[Set[int]] = Set(Set(), Set(7), Set(8, 9))
 ```
@@ -855,9 +874,6 @@ pure def jobsShown(isPrivate: bool, signedIn: bool, canRead: bool): bool = not(i
 
 pure def jobLinksShown(isPrivate: bool, contractor: bool, customer: bool): bool = budgetShown(not(isPrivate), contractor, customer)
 
-pure def lawAPrivateRepositorysReaderIsNotLedToItsBudget(canRead: bool): bool =
-  jobsShown(true, true, canRead) implies not(jobLinksShown(true, false, false))
-
 pure def lawAPrivateRepositoryShowsNoJobToAStranger(signedIn: bool, canRead: bool): bool =
   jobsShown(true, signedIn, canRead) == (signedIn and canRead)
 
@@ -925,17 +941,28 @@ pure val readRoute: Endpoint = { method: Get, path: "/api/budgets/:id", does: ""
 
 pure def budgetShown(openRepository: bool, contractor: bool, customer: bool): bool = openRepository or contractor or customer
 
-pure def lawOnlyAPublicInstalledRepositoryShowsItsBudgetToAStranger(openRepository: bool): bool =
-  budgetShown(openRepository, false, false) == openRepository
-
-pure def lawTheCustomerAndTheContractorAlwaysReadTheBudget(openRepository: bool, contractor: bool, customer: bool): bool =
-  (contractor or customer) implies budgetShown(openRepository, contractor, customer)
-
 pure def submissionShown(openRepository: bool, contractor: bool, customer: bool, hiredAgent: bool): bool =
   budgetShown(openRepository, contractor, customer) or hiredAgent
 
-pure def lawAStrangerGetsASubmissionOnlyForAPublicInstalledRepository(openRepository: bool): bool =
-  submissionShown(openRepository, false, false, false) == openRepository
+type Reader = ReaderContractor | ReaderCustomer | ReaderHiredAgent | ReaderNone
+
+pure def lawEachReaderIsShownOnlyWhatItsRepositoryAndRoleAllow(reader: Reader, installed: bool, privateRepository: bool): bool =
+  val contractor = reader == ReaderContractor
+  val customer = reader == ReaderCustomer
+  val hiredAgent = reader == ReaderHiredAgent
+  val openRepository = installed and not(privateRepository)
+  val budget = budgetShown(openRepository, contractor, customer)
+  val links = jobLinksShown(privateRepository, contractor, customer)
+  val submission = submissionShown(openRepository, contractor, customer, hiredAgent)
+  (issuesShown(installed, privateRepository) == openRepository)
+    and (openRepository implies (budget and links and submission))
+    and (privateRepository implies (
+      (reader == ReaderNone implies not(budget or links or submission))
+        and (hiredAgent implies (submission and not(budget or links)))
+        and ((contractor or customer) implies (budget and links and submission))
+    ))
+
+pure val readerValues = Set(ReaderContractor, ReaderCustomer, ReaderHiredAgent, ReaderNone)
 ```
 
 ### The public pages read a repository's issues through the Contractor, only for a public repository with the App
@@ -952,12 +979,6 @@ exists. The jobs board lists only the jobs of such repositories.
 
 ```quint
 pure def issuesShown(installed: bool, privateRepository: bool): bool = budgetShown(installed and not(privateRepository), false, false)
-
-pure def lawAPrivateRepositoryShowsNoIssues(installed: bool): bool = not(issuesShown(installed, true))
-
-pure def lawARepositoryWithoutTheAppShowsNoIssues(privateRepository: bool): bool = not(issuesShown(false, privateRepository))
-
-pure def lawAPublicRepositoryWithTheAppShowsItsIssues(installed: bool): bool = installed implies issuesShown(installed, false)
 ```
 
 ### Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer
