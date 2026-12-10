@@ -25,7 +25,7 @@ export const config = {
     version: env.VITE_USDC_VERSION ?? known?.usdc.version ?? "",
   },
   clientAccountAddress: address(env.VITE_CLIENT_ACCOUNT_ADDRESS),
-  retiredClientAccounts: (env.VITE_RETIRED_CLIENT_ACCOUNTS ?? "").split(",").map((entry) => address(entry.trim())).filter((entry) => entry !== ""),
+  retiredClientAccounts: (JSON.parse(env.VITE_RETIRED_CLIENT_ACCOUNTS || "[]") as readonly { readonly address: string }[]).map((entry) => address(entry.address)),
   commerceAddress: address(env.VITE_COMMERCE_ADDRESS),
   booksAddress: address(env.VITE_BOOKS_ADDRESS),
   multiAgencyAccount: address(env.VITE_MULTIAGENCY_ACCOUNT),
