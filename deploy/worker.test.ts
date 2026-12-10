@@ -400,6 +400,7 @@ const graphqlRequest = (raw: string) => {
   const named = typeof variables?.owner === "string" && typeof variables.name === "string" ? ` /repos/${variables.owner}/${variables.name}` : "";
   return `POST /graphql ${/^\s*(\w+)/.exec(query)?.[1]}${named}`;
 };
+const exchangedCodes = new Set<string>();
 const github = createServer((request, response) => {
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
@@ -408,8 +409,9 @@ const github = createServer((request, response) => {
     gitHubRequests.push(request.url === "/graphql" ? graphqlRequest(raw) : `${request.method} ${request.url}`);
     if (request.method === "POST" && request.url === "/login/oauth/access_token") {
       const { client_id, client_secret, code } = JSON.parse(raw) as { client_id: string; client_secret: string; code: string };
-      const known = client_id === "Iv1.test" && client_secret === "github-client-secret" && code.startsWith("code-");
-      return reply(200, known ? { access_token: `token-${code.slice(5)}` } : { error: "bad_verification_code" });
+      const known = client_id === "Iv1.test" && client_secret === "github-client-secret" && code.startsWith("code-") && !exchangedCodes.has(code);
+      exchangedCodes.add(code);
+      return reply(200, known ? { access_token: `token-${code.slice(5).split("~")[0]}` } : { error: "bad_verification_code" });
     }
     const minting = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(request.url ?? "");
     if (request.method === "POST" && minting) {
@@ -663,7 +665,7 @@ const signIn = async (base: string, login: string): Promise<string> => {
   const started = await fetch(`${base}/api/github/login?return=/link`, { redirect: "manual" });
   const state = new URL(started.headers.get("location") ?? "").searchParams.get("state") ?? "";
   const cookie = (headers: Headers, name: string) => headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`)) ?? "";
-  const done = await fetch(`${base}/api/github/callback?code=code-${login}&state=${state}`, { redirect: "manual", headers: { cookie: cookie(started.headers, "sc_oauth") } });
+  const done = await fetch(`${base}/api/github/callback?code=code-${login}~${state}&state=${state}`, { redirect: "manual", headers: { cookie: cookie(started.headers, "sc_oauth") } });
   return cookie(done.headers, "sc_session");
 };
 
@@ -1745,10 +1747,18 @@ const sessionsAt = (base: string) => {
       expect(elsewhere.status).toBe(401);
       const forgedState = yield* call(`/api/github/callback?code=code-${login}&state=guessed`, { headers: { cookie: oauth } });
       expect(forgedState.status).toBe(401);
-      const done = yield* call(`/api/github/callback?code=code-${login}&state=${state}`, { headers: { cookie: oauth } });
+      const callback = `/api/github/callback?code=code-${login}~${state}&state=${state}`;
+      const done = yield* call(callback, { headers: { cookie: oauth } });
       expect(done.status).toBe(302);
       expect(done.headers.get("location")).toBe("/link");
-      return cookieOf(done.headers, "sc_session");
+      const session = cookieOf(done.headers, "sc_session");
+      const reloaded = yield* call(callback, { headers: { cookie: `${cookieOf(done.headers, "sc_oauth")}; ${session}` } });
+      expect(reloaded.status).toBe(302);
+      expect(reloaded.headers.get("location")).toBe("/link");
+      expect(reloaded.headers.getSetCookie()).toEqual([]);
+      expect((yield* call(callback, { headers: { cookie: `${oauth}; ${session}` } })).headers.get("location")).toBe("/link");
+      expect((yield* call(callback, { headers: { cookie: oauth } })).body).toEqual({ ok: false, error: "GitHub did not sign you in" });
+      return session;
     });
   const challengeFor = (session: string, account: string) =>
     post("/api/link/challenge", { account }, { cookie: session }).pipe(Effect.map(({ body }) => String(body?.challenge)));

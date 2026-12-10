@@ -393,7 +393,10 @@ export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): 
   const state = dot < 0 ? held : held.slice(0, dot);
   const back = dot < 0 ? "" : held.slice(dot + 1);
   const code = url.searchParams.get("code");
-  const refused = (error: string) => new Response(JSON.stringify({ ok: false, error }), { status: 401, headers: { "content-type": "application/json" } });
+  const refused = async (error: string) =>
+    (await sessionUser(env, request)) === undefined
+      ? new Response(JSON.stringify({ ok: false, error }), { status: 401, headers: { "content-type": "application/json" } })
+      : new Response(null, { status: 302, headers: { location: returnPath(decoded(back)) } });
   if (!state || !code || !sameText(state, url.searchParams.get("state") ?? "")) return refused("sign-in was not started from this browser");
   const exchanged = await fetch(new URL("/login/oauth/access_token", env.GITHUB_WEB ?? WEB), {
     method: "POST",
@@ -407,7 +410,7 @@ export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): 
   const session = `${signed}.${await hmac(env.SESSION_SECRET, signed)}`;
   const headers = new Headers({ location: returnPath(decoded(back)) });
   headers.append("set-cookie", setCookie(SESSION, session, SESSION_MS / 1000));
-  headers.append("set-cookie", setCookie(STATE, "", 0));
+  headers.append("set-cookie", setCookie(STATE, `.${back}`, STATE_SECONDS));
   return new Response(null, { status: 302, headers });
 };
 
