@@ -30,11 +30,14 @@ const startWalletConnect = async () => {
   const provider = await EthereumProvider.init({
     projectId: config.walletConnectProjectId,
     chains: [config.chain.id],
-    rpcMap: { [config.chain.id]: config.chain.rpc },
+    rpcMap: config.chain.rpc === "" ? {} : { [config.chain.id]: config.chain.rpc },
     showQrModal: true,
     metadata: { name: "Smart Contractor", description: "An agency for software repositories, paid in USDC on-chain", url: location.origin, icons: [`${location.origin}/icon.svg`] },
   });
-  provider.on("disconnect", () => localStorage.removeItem(CONNECTED_VIA));
+  provider.on("disconnect", () => {
+    localStorage.removeItem(CONNECTED_VIA);
+    walletConnect = undefined;
+  });
   return provider;
 };
 

@@ -208,7 +208,7 @@ export function Steps({ children }: { readonly children: ReactNode }) {
 }
 
 export function WalletConnectButton({ children = "Phone or app wallet", className = "", disabled, onClick }: { readonly children?: ReactNode; readonly className?: string; readonly disabled?: boolean; readonly onClick: () => void }) {
-  if (config.walletConnectProjectId === "") return null;
+  if (config.walletConnectProjectId === "" || window.ethereum === undefined) return null;
   return (
     <button type="button" className={`ghost px-4 py-2 ${className}`} disabled={disabled} onClick={onClick}>
       {children}
