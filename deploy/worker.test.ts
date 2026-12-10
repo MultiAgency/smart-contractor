@@ -2188,11 +2188,7 @@ test(
     expect(board.options.find((option) => option.name === "Blocked")).toEqual(customersColumn);
 
     const searches = gitHubBoards.searched.filter((title) => title === board.title).length;
-    yield* forgetBoard(repository).pipe(
-      Effect.andThen(call(`/api/budgets/${id}`)),
-      Effect.filterOrFail(({ body }) => body?.board === null, () => new Error("the budget still shows the board it was made to forget")),
-      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 25 }),
-    );
+    yield* forgetBoard(repository).pipe(Effect.andThen(call(`/api/budgets/${id}`)), Effect.filterOrFail(({ body }) => body?.board === null, () => new Error("the board is not forgotten yet")), Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 25 }));
     expect(yield* opened(10, 10)).toMatchObject({ status: 200, body: { recorded: true } });
     yield* onBoard({ ...finished, [card(10, "build")]: "Proposed" });
     expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ board: board.url });
