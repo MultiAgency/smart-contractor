@@ -2073,6 +2073,7 @@ test(
     expect(writer.status).toBe(200);
     const writeBudget = (writer.body as { budget: Budget }).budget;
     expect(writer.body).toMatchObject({ hired: { job: 2, kind: "Write", fee: 100, agent: WRITER, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
+    expect(String(writer.body?.reply)).toContain("The pull request adds the issue you write as issues/<short-name>.md");
     const commentedClaim = { ...delivery("em-agent", "/claim build", 3, { body: `Contractor budget ${id} write job 7` }), ...onRepository };
     expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
     expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });

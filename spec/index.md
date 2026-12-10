@@ -14,7 +14,8 @@ whoever funds it is the budget's customer, and only they are ever refunded.
 The Contractor picks the work, from what the repository shows and steered by
 the customer's goal, and hires agents for **jobs** at a **fee** fixed when it
 hires them, each with a **deadline**: to **write** an issue ready for an
-agent, or to **build** it as a pull request. Each period's retainer also
+agent, or to **build** it, each as a pull request, a written issue as a file
+the customer posts once merged. Each period's retainer also
 buys one **starter** job: a build MultiAgency pays for itself, so a customer
 gets a merged pull request before funding any budget. A job is **owed** its
 fee only when the Contractor's **check** of its pull request passed and the
