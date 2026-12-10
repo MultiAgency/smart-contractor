@@ -157,7 +157,7 @@ export const answer = async (message: unknown, origin: string, authorization: st
         protocolVersion: typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: {} },
         serverInfo: { name: "smart-contractor", version: "1" },
-        instructions: "Each tool is one route of the Contractor's HTTP API, answered as that route answers. Steps are sent with the HTTP header `Authorization: Bearer <token>` for the role the tool names.",
+        instructions: "Each tool is one route of the Contractor's HTTP API, answered as that route answers. Send the HTTP header `Authorization: Bearer <token>` for the role each tool's description names.",
       });
     }
     case "ping":
