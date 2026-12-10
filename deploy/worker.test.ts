@@ -2404,14 +2404,18 @@ test(
     expect(initialized).toMatchObject({ status: 200, body: { result: { capabilities: { tools: {} }, serverInfo: { name: "smart-contractor" } } } });
 
     const listed = (yield* rpc("tools/list", {})).body.result.tools;
-    expect(listed.map(({ name }) => name).sort()).toEqual(["close", "commit", "endPeriod", "expire", "fund", "merge", "passCheck", "read", "stop"]);
+    expect(listed.map(({ name }) => name).sort()).toEqual(["claim", "close", "commit", "endPeriod", "expire", "fund", "merge", "passCheck", "read", "stop", "submission"]);
     const commit = present(listed.find(({ name }) => name === "commit"), "the commit tool");
     expect(Object.keys(commit.inputSchema.properties).sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
     expect([...commit.inputSchema.required].sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
     const fund = present(listed.find(({ name }) => name === "fund"), "the fund tool");
     expect(Object.keys(fund.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
     expect(fund.inputSchema.properties.transaction).toMatchObject({ type: "string", pattern: TRANSACTION_HASH.source });
-    for (const { inputSchema } of listed) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
+    const submissionTool = present(listed.find(({ name }) => name === "submission"), "the submission tool");
+    expect([...submissionTool.inputSchema.required].sort()).toEqual(["id", "job", "pullRequest"]);
+    const claimTool = present(listed.find(({ name }) => name === "claim"), "the claim tool");
+    expect([...claimTool.inputSchema.required].sort()).toEqual(["action", "comment", "issue", "repository"]);
+    for (const { inputSchema } of listed.filter(({ name }) => name !== "claim")) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
 
     const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };
     const httpRead = (budget: string, headers: Record<string, string> = {}) =>
@@ -2486,6 +2490,29 @@ test(
       expect(answered.structuredContent).toEqual(yield* http("merge", args, headers));
       expect(answered.isError).toBe(true);
     }
+    // spec/index.md, "Claiming a job and asking for the call that submits its pull request each have a route of their own"
+    const pullRequest = "https://github.com/acme/app/pull/1";
+    for (const [args, headers] of [[{ job: 1, pullRequest }, {}], [{ job: 1, pullRequest }, contractor], [{ job: 1, pullRequest: "https://example.com/acme/app/pull/1" }, contractor]] as const) {
+      const answered = yield* call("submission", { id, ...args }, headers);
+      expect(answered.structuredContent).toEqual(yield* http("submission", args, headers));
+      expect(answered.isError).toBe(true);
+    }
+    const httpClaim = (body: unknown, headers: Record<string, string>) =>
+      HttpClient.post(`${base}/api/claims`, { body: HttpBody.jsonUnsafe(body), headers }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json }))),
+      );
+    const edited = {
+      action: "edited",
+      repository: { id: 1 },
+      issue: { number: 1, state: "open", labels: [{ name: "agent-ready" }], html_url: "https://github.com/acme/app/issues/1" },
+      comment: { body: "/claim build", user: { login: "jo-agent", id: 7, type: "User" }, created_at: "2026-12-09T10:00:00Z" },
+    };
+    for (const [headers, status] of [[{}, 401], [customer, 403], [contractor, 202]] as const) {
+      const answered = yield* call("claim", edited, headers);
+      expect(answered).toMatchObject({ isError: status !== 202, structuredContent: { status } });
+      expect(answered.structuredContent).toEqual(yield* httpClaim(edited, headers));
+    }
+    expect((yield* call("claim", edited, customer)).structuredContent.body).toEqual({ ok: false, error: "a claim is relayed as the Contractor" });
     const wrongSender = yield* call("commit", { id, job: 1, kind: "Starter", fee: 50, agent: "agent", deadline: 7 }, customer);
     expect(wrongSender).toMatchObject({ isError: true, structuredContent: { status: 403, body: { ok: false, error: "/api/budgets/:id/commit is sent as Contractor" } } });
     for (const unsafe of ["..", "a/b", ""]) expect((yield* rpc("tools/call", { name: "merge", arguments: { id: unsafe, job: 1 } }, customer)).body.error).toMatchObject({ code: -32602 });

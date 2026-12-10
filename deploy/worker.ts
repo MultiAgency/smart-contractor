@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, scanTo, strayTold } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, claimRoute, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, scanTo, strayTold } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
@@ -2510,7 +2510,7 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     }
     return jsonResponse({ ok: true, login: user.login, account });
   }
-  if (route === "POST /api/claims") {
+  if (route === `POST ${claimRoute.path}`) {
     const authorization = request.headers.get("authorization");
     const caller = await Effect.runPromise(bearer(env.BEARER_TOKENS, authorization));
     if (caller?.by !== "Contractor") return jsonResponse({ ok: false, error: "a claim is relayed as the Contractor" }, caller === undefined ? 401 : 403);

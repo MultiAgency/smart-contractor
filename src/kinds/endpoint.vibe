@@ -44,6 +44,7 @@ export function route<I extends Endpoint, In, Ev extends { readonly type: string
 
 export function idOn(endpoint: Endpoint, pathname: string): string | undefined {
   const [before, after] = endpoint.path.split(":id")
+  if (after === undefined) return undefined
   const id = pathname.startsWith(before) && pathname.endsWith(after) ? pathname.slice(before.length, pathname.length - after.length) : ""
   return id && !id.includes("/") ? id : undefined
 }

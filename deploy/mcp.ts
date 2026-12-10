@@ -1,6 +1,7 @@
 // spec/index.md, "Story: Reach the Contractor over HTTP"
 import * as generated from "../gen/index.ts";
 import { StandardJsonSchemas } from "../gen/index.effect.vibe";
+import { PULL_REQUEST } from "../src/chain/calls.ts";
 import { TRANSACTION_HASH } from "../src/chain/rpc.ts";
 import { logError } from "./logged.ts";
 
@@ -70,26 +71,53 @@ const carries = (variant: Variant): Variant => ({
   required: variant.required.filter((key) => key !== "type" && key !== "who"),
 });
 
-const objectSchema = ({ properties, required }: Variant): JsonSchemaObject => ({
-  type: "object",
-  properties: { id: BUDGET_ID, ...properties },
-  required: ["id", ...required],
-  additionalProperties: false,
-});
+const ON_BUDGET = ":id";
+
+const objectSchema = (endpoint: Endpoint, { properties, required }: Variant): JsonSchemaObject =>
+  endpoint.path.includes(ON_BUDGET)
+    ? { type: "object", properties: { id: BUDGET_ID, ...properties }, required: ["id", ...required], additionalProperties: false }
+    : { type: "object", properties, required, additionalProperties: false };
+
+const OBJECT = { type: "object" };
+
+const BODIES: Partial<Record<string, Variant & { readonly description: string }>> = {
+  submission: {
+    properties: {
+      job: { type: "integer", minimum: 1, description: "The build job's number in the budget." },
+      pullRequest: { type: "string", pattern: PULL_REQUEST.source, description: "The link of the job's pull request: https://github.com/<owner>/<repo>/pull/<n>." },
+    },
+    required: ["job", "pullRequest"],
+    description: "answers the ERC-8183 job id of a build job the client account committed and the call its hired agent signs from its own account to submit the pull request. Open to anyone for a public repository the App is installed on; for any other, only to the job's hired agent, the customer and the Contractor, by bearer token or a GitHub sign-in linked to their account",
+  },
+  claim: {
+    properties: {
+      action: { type: "string", description: "`created`: only a new comment claims." },
+      repository: { ...OBJECT, description: "The delivery's repository, with its GitHub `id`." },
+      issue: { ...OBJECT, description: "The issue the comment is on: its `number`, `state`, `labels` and `html_url`." },
+      comment: { ...OBJECT, description: "The comment: its `body` (`/claim write` or `/claim build`), `user` (`login`, `id`, `type`) and `created_at`." },
+    },
+    required: ["action", "repository", "issue", "comment"],
+    description: "relays a GitHub `issue_comment` delivery whose comment claims the job the Contractor posted on its issue, hiring the claimant's linked account through `commit` as the Contractor, with the bearer token of that role",
+  },
+};
 
 export const tools: readonly Tool[] = (() => {
   const events = variants();
   return generated.instances.Endpoint.flatMap((endpoint): Tool[] => {
     if (endpoint.does === "retain") return [];
+    const name = named(endpoint);
     if (endpoint.method === "Get") {
-      return [{ name: named(endpoint), description: "A budget's state, jobs, money and log. Open to anyone who has its id.", inputSchema: objectSchema({ properties: {}, required: [] }), endpoint }];
+      return [{ name, description: "A budget's state, jobs, money and log. Open to anyone who has its id.", inputSchema: objectSchema(endpoint, { properties: {}, required: [] }), endpoint }];
     }
+    const route = `${endpoint.method.toUpperCase()} ${endpoint.path}`;
+    const own = BODIES[name];
+    if (own !== undefined) return [{ name, description: `${route}: ${own.description}.`, inputSchema: objectSchema(endpoint, own), endpoint }];
     const variant = events.get(endpoint.does);
-    if (variant === undefined) throw new Error(`the spec's Event has no ${endpoint.does}`);
+    if (variant === undefined) throw new Error(`the spec's Event has no ${endpoint.does} for ${endpoint.path}`);
     const event = FROM_CHAIN[endpoint.does];
     const body = event === undefined ? carries(variant) : { properties: { transaction: accountTransaction(endpoint.does) }, required: ["transaction"] };
-    const description = `${endpoint.method.toUpperCase()} ${endpoint.path}: sends \`${endpoint.does}\` as the ${endpoint.as}${event === undefined ? ", with the bearer token of that role" : `, recorded from the client account's confirmed ${event} event, sent by the account that signed it, with a customer bearer token or a GitHub sign-in linked to that account`}.`;
-    return [{ name: named(endpoint), description, inputSchema: objectSchema(body), endpoint }];
+    const description = `${route}: sends \`${endpoint.does}\` as the ${endpoint.as}${event === undefined ? ", with the bearer token of that role" : `, recorded from the client account's confirmed ${event} event, sent by the account that signed it, with a customer bearer token or a GitHub sign-in linked to that account`}.`;
+    return [{ name, description, inputSchema: objectSchema(endpoint, body), endpoint }];
   });
 })();
 
@@ -99,10 +127,12 @@ const reply = (id: Id, result: unknown) => ({ jsonrpc: "2.0", id, result });
 const failure = (id: Id, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
 
 const routed = (tool: Tool, args: Record<string, unknown>, origin: string, authorization: string | null): Request | string => {
-  const { id, ...body } = args;
-  if (typeof id !== "string" || !SAFE_ID.test(id) || id === "." || id === "..") return "id: a budget's id, of letters, digits, '.', '_' and '-'";
   const headers = new Headers(authorization === null ? {} : { authorization });
-  const url = new URL(tool.endpoint.path.replace(":id", encodeURIComponent(id)), origin);
+  const onBudget = tool.endpoint.path.includes(ON_BUDGET);
+  const { id, ...rest } = args;
+  if (onBudget && (typeof id !== "string" || !SAFE_ID.test(id) || id === "." || id === "..")) return "id: a budget's id, of letters, digits, '.', '_' and '-'";
+  const body = onBudget ? rest : args;
+  const url = new URL(onBudget ? tool.endpoint.path.replace(ON_BUDGET, encodeURIComponent(String(id))) : tool.endpoint.path, origin);
   if (tool.endpoint.method === "Get") return new Request(url, { method: "GET", headers });
   headers.set("content-type", "application/json");
   return new Request(url, { method: tool.endpoint.method.toUpperCase(), headers, body: JSON.stringify(body) });

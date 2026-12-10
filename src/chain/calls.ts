@@ -297,7 +297,7 @@ export interface MergeEvidence {
   readonly mergedAt: string;
 }
 
-const PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9._-]{1,39}\/[A-Za-z0-9._-]{1,100}\/pull\/[1-9]\d{0,9}$/;
+export const PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9._-]{1,39}\/[A-Za-z0-9._-]{1,100}\/pull\/[1-9]\d{0,9}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 
 export const parseEvidence = (value: unknown): MergeEvidence | undefined => {

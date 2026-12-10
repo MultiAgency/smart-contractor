@@ -987,6 +987,19 @@ pure val passCheckRoute: Endpoint = { method: Post, path: "/api/budgets/:id/pass
 pure val closeRoute: Endpoint = { method: Post, path: "/api/budgets/:id/close", does: "close", as: senderName(Contractor), machine: reflected }
 ```
 
+### Claiming a job and asking for the call that submits its pull request each have a route of their own
+
+A claim is a GitHub comment the Contractor relays: it hires through `commit`,
+sent as the Contractor, for the job the Contractor posted on that issue. The
+submission route drives no step: it answers the call a build job's hired agent
+signs to submit its pull request, to whoever may read the budget and to that
+agent.
+
+```quint
+pure val claimRoute: Endpoint = { method: Post, path: "/api/claims", does: "commit", as: senderName(Contractor), machine: reflected }
+pure val submissionRoute: Endpoint = { method: Post, path: "/api/budgets/:id/submission", does: "", as: "", machine: reflected }
+```
+
 ## Story: Be told before money stops moving
 
 > As MultiAgency, I want to be told when the operator, its allowance or a
