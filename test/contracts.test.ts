@@ -209,6 +209,30 @@ describe('The job kernel follows ERC-8183 (spec/index.md, "Story: Trust the mone
     expect(await w.onChain(1n)).toMatchObject({ id: 1n, status: Acp.Completed, budget: usdc(50), description: issue });
   });
 
+  it("takes a submission anyone relays only with the provider's EIP-712 signature of that job and deliverable, once", async () => {
+    const w = await world();
+    const agent = new Wallet(`0x${"22".repeat(32)}`);
+    const signed = (signer: Wallet, jobId: bigint, what: string) =>
+      signer.signTypedData({ name: "AgenticCommerce", version: "1", chainId: 1, verifyingContract: w.commerce }, { Submit: [{ name: "jobId", type: "uint256" }, { name: "deliverable", type: "bytes32" }] }, { jobId, deliverable: what });
+    await w.acp("ana", "createJob", agent.address, people.contractor, w.now + day, issue, zero);
+    await w.acp("ana", "setBudget", 1n, usdc(10), "0x");
+    await w.usdc("ana", "mint", people.ana, usdc(10));
+    await w.usdc("ana", "approve", w.commerce, usdc(10));
+    await w.acp("ana", "fund", 1n, usdc(10), "0x");
+    const good = await signed(agent, 1n, deliverable);
+    const n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+    const high = `0x${good.slice(2, 66)}${(n - BigInt(`0x${good.slice(66, 130)}`)).toString(16).padStart(64, "0")}${good.endsWith("1b") ? "1c" : "1b"}`;
+    expect(await w.acp("eve", "submit", 1n, deliverable, "0x")).toEqual(refused("Unauthorized"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, await signed(new Wallet(`0x${"33".repeat(32)}`), 1n, deliverable))).toEqual(refused("Unauthorized"));
+    expect(await w.acp("eve", "submit", 1n, evidence, good)).toEqual(refused("Unauthorized"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, await signed(agent, 2n, deliverable))).toEqual(refused("Unauthorized"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, good.slice(0, -2))).toEqual(refused("BadSignature"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, high)).toEqual(refused("BadSignature"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, good)).toMatchObject({ ok: true, events: [{ name: "JobSubmitted", args: { jobId: 1n, provider: agent.address, deliverable } }] });
+    expect(await w.acp("eve", "submit", 1n, deliverable, good)).toEqual(refused("WrongStatus"));
+    expect(await w.onChain(1n)).toMatchObject({ status: Acp.Submitted, provider: agent.address });
+  });
+
   it("creates a job only with an evaluator, an expiry in the future and no hook, and numbers jobs from one", async () => {
     const w = await world();
     expect(await w.acp("ana", "createJob", people.ben, zero, w.now + day, issue, zero)).toEqual(refused("NoEvaluator"));
