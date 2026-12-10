@@ -348,7 +348,7 @@ const revertTitle = (key: string): string => `A client account call reverted for
 
 const revertAlert = (key: string, job: number, step: AccountStep, transaction: string): Alert => ({
   title: revertTitle(key),
-  body: `The client account reverted the ${step} call for job ${job} of budget \`${key}\`, transaction \`${transaction}\`. It is tried anew the next UTC day. Look the transaction up on the chain's explorer: the day's hire cap, the job's expiry, or a Contractor address replaced on the client account can each refuse it.`,
+  body: `The client account reverted the ${step} call${job > 0 ? ` for job ${job}` : ""} of budget \`${key}\`, transaction \`${transaction}\`. It is tried anew the next UTC day. Look the transaction up on the chain's explorer: the day's hire cap, the job's expiry, or a Contractor address replaced on the client account can each refuse it.`,
 });
 
 const operatorAlert = (operator: string, balance: bigint, costliest: bigint): Alert => ({

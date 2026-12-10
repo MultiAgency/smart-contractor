@@ -1018,7 +1018,7 @@ test(
 );
 
 test(
-  `funds a budget only from the client account's confirmed Funded event, which the page finds from what the client account holds, once, for a period with a day left to hire in, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the books once, under the budget's keyed hash, after a write that failed, and records a stop its customer signed in the client account but never sent (spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"; spec/index.md, "Story: Trust the money")`,
+  `funds a budget only from the client account's confirmed Funded event, which the page finds from what the client account holds, once, for a period with a day left to hire in, then persists it to a merged build job, at cost, in SQLite DO, and writes each event it accepted to the books once, under the budget's keyed hash, after a write that failed, records a stop its customer signed in the client account but never sent, and offers back and refunds a funding the client account confirmed but the budget refused (spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Nobody has to ask for what is not spent"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today"; spec/index.md, "Story: Trust the money")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
