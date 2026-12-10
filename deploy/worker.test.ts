@@ -2130,13 +2130,12 @@ test(
     expect((yield* relay(merge, "Customer")).status).toBe(403);
     expect((yield* relay({ ...merge, pullRequest: "https://example.com/acme/app/pull/3" }, "Contractor")).status).toBe(400);
     expect((yield* relay({ ...merge, job: 1 }, "Contractor"))).toMatchObject({ status: 409, body: { ok: false } });
-
     const submission = (body: unknown) => post(`/api/budgets/${id}/submission`, body);
     expect((yield* submission({ job: 3, pullRequest: "https://example.com/acme/app/pull/3" })).status).toBe(400);
     expect((yield* submission({ job: 2, pullRequest: merge.pullRequest }))).toMatchObject({ status: 409, body: { ok: false } });
     const toSubmit = yield* submission({ job: 3, pullRequest: merge.pullRequest });
-    const deliverable = createHmac("sha256", key).update(merge.pullRequest).digest("hex");
-    expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), call: { to: COMMERCE, data: submitData(jobId, deliverable) } } });
+    expect((yield* post("/api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "submission", arguments: { id, job: 3, pullRequest: merge.pullRequest } } })).body).toMatchObject({ result: { isError: false, structuredContent: { status: toSubmit.status, body: toSubmit.body } } });
+    expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), call: { to: COMMERCE, data: submitData(jobId, createHmac("sha256", key).update(merge.pullRequest).digest("hex")) } } });
     const submit = (toSubmit.body as { call: ContractCall }).call;
     const releaseSafe = yield* holdSafe();
     yield* Effect.promise(() => mined(AGENT_WALLET, submit.to, submit.data, { gasLimit: BigInt(submit.gas) }));
@@ -2415,6 +2414,7 @@ test(
     expect([...submissionTool.inputSchema.required].sort()).toEqual(["id", "job", "pullRequest"]);
     const claimTool = present(listed.find(({ name }) => name === "claim"), "the claim tool");
     expect([...claimTool.inputSchema.required].sort()).toEqual(["action", "comment", "issue", "repository"]);
+    expect(claimTool.inputSchema).toMatchObject({ additionalProperties: true });
     for (const { inputSchema } of listed.filter(({ name }) => name !== "claim")) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
 
     const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };

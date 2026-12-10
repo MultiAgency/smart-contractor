@@ -11,7 +11,7 @@ interface JsonSchemaObject {
   readonly type: "object";
   readonly properties: Record<string, unknown>;
   readonly required: readonly string[];
-  readonly additionalProperties: false;
+  readonly additionalProperties: boolean;
 }
 
 interface Tool {
@@ -73,23 +73,28 @@ const carries = (variant: Variant): Variant => ({
 
 const ON_BUDGET = ":id";
 
-const objectSchema = (endpoint: Endpoint, { properties, required }: Variant): JsonSchemaObject =>
+const objectSchema = (endpoint: Endpoint, { properties, required }: Variant, additionalProperties = false): JsonSchemaObject =>
   endpoint.path.includes(ON_BUDGET)
-    ? { type: "object", properties: { id: BUDGET_ID, ...properties }, required: ["id", ...required], additionalProperties: false }
-    : { type: "object", properties, required, additionalProperties: false };
+    ? { type: "object", properties: { id: BUDGET_ID, ...properties }, required: ["id", ...required], additionalProperties }
+    : { type: "object", properties, required, additionalProperties };
 
 const OBJECT = { type: "object" };
 
-const BODIES: Partial<Record<string, Variant & { readonly description: string }>> = {
-  submission: {
+interface Body extends Variant {
+  readonly description: string;
+  readonly open?: true;
+}
+
+const BODIES: Partial<Record<string, Body>> = {
+  [generated.submissionRoute.path]: {
     properties: {
       job: { type: "integer", minimum: 1, description: "The build job's number in the budget." },
       pullRequest: { type: "string", pattern: PULL_REQUEST.source, description: "The link of the job's pull request: https://github.com/<owner>/<repo>/pull/<n>." },
     },
     required: ["job", "pullRequest"],
-    description: "answers the ERC-8183 job id of a build job the client account committed and the call its hired agent signs from its own account to submit the pull request. Open to anyone for a public repository the App is installed on; for any other, only to the job's hired agent, the customer and the Contractor, by bearer token or a GitHub sign-in linked to their account",
+    description: "answers the ERC-8183 job id of a build job the client account committed and the call its hired agent signs from its own account to submit the pull request. Open to anyone for a public repository the App is installed on; for any other, only to the job's hired agent, the customer and the Contractor, by the bearer token of their role",
   },
-  claim: {
+  [generated.claimRoute.path]: {
     properties: {
       action: { type: "string", description: "`created`: only a new comment claims." },
       repository: { ...OBJECT, description: "The delivery's repository, with its GitHub `id`." },
@@ -97,6 +102,7 @@ const BODIES: Partial<Record<string, Variant & { readonly description: string }>
       comment: { ...OBJECT, description: "The comment: its `body` (`/claim write` or `/claim build`), `user` (`login`, `id`, `type`) and `created_at`." },
     },
     required: ["action", "repository", "issue", "comment"],
+    open: true,
     description: "relays a GitHub `issue_comment` delivery whose comment claims the job the Contractor posted on its issue, hiring the claimant's linked account through `commit` as the Contractor, with the bearer token of that role",
   },
 };
@@ -110,8 +116,8 @@ export const tools: readonly Tool[] = (() => {
       return [{ name, description: "A budget's state, jobs, money and log. Open to anyone who has its id.", inputSchema: objectSchema(endpoint, { properties: {}, required: [] }), endpoint }];
     }
     const route = `${endpoint.method.toUpperCase()} ${endpoint.path}`;
-    const own = BODIES[name];
-    if (own !== undefined) return [{ name, description: `${route}: ${own.description}.`, inputSchema: objectSchema(endpoint, own), endpoint }];
+    const own = BODIES[endpoint.path];
+    if (own !== undefined) return [{ name, description: `${route}: ${own.description}.`, inputSchema: objectSchema(endpoint, own, own.open), endpoint }];
     const variant = events.get(endpoint.does);
     if (variant === undefined) throw new Error(`the spec's Event has no ${endpoint.does} for ${endpoint.path}`);
     const event = FROM_CHAIN[endpoint.does];
