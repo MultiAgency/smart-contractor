@@ -383,11 +383,10 @@ export effect function publishedVersions(dependencies: readonly { name: string; 
   }))
 }
 
-effect function latestTag(url: string) {
+effect function latestTag(action: string, url: string) {
   const response = try fetch(url, false)
-  if (response.status === 404) return undefined
-  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
-  return (try decoded(url, response, LatestReleaseReply)).tag_name
+  if (response.status !== 200) return { action, tag: undefined, unread: response.status !== 404 }
+  return { action, tag: (try decoded(url, response, LatestReleaseReply)).tag_name, unread: false }
 }
 
 const actionLookups = 8
@@ -395,11 +394,11 @@ const actionLookups = 8
 export effect function publishedActions(actions: readonly string[]) {
   const access = try GitHubAccess
   const named = actions.filter((action) => /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(action) && !action.includes(".."))
-  const found = try Effect.forEach(named, (action) => latestTag(`${access.api}/repos/${action}/releases/latest`), { concurrency: actionLookups })
-  return new Map(named.flatMap((action, index) => {
-    const tag = found[index]
-    return tag === undefined ? [] : [[action, tag] as const]
-  }))
+  const found = try Effect.forEach(named, (action) => latestTag(action, `${access.api}/repos/${action}/releases/latest`), { concurrency: actionLookups })
+  return {
+    latest: new Map(found.flatMap(({ action, tag }) => tag === undefined ? [] : [[action, tag] as const])),
+    warnings: found.filter((each) => each.unread).map(({ action }) => `Could not read the latest release of ${action}, so whether it is outdated is not checked.`),
+  }
 }
 
 export interface Advisory { readonly id: string; readonly severity: string; readonly range: string; readonly patched: string }

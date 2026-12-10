@@ -96,12 +96,14 @@ release on GitHub. Only majors count: `v4` is a tag that follows every `v4.x`,
 so `v4` is not outdated against `v4.2.1`. A local action, a Docker image, and a
 ref that is a branch or a commit SHA are never outdated. It is one piece of
 work however many steps or workflows use it, and it names the workflow files
-that pin the old tag.
+that pin the old tag. An action whose latest release GitHub will not serve is
+reported as a warning, never as a failure of the whole search.
 
-A preview reads only the first dependencies the manifest names, as many as
-one request to the Contractor can afford, and says how many of how many it
-read. Since a dependency not read may block any upgrade, no upgrade or patch is
-a candidate then: each one found is reported as a warning instead.
+A preview reads only the first dependencies the manifest names, and the
+latest release of only the first actions the workflows use, as many as one
+request to the Contractor can afford, and says how many of how many it read.
+Since a dependency not read may block any upgrade, no upgrade or patch is a
+candidate then: each one found is reported as a warning instead.
 
 ### Work already posted is never found again
 
