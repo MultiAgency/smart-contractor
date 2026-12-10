@@ -6,11 +6,12 @@ import { createEVM } from "@ethereumjs/evm";
 import { bytesToHex, createAddressFromString, hexToBytes } from "@ethereumjs/util";
 import { authorizationTypes, isEIP3009Payload } from "@x402/evm";
 import { AbiCoder, Interface, Wallet, getAddress, sha256, toUtf8Bytes, verifyTypedData } from "ethers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { compile } from "../src/chain/solidity.ts";
 import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, STOP_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, expiredAtOf, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, stopCall, submitData, weekEnd } from "../src/chain/calls.ts";
 import { LOGGED, budgetPage, replayed, repositoryOfBudget } from "../web/books.ts";
 import { type Sent, replay } from "../src/ledger.ts";
+import { Backoff } from "../src/backoff.ts";
 import type { Event } from "../gen/index.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { isBudgetOf } from "../src/github/repository.ts";
@@ -827,5 +828,18 @@ describe(`Read GitHub for the public pages through the Contractor (spec/index.md
     expect(issue).toEqual({ owner: "Acme", repo: "app", number: 7, author: "", title: "Dark mode", url: raw.html_url, body: "", labels: ["agent-ready", "bug"], state: "open", updated: raw.updated_at, comments: 2 });
     expect([issueOf({ ...raw, pull_request: {} }), issueOf({ ...raw, number: "7" }), issueOf(null)]).toEqual([undefined, undefined, undefined]);
     expect([isOpenJob(issue!), isOpenJob({ ...issue!, state: "closed" }), isOpenJob({ ...issue!, labels: ["bug"] })]).toEqual([true, false, false]);
+  });
+});
+
+describe(`A failed write waits longer each time (spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once")`, () => {
+  it("waits a second, then twice as long each time up to its longest, and not at all once it succeeds", () => {
+    vi.useFakeTimers({ now: 0 });
+    const backoff = new Backoff(5_000);
+    const waits = [1, 2, 3, 4, 5].map(() => (backoff.failed(), backoff.next() - Date.now()));
+    expect(waits).toEqual([1_000, 2_000, 4_000, 5_000, 5_000]);
+    expect(backoff.waiting()).toBe(true);
+    backoff.succeeded();
+    expect(backoff.waiting()).toBe(false);
+    vi.useRealTimers();
   });
 });

@@ -6,6 +6,7 @@ import { linkAfter } from "../gen/work.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
 import { CHALLENGE_MS, challengeText, signedBy, statementText } from "../src/chain/link.ts";
+import { Backoff, FIRST_RETRY_MS, LAST_RETRY_MS } from "../src/backoff.ts";
 import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
@@ -266,32 +267,6 @@ type BudgetEnv = RetainerEnv &
     readonly POSTS: { getByName(name: string): { ofBudget(budget: string): Promise<readonly Posted[]> } };
     readonly PAYMENTS: { getByName(name: string): { credit(transfer: Transfer): Promise<void> } };
   };
-
-const FIRST_RETRY_MS = 1_000;
-const LAST_RETRY_MS = 300_000;
-
-class Backoff {
-  private failures = 0;
-  private at: number | undefined;
-
-  failed(): void {
-    this.failures += 1;
-    this.at = Date.now() + Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** (this.failures - 1));
-  }
-
-  succeeded(): void {
-    this.failures = 0;
-    this.at = undefined;
-  }
-
-  waiting(): boolean {
-    return (this.at ?? 0) > Date.now();
-  }
-
-  next(): number {
-    return this.at ?? Date.now() + FIRST_RETRY_MS;
-  }
-}
 
 export interface Alert {
   readonly title: string;
@@ -696,17 +671,22 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private arranging: Promise<void> | undefined;
   private noticing: Promise<void> | undefined;
   private noticedAt = 0;
-  private readonly writes = new Backoff();
-  private readonly payouts = new Backoff();
-  private readonly holds = new Backoff();
+  private readonly writes: Backoff;
+  private readonly payouts: Backoff;
+  private readonly holds: Backoff;
   private readonly troubled = new Set<Watched>();
   private readonly worked = new Set<Watched>();
-  private readonly boards = new Backoff();
+  private readonly boards: Backoff;
 
   constructor(ctx: DurableObjectState, env: BudgetEnv) {
     super(ctx, env);
     if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
     this.dayMs = Number(env.DAY_LENGTH_MS);
+    const longest = Math.min(LAST_RETRY_MS, this.dayMs);
+    this.writes = new Backoff(longest);
+    this.payouts = new Backoff(longest);
+    this.holds = new Backoff(longest);
+    this.boards = new Backoff(longest);
     onChain(ctx, env.CHAIN, BUDGET_TABLES);
     this.store = new BudgetStore(ctx.storage, this.dayMs);
     this.budgets = ManagedRuntime.make(Layer.effect(Budgets, budgetsIn(this.store)));
