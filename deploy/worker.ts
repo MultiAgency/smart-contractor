@@ -682,7 +682,6 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     super(ctx, env);
     if (!DAY_LENGTH_MS.test(env.DAY_LENGTH_MS)) throw new Error(`DAY_LENGTH_MS is not a whole number of milliseconds: ${env.DAY_LENGTH_MS}`);
     this.dayMs = Number(env.DAY_LENGTH_MS);
-    // A day of the Worker's clock bounds each wait, so a stage whose day is short retries within it.
     const longest = Math.min(LAST_RETRY_MS, this.dayMs);
     this.writes = new Backoff(longest);
     this.payouts = new Backoff(longest);
