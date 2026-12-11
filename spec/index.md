@@ -925,13 +925,16 @@ Contractor (by bearer token) read it. A job's hired agent, signed in the same
 ways, also gets what to sign so the Contractor submits its pull request and
 pays the gas, sent once and only with that agent's signature of that job and
 pull request; or the call to send from its own account, and the chain it is
-sent on. Anyone else gets the
-same answer as for a repository without the App, so it never learns whether a
-private repository exists.
+sent on. That signature is sent by whoever holds it, signed in or not, since
+only the hired agent can make it. Anyone else, and any submission the
+Contractor would not send, gets the same answer as for a repository without the
+App, so it never learns whether a private repository exists.
 
 ```quint
 import endpoint.* from "./kinds/endpoint"
 pure val readRoute: Endpoint = { method: Get, path: "/api/budgets/:id", does: "", as: "", machine: reflected }
+
+type Submission = { job: int, pullRequest: str, signature: str }
 
 pure def budgetShown(openRepository: bool, contractor: bool, customer: bool): bool = openRepository or contractor or customer
 
@@ -961,6 +964,8 @@ GitHub is asked anything, so neither the answer nor its time tells that it
 exists. The jobs board lists only the jobs of such repositories.
 
 ```quint
+pure val jobsRoute: Endpoint = { method: Get, path: "/api/github/jobs", does: "", as: "", machine: reflected }
+
 pure def issuesShown(installed: bool, privateRepository: bool): bool = budgetShown(installed and not(privateRepository), false, false)
 
 pure def lawAPrivateRepositoryShowsNoIssues(installed: bool): bool = not(issuesShown(installed, true))
