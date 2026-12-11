@@ -177,6 +177,13 @@ export async function linkAccount(wallet: Wallet): Promise<void> {
   if (!linked.ok) throw await refusal(linked, "The link was refused");
 }
 
+export async function appInstalled(repository: Repository): Promise<boolean> {
+  const answer = await fetch(`/api/github/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`, { credentials: "same-origin" });
+  if (!answer.ok) throw await refusal(answer, "Whether the App is installed could not be read");
+  const { installed } = (await answer.json()) as { readonly installed?: unknown };
+  return installed === true;
+}
+
 export interface WorkPreview {
   readonly candidates: readonly { readonly source: string; readonly link: string; readonly title: string }[];
   readonly warnings: readonly string[];

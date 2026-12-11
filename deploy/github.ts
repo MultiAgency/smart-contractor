@@ -408,7 +408,7 @@ export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): 
   if (user === undefined) return refused("GitHub did not sign you in");
   const headers = new Headers({ location: returnPath(decoded(back)) });
   headers.append("set-cookie", setCookie(SESSION, await sessionOf(env, user, SESSION_MS), SESSION_MS / 1000));
-  headers.append("set-cookie", setCookie(STATE, "", 0));
+  headers.append("set-cookie", setCookie(STATE, `.${back}`, STATE_SECONDS));
   return new Response(null, { status: 302, headers });
 };
 

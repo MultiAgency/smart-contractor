@@ -3,7 +3,7 @@ import { Check, Coin, Icon, type IconName } from "./alive.tsx";
 import { useAccount } from "./account.ts";
 import { PageTitle } from "./app.tsx";
 import { config, explorer } from "./config.ts";
-import { type Repository, type WorkPreview, budgetId, checkoutSignIn, confirming, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
+import { type Repository, type WorkPreview, appInstalled, budgetId, checkoutSignIn, confirming, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
 import { type Read, openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
@@ -125,6 +125,36 @@ function BudgetId({ id }: { readonly id: string }) {
   );
 }
 
+// spec/index.md, "A preview is answered only to an admin of a repository the App is installed on, and changes nothing"
+function useInstalled(repo: Repository | undefined, login: string | undefined) {
+  const [checks, setChecks] = useState(0);
+  const key = repo === undefined ? "" : `${repo.owner}/${repo.name}`;
+  const installRead = useRead(repo === undefined ? undefined : () => appInstalled(repo), `installed:${key}:${checks}`);
+  const previewRead = useRead<WorkPreview | undefined>(repo === undefined || login === undefined ? undefined : () => workPreview(repo), `preview:${key}:${login}`);
+  const installed = (installRead?.kind === "found" && installRead.value) || (previewRead?.kind === "found" && previewRead.value !== undefined);
+  return { installed, previewRead, checking: installRead?.kind === "loading", check: () => setChecks((n) => n + 1) };
+}
+
+function InstallStep({ repo, state, current, checking, onCheck }: { readonly repo: Repository | undefined; readonly state: StepState; readonly current: boolean; readonly checking: boolean; readonly onCheck: () => void }) {
+  return (
+    <Row
+      n={1}
+      icon="setup"
+      title={`Install ${config.githubApp.name}`}
+      hint="Install our GitHub App on the repository before you pay: it is how you grant us the repository, and uninstalling it takes the repository back."
+      state={state}
+      current={current}
+      action={
+        <span className="flex flex-wrap gap-2">
+          <a className="action px-4 py-2" href={config.githubApp.install} target="_blank" rel="noreferrer">Install <span aria-hidden="true" className="nudge">→</span></a>
+          {repo !== undefined && <button type="button" className="ghost px-4 py-2" onClick={onCheck} disabled={checking}>Check again</button>}
+        </span>
+      }
+      outcome={repo === undefined ? undefined : `Installed on ${repo.owner}/${repo.name}.`}
+    />
+  );
+}
+
 export function Setup() {
   const { repository, setRepository, repo, wallet, connecting, connect } = useAccount();
   const [budget, setBudget] = useState("100");
@@ -144,6 +174,7 @@ export function Setup() {
   const [today] = useState(() => new Date());
   const owner = repo?.owner;
   const name = repo?.name;
+  const { previewRead, ...install } = useInstalled(repo, retaining.kind === "done" ? undefined : github?.login);
   const id = repo === undefined ? undefined : budgetId(repo, today);
   const amount = Number(budget);
   const amountValid = Number.isFinite(amount) && amount > 0;
@@ -235,14 +266,13 @@ export function Setup() {
     }
   };
 
-  const preview = useRead<WorkPreview | undefined>(repo === undefined || !github ? undefined : () => workPreview(repo), `preview:${repo?.owner}/${repo?.name}`);
   const linked = wallet !== undefined && github?.account === wallet.account;
   const retainState = retaining.kind !== "done" && wallet === undefined ? waiting : retaining;
   const linkState: StepState = retaining.kind !== "done" || wallet === undefined ? waiting : linked ? { kind: "done", transactions: [] } : linking.kind === "done" ? ready : linking;
   const fundState = retaining.kind === "done" && linked ? funding : waiting;
   const reviewState: StepState = funding.kind !== "done" ? waiting : approved !== undefined && approved > 0 ? { kind: "done", transactions: [] } : ready;
   const finished = retaining.kind === "done" && funding.kind === "done" && repo !== undefined;
-  const installState: StepState = preview?.kind === "found" && preview.value !== undefined ? { kind: "done", transactions: [] } : ready;
+  const installState: StepState = install.installed || retaining.kind === "done" ? { kind: "done", transactions: [] } : ready;
   const steps = [installState, connecting, retainState, linkState, fundState, reviewState];
   const done = steps.filter((step) => step.kind === "done").length;
   const current = steps.findIndex((step) => step.kind !== "done");
@@ -284,15 +314,7 @@ export function Setup() {
           {short !== undefined && wallet !== undefined && <p className="text-sm text-destructive" role="alert">Your wallet is <Money usdc={short} /> USDC short of what's due now.</p>}
         </section>
         <ol className="flex flex-col divide-y divide-border rounded-2xl border border-border bg-card" aria-label="Setup checklist">
-          <Row
-            n={1}
-            icon="setup"
-            title={`Install ${config.githubApp.name}`}
-            hint="Install our GitHub App on the repository before you pay: it is how you grant us the repository, and uninstalling it takes the repository back."
-            state={installState}
-            current={current === 0}
-            action={<a className="action px-4 py-2" href={config.githubApp.install} target="_blank" rel="noreferrer">Install <span aria-hidden="true" className="nudge">→</span></a>}
-          />
+          <InstallStep repo={repo} state={installState} current={current === 0} checking={install.checking} onCheck={install.check} />
           <Row
             n={2}
             icon="wallet"
@@ -308,7 +330,7 @@ export function Setup() {
               </span>
             )}
           />
-          {repo !== undefined && github !== undefined && retaining.kind !== "done" && (github === null ? <li className="px-5 py-4 text-sm text-muted-foreground"><a className="underline underline-offset-4" href={checkoutSignIn}>Sign in with GitHub</a> as an admin of {repo.owner}/{repo.name} to see the work the Contractor would propose before you pay.</li> : <Preview key={`${repo.owner}/${repo.name}`} repo={repo} read={preview} />)}
+          {repo !== undefined && github !== undefined && retaining.kind !== "done" && (github === null ? <li className="px-5 py-4 text-sm text-muted-foreground"><a className="underline underline-offset-4" href={checkoutSignIn}>Sign in with GitHub</a> as an admin of {repo.owner}/{repo.name} to see the work the Contractor would propose before you pay.</li> : <Preview repo={repo} read={previewRead} />)}
           <Row
             n={3}
             icon="coin"
