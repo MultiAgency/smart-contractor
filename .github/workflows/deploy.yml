@@ -63,6 +63,7 @@ jobs:
       VITE_BOOKS_ADDRESS: ${{ vars.BOOKS_ADDRESS }}
       VITE_RETIRED_CLIENT_ACCOUNTS: ${{ vars.RETIRED_CLIENT_ACCOUNTS }}
       VITE_MULTIAGENCY_ACCOUNT: ${{ vars.CONTRACTOR_ACCOUNT }}
+      VITE_PRIVY_APP_ID: ${{ vars.PRIVY_APP_ID }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1,7 +1,8 @@
 import { Suspense, use, useState } from "react";
 import { config, explorer } from "./config.ts";
 import { githubLink, githubSignIn, linkAccount } from "./contractor.ts";
-import type { Wallet } from "./wallet.ts";
+import { useWallet } from "./wallets.ts";
+import { WalletProvider } from "./wallet-provider.tsx";
 import { errorText } from "./errors.ts";
 import { Button, Shell, Step, type StepState, Steps } from "./ui.tsx";
 
@@ -9,20 +10,8 @@ const session = githubLink().then((found) => found?.login);
 
 function LinkAccount() {
   const login = use(session);
-  const [wallet, setWallet] = useState<Wallet>();
-  const [connecting, setConnecting] = useState<StepState>({ kind: "ready" });
+  const { wallet, connecting, connect } = useWallet();
   const [linking, setLinking] = useState<StepState>({ kind: "ready" });
-
-  const connect = async () => {
-    setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
-    try {
-      const { connectWallet } = await import("./wallet.ts");
-      setWallet(await connectWallet());
-      setConnecting({ kind: "done", transactions: [] });
-    } catch (error) {
-      setConnecting({ kind: "failed", error: errorText(error), transactions: [] });
-    }
-  };
 
   const link = async () => {
     if (wallet === undefined) return;
@@ -52,7 +41,7 @@ function LinkAccount() {
           </a>
         )}
       >
-        <Button onClick={() => void connect()} disabled={connecting.kind === "busy"}>Connect wallet</Button>
+        <Button onClick={connect} disabled={connecting.kind === "busy"}>Connect wallet</Button>
       </Step>
       <Step
         n={3}
@@ -77,7 +66,9 @@ export function LinkPage() {
         </div>
         <div className="rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10">
           <Suspense fallback={<p className="text-muted-foreground" role="status">Checking your GitHub sign-in…</p>}>
-            <LinkAccount />
+            <WalletProvider>
+              <LinkAccount />
+            </WalletProvider>
           </Suspense>
         </div>
       </main>
