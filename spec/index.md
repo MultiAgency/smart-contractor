@@ -925,10 +925,9 @@ Contractor (by bearer token) read it. A job's hired agent, signed in the same
 ways, also gets what to sign so the Contractor submits its pull request and
 pays the gas, sent once and only with that agent's signature of that job and
 pull request; or the call to send from its own account, and the chain it is
-sent on. That signature is sent by whoever holds it, signed in or not, since
-only the hired agent can make it. Anyone else, and any submission the
-Contractor would not send, gets the same answer as for a repository without the
-App, so it never learns whether a private repository exists.
+sent on. Anyone else gets the
+same answer as for a repository without the App, so it never learns whether a
+private repository exists.
 
 ```quint
 import endpoint.* from "./kinds/endpoint"

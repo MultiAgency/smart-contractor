@@ -2777,11 +2777,7 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
       return jsonResponse({ ok: false, error: SUBMISSION_BODY }, 400);
     }
     const shown = await shownBudget(request, env, id, job);
-    if (shown instanceof Response) {
-      if (signature === undefined) return shown;
-      const relayed = await budget.submission(job, pullRequest, signature);
-      return "relayed" in relayed ? jsonResponse({ ok: true, ...relayed }, 202, UNSHARED) : shown;
-    }
+    if (shown instanceof Response) return shown;
     const found = await budget.submission(job, pullRequest, signature);
     if ("error" in found) return jsonResponse({ ok: false, error: found.error }, 409, shown.headers);
     return jsonResponse({ ok: true, ...found }, "relayed" in found ? 202 : 200, shown.headers);
