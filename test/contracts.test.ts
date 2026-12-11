@@ -5,12 +5,12 @@ import { Common, Hardfork, Mainnet } from "@ethereumjs/common";
 import { createEVM } from "@ethereumjs/evm";
 import { bytesToHex, createAddressFromString, hexToBytes } from "@ethereumjs/util";
 import { authorizationTypes, isEIP3009Payload } from "@x402/evm";
-import { AbiCoder, Interface, Wallet, getAddress, sha256, toUtf8Bytes, verifyTypedData } from "ethers";
+import { AbiCoder, Interface, Wallet, getAddress, keccak256, sha256, toUtf8Bytes, verifyTypedData } from "ethers";
 import { describe, expect, it, vi } from "vitest";
 import { logRange, maxScanBlocks, maxScanRequests } from "../gen/index.ts";
 import { rpc } from "../src/chain/rpc.ts";
 import { compile } from "../src/chain/solidity.ts";
-import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, STOP_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, expiredAtOf, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, stopCall, submitData, weekEnd } from "../src/chain/calls.ts";
+import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, STOP_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, expiredAtOf, fundData, fundingSigner, fundingTyped, fundingNonce, type FundingAuthorization, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, stopCall, submitData, weekEnd } from "../src/chain/calls.ts";
 import { LOGGED, budgetPage, replayed, repositoryOfBudget } from "../web/books.ts";
 import { type Sent, replay } from "../src/ledger.ts";
 import { Backoff } from "../src/backoff.ts";
@@ -37,8 +37,10 @@ const GRACE_SECONDS = 3 * day;
 const usdc = (amount: number) => BigInt(Math.round(amount * 1_000_000));
 const caps = { perJob: usdc(100), perDay: usdc(250) };
 const zero = "0x" + "00".repeat(20);
-const people = { deployer: "0x" + "d0".repeat(20), contractor: "0x" + "c0".repeat(20), owner: "0x" + "0e".repeat(20), next: "0x" + "ee".repeat(20), ana: "0x" + "a1".repeat(20), bob: "0x" + "b2".repeat(20), eve: "0x" + "e5".repeat(20), ben: "0x" + "be".repeat(20), cat: "0x" + "ca".repeat(20) };
+const keys = { ana: new Wallet(`0x${"a1".repeat(32)}`), bob: new Wallet(`0x${"b2".repeat(32)}`), eve: new Wallet(`0x${"e5".repeat(32)}`) };
+const people = { deployer: "0x" + "d0".repeat(20), contractor: "0x" + "c0".repeat(20), owner: "0x" + "0e".repeat(20), next: "0x" + "ee".repeat(20), ana: keys.ana.address.toLowerCase(), bob: keys.bob.address.toLowerCase(), eve: keys.eve.address.toLowerCase(), ben: "0x" + "be".repeat(20), cat: "0x" + "ca".repeat(20) };
 type Person = keyof typeof people;
+type Funder = keyof typeof keys;
 const budgetOf = (id: string) => sha256(toUtf8Bytes(id));
 const deliverable = sha256(toUtf8Bytes("https://github.com/o/r/pull/1 abc123"));
 const evidence = sha256(toUtf8Bytes("https://github.com/o/r/pull/1 abc123 2026-12-05T12:00:00Z"));
@@ -77,8 +79,8 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
   const account = await deploy(people.contractor, compiled.ClientAccount.bytecode, coder.encode(["address", "address", "address", "address", "uint64", "uint64"], accountArgs));
   if (account === undefined) throw new Error("ClientAccount did not deploy");
 
-  const send = async (abi: Interface, to: string, as: string, method: string, values: readonly unknown[]): Promise<Outcome> => {
-    const result = await run(as in people ? people[as as Person] : as, to, abi.encodeFunctionData(method, values));
+  const sendData = async (to: string, as: string, data: string, decode: (answer: string) => readonly unknown[] = () => []): Promise<Outcome> => {
+    const result = await run(as in people ? people[as as Person] : as, to, data);
     const answer = bytesToHex(result.execResult.returnValue);
     if (result.execResult.exceptionError !== undefined) return { ok: false, error: errorName(answer) };
     const events = (result.execResult.logs ?? []).flatMap(([address, topics, data]): Log[] => {
@@ -87,8 +89,10 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
       const log = parser?.parseLog({ topics: topics.map(bytesToHex), data: bytesToHex(data) });
       return contract === undefined || log == null ? [] : [{ contract, name: log.name, args: Object.fromEntries(log.fragment.inputs.map((input, i) => [input.name, log.args[i]])) }];
     });
-    return { ok: true, result: [...abi.decodeFunctionResult(method, answer)], events };
+    return { ok: true, result: decode(answer), events };
   };
+  const send = async (abi: Interface, to: string, as: string, method: string, values: readonly unknown[]) =>
+    sendData(to, as, abi.encodeFunctionData(method, values), (answer) => [...abi.decodeFunctionResult(method, answer)]);
   const view = async (abi: Interface, to: string, method: string, values: readonly unknown[] = []) => {
     const outcome = await send(abi, to, "deployer", method, values);
     if (!outcome.ok) throw new Error(`${method} reverted: ${outcome.error}`);
@@ -114,6 +118,22 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
     const j = found as { id: bigint; client: string; provider: string; evaluator: string; description: string; budget: bigint; expiredAt: bigint; status: bigint; hook: string };
     return { id: j.id, client: j.client, provider: j.provider, evaluator: j.evaluator, description: j.description, budget: j.budget, expiredAt: j.expiredAt, status: Number(j.status), hook: j.hook };
   };
+  const authorization = (as: Funder, id: string, amount: bigint, periodEnd: number): FundingAuthorization => ({
+    usdc: { address: token.toLowerCase(), name: "USDC", version: "2" },
+    chainId: 1,
+    account: account.toLowerCase(),
+    customer: people[as],
+    budgetKey: budgetOf(id).slice(2),
+    units: amount,
+    periodEnd,
+    validAfter: now - 600,
+  });
+  const authorize = (as: Funder, id: string, amount: bigint, periodEnd: number, signer: Funder = as) => {
+    const { domain, types: { ReceiveWithAuthorization }, message } = fundingTyped(authorization(as, id, amount, periodEnd));
+    return keys[signer].signTypedData(domain, { ReceiveWithAuthorization: [...ReceiveWithAuthorization] }, message);
+  };
+  const fundSigned = (as: Funder, id: string, amount: bigint, periodEnd: number, signature: string, relayer: Person = "contractor") =>
+    sendData(account, relayer, fundData(authorization(as, id, amount, periodEnd), signature));
   const jobIdOf = async (customer: Person, id: string, number: number) => (await job(customer, id, number)).jobId;
 
   return {
@@ -137,10 +157,11 @@ const world = async (config: { perJob?: bigint; perDay?: bigint } = {}) => {
     job,
     onChain,
     usdc: (as: string, method: string, ...values: unknown[]) => send(usdcAbi, token, as, method, values),
-    fund: async (as: Person, id: string, amount: bigint, periodEnd: number) => {
+    authorize,
+    fundSigned,
+    fund: async (as: Funder, id: string, amount: bigint, periodEnd: number) => {
       await send(usdcAbi, token, as, "mint", [people[as], amount]);
-      await send(usdcAbi, token, as, "approve", [account, amount]);
-      return call(as, "fund", budgetOf(id), amount, periodEnd);
+      return fundSigned(as, id, amount, periodEnd, await authorize(as, id, amount, periodEnd));
     },
     commit: (customer: Person, id: string, number: number, agent: Person, fee: bigint, deadline: number, as: Person = "contractor") =>
       call(as, "commit", people[customer], budgetOf(id), number, people[agent], fee, deadline, issue),
@@ -295,7 +316,7 @@ describe('The job kernel follows ERC-8183 (spec/index.md, "Story: Trust the mone
 });
 
 describe('The client account holds a budget (spec/index.md, "Story: Fund a budget")', () => {
-  it("pulls what the customer approved, keys it by funder and hash, and says so in an event", async () => {
+  it("takes what the customer authorized, relayed by anyone, keys it by funder and hash, and says so in an event", async () => {
     const w = await world();
     const periodEnd = w.weekEnd;
     const outcome = await w.fund("ana", id, usdc(300), periodEnd);
@@ -304,14 +325,23 @@ describe('The client account holds a budget (spec/index.md, "Story: Fund a budge
     expect([await w.balance("ana"), await w.balance("account")]).toEqual([0n, usdc(300)]);
   });
 
-  it("is funded once per funder, a positive amount, for a period that ends after now, from an allowance that covers it", async () => {
+  it("is funded once per funder, a positive amount, for a period that ends after now, from the funder's own authorization of that budget and period", async () => {
     const w = await world();
     const end = w.weekEnd;
-    expect(await w.fund("ana", id, 0n, end)).toEqual(refused("ZeroAmount"));
-    expect(await w.fund("ana", id, usdc(1), w.now)).toEqual(refused("PeriodOver"));
-    expect(await w.fund("ana", id, usdc(1), end - week)).toEqual(refused("PeriodOver"));
+    const unsigned = (amount: bigint, periodEnd: number) => w.call("contractor", "fundWithAuthorization", people.ana, budgetOf(id), amount, periodEnd, 0, end, `0x${"00".repeat(65)}`);
+    expect(await unsigned(0n, end)).toEqual(refused("ZeroAmount"));
+    expect(await unsigned(usdc(1), w.now)).toEqual(refused("PeriodOver"));
+    expect(await unsigned(usdc(1), end - week)).toEqual(refused("PeriodOver"));
+    expect(await unsigned(usdc(1), end)).toEqual(refused("TransferFailed"));
+    expect(await w.fundSigned("bob", id, usdc(10), end, await w.authorize("bob", id, usdc(10), end))).toEqual(refused("TransferFailed"));
     await w.usdc("bob", "mint", people.bob, usdc(10));
-    expect(await w.call("bob", "fund", budgetOf(id), usdc(10), end)).toEqual(refused("TransferFailed"));
+    expect(await w.fundSigned("bob", id, usdc(10), end, await w.authorize("bob", id, usdc(10), end, "eve"))).toEqual(refused("TransferFailed"));
+    expect(await w.fundSigned("bob", id, usdc(10), end, await w.authorize("bob", "another", usdc(10), end))).toEqual(refused("TransferFailed"));
+    expect(await w.fundSigned("bob", id, usdc(10), end, await w.authorize("bob", id, usdc(10), end + week))).toEqual(refused("TransferFailed"));
+    expect(await w.fundSigned("bob", id, usdc(10), end, await w.authorize("bob", id, usdc(9), end))).toEqual(refused("TransferFailed"));
+    const bobs = await w.authorize("bob", id, usdc(10), end);
+    expect(await w.fundSigned("bob", id, usdc(10), end, bobs, "eve")).toMatchObject({ ok: true, events: [{ name: "Funded", args: { customer: getAddress(people.bob) } }] });
+    expect(await w.fundSigned("bob", id, usdc(10), end, bobs)).toEqual(refused("AlreadyFunded"));
     expect(await w.fund("ana", id, usdc(5), end)).toMatchObject({ ok: true });
     expect(await w.fund("ana", id, usdc(5), end)).toEqual(refused("AlreadyFunded"));
   });
@@ -686,25 +716,37 @@ const USDC = `0x${"05".repeat(20)}`;
 const STRANGER = `0x${"66".repeat(20)}`;
 const BUDGET_KEY = "ab".repeat(32);
 const NOW = 1_800_000_000;
-const signable = () => fundingCalls({ usdc: USDC, account: ACCOUNT, budgetKey: BUDGET_KEY, units: 5_000_000n, periodEnd: NOW + 86_400 });
-const expected = { usdc: USDC, account: ACCOUNT, budgetKey: BUDGET_KEY, units: 5_000_000n };
+const customerKey = new Wallet(`0x${"c1".repeat(32)}`);
+const signable: FundingAuthorization = {
+  usdc: { address: USDC, name: "USDC", version: "2" },
+  chainId: 84532,
+  account: ACCOUNT,
+  customer: customerKey.address.toLowerCase(),
+  budgetKey: BUDGET_KEY,
+  units: 5_000_000n,
+  periodEnd: NOW + 86_400,
+  validAfter: NOW - 600,
+};
+const signedBy = (signer: Wallet, funding: FundingAuthorization) => {
+  const { domain, types: { ReceiveWithAuthorization }, message } = fundingTyped(funding);
+  return signer.signTypedData(domain, { ReceiveWithAuthorization: [...ReceiveWithAuthorization] }, message);
+};
 
 describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a budget")', () => {
   const accountAbi = new Interface([
-    "function fund(bytes32 budgetKey, uint64 amount, uint64 periodEnd)",
+    "function fundWithAuthorization(address customer, bytes32 budgetKey, uint64 amount, uint64 periodEnd, uint256 validAfter, uint256 validBefore, bytes signature)",
     "function commit(address customer, bytes32 budgetKey, uint32 job, address agent, uint64 fee, uint64 deadline, string description)",
     "function complete(address customer, bytes32 budgetKey, uint32 job, bytes32 reason)",
     "function settle(address customer, bytes32 budgetKey, uint32 job)",
     "function submit(uint256 jobId, bytes32 deliverable, bytes optParams)",
     "function jobs(address customer, bytes32 budgetKey, uint32 job) view returns (uint256 jobId, uint8 status, uint64 fee)",
     "function getJob(uint256 jobId) view returns ((uint256 id, address client, address provider, address evaluator, string description, uint256 budget, uint256 expiredAt, uint8 status, address hook))",
-    "function approve(address spender, uint256 amount)",
   ]);
 
-  it("encodes the approval, the funding, the commit, the ERC-8183 submit and complete, and the job views as the contracts' ABIs do", () => {
-    const [approve, fund] = signable();
-    expect(approve).toMatchObject({ to: USDC, data: accountAbi.encodeFunctionData("approve", [ACCOUNT, 5_000_000n]) });
-    expect(fund).toMatchObject({ to: ACCOUNT, data: accountAbi.encodeFunctionData("fund", [`0x${BUDGET_KEY}`, 5_000_000n, NOW + 86_400]) });
+  it("encodes the signed funding, the commit, the ERC-8183 submit and complete, and the job views as the contracts' ABIs do", () => {
+    const signature = `0x${"5a".repeat(65)}`;
+    expect(fundData(signable, signature)).toBe(accountAbi.encodeFunctionData("fundWithAuthorization", [signable.customer, `0x${BUDGET_KEY}`, 5_000_000n, NOW + 86_400, NOW - 600, NOW + 86_400, signature]));
+    expect(`0x${fundingNonce(ACCOUNT, BUDGET_KEY, NOW + 86_400)}`).toBe(keccak256(AbiCoder.defaultAbiCoder().encode(["address", "bytes32", "uint64"], [ACCOUNT, `0x${BUDGET_KEY}`, NOW + 86_400])));
     const agent = `0x${"77".repeat(20)}`;
     const customer = `0x${"c1".repeat(20)}`;
     for (const description of ["", "Smart Contractor budget acme-app-2026-49 job 3", "x".repeat(32), "é".repeat(40)]) {
@@ -722,37 +764,25 @@ describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a bud
     expect(accountSettledOf("0x")).toBeUndefined();
   });
 
-  it("signs the approval and the funding exactly as the customer entered them", () => {
-    expect(fundingRefusal(signable(), expected, NOW)).toBeUndefined();
+  it("asks the customer to authorize the client account to receive exactly the amount entered, for this budget and period, until the period ends", async () => {
+    const typed = fundingTyped(signable);
+    expect(typed.domain).toEqual({ name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC });
+    expect(typed.message).toEqual({ from: signable.customer, to: ACCOUNT, value: "5000000", validAfter: String(NOW - 600), validBefore: String(NOW + 86_400), nonce: `0x${fundingNonce(ACCOUNT, BUDGET_KEY, NOW + 86_400)}` });
+    expect(fundingSigner(typed, await signedBy(customerKey, signable))).toBe(signable.customer);
   });
 
-  it("refuses an approval to another spender, a larger amount, an unknown function, another budget and a period already over, and signs nothing", () => {
-    const [approve, fund] = signable();
-    const stranger = { ...approve, data: approve.data.replace(ACCOUNT.slice(2), STRANGER.slice(2)) };
-    const larger = fundingCalls({ usdc: USDC, account: ACCOUNT, budgetKey: BUDGET_KEY, units: 50_000_000n, periodEnd: NOW + 86_400 });
-    const unknown = { ...approve, data: `0xa9059cbb${approve.data.slice(10)}` };
-    const otherBudget = fundingCalls({ usdc: USDC, account: ACCOUNT, budgetKey: "cd".repeat(32), units: 5_000_000n, periodEnd: NOW + 86_400 });
-    const over = fundingCalls({ usdc: USDC, account: ACCOUNT, budgetKey: BUDGET_KEY, units: 5_000_000n, periodEnd: NOW });
-    const refusals = [
-      fundingRefusal([stranger, fund], expected, NOW),
-      fundingRefusal(larger, expected, NOW),
-      fundingRefusal([unknown, fund], expected, NOW),
-      fundingRefusal([approve, { ...fund, to: STRANGER }], expected, NOW),
-      fundingRefusal(otherBudget, expected, NOW),
-      fundingRefusal(over, expected, NOW),
-      fundingRefusal([approve], expected, NOW),
-      fundingRefusal([fund, approve], expected, NOW),
+  it("finds no customer's signature on another signer's, another budget's, amount's or period's authorization, or a malformed one, and refuses to build one that names no addresses", async () => {
+    const good = await signedBy(customerKey, signable);
+    const signers = [
+      fundingSigner(fundingTyped(signable), await signedBy(new Wallet(`0x${"c2".repeat(32)}`), signable)),
+      fundingSigner(fundingTyped({ ...signable, budgetKey: "cd".repeat(32) }), good),
+      fundingSigner(fundingTyped({ ...signable, units: 50_000_000n }), good),
+      fundingSigner(fundingTyped({ ...signable, periodEnd: NOW + 2 * 86_400 }), good),
+      fundingSigner(fundingTyped(signable), good.slice(0, -2)),
     ];
-    expect(refusals).toEqual([
-      `the approval names spender ${STRANGER}, not the client account ${ACCOUNT}`,
-      "the approval is for 50000000 units, not the 5000000 entered",
-      "Approve USDC calls a function the Contractor never asks a customer to sign",
-      `the second call must be the client account's fund, not fund on ${STRANGER}`,
-      "the funding names another budget",
-      "the funding's period is already over",
-      "expected two calls, the approval and the funding, not 1",
-      `the first call must be USDC's approve, not fund on ${ACCOUNT}`,
-    ]);
+    expect(signers.map((signer) => signer === signable.customer)).toEqual([false, false, false, false, false]);
+    expect(() => fundingTyped({ ...signable, account: STRANGER.slice(0, 10) })).toThrow("not addresses");
+    expect(() => fundingTyped({ ...signable, validAfter: NOW + 86_400 })).toThrow("valid from before the period ends");
   });
 
   it("funds a budget until the end of the ISO week its id names", () => {
