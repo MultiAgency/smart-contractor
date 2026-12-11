@@ -73,7 +73,7 @@
     "typescript-eslint": "^8.74.0",
     "vibelang": "0.0.13",
     "vibelang-vite": "0.0.13",
-    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.3/vibestack-0.4.3.tgz",
     "viem": "2.58.10",
     "vite": "8.3.5",
     "vitest": "5.1.0"
