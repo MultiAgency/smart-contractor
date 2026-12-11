@@ -325,7 +325,7 @@ const revertTitle = (key: string): string => `A client account call reverted for
 
 const revertAlert = (key: string, job: number, step: AccountStep, transaction: string): Alert => ({
   title: revertTitle(key),
-  body: `The client account reverted the ${step} call for job ${job} of budget \`${key}\`, transaction \`${transaction}\`. It is tried anew the next UTC day. Look the transaction up on the chain's explorer: the day's hire cap, the job's expiry, or a Contractor address replaced on the client account can each refuse it.`,
+  body: `The client account reverted the ${step} call${job > 0 ? ` for job ${job}` : ""} of budget \`${key}\`, transaction \`${transaction}\`. It is tried anew the next UTC day. Look the transaction up on the chain's explorer: the day's hire cap, the job's expiry, or a Contractor address replaced on the client account can each refuse it.`,
 });
 
 const operatorAlert = (operator: string, balance: bigint, costliest: bigint): Alert => ({
@@ -380,6 +380,12 @@ type AccountStep = (typeof ACCOUNT_STEPS)[number];
 type AccountCallState = "sent" | "done" | "reverted";
 const ACCOUNT_CALL_STATES: readonly AccountCallState[] = ["sent", "done", "reverted"];
 const DAY_MS = 86_400_000;
+interface AccountFunding {
+  readonly job: number;
+  readonly funder: string;
+  readonly account: string;
+  readonly periodEnd: number;
+}
 const GRACE_MS = 3 * DAY_MS;
 const STOP_CHECKS_A_DAY = 96;
 const STOP_RETRIES_A_DAY = 1440;
@@ -407,6 +413,7 @@ const BUDGET_TABLES = [
   "CREATE TABLE IF NOT EXISTS fundings (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS stops (transaction_id TEXT PRIMARY KEY, answer TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS escrow_period (id INTEGER PRIMARY KEY CHECK (id = 0), period_end INTEGER NOT NULL, funder TEXT NOT NULL, account TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS refused_fundings (seq INTEGER PRIMARY KEY AUTOINCREMENT, funder TEXT NOT NULL, account TEXT NOT NULL, period_end INTEGER NOT NULL, UNIQUE (funder, account))",
   "CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, settled_ms INTEGER, PRIMARY KEY (job, step))",
   "CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS submissions (job INTEGER PRIMARY KEY, deliverable TEXT NOT NULL, signature TEXT NOT NULL)",
@@ -478,6 +485,19 @@ class BudgetStore implements Logs, Outbox {
 
   fundedUntil(periodEnd: number, funder: string, account: string): void {
     this.storage.sql.exec("INSERT INTO escrow_period (id, period_end, funder, account) VALUES (0, ?, ?, ?) ON CONFLICT DO NOTHING", periodEnd, funder, account);
+    this.storage.sql.exec("DELETE FROM refused_fundings WHERE funder = ? AND account = ?", funder, account);
+  }
+
+  refusedFunding(periodEnd: number, funder: string, account: string): void {
+    if (this.accountFunder() === funder && this.accountContract() === account) return;
+    this.storage.sql.exec("INSERT INTO refused_fundings (funder, account, period_end) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", funder, account, periodEnd);
+  }
+
+  refusedFundings(): AccountFunding[] {
+    return this.storage.sql
+      .exec<{ seq: number; funder: string; account: string; period_end: number }>("SELECT seq, funder, account, period_end FROM refused_fundings ORDER BY seq")
+      .toArray()
+      .map((row) => ({ job: -row.seq, funder: row.funder, account: row.account, periodEnd: row.period_end }));
   }
 
   accountCall(job: number, step: AccountStep): { readonly signed: SignedCall; readonly state: AccountCallState; readonly settled: number } | undefined {
@@ -871,7 +891,11 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       for (const job of this.toSettle(budget)) {
         if ((await this.settleInAccount(writer, job)) === false) unpaid += 1;
       }
-      if (this.toRefund(budget) && (await this.refundInAccount(writer)) === false) unpaid += 1;
+      const funded = this.funded();
+      if (this.toRefund(budget) && funded !== undefined && (await this.refundInAccount(writer, funded)) === false) unpaid += 1;
+      for (const refused of this.refusedDue()) {
+        if ((await this.refundInAccount(writer, refused)) === false) unpaid += 1;
+      }
     }
     if (unpaid === 0) this.payouts.succeeded();
     else this.payouts.failed();
@@ -1036,8 +1060,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return budget.status === "Ended" && this.store.accountFunder() !== undefined && periodEnd !== undefined && Date.now() > periodEnd * 1000 && this.accountDue(REFUND, "refund");
   }
 
-  private account(): AccountAt | undefined {
-    const kept = this.store.accountContract();
+  private account(kept = this.store.accountContract()): AccountAt | undefined {
     if (kept === undefined || this.reader === undefined) return undefined;
     const at = this.reader.known.find(({ address }) => address === kept);
     if (at === undefined) this.trouble("account", { account: kept, failure: "the budget's client account is not configured, current or retired" });
@@ -1063,16 +1086,34 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     });
   }
 
-  private async refundInAccount(writer: AccountWriter): Promise<boolean | "parked"> {
-    const customer = this.store.accountFunder();
-    const at = this.account();
-    if (customer === undefined || at === undefined || this.reader === undefined) return false;
+  private funded(): AccountFunding | undefined {
+    const [funder, account, periodEnd] = [this.store.accountFunder(), this.store.accountContract(), this.store.accountPeriodEnd()];
+    return funder === undefined || account === undefined || periodEnd === undefined ? undefined : { job: REFUND, funder, account, periodEnd };
+  }
+
+  // spec/index.md, "Nobody has to ask for what is not spent"
+  private refusedDue(): AccountFunding[] {
+    return this.store.refusedFundings().filter(({ job, periodEnd }) => Date.now() > periodEnd * 1000 && this.accountDue(job, "refund"));
+  }
+
+  private refusedAt(): number | undefined {
+    if (this.writer === undefined) return undefined;
+    const tomorrow = (Math.floor(Date.now() / DAY_MS) + 1) * DAY_MS;
+    const at = this.store
+      .refusedFundings()
+      .filter(({ job }) => this.store.accountCall(job, "refund")?.state !== "done")
+      .map(({ job, periodEnd }) => (this.accountDue(job, "refund") ? Math.max(periodEnd * 1000 + 1, this.payouts.next()) : tomorrow));
+    return at.length === 0 ? undefined : Math.min(...at);
+  }
+
+  private async refundInAccount(writer: AccountWriter, { job, funder: customer, account, periodEnd }: AccountFunding): Promise<boolean | "parked"> {
+    const at = this.account(account);
+    if (at === undefined || this.reader === undefined) return false;
     const budgetKey = await this.key();
     const { reader } = this;
-    const periodEnd = BigInt(this.store.accountPeriodEnd() ?? Number.MAX_SAFE_INTEGER);
-    const refunded = await this.callAccount(writer, REFUND, "refund", async () => {
+    const refunded = await this.callAccount(writer, job, "refund", async () => {
       const now = await Effect.runPromiseExit(reader.now());
-      if (Exit.isFailure(now) || now.value <= periodEnd) return undefined;
+      if (Exit.isFailure(now) || now.value <= BigInt(periodEnd)) return undefined;
       return { label: "Smart Contractor refund uncommitted", to: at.address, data: refundUncommittedData(customer, budgetKey), gas: REFUND_GAS };
     });
     if (refunded !== "parked") return refunded !== undefined;
@@ -1082,10 +1123,10 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       return refunded;
     }
     if (held.value.status === ACCOUNT_ACTIVE) {
-      await this.refused(REFUND, "refund");
+      await this.refused(job, "refund");
       return refunded;
     }
-    this.store.settleAccountCall(REFUND, "refund", "done");
+    this.store.settleAccountCall(job, "refund", "done");
     return true;
   }
 
@@ -1375,8 +1416,9 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private async schedule(budget: Budget): Promise<void> {
     const holdAt = this.store.unconfirmed().length === 0 ? undefined : this.holds.next();
     const started = this.store.origin(budget.now) !== undefined;
-    if (!started && holdAt === undefined) return;
-    const due = [holdAt, ...(started ? [this.clockAt(budget), this.payAt(budget), this.writeAt(), this.boardAt(budget)] : [])].filter((at) => at !== undefined);
+    const refundAt = this.refusedAt();
+    if (!started && holdAt === undefined && refundAt === undefined) return;
+    const due = [holdAt, refundAt, ...(started ? [this.clockAt(budget), this.payAt(budget), this.writeAt(), this.boardAt(budget)] : [])].filter((at) => at !== undefined);
     if (due.length === 0) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(Math.min(...due));
     this.scheduled = true;
@@ -1428,14 +1470,15 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   async refunds(): Promise<{ readonly account?: string; readonly active?: boolean; readonly calls: readonly ContractCall[] } | undefined> {
     const customer = this.store.accountFunder();
     const { reader } = this;
-    if (customer === undefined || reader === undefined) return { calls: [] };
-    const at = this.account();
-    if (at === undefined) return { calls: [] };
+    const at = this.account(this.store.accountContract() ?? this.store.refusedFundings()[0]?.account);
+    if (reader === undefined || at === undefined) return { calls: [] };
+    const refused = this.store.refusedFundings().filter(({ account, job }) => account === at.address && this.store.accountCall(job, "refund")?.state !== "done");
     const key = await this.key();
     const budget = await this.current();
+    const now = Math.floor(Date.now() / 1000);
     const read = Effect.gen(function* () {
-      const held = yield* reader.budget(at, customer, key);
-      const jobs = yield* Effect.forEach(
+      const held = customer === undefined ? undefined : yield* reader.budget(at, customer, key);
+      const jobs = customer === undefined ? [] : yield* Effect.forEach(
         budget.hired.filter((job) => jobAt(budget, job).kind === "Build"),
         (job) =>
           Effect.gen(function* () {
@@ -1444,14 +1487,15 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
             return [{ job, ...(yield* reader.kernelJob(at, jobId)) }];
           }),
       );
-      return { held, jobs: jobs.flat() };
+      const strays = yield* Effect.forEach(refused, ({ funder }) => Effect.map(reader.budget(at, funder, key), (stray) => dueRefunds(at.address, funder, key, stray, [], now)));
+      return { held, calls: [...(customer === undefined || held === undefined ? [] : dueRefunds(at.address, customer, key, held, jobs.flat(), now)), ...strays.flat()] };
     });
     const found = await Effect.runPromiseExit(read);
     if (Exit.isFailure(found)) {
       this.trouble("account", { account: at.address, step: "refunds", failure: found.cause });
       return undefined;
     }
-    return { account: at.address, active: found.value.held.status === ACCOUNT_ACTIVE, calls: dueRefunds(at.address, customer, key, found.value.held, found.value.jobs, Math.floor(Date.now() / 1000)) };
+    return { account: at.address, active: found.value.held?.status === ACCOUNT_ACTIVE, calls: found.value.calls };
   }
 
   async read(id: string): Promise<BudgetSnapshot> {
@@ -1670,7 +1714,11 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       const origin = this.store.origin(budget.now);
       const periodEnd = this.periodEndDay(funding.periodEnd, origin ?? accepted);
       const outcome = await this.step(pathname, Effect.succeed({ amount: funding.cents, periodEnd }), funder(funding.funder));
-      if (outcome.status === 409) return { status: 409, body: { ok: false, error: tooLate(budget, funding.funder, funding.cents, funding.periodEnd, periodEnd) ?? outcome.error, ...(await this.shownTo(funder(funding.funder), id)) }, headers: {} };
+      if (outcome.status === 409) {
+        this.store.refusedFunding(funding.periodEnd, funding.funder, funding.account);
+        await this.schedule(budget);
+        return { status: 409, body: { ok: false, error: tooLate(budget, funding.funder, funding.cents, funding.periodEnd, periodEnd) ?? outcome.error, ...(await this.shownTo(funder(funding.funder), id)) }, headers: {} };
+      }
       if (outcome.status !== 200) throw new Error(`fund answered ${outcome.status}: ${outcome.error}`);
       if (origin === undefined) this.store.began(accepted);
       this.store.fundedUntil(funding.periodEnd, funding.funder, funding.account);
