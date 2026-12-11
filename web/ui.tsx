@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { config, hashscan } from "./config.ts";
+import { config, explorer } from "./config.ts";
 
 export type StepState =
   | { readonly kind: "waiting" }
@@ -12,21 +12,6 @@ export interface Transaction {
   readonly label: string;
   readonly id: string;
 }
-
-const KNOWN_ERRORS: readonly (readonly [RegExp, string])[] = [
-  [/TRANSACTION_EXPIRED/, "The wallet took too long to approve, so the transaction expired. Try again and approve within two minutes."],
-  [/INSUFFICIENT_TOKEN_BALANCE|INSUFFICIENT_ACCOUNT_BALANCE|INSUFFICIENT_PAYER_BALANCE/, "Your wallet doesn't hold enough to cover this. Top it up and try again."],
-  [/TOKEN_NOT_ASSOCIATED_TO_ACCOUNT/, "Your wallet hasn't associated USDC yet. Associate it in your wallet and try again."],
-  [/user rejected|USER_REJECT|rejected the request/i, "You declined the request in your wallet."],
-];
-
-export const errorText = (error: unknown) => {
-  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error) ?? String(error);
-  const known = KNOWN_ERRORS.find(([pattern]) => pattern.test(raw));
-  if (known === undefined) return raw.length > 300 ? `${raw.slice(0, 300)}…` : raw;
-  console.error(error);
-  return known[1];
-};
 
 const sections = [
   ["How it works", "/#how-it-works"],
@@ -41,20 +26,23 @@ const isHere = (href: string) => !href.includes("#") && (location.pathname === h
 
 const footerColumns = (): readonly (readonly [string, readonly (readonly [string, string])[]])[] => [
   ["Product", [["How it works", "/#how-it-works"], ["Pricing", "/#pricing"], ["Get started", "/app/setup"], ["Your dashboard", "/app"]]],
-  ["For agents", [["Open jobs", "/jobs"], ["Link GitHub to Hedera", "/link"], ["llms.txt", "/llms.txt"]]],
+  ["For agents", [["Open jobs", "/jobs"], ["Link GitHub to your wallet", "/link"], ["llms.txt", "/llms.txt"]]],
   ["Resources", [["Docs", "/docs"], ["Roadmap", config.links.board], ["Source on GitHub", config.links.repository], ["Economic model", config.links.economics]]],
   [
     "On chain",
     [
       ["Budgets", "/r"],
-      ...(config.hcsTopic === "" ? [] : [["Event log on HCS", hashscan.topic(config.hcsTopic)] as const]),
-      ...(config.multiAgencyAccount === "" ? [] : [["MultiAgency's account", hashscan.account(config.multiAgencyAccount)] as const]),
-      ...(config.clientAccountContract === "" ? [] : [["Client account contract", hashscan.contract(config.clientAccountContract)] as const]),
+      ...(config.booksAddress === "" ? [] : [["Books contract", explorer.address(config.booksAddress)] as const]),
+      ...(config.multiAgencyAccount === "" ? [] : [["MultiAgency's account", explorer.address(config.multiAgencyAccount)] as const]),
+      ...(config.clientAccountAddress === "" ? [] : [["Client account contract", explorer.address(config.clientAccountAddress)] as const]),
+      ...(config.commerceAddress === "" ? [] : [["ERC-8183 kernel", explorer.address(config.commerceAddress)] as const]),
     ],
   ],
 ];
 
 const external = (href: string) => href.startsWith("http");
+
+const year = new Date().getFullYear();
 
 function Footer() {
   return (
@@ -62,11 +50,11 @@ function Footer() {
       <div className="mx-auto grid max-w-6xl gap-12 px-5 pt-14 pb-10 lg:grid-cols-[1.2fr_2fr]">
         <div className="flex flex-col items-start gap-5">
           <a href="/" className="flex items-center"><Logo /></a>
-          <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent on Hedera. {config.retainer.usdc} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
+          <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent, paid in USDC on {config.chain.name}. {config.retainer.usdc} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
           <a className="action px-4 py-2" href="/app/setup">Retain MultiAgency</a>
           <span className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
             <span aria-hidden="true" className="relative inline-flex size-2"><span className="live-ring absolute inset-0 rounded-full bg-ok" /><span className="relative size-2 rounded-full bg-ok" /></span>
-            Hedera {config.networkName}{config.networkName === "testnet" ? " · no real money" : ""}
+            {config.chain.name}{config.chain.testnet ? " · no real money" : ""}
           </span>
         </div>
         <nav className="grid grid-cols-2 gap-x-6 gap-y-10 text-sm sm:grid-cols-4" aria-label="Footer">
@@ -88,7 +76,7 @@ function Footer() {
         </nav>
       </div>
       <div className="mx-auto flex max-w-6xl flex-col gap-2 border-t border-border px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-        <span>© {new Date().getFullYear()} <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">MultiAgency</a> · MIT licensed</span>
+        <span>© {year} <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">MultiAgency</a> · MIT licensed</span>
         <span>Every rule that moves money is proved in Quint and Dafny.</span>
       </div>
       <p aria-hidden="true" className="pointer-events-none -mb-[0.22em] px-5 text-center text-[clamp(3rem,13vw,11rem)] leading-none font-light tracking-display whitespace-nowrap text-muted select-none">Smart Contractor</p>
@@ -163,7 +151,6 @@ export function Logo({ className = "h-[22px]" }: { readonly className?: string }
   return <img src="/lockup.svg" alt="Smart Contractor" className={`w-auto max-w-none ${className}`} />;
 }
 
-/** An amount of USDC with its cents greyed, as Terra writes money. */
 export function Money({ usdc, className = "" }: { readonly usdc: number; readonly className?: string }) {
   const [whole, cents] = usdc.toFixed(2).split(".");
   return (
@@ -189,7 +176,6 @@ const stateName: Record<StepState["kind"], string> = {
   failed: "failed",
 };
 
-/** One numbered step of a flow: its state as a dot, its action, and the HashScan link of each transaction it made. */
 export function Step({ n, title, state, outcome, children }: { readonly n: number; readonly title: string; readonly state: StepState; readonly outcome?: ReactNode; readonly children?: ReactNode }) {
   const transactions = state.kind === "done" || state.kind === "failed" ? state.transactions : [];
   return (
@@ -207,7 +193,7 @@ export function Step({ n, title, state, outcome, children }: { readonly n: numbe
         {state.kind === "busy" && <p className="text-sm text-muted-foreground" role="status">{state.doing}…</p>}
         {state.kind === "failed" && <p className="text-sm text-destructive" role="alert">{state.error}</p>}
         {transactions.map((transaction) => (
-          <a key={transaction.id} className="flex flex-wrap items-baseline gap-x-2 text-sm" href={hashscan.transaction(transaction.id)} target="_blank" rel="noreferrer">
+          <a key={transaction.id} className="flex flex-wrap items-baseline gap-x-2 text-sm" href={explorer.transaction(transaction.id)} target="_blank" rel="noreferrer">
             <span className="text-muted-foreground">{transaction.label}</span>
             <span className="break-all font-mono underline underline-offset-4">{transaction.id}</span>
           </a>

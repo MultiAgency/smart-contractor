@@ -1,6 +1,5 @@
 // spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App"
 
-/** An issue as the public pages show it, read from GitHub by the Contractor. */
 export interface Issue {
   readonly owner: string;
   readonly repo: string;
@@ -19,7 +18,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 const REPOSITORY_URL = /\/repos\/([^/]+)\/([^/]+)$/;
 
-/** An issue as GitHub's REST API answers it, or undefined for a pull request or anything GitHub does not send for an issue. */
 export const issueOf = (raw: unknown): Issue | undefined => {
   if (!isRecord(raw) || raw.pull_request !== undefined || typeof raw.repository_url !== "string") return undefined;
   const { number, title, html_url: url, state, updated_at: updated, comments, labels } = raw;
@@ -41,5 +39,4 @@ export const issueOf = (raw: unknown): Issue | undefined => {
   };
 };
 
-/** Whether `issue` is open and ready for an agent. */
 export const isOpenJob = (issue: Issue): boolean => issue.state === "open" && issue.labels.includes("agent-ready");

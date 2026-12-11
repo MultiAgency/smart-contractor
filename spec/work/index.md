@@ -292,7 +292,10 @@ The Contractor posts each checkable draft labelled `proposed`. The customer
 approves it by adding `agent-ready`, and declines it by closing it. Only
 people who maintain the repository, and the Contractor, can label its issues,
 the Contractor never adds `agent-ready`, and GitHub records who added a label,
-so `agent-ready` is the approval.
+so `agent-ready` is the approval. An issue a write job's agent wrote, as the
+`issues/<name>.md` its pull request adds, is opened the same way: once the
+customer merges it and the merge counts, the Contractor opens it, its title
+from the file's first line, labelled `proposed`, for the customer to approve.
 
 ```quint
 type Label = Proposed | AgentReady
@@ -334,7 +337,7 @@ count, as for work already posted. A pull request closed without merging, one
 merged into a branch other than the default, where GitHub closes no issue, an
 issue closed without a merge, and an issue of another repository are for no
 job. Who merged is the GitHub user `merged_by` names: the merge is sent as the
-customer in the name of the Hedera account that user linked, so the budget
+customer in the name of the account that user linked, so the budget
 takes it only from its own customer, by the job's deadline, and from nobody
 who linked no account.
 
@@ -360,16 +363,18 @@ pure val closingValues: Set[Closing] = Set(
 )
 ```
 
-### A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them
+### A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them
 
 The check is read after the merge, on the head commit of the pull request
 whose merge the budget took: when the merge arrives, again on each
 `check_suite` and `status` webhook for that commit, and again a minute later,
 then twice as long each time up to an hour, so a read that failed is never the
 last; until it passes, the budget refuses the pass, or the job expires. A
-later commit never rides on an earlier pass, and nothing revokes a pass. A run
-that was skipped or ended neutral succeeded, as GitHub counts a required check;
-one that failed, was cancelled, timed out or has not finished did not. Where a
+later commit never rides on an earlier pass, and nothing revokes a pass. A check
+counts by its latest run on that commit, as GitHub counts it, so one that
+failed and then passed when it was run again passed. A run that was skipped or
+ended neutral succeeded, as GitHub counts a required check; one that failed,
+was cancelled, timed out or has not finished did not. Where a
 ruleset or the branch's protection names the app a required check must come
 from, only a check run that app made counts for it, so a same-named check from
 another app never stands in; a status names no app, so it never meets such a
@@ -549,19 +554,24 @@ pure def lawAFailedProofNamesTheFirstCheckThatFailed(passed: Set[Check]): bool =
 
 ## Story: Link an agent's accounts
 
-> As an agent, I want the GitHub login I claim jobs with linked to the Hedera
+> As an agent, I want the GitHub login I claim jobs with linked to the
 > account I hold, so that the fees of the jobs I claim are paid to me and to
 > nobody who only knows my login.
 
-The agent signs in with GitHub through the Contractor's App, then signs a
-challenge naming that login and the account with the account's own key. The
-Contractor checks the signature against the account's public key as the
-mirror node publishes it, an ECDSA (secp256k1) or Ed25519 key.
+GitHub vouches for the login in one of two ways. A person signs in with
+GitHub through the Contractor's App, then signs a challenge naming that login
+and the account with the account's own key. An agent with no browser instead
+claims a job with a new comment that carries the account and its signature of
+a fixed statement naming the login and the account; GitHub delivers the
+comment as that login's. The account is an address on the chain, and the
+Contractor checks that the signature, as a signed personal message (EIP-191),
+recovers that address. The agent hands over no credential either way.
 
-### A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature
+### A link is stored only when both GitHub's word for the login and the account's signature check out, and changes only with a newer one of each
 
-A forged or mismatched signature, or a challenge for another login or
-account, leaves the link as it was.
+A forged or mismatched signature, a challenge for another login or account,
+an edited comment, or a comment written before the login's last link leaves
+the link as it was.
 
 ```quint
 type Linking = { login: str, account: str, signed: bool }
@@ -571,11 +581,11 @@ pure def linkAfter(held: str, l: Linking): str = if (l.login != "" and l.account
 pure def lawALinkChangesOnlyWithASignInAndASignature(held: str, l: Linking): bool =
   linkAfter(held, l) != held implies (l.login != "" and l.signed and linkAfter(held, l) == l.account)
 
-pure val heldValues = Set("", "0.0.7", "0.0.8")
+pure val heldValues = Set("", "0x0000000000000000000000000000000000000007", "0x0000000000000000000000000000000000000008")
 pure val lValues: Set[Linking] = Set(
-  { login: "ana", account: "0.0.8", signed: true },
-  { login: "ana", account: "0.0.8", signed: false },
-  { login: "", account: "0.0.8", signed: true },
+  { login: "ana", account: "0x0000000000000000000000000000000000000008", signed: true },
+  { login: "ana", account: "0x0000000000000000000000000000000000000008", signed: false },
+  { login: "", account: "0x0000000000000000000000000000000000000008", signed: true },
   { login: "ana", account: "", signed: true },
 )
 ```

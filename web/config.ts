@@ -1,35 +1,34 @@
-const networks = {
-  testnet: {
-    caip2: "hedera:testnet",
-    hashscan: "https://hashscan.io/testnet",
-    mirror: "https://testnet.mirrornode.hedera.com",
-    usdc: "0.0.429274",
-    facilitator: { url: "https://api.testnet.blocky402.com", feePayer: "0.0.7162784" },
-  },
-  mainnet: {
-    caip2: "hedera:mainnet",
-    hashscan: "https://hashscan.io/mainnet",
-    mirror: "https://mainnet-public.mirrornode.hedera.com",
-    usdc: "0.0.456858",
-    facilitator: { url: "https://api.blocky402.com", feePayer: "0.0.10571514" },
-  },
-} as const;
+import { CHAINS, DEFAULT_CHAIN } from "../src/chain/chains.ts";
 
-export type NetworkName = keyof typeof networks;
+const env = import.meta.env;
+const caip2 = env.VITE_CHAIN ?? DEFAULT_CHAIN;
+const known = CHAINS[caip2];
+const chainId = Number(/^eip155:(\d+)$/.exec(caip2)?.[1] ?? Number.NaN);
+if (!Number.isSafeInteger(chainId)) throw new Error(`VITE_CHAIN is not an EVM chain: ${caip2}`);
 
-const networkName: NetworkName = import.meta.env.VITE_HEDERA_NETWORK === "mainnet" ? "mainnet" : "testnet";
+const address = (value: string | undefined) => (value ?? "").toLowerCase();
 
 const repository = "https://github.com/MultiAgency/smart-contractor";
 
 export const config = {
-  networkName,
-  network: networks[networkName],
-  walletConnectProjectId: import.meta.env.VITE_WALLETCONNECT_PROJECT_ID ?? "",
-  hcsTopic: import.meta.env.VITE_HCS_TOPIC ?? "",
-  clientAccountContract: import.meta.env.VITE_CLIENT_ACCOUNT_CONTRACT ?? "",
-  clientAccountAddress: import.meta.env.VITE_CLIENT_ACCOUNT_ADDRESS ?? "",
-  retiredClientAccounts: (import.meta.env.VITE_RETIRED_CLIENT_ACCOUNTS ?? "").split(",").filter((id: string) => id !== ""),
-  multiAgencyAccount: import.meta.env.VITE_MULTIAGENCY_ACCOUNT ?? "",
+  chain: {
+    caip2,
+    id: chainId,
+    name: known?.name ?? `chain ${chainId}`,
+    testnet: known?.testnet ?? false,
+    rpc: env.VITE_CHAIN_RPC ?? known?.rpc ?? "",
+    explorer: env.VITE_EXPLORER ?? known?.explorer ?? "https://sepolia.basescan.org",
+  },
+  usdc: {
+    address: address(env.VITE_USDC_ADDRESS ?? known?.usdc.address),
+    name: env.VITE_USDC_NAME ?? known?.usdc.name ?? "",
+    version: env.VITE_USDC_VERSION ?? known?.usdc.version ?? "",
+  },
+  clientAccountAddress: address(env.VITE_CLIENT_ACCOUNT_ADDRESS),
+  retiredClientAccounts: (JSON.parse(env.VITE_RETIRED_CLIENT_ACCOUNTS || "[]") as readonly { readonly address: string }[]).map((entry) => address(entry.address)),
+  commerceAddress: address(env.VITE_COMMERCE_ADDRESS),
+  booksAddress: address(env.VITE_BOOKS_ADDRESS),
+  multiAgencyAccount: address(env.VITE_MULTIAGENCY_ACCOUNT),
   contractorLogin: import.meta.env.VITE_CONTRACTOR_LOGIN ?? "",
   retainer: { usdc: 8, per: "week" },
   githubApp: { name: "General Contractor", install: "https://github.com/apps/general-contractor/installations/new" },
@@ -41,11 +40,9 @@ export const config = {
   },
 } as const;
 
-export const hashscan = {
-  transaction: (id: string) => `${config.network.hashscan}/transaction/${id}`,
-  account: (id: string) => `${config.network.hashscan}/account/${id}`,
-  contract: (id: string) => `${config.network.hashscan}/contract/${id}`,
-  topic: (id: string) => `${config.network.hashscan}/topic/${id}`,
+export const explorer = {
+  transaction: (hash: string) => `${config.chain.explorer}/tx/${hash}`,
+  address: (account: string) => `${config.chain.explorer}/address/${account}`,
 };
 
 export const toUnits = (usdc: number) => BigInt(Math.round(usdc * 10 ** config.usdcDecimals));

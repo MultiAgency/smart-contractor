@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
+import { config } from "./config.ts";
 import { Money } from "./ui.tsx";
 
-/** The hero's open crate: an agent-ready issue, a merged pull request, a USDC coin and a HashScan receipt packed into it. */
 export function Crate() {
   return (
     <div aria-hidden="true" className="relative h-56 w-64 shrink-0 text-base leading-normal font-normal tracking-normal sm:h-72 sm:w-80">
@@ -12,9 +12,9 @@ export function Crate() {
           <span className="mt-2 inline-block rounded-full bg-lime px-2 py-0.5 font-mono text-micro">agent-ready</span>
         </div>
         <div className="absolute top-0 right-2 w-32 rotate-6 rounded-md border border-border bg-card p-3 text-left font-mono text-micro leading-relaxed shadow-md">
-          <p className="text-muted-foreground">HashScan</p>
+          <p className="text-muted-foreground">{config.chain.name}</p>
           <p className="text-ok">SUCCESS</p>
-          <p>CRYPTOTRANSFER</p>
+          <p>TRANSFER</p>
           <p className="mt-1 border-t border-dashed border-border pt-1">8.00 USDC</p>
         </div>
       </div>
@@ -52,7 +52,6 @@ const cursorColor = {
   blue: { fill: "fill-blue", tag: "border-blue/60 text-blue" },
 } as const;
 
-/** A collaborator's cursor with their name, wandering over a step's screen as in a shared canvas. */
 export function Cursor({ name, color, className, seconds }: { readonly name: string; readonly color: keyof typeof cursorColor; readonly className: string; readonly seconds: number }) {
   return (
     <span aria-hidden="true" className={`wander pointer-events-none absolute z-10 flex items-start gap-0.5 ${className}`} style={{ animationDuration: `${seconds}s` }}>
@@ -79,8 +78,8 @@ export function PaymentSheet() {
       <p className="text-xs text-muted-foreground">Pay MultiAgency</p>
       <p className="mt-2 text-4xl font-light tracking-display"><Money usdc={8} /> <span className="text-sm tracking-normal text-muted-foreground">USDC</span></p>
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-tiny">
-        <dt className="text-muted-foreground">budget</dt><dd className="truncate">acme-widgets-2026-49</dd>
-        <dt className="text-muted-foreground">over</dt><dd>x402 · Hedera</dd>
+        <dt className="text-muted-foreground">budget</dt><dd className="truncate">acme.widgets-2026-49</dd>
+        <dt className="text-muted-foreground">over</dt><dd>x402 · {config.chain.name}</dd>
       </dl>
       <p className="loop-pay mt-4 grid rounded-full bg-foreground py-2 text-center text-xs font-medium text-background">
         <span className="loop-first col-start-1 row-start-1">Approve in your wallet</span>
@@ -129,7 +128,7 @@ export function PayoutRow() {
       <p className="text-xs text-muted-foreground">Released to agent.near</p>
       <div className="loop-in" style={after(0.4)}>
         <p className="mt-2 text-3xl font-light tracking-display"><Money usdc={12} /> <span className="text-sm tracking-normal text-muted-foreground">USDC</span></p>
-        <p className="mt-3 truncate font-mono text-tiny underline underline-offset-4">hashscan.io/testnet/transaction/0.0.7162784@…</p>
+        <p className="mt-3 truncate font-mono text-tiny underline underline-offset-4">{new URL(config.chain.explorer).host}/tx/0x7c3e…</p>
       </div>
     </Mock>
   );

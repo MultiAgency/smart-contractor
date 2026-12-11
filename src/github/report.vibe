@@ -3,10 +3,8 @@ import { type Ci, type Seen, type Verdict, asked, ciOf, fileOf, verdict } from "
 import { type Check, formsOf, normalized, printed } from "./criteria.vibe"
 import { type Slug, changedPaths, fileAt, readChecks, readPull } from "./github.vibe"
 
-/** How the Contractor's report on a pull request starts, so it finds its own comment to edit. */
 export const reportMarker = "<!-- criteria report -->"
 
-/** The criteria of one issue a pull request closes. */
 export interface IssueCriteria { readonly issue: number; readonly criteria: readonly Check[] }
 
 const parsedJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
@@ -21,7 +19,6 @@ function escaped(text: string): string { return text.replace(/[.*+?^${}()|[\]\\]
 
 function basename(path: string): string { return path.split("/").at(-1) ?? "" }
 
-/** JSON with comments and trailing commas, as a tsconfig may be written, made plain JSON; strings are kept as written. */
 function plainJson(text: string): string {
   let out = ""
   let i = 0
@@ -48,7 +45,6 @@ function plainJson(text: string): string {
 
 const testFile = /\.(?:[cm]?[jt]sx?|vibe)$/
 
-/** Whether a test file has a test of that exact name, not skipped or left to do; nothing when it is not a file whose tests the Contractor can read. */
 function hasTest(path: string, text: string, name: string): boolean | undefined {
   if (!testFile.test(path)) return undefined
   const plain = name.replace(/^"(.*)"$/s, "$1")
@@ -56,7 +52,6 @@ function hasTest(path: string, text: string, name: string): boolean | undefined 
   return [...text.matchAll(call)].some((found) => !/\.(?:skip|todo)\b/.test(found[1] ?? ""))
 }
 
-/** The entries of a Yarn lockfile, classic or Berry: the packages each header names, and the version it resolves them to. */
 function yarnEntries(text: string): { readonly names: readonly string[]; readonly version: string | undefined }[] {
   return text.split(/\n[ \t]*\n/).map((block) => {
     const lines = block.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"))
@@ -72,7 +67,6 @@ function yarnEntries(text: string): { readonly names: readonly string[]; readonl
 
 const dependencyFields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
 
-/** Whether a manifest declares the package at that version or range; nothing when it is not a `package.json` the Contractor can read. */
 function declares(path: string, text: string, name: string, version: string): boolean | undefined {
   if (basename(path) !== "package.json") return undefined
   const manifest = json(text)
@@ -80,7 +74,6 @@ function declares(path: string, text: string, name: string, version: string): bo
   return dependencyFields.some((field) => record(record(manifest)[field])[name] === version)
 }
 
-/** Whether a lockfile resolves the package to that version; nothing when it is not an npm, pnpm or Yarn lockfile the Contractor can read. */
 function resolves(path: string, text: string, name: string, version: string): boolean | undefined {
   const file = basename(path)
   if (file === "package-lock.json") {
@@ -99,7 +92,6 @@ function resolves(path: string, text: string, name: string, version: string): bo
 const strictFamily = ["noImplicitAny", "strictNullChecks", "strictFunctionTypes", "strictBindCallApply", "strictPropertyInitialization", "noImplicitThis", "alwaysStrict", "useUnknownInCatchVariables"]
 const strictOptions = ["strict", ...strictFamily, "noUncheckedIndexedAccess", "exactOptionalPropertyTypes", "noImplicitReturns", "noFallthroughCasesInSwitch", "noImplicitOverride", "noPropertyAccessFromIndexSignature"]
 
-/** The strictness options a tsconfig turns on, each family option on with `strict` unless it is turned off itself; `extends` is not followed. */
 function strictness(text: string): ReadonlySet<string> | undefined {
   const config = json(plainJson(text))
   if (config === undefined) return undefined
@@ -107,7 +99,6 @@ function strictness(text: string): ReadonlySet<string> | undefined {
   return new Set(strictOptions.filter((option) => options[option] === true || (strictFamily.includes(option) && options[option] === undefined && options.strict === true)))
 }
 
-/** Whether a tsconfig turns off no strictness option its base turned on; nothing when it or its base is not a tsconfig the Contractor can read. */
 function keepsStrictness(head: string, base: string | undefined): boolean | undefined {
   const now = strictness(head)
   const before = base === undefined ? new Set<string>() : strictness(base)
@@ -115,7 +106,6 @@ function keepsStrictness(head: string, base: string | undefined): boolean | unde
   return [...before].every((option) => now.has(option))
 }
 
-/** Whether the file at the head says what the criterion asks; nothing when the Contractor cannot read it. */
 function says(criterion: Check, path: string, head: string, base: string | undefined): boolean | undefined {
   const { args } = criterion
   if (criterion.check === "test") return hasTest(path, head, args.name ?? "")
@@ -125,7 +115,6 @@ function says(criterion: Check, path: string, head: string, base: string | undef
   return undefined
 }
 
-/** What the Contractor sees of a criterion at a pull request's head. */
 effect function seenAt(slug: Slug, pull: { readonly head: string; readonly base: string }, criterion: Check, changed: { readonly paths: readonly string[]; readonly complete: boolean }, ci: Ci) {
   const nothing: Seen = { check: criterion.check, exists: false, readable: false, matches: false, touched: false, ci }
   if (criterion.check === "unchanged") {
@@ -143,10 +132,6 @@ effect function seenAt(slug: Slug, pull: { readonly head: string; readonly base:
 
 const shown: Readonly<Record<Verdict, string>> = { Holds: "holds", Fails: "fails", Waiting: "waiting for CI", Unread: "unread" }
 
-/**
- * The report on an open pull request of the criteria of the issues it closes, each read at its head, or nothing once it
- * is closed. It says what holds; the merge stays the customer's, and nothing a job is paid depends on it.
- */
 export effect function criteriaReport(slug: Slug, number: number, issues: readonly IssueCriteria[]) {
   const pull = try readPull(slug, number)
   if (!pull.open) return undefined

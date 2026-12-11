@@ -1,15 +1,19 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { JobKind } from "../gen/index.ts";
-import { CountMoney, Coin, Check, Icon, type IconName, LiveDot, LostCrate, Timeline } from "./alive.tsx";
-import { Chips, Empty, EventList, Failed, ListSkeleton, StagePill, TestnetBar } from "./app.tsx";
-import { type Books, type ShownJob, budgetPage, cents, repositoryJobs, repositoryOfBudget, untouched, useBooks } from "./books.ts";
-import { config, hashscan } from "./config.ts";
+import { CountMoney, Coin, Icon, type IconName, LiveDot, LostCrate, Timeline } from "./alive.tsx";
+import { Empty, EventList, Failed, ListSkeleton, StagePill, TestnetBar } from "./app.tsx";
+import { type Books, type Budget, type ChainBooks, type ShownJob, budgetPage, cents, chainBooks, repositoryJobs, repositoryOfBudget, untouched, useBooks, useHeld } from "./books.ts";
+import { config, explorer } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
-import { type Issue, bullets, jobOf, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
-import { Refunds, Stop, useHeld } from "./refunds.tsx";
-import { Link, navigate } from "./router.tsx";
+import { type Issue, bullets, jobOf, keyedLines, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
+import { Refunds, Stop } from "./refunds.tsx";
+import { navigate } from "./navigation.ts";
+import { Link } from "./router.tsx";
 import { Money, Shell } from "./ui.tsx";
-import { type Column, Copy, CountChips, Drawer, Search, WorkDetail, WorkTable, claimCommand, rewardColumn, updatedColumn, workOf } from "./work.tsx";
+import { Checkbox, Input } from "./ui/fields.tsx";
+import { type Column, Copy, CountChips, Drawer, Search, WorkDetail, WorkTable } from "./work.tsx";
+import { rewardColumn, updatedColumn } from "./columns.tsx";
+import { claimCommand, workOf } from "./work-items.ts";
 
 function Page({ children, wide = false }: { readonly children: ReactNode; readonly wide?: boolean }) {
   return (
@@ -93,7 +97,7 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
       <section className="flex flex-col gap-3" aria-labelledby="activity">
         <div className="flex items-center justify-between gap-3">
           <h2 id="activity" className="font-medium">Activity</h2>
-          {config.hcsTopic !== "" && <a className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground" href={hashscan.topic(config.hcsTopic)} target="_blank" rel="noreferrer">The same events on HCS</a>}
+          {config.booksAddress !== "" && <ChainCheck budgetKey={books.key} written={books.written} budget={budget} />}
         </div>
         {log.length === 0 ? <Empty scene="activity" title="No events yet" hint="Paying the retainer is the first event recorded." /> : <EventList log={log} />}
       </section>
@@ -101,8 +105,32 @@ export function BudgetView({ books, owned = false }: { readonly books: Books; re
   );
 }
 
+type Checked = { readonly kind: "ready" } | { readonly kind: "busy" } | { readonly kind: "done"; readonly books: ChainBooks } | { readonly kind: "failed"; readonly error: string };
+
+const checkedFields = ["status", "retainer", "funded", "uncommitted", "refunded", "buildCommitted", "buildPaid"] as const;
+
+// spec/index.md, "Story: Trust the money"
+function ChainCheck({ budgetKey, written, budget }: { readonly budgetKey: string; readonly written: readonly string[]; readonly budget: Budget }) {
+  const [checked, setChecked] = useState<Checked>({ kind: "ready" });
+  const check = () => {
+    setChecked({ kind: "busy" });
+    chainBooks(budgetKey, written).then((books) => setChecked({ kind: "done", books }), (error: unknown) => setChecked({ kind: "failed", error: error instanceof Error ? error.message : String(error) }));
+  };
+  const link = "text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground";
+  if (checked.kind === "ready" || checked.kind === "busy") {
+    return <button type="button" className={link} disabled={checked.kind === "busy"} onClick={check}>{checked.kind === "busy" ? "Replaying the chain's books…" : "Replay these books from the chain"}</button>;
+  }
+  if (checked.kind === "failed") return <span className="text-sm text-destructive" role="alert">{checked.error}</span>;
+  const differ = checkedFields.filter((field) => checked.books.budget[field] !== budget[field]);
+  return (
+    <a className={link} href={explorer.address(config.booksAddress)} target="_blank" rel="noreferrer">
+      {checked.books.skipped === undefined ? "" : `The chain's books skip event ${checked.books.skipped}, so only the ${checked.books.events} before it are replayed. `}
+      {differ.length === 0 ? `The chain's ${checked.books.events} events give the same books` : `The chain's ${checked.books.events} events differ in ${differ.join(", ")}: its books are written a few minutes behind`}
+    </a>
+  );
+}
+
 // spec/index.md, "Story: See where each job stands"
-/** Every job the Contractor posted on `repository`, in any week, by its column: its issue, the pull request whose merge counted for it, and the payment of its fee. */
 export function RepositoryJobsView({ repository }: { readonly repository: Repository }) {
   const read = useRead(() => repositoryJobs(repository), `jobs:${repository.owner}/${repository.name}`);
   return (
@@ -145,12 +173,12 @@ function ShownJobRow({ job }: { readonly job: ShownJob }) {
         <span className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
           <a className={link} href={job.issue} target="_blank" rel="noreferrer">Issue #{job.issue.split("/").at(-1)}</a>
           {job.pullRequest !== null && <a className={link} href={job.pullRequest} target="_blank" rel="noreferrer">Pull request #{job.pullRequest.split("/").at(-1)}</a>}
-          {job.agent === "" ? <span>Not hired yet</span> : job.agent !== null && <span>Agent <a className={`font-mono ${link}`} href={hashscan.account(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></span>}
+          {job.agent === "" ? <span>Not hired yet</span> : job.agent !== null && <span>Agent <a className={`font-mono ${link}`} href={explorer.address(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></span>}
         </span>
       </div>
       <div className="flex items-center gap-4">
         {job.fee > 0 && <span className="font-mono"><Money usdc={cents(job.fee)} /> USDC</span>}
-        {job.paid !== null && <a className={`text-sm ${link}`} href={hashscan.transaction(job.paid)} target="_blank" rel="noreferrer">Paid on HashScan</a>}
+        {job.paid !== null && <a className={`text-sm ${link}`} href={explorer.transaction(job.paid)} target="_blank" rel="noreferrer">Paid on the chain</a>}
       </div>
     </li>
   );
@@ -172,7 +200,7 @@ export function RepoPage({ owner, repo }: { readonly owner?: string; readonly re
           <>
             <h1 className="text-title font-light tracking-display">Find a repository</h1>
             <form className="flex flex-col gap-3 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (picked !== undefined) navigate(`/r/${picked.owner}/${picked.name}`); }}>
-              <input className="field font-mono sm:w-80" placeholder="acme/widgets" aria-label="Repository" value={typed} onChange={(e) => setTyped(e.target.value)} />
+              <Input className="font-mono sm:w-80" placeholder="acme/widgets" aria-label="Repository" value={typed} onChange={(e) => setTyped(e.target.value)} />
               <button type="submit" className="action self-start px-4 py-2" disabled={picked === undefined}>Show this week's budget</button>
             </form>
           </>
@@ -183,7 +211,7 @@ export function RepoPage({ owner, repo }: { readonly owner?: string; readonly re
           </div>
         )}
         {books.kind === "found" && <p className="text-sm text-muted-foreground">Budget <span className="break-all font-mono">{books.id}</span></p>}
-        <p className="max-w-2xl text-muted-foreground">Every number here comes from the Contractor's books, and every fee paid links to its transaction on HashScan.</p>
+        <p className="max-w-2xl text-muted-foreground">Every number here comes from the Contractor's books, and every fee paid links to its transaction on the chain.</p>
       </div>
       {listed !== undefined && <RepositoryJobsView repository={listed} />}
       <BudgetView books={books} />
@@ -255,7 +283,7 @@ function ClaimCard({ issue, kind }: { readonly issue: Issue; readonly kind: JobK
       </div>
       {tab === "Web" ? (
         <ol key="web" className="fade-in flex list-decimal flex-col gap-3 pl-5 text-sm">
-          <li>Link the GitHub login you work under to a Hedera account. Fees are paid there. <a className="underline underline-offset-4" href="/link">Link accounts</a></li>
+          <li>Link the GitHub login you work under to an account on {config.chain.name}. Fees are paid there. <a className="underline underline-offset-4" href="/link">Link accounts</a></li>
           <li>Comment <code className="rounded bg-muted px-1 font-mono">{command}</code> on the issue. The first valid claim is hired.</li>
           <li>Open a pull request. When it merges with the check passing, the fee is paid.</li>
           <a className="action mt-1 self-start px-4 py-2" href={issue.url} target="_blank" rel="noreferrer">Comment on GitHub<Icon name="external" className="size-3.5" /></a>
@@ -272,7 +300,7 @@ function ClaimCard({ issue, kind }: { readonly issue: Issue; readonly kind: JobK
 }
 
 function Checks({ lines }: { readonly lines: readonly string[] }) {
-  const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
+  const [ticked, setTicked] = useState<ReadonlySet<number>>(() => new Set());
   const toggle = (index: number) => setTicked((current) => {
     const next = new Set(current);
     if (!next.delete(index)) next.add(index);
@@ -285,11 +313,10 @@ function Checks({ lines }: { readonly lines: readonly string[] }) {
         {ticked.size} of {lines.length} · a self-check, kept in this tab
       </div>
       <ul className="stagger flex flex-col divide-y divide-border rounded-2xl border border-border bg-card">
-        {lines.map((line, index) => (
-          <li key={index}>
+        {keyedLines(lines).map(({ line, key }, index) => (
+          <li key={key}>
             <label className="flex cursor-pointer gap-3 p-4 text-sm transition-colors hover:bg-muted/50">
-              <input type="checkbox" className="peer sr-only" checked={ticked.has(index)} onChange={() => toggle(index)} />
-              <span aria-hidden="true" className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border transition-colors peer-focus-visible:outline-2 ${ticked.has(index) ? "border-foreground bg-lime" : "border-border"}`}>{ticked.has(index) && <Check className="size-3" />}</span>
+              <Checkbox checked={ticked.has(index)} onChange={() => toggle(index)} />
               <span className={ticked.has(index) ? "text-muted-foreground line-through decoration-border" : ""}>{plain(line)}</span>
             </label>
           </li>

@@ -13,6 +13,6 @@
     "noEmitOnError": true,
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["src", "test", "packages/cli", "gen/*.ts", "gen/*.vibe"],
+  "include": ["src", "test", "packages/cli", "gen/*.ts", "gen/*.vibe", "web/env.d.ts"],
   "vibe": { "sidecarDir": ".vibe/declarations" }
 }

@@ -2,28 +2,22 @@
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import semver from "semver"
 
-/** A repository named `owner/name` on GitHub. */
 export type Slug = string & { readonly __brand: "Slug" }
 
-/** The repository argument is not `owner/name`. */
 export error NotASlug { input: string }
 
-/** GitHub or the npm registry answered something other than what was asked for. */
 export error Unreadable { url: string; reason: string }
 
-/** GitHub's GraphQL API refused what the token may not do, or found nothing where it was asked: asking again gets the same answer. */
 export error Refused { url: string; reason: string }
 
-/** Posting needs a token that can write the repository's issues, and none was given. */
-export error NoToken { slug: string }
+export error NoApp { reason: string }
 
-/** GitHub did not take an issue, comment or label the Contractor posted to the repository. */
+export error NotInstalled { slug: string; app: string }
+
 export error CannotPost { slug: string; url: string; status: number }
 
-/** GitHub refused the request for its rate limit, which resets at `resetsAt` (empty when GitHub did not say), read with or without a token. */
 export error RateLimited { url: string; resetsAt: string; token: boolean }
 
-/** `input` as a repository slug, which is safe to put in a URL path. */
 export effect function slugOf(input: string): Slug!NotASlug {
   if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(input) || input.includes("..")) throw new NotASlug({ input })
   return input as Slug
@@ -56,11 +50,10 @@ schema AdvisoryReply { ghsa_id: string; severity: string; withdrawn_at: string |
 schema PostedReply { number: number; html_url: string }
 schema TitledReply { number: number; title: string; state: string }
 schema CommentedReply { id: number; html_url: string }
+schema PullFileReply { filename: string; status: string }
 
-/** The latest completed run of one workflow on the default branch, and the workflow file it ran. */
 export interface Run { readonly workflow: string; readonly path: string; readonly link: string; readonly failed: boolean; readonly sha: string }
 
-/** An issue of the repository, open or closed; pull requests are left out. */
 export interface Issue {
   readonly number: number
   readonly title: string
@@ -68,16 +61,12 @@ export interface Issue {
   readonly link: string
   readonly open: boolean
   readonly labels: readonly string[]
-  /** The logins of the people assigned to it. */
   readonly assignees: readonly string[]
-  /** What the Contractor wrote on it: its body, where the Contractor opened it, and each of its own comments on it. */
   readonly notes: readonly string[]
 }
 
-/** A file's text, by its path in the repository. */
 export interface FileText { readonly path: string; readonly text: string }
 
-/** What the Contractor reads of a repository on its default branch. */
 export interface Snapshot {
   readonly slug: Slug
   readonly branch: string
@@ -90,13 +79,19 @@ export interface Snapshot {
   readonly warnings: readonly string[]
 }
 
-/** Where GitHub's API answers, and the token it is read and written with, if any: one that can write a repository's issues is what posting needs. */
 export service GitHubAccess {
   readonly api: string
   readonly token: string | undefined
 }
 
-/** GitHub's public API, read with `GITHUB_TOKEN` when the environment has one. */
+export const appSlug = Config.withDefault(Config.String("GITHUB_APP_SLUG"), "general-contractor")
+
+export const contractorLogins = effect {
+  const app = try appSlug
+  const login = Option.getOrUndefined(try Config.option(Config.String("CONTRACTOR_LOGIN")))
+  return [`${app}[bot]`, ...(login === undefined || login === "" ? [] : [login])]
+}
+
 export const GitHubFromEnv = Layer.effect(GitHubAccess, effect {
   const token = try Config.option(Config.String("GITHUB_TOKEN"))
   return { api: "https://api.github.com", token: Option.getOrUndefined(token) }
@@ -147,7 +142,7 @@ effect function post(slug: Slug, url: string, payload: unknown, answered: number
   return response
 }
 
-effect function decoded<S extends Schema.Constraint>(url: string, response: HttpClientResponse.HttpClientResponse, shape: S) {
+export effect function decoded<S extends Schema.Constraint>(url: string, response: HttpClientResponse.HttpClientResponse, shape: S) {
   const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
   return try Effect.mapError(Schema.decodeUnknownEffect(shape)(body), (error) => new Unreadable({ url, reason: error.message }))
 }
@@ -156,7 +151,6 @@ schema GraphQLError { message: string; type?: string }
 
 const lasting = new Set(["FORBIDDEN", "NOT_FOUND"])
 
-/** What GitHub's GraphQL API answers to `query` with `variables`, as `shape`: an answer with errors is refused where each is one asking again would get, else unreadable. */
 export effect function graphql<S extends Schema.Constraint>(query: string, variables: Record<string, unknown>, shape: S) {
   const access = try GitHubAccess
   const url = `${access.api}/graphql`
@@ -184,7 +178,6 @@ effect function getJson<S extends Schema.Constraint>(url: string, shape: S) {
   return (try getPage(url, shape)).value
 }
 
-/** Every page of a list, following GitHub's `next` links on its own API up to `most` pages; `complete` says whether it got to the end. */
 effect function getPages<S extends Schema.Constraint>(url: string, shape: S, most: number) {
   const access = try GitHubAccess
   const values: S["Type"][] = []
@@ -208,7 +201,6 @@ const runPages = 3
 const issuePages = 10
 const commentPages = 10
 
-/** The latest completed run of each of the repository's own workflows, newest first as GitHub lists them; GitHub's dynamic runs, such as Dependabot's, are not its CI. */
 export function latestRuns(runs: readonly RunReply[]): Run[] {
   const seen = new Set<number>()
   const latest: Run[] = []
@@ -220,42 +212,39 @@ export function latestRuns(runs: readonly RunReply[]): Run[] {
   return latest
 }
 
-/** The newest comments `contractor` wrote on the repository's issues, by the issue's number; none where its account is unknown. */
-effect function notesBy(base: string, contractor: string | undefined) {
+effect function notesBy(base: string, contractors: readonly string[]) {
   const notes = new Map<number, string[]>()
-  if (contractor === undefined) return { notes, complete: true }
   const comments = try getPages(`${base}/issues/comments?sort=created&direction=desc&per_page=100`, Schema.Array(CommentReply), commentPages)
   for (const comment of comments.values.flat()) {
-    if (comment.user?.login !== contractor) continue
+    if (!contractors.includes((comment.user?.login ?? "").toLowerCase())) continue
     const issue = Number(comment.issue_url.split("/").pop())
     notes.set(issue, [...(notes.get(issue) ?? []), comment.body ?? ""])
   }
   return { notes, complete: comments.complete }
 }
 
-/** The account the token reads and writes as, by GitHub's `/user`; none without a token. */
 export effect function tokenAccount() {
   const access = try GitHubAccess
   return access.token === undefined ? undefined : (try getJson(`${access.api}/user`, UserReply)).login
 }
 
-/**
- * Reads what the Contractor needs of a repository, on its default branch, and what its own account, `contractor`,
- * wrote on the repository's issues; where that account is unknown, nothing counts as its own. Nothing is written.
- */
-export effect function readRepository(slug: Slug, contractor: string | undefined) {
+export effect function readRepository(slug: Slug, contractors: readonly string[]) {
   const access = try GitHubAccess
   const base = `${access.api}/repos/${slug}`
+  const ours = contractors.map((login) => login.toLowerCase())
   const repo = try getJson(base, RepoReply)
   const branch = encodeURIComponent(repo.default_branch)
+  const readRuns = Effect.catchTag(getPages(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply, runPages), "Unreadable", (error) =>
+    error.reason === "status 403" ? Effect.succeed({ values: [], complete: true, refused: true }) : Effect.fail(error))
   const [runs, issues, comments, tree] = try.all [
-    getPages(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply, runPages),
+    readRuns,
     getPages(`${base}/issues?state=all&per_page=100`, Schema.Array(IssueReply), issuePages),
-    notesBy(base, contractor),
+    notesBy(base, ours),
     getJson(`${base}/git/trees/${branch}?recursive=1`, TreeReply),
   ]
   const truncated = tree.truncated === true
   const warnings = [
+    "refused" in runs ? "GitHub refused to list the workflow runs, so failing CI is not checked: the App needs Actions: read." : "",
     runs.complete ? "" : `Read the latest ${runPages * 100} runs only: a workflow that last ran before them is not checked.`,
     issues.complete ? "" : `Read the latest ${issuePages * 100} issues and pull requests only: work posted in an older issue can be found again.`,
     comments.complete ? "" : `Read the latest ${commentPages * 100} comments only: work posted in an older comment can be found again.`,
@@ -285,7 +274,7 @@ export effect function readRepository(slug: Slug, contractor: string | undefined
       open: issue.state === "open",
       labels: issue.labels.map((label) => label.name),
       assignees: (issue.assignees ?? []).map((assignee) => assignee.login),
-      notes: [...(contractor !== undefined && issue.user?.login === contractor ? [issue.body ?? ""] : []), ...(comments.notes.get(issue.number) ?? [])],
+      notes: [...(ours.includes((issue.user?.login ?? "").toLowerCase()) ? [issue.body ?? ""] : []), ...(comments.notes.get(issue.number) ?? [])],
     })),
     paths,
     truncated,
@@ -298,10 +287,6 @@ export effect function readRepository(slug: Slug, contractor: string | undefined
 
 const mostLookups = 20
 
-/**
- * Of the first `mostLookups` of `paths`, those that exist on the repository's default branch, each looked up on its own
- * by its metadata; a path with `..` in it never does.
- */
 export effect function existingPaths(snapshot: Snapshot, paths: readonly string[]) {
   const access = try GitHubAccess
   const found: string[] = []
@@ -316,19 +301,16 @@ export effect function existingPaths(snapshot: Snapshot, paths: readonly string[
   return found
 }
 
-/** Where the npm registry answers. */
 export service Registry { readonly url: string }
 
 export const NpmRegistry = Layer.succeed(Registry, { url: "https://registry.npmjs.org" })
 
-/** A published version of a package, and the ranges it asks of other packages as a dependency and as a peer. */
 export interface Release {
   readonly version: string
   readonly dependencies: Readonly<Record<string, string>>
   readonly peers: Readonly<Record<string, string>>
 }
 
-/** Of a package the manifest names: its latest release, and the release its range installs, where the registry has one. */
 export interface Published { readonly latest: Release; readonly installed: Release | undefined }
 
 function ranges(value: unknown): Record<string, string> {
@@ -349,7 +331,6 @@ effect function registryJson<S extends Schema.Constraint>(url: string, shape: S,
   return reply
 }
 
-/** Where the release a range installs is found: nowhere, the latest release, one pinned version, or the highest version in range. */
 type Install = { readonly kind: "None" } | { readonly kind: "Latest" } | { readonly kind: "Pinned"; readonly version: string } | { readonly kind: "Highest" }
 
 function installOf(range: string, latest: string): Install {
@@ -365,10 +346,6 @@ function highestIn(versions: Readonly<Record<string, unknown>>, range: string): 
   return best === null ? undefined : Option.getOrUndefined(Schema.decodeUnknownOption(ReleaseReply)(versions[best]))
 }
 
-/**
- * The release a range installs: the latest where it is in range, the version itself where the range is one, else the
- * highest version in range the registry lists. A range semver cannot read, such as `workspace:*`, has none.
- */
 effect function installedRelease(base: string, range: string, latest: Release) {
   const install = installOf(range, latest.version)
   switch (install.kind) {
@@ -396,7 +373,6 @@ effect function publishedOf(base: string, range: string) {
 
 const registryLookups = 8
 
-/** What the npm registry publishes of each package named, by name, looked up `registryLookups` at a time; a name it does not know is left out. */
 export effect function publishedVersions(dependencies: readonly { name: string; range: string }[]) {
   const registry = try Registry
   const named = dependencies.filter(({ name }) => /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name))
@@ -407,13 +383,10 @@ export effect function publishedVersions(dependencies: readonly { name: string; 
   }))
 }
 
-/** A security advisory of a package, as GitHub's global advisory database publishes it: its GHSA id, severity, vulnerable range and first patched version. */
 export interface Advisory { readonly id: string; readonly severity: string; readonly range: string; readonly patched: string }
 
-/** Of a package with an advisory its installed release is within: its advisories, and every release the registry lists of it. */
 export interface Advised { readonly advisories: readonly Advisory[]; readonly releases: readonly Release[] }
 
-/** Whether `version` is within a vulnerable range as GitHub writes it, its comparators joined by commas; a range semver cannot read holds none. */
 export function within(version: string, range: string): boolean {
   const comparators = range.split(",").map((part) => part.trim()).join(" ")
   return semver.validRange(comparators) !== null && semver.satisfies(version, comparators, { includePrerelease: true })
@@ -440,10 +413,6 @@ effect function advisedOf(name: string, installed: Release) {
   return { advised, warning }
 }
 
-/**
- * The advisories GitHub's global advisory database publishes of each package whose installed release one is within, not
- * withdrawn and with a first patched version, by name, each package looked up on its own, and the warnings of a read cut short.
- */
 export effect function advisoriesOf(published: ReadonlyMap<string, Published>) {
   const installed = [...published].flatMap(([name, { installed }]) => installed === undefined ? [] : [{ name, installed }])
   const found = try Effect.forEach(installed, ({ name, installed }) => advisedOf(name, installed))
@@ -456,7 +425,25 @@ export effect function advisoriesOf(published: ReadonlyMap<string, Published>) {
   }
 }
 
-/** A label of the repository, made with this color and description where the repository has none of that name. */
+export const proposed = { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" }
+
+const WRITTEN = /^issues\/[^/]+\.md$/
+const pullFilePages = 30
+
+// spec/work/index.md, "Story: Approve an issue"
+export effect function writtenIssue(slug: Slug, pull: number, ref: string) {
+  const access = try GitHubAccess
+  const base = `${access.api}/repos/${slug}`
+  const files = try getPages(`${base}/pulls/${pull}/files?per_page=100`, Schema.Array(PullFileReply), pullFilePages)
+  const added = files.values.flat().find((file) => file.status === "added" && WRITTEN.test(file.filename))
+  if (added === undefined) return undefined
+  const text = try getText(`${base}/contents/${added.filename.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`)
+  if (text === undefined) return undefined
+  const [first = "", ...rest] = text.split("\n")
+  const title = first.replace(/^#+\s*/, "").trim()
+  return title === "" ? undefined : { path: added.filename, title, body: rest.join("\n").trim() }
+}
+
 export effect function ensureLabel(slug: Slug, label: { name: string; color: string; description: string }) {
   const access = try GitHubAccess
   const labels = `${access.api}/repos/${slug}/labels`
@@ -467,13 +454,8 @@ export effect function ensureLabel(slug: Slug, label: { name: string; color: str
   try post(slug, labels, label, 201)
 }
 
-/** A link to an issue on GitHub is not one: `https://github.com/<owner>/<repo>/issues/<number>`, or a comment on it, `…#issuecomment-<id>`. */
 export error NotAnIssue { input: string }
 
-/**
- * The title and body of what a GitHub link names, exactly as GitHub stores them: an issue's own, or, for a comment an
- * open issue's write-up was posted as, the title under its `### ` heading and the body after it.
- */
 export effect function readIssue(link: string) {
   const parts = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)(?:#issuecomment-(\d+))?$/.exec(link)
   if (parts === null) throw new NotAnIssue({ input: link })
@@ -491,7 +473,6 @@ export effect function readIssue(link: string) {
   return heading === null ? { title: "", body: text } : { title: heading[1] ?? "", body: text.slice(heading[0].length) }
 }
 
-/** Opens an issue in the repository, and answers its number and link. */
 export effect function openIssue(slug: Slug, issue: { title: string; body: string; labels: readonly string[] }) {
   const access = try GitHubAccess
   const url = `${access.api}/repos/${slug}/issues`
@@ -505,17 +486,14 @@ effect function commented(slug: Slug, number: number, body: string) {
   return try decoded(url, try post(slug, url, { body }, 201), CommentedReply)
 }
 
-/** Comments on an issue of the repository, and answers the comment's link. */
 export effect function commentOn(slug: Slug, number: number, body: string) {
   return (try commented(slug, number, body)).html_url
 }
 
-/** Comments on an issue or pull request of the repository, and answers the comment's id, to edit it by later. */
 export effect function commentFor(slug: Slug, number: number, body: string) {
   return (try commented(slug, number, body)).id
 }
 
-/** Rewrites a comment of the repository the Contractor wrote: whether it was still there to rewrite. */
 export effect function editComment(slug: Slug, id: number, body: string) {
   const access = try GitHubAccess
   const url = `${access.api}/repos/${slug}/issues/comments/${id}`
@@ -532,14 +510,12 @@ schema PullNumberReply { number: number; state: string; head: PullBranchReply }
 
 const filePages = 30
 
-/** A pull request of the repository: whether it is open, its head and base commits, the branch it would merge into, and how many files it changes. */
 export effect function readPull(slug: Slug, number: number) {
   const access = try GitHubAccess
   const pull = try getJson(`${access.api}/repos/${slug}/pulls/${number}`, PullReply)
   return { open: pull.state === "open", head: pull.head.sha, base: pull.base.sha, branch: pull.base.ref, files: pull.changed_files }
 }
 
-/** The paths a pull request that changes `files` files changes, a renamed file under both its names; `complete` says whether GitHub listed them all, which it never does past 3000. */
 export effect function changedPaths(slug: Slug, number: number, files: number) {
   const access = try GitHubAccess
   const pages = try getPages(`${access.api}/repos/${slug}/pulls/${number}/files?per_page=100`, Schema.Array(ChangedFileReply), filePages)
@@ -547,14 +523,12 @@ export effect function changedPaths(slug: Slug, number: number, files: number) {
   return { paths: listed.flatMap((file) => file.previous_filename === undefined ? [file.filename] : [file.filename, file.previous_filename]), complete: pages.complete && listed.length >= files }
 }
 
-/** The open pull requests of the repository whose head is commit `sha`, by number. */
 export effect function pullsAt(slug: Slug, sha: string) {
   const access = try GitHubAccess
   const pulls = try getJson(`${access.api}/repos/${slug}/commits/${sha}/pulls`, Schema.Array(PullNumberReply))
   return pulls.filter((pull) => pull.state === "open" && pull.head.sha === sha).map((pull) => pull.number)
 }
 
-/** A file of the repository at commit `ref`, as text, or nothing where there is no such file. */
 export effect function fileAt(slug: Slug, path: string, ref: string) {
   const access = try GitHubAccess
   const segments = path.split("/")
@@ -564,7 +538,6 @@ export effect function fileAt(slug: Slug, path: string, ref: string) {
 
 const titledPages = 10
 
-/** The issue of the repository labelled `label` and titled `title`, open or closed, and whether it is open; undefined where there is none. */
 export effect function issueTitled(slug: Slug, label: string, title: string) {
   const access = try GitHubAccess
   const listed = try getPages(`${access.api}/repos/${slug}/issues?labels=${encodeURIComponent(label)}&state=all&per_page=100`, Schema.Array(TitledReply), titledPages)
@@ -572,13 +545,11 @@ export effect function issueTitled(slug: Slug, label: string, title: string) {
   return found === undefined ? undefined : { number: found.number, open: found.state === "open" }
 }
 
-/** Reopens a closed issue of the repository. */
 export effect function reopenIssue(slug: Slug, number: number) {
   const access = try GitHubAccess
   try post(slug, `${access.api}/repos/${slug}/issues/${number}`, { state: "open" }, 200, "PATCH")
 }
 
-/** Adds labels to an issue of the repository, beside those it has. */
 export effect function addLabels(slug: Slug, number: number, labels: readonly string[]) {
   const access = try GitHubAccess
   try post(slug, `${access.api}/repos/${slug}/issues/${number}/labels`, { labels }, 200)
@@ -593,10 +564,8 @@ schema GraphData { repository: GraphPullRepository | null }
 
 const closingQuery = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { closingIssuesReferences(first: 25) { nodes { number repository { databaseId } } } } } }"
 
-/** An issue a pull request closes: its number, in the repository of this id. */
 export interface ClosedIssue { readonly repository: number; readonly number: number }
 
-/** The issues GitHub lists among a pull request's closing references, open or closed. */
 export effect function readClosing(slug: Slug, pull: number) {
   const access = try GitHubAccess
   const [owner, name] = slug.split("/")
@@ -606,7 +575,7 @@ export effect function readClosing(slug: Slug, pull: number) {
 }
 
 schema CheckRunApp { id: number }
-schema CheckRunReply { name: string; status: string; conclusion: string | null; app?: CheckRunApp | null }
+schema CheckRunReply { id: number; name: string; status: string; conclusion: string | null; app?: CheckRunApp | null }
 schema CheckRunsReply { total_count: number; check_runs: CheckRunReply[] }
 schema StatusReply { context: string; state: string }
 schema CombinedStatusReply { total_count: number; statuses: StatusReply[] }
@@ -618,21 +587,16 @@ schema RequiredStatusChecksReply { contexts: string[]; checks?: ProtectedCheckRe
 schema ProtectionReply { required_status_checks?: RequiredStatusChecksReply }
 schema BranchReply { protection?: ProtectionReply }
 
-/** One check run or status on a commit: the app that made it, 0 for a status, whether it finished, and whether it succeeded as GitHub counts a required check. */
 export interface CiRun { readonly name: string; readonly app: number; readonly done: boolean; readonly ok: boolean }
 
-/** A check a branch requires: its name, and the app it must come from, 0 for any. */
 export interface Required { readonly name: string; readonly app: number }
 
-/** What a commit's CI says: each check run and status on it, the checks its branch requires, and whether every run and status was read. */
 export interface CommitChecks { readonly results: readonly CiRun[]; readonly required: readonly Required[]; readonly complete: boolean }
 
 const succeeded = new Set(["success", "neutral", "skipped"])
 
-/** The app a required check names, 0 when it names none: GitHub sends -1 or nothing for any app. */
 const appOf = (id: number | null | undefined): number => (id === null || id === undefined || id < 0 ? 0 : id)
 
-/** The check runs and statuses on commit `sha`, the latest of each name, and the checks `branch` requires by its protection and rulesets. */
 export effect function readChecks(slug: Slug, sha: string, branch: string) {
   const access = try GitHubAccess
   const base = `${access.api}/repos/${slug}`
@@ -643,8 +607,10 @@ export effect function readChecks(slug: Slug, sha: string, branch: string) {
     getJson(`${base}/rules/branches/${ref}?per_page=100`, Schema.Array(RuleReply)),
     getJson(`${base}/branches/${ref}`, BranchReply),
   ]
+  const sameCheck = (one: CheckRunReply, other: CheckRunReply): boolean => one.name === other.name && (one.app?.id ?? 0) === (other.app?.id ?? 0)
+  const latest = runs.check_runs.filter((run) => !runs.check_runs.some((other) => sameCheck(run, other) && other.id > run.id))
   const results: CiRun[] = [
-    ...runs.check_runs.map((run) => ({ name: run.name, app: run.app?.id ?? 0, done: run.status === "completed", ok: succeeded.has(run.conclusion ?? "") })),
+    ...latest.map((run) => ({ name: run.name, app: run.app?.id ?? 0, done: run.status === "completed", ok: succeeded.has(run.conclusion ?? "") })),
     ...combined.statuses.map((status) => ({ name: status.context, app: 0, done: status.state !== "pending", ok: status.state === "success" })),
   ]
   const protection = protectedBranch.protection?.required_status_checks

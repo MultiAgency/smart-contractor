@@ -1,40 +1,12 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import type { JobKind } from "../gen/index.ts";
 import { Check, Icon } from "./alive.tsx";
-import { type Job, type Sent, cents, describe } from "./books.ts";
-import { hashscan } from "./config.ts";
-import { type Issue, bullets, jobOf, plain, section, terms } from "./github.ts";
+import { type Sent, describe } from "./books.ts";
+import { explorer } from "./config.ts";
+import { bullets, keyedLines, plain, section, terms } from "./github.ts";
 import { Link } from "./router.tsx";
 import { Money } from "./ui.tsx";
-
-export type Status = "Draft" | "Open" | "In review" | "Paid" | "Closed";
-
-export const statuses: readonly Status[] = ["Draft", "In review", "Open", "Paid", "Closed"];
-
-export interface Work {
-  readonly issue: Issue;
-  readonly kind: JobKind | undefined;
-  readonly number: number | undefined;
-  readonly job: Job | undefined;
-  readonly reward: number | undefined;
-  readonly status: Status;
-}
-
-/** An issue's work, with its job looked up in `books` only when its job line names that budget. */
-export function workOf(issue: Issue, books?: { readonly id: string; readonly jobs: Readonly<Record<string, Job>> }): Work {
-  const line = jobOf(issue);
-  const job = line === undefined || books === undefined || line.budget !== books.id ? undefined : books.jobs[String(line.job)];
-  const status: Status =
-    job?.status === "Paid" ? "Paid"
-    : job?.status === "Committed" ? "In review"
-    : issue.state === "closed" ? "Closed"
-    : issue.labels.includes("agent-ready") ? "Open"
-    : "Draft";
-  const reward = job !== undefined && job.fee > 0 ? cents(job.fee) : line === undefined ? undefined : terms(line.kind).usdc;
-  return { issue, kind: line?.kind, number: line?.job, job, reward, status };
-}
-
-export const byUrgency = (a: Work, b: Work) => statuses.indexOf(a.status) - statuses.indexOf(b.status) || b.issue.updated.localeCompare(a.issue.updated);
+import { Input } from "./ui/fields.tsx";
+import { type Status, type Work, claimCommand } from "./work-items.ts";
 
 const dot: Record<Status, string> = {
   Draft: "bg-muted-foreground/45",
@@ -54,17 +26,7 @@ export const StatusDot = ({ status }: { readonly status: Status }) => (
 export const Reward = ({ usdc, className = "" }: { readonly usdc: number | undefined; readonly className?: string }) =>
   usdc === undefined ? <span className={`text-muted-foreground ${className}`}>—</span> : <span className={`font-mono tabular-nums ${className}`}><Money usdc={usdc} /></span>;
 
-export function ago(iso: string, now = Date.now()): string {
-  const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60000));
-  if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h ago`;
-  if (minutes < 60 * 24 * 30) return `${Math.round(minutes / 1440)}d ago`;
-  return new Date(iso).toLocaleDateString();
-}
-
-const short = (account: string) => (account.length > 14 ? `${account.slice(0, 6)}…${account.slice(-4)}` : account);
-
-export function useSlash(target: RefObject<HTMLInputElement | null>) {
+function useSlash(target: RefObject<HTMLInputElement | null>) {
   useEffect(() => {
     const focus = (event: KeyboardEvent) => {
       if (event.key !== "/" || document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return;
@@ -77,12 +39,12 @@ export function useSlash(target: RefObject<HTMLInputElement | null>) {
 }
 
 export function Search({ value, onChange, label }: { readonly value: string; readonly onChange: (value: string) => void; readonly label: string }) {
-  const input = useRef<HTMLInputElement>(null);
-  useSlash(input);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useSlash(inputRef);
   return (
     <label className="relative w-full sm:w-64">
       <span className="sr-only">{label}</span>
-      <input ref={input} className="peer field w-full py-1.5 pr-9 text-sm" placeholder={label} value={value} onChange={(e) => onChange(e.target.value)} />
+      <Input ref={inputRef} className="peer w-full py-1.5 pr-9 text-sm" placeholder={label} value={value} onChange={(e) => onChange(e.target.value)} />
       <kbd aria-hidden="true" className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded border border-border px-1.5 font-mono text-xs text-muted-foreground transition-colors peer-focus:border-foreground peer-focus:bg-foreground peer-focus:text-primary-foreground">/</kbd>
     </label>
   );
@@ -145,16 +107,19 @@ const stepNames = ["Written", "Approved", "Claimed", "PR", "CI", "Merged", "Paid
 
 export function Lifecycle({ work, log }: { readonly work: Work; readonly log: readonly Sent[] }) {
   const { issue, job, number } = work;
-  const tx = (type: string) => log.find((sent) => sent.event.type === type && sent.event.job === number)?.event.tx;
+  const txLink = (type: string) => {
+    const tx = log.find((sent) => sent.event.type === type && sent.event.job === number)?.event.tx;
+    return tx === undefined ? undefined : explorer.transaction(tx);
+  };
   const hired = job !== undefined && job.status !== "Unhired";
   const done: Record<(typeof stepNames)[number], { readonly done: boolean; readonly href?: string }> = {
     Written: { done: true, href: issue.url },
     Approved: { done: issue.labels.includes("agent-ready") || hired, href: issue.url },
-    Claimed: { done: hired, href: tx("commit") === undefined ? undefined : hashscan.transaction(tx("commit")!) },
+    Claimed: { done: hired, href: txLink("commit") },
     PR: { done: job?.passed === true || job?.merged === true },
     CI: { done: job?.passed === true },
     Merged: { done: job?.merged === true },
-    Paid: { done: job?.status === "Paid", href: tx("release") === undefined ? undefined : hashscan.transaction(tx("release")!) },
+    Paid: { done: job?.status === "Paid", href: txLink("release") },
   };
   return (
     <ol className="flex items-start overflow-x-auto pb-1" aria-label="Lifecycle">
@@ -185,8 +150,8 @@ export function Criteria({ body }: { readonly body: string }) {
   return (
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col gap-2.5 text-sm text-foreground/90">
-        {shown.map((line, index) => (
-          <li key={index} className="flex gap-3">
+        {keyedLines(shown).map(({ line, key }, index) => (
+          <li key={key} className="flex gap-3">
             <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-micro text-muted-foreground">{index + 1}</span>
             <span className="text-pretty">{plain(line)}</span>
           </li>
@@ -200,7 +165,7 @@ export function Criteria({ body }: { readonly body: string }) {
 export function Copy({ text, dark = true }: { readonly text: string; readonly dark?: boolean }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
-  const copy = () => navigator.clipboard.writeText(text).then(() => setCopied(true), () => setFailed(true));
+  const copy = () => void navigator.clipboard.writeText(text).then(() => setCopied(true), () => setFailed(true));
   if (!dark) {
     return (
       <button type="button" className="ghost px-4 py-2" onClick={copy}>
@@ -224,8 +189,6 @@ export function Copy({ text, dark = true }: { readonly text: string; readonly da
   );
 }
 
-export const claimCommand = (issue: Issue, kind: JobKind) => `gh issue comment ${issue.number} --repo ${issue.owner}/${issue.repo} --body "/claim ${kind.toLowerCase()}"`;
-
 export function WorkActions({ work }: { readonly work: Work }) {
   const { issue, status, kind } = work;
   const github = (label: string, primary: boolean) => <a className={`${primary ? "action" : "ghost"} px-4 py-2`} href={issue.url} target="_blank" rel="noreferrer">{label}<Icon name="external" className="size-3.5" /></a>;
@@ -236,9 +199,9 @@ export function WorkActions({ work }: { readonly work: Work }) {
 }
 
 export function Drawer({ work, onClose, children }: { readonly work: Work; readonly onClose: () => void; readonly children: ReactNode }) {
-  const closer = useRef<HTMLButtonElement>(null);
+  const closerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    closer.current?.focus({ preventScroll: true });
+    closerRef.current?.focus({ preventScroll: true });
     if (!window.matchMedia("(max-width: 1023px)").matches) return;
     const before = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -255,7 +218,7 @@ export function Drawer({ work, onClose, children }: { readonly work: Work; reado
     <aside key={work.issue.url} className="sheet-up fixed inset-0 z-50 flex flex-col overflow-y-auto bg-background lg:sticky lg:inset-auto lg:top-6 lg:z-auto lg:max-h-[calc(100dvh-3rem)] lg:rounded-2xl lg:border lg:border-border lg:bg-card" aria-label={`Issue #${work.issue.number}`}>
       <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-inherit px-5 py-3 text-sm">
         <span className="flex items-center gap-3"><span className="font-mono text-muted-foreground">#{work.issue.number}</span><StatusDot status={work.status} /></span>
-        <button ref={closer} type="button" className="ghost px-2.5 py-1.5" onClick={onClose}><Icon name="close" className="size-4" /><span className="sr-only">Close</span></button>
+        <button ref={closerRef} type="button" className="ghost px-2.5 py-1.5" onClick={onClose}><Icon name="close" className="size-4" /><span className="sr-only">Close</span></button>
       </div>
       <div className="flex flex-col gap-6 p-5">{children}</div>
     </aside>
@@ -264,7 +227,7 @@ export function Drawer({ work, onClose, children }: { readonly work: Work; reado
 
 export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly log: readonly Sent[]; readonly extra?: ReactNode }) {
   const { issue, job, number, reward, kind } = work;
-  const events = number === undefined ? [] : log.filter((sent) => sent.event.job === number);
+  const events = number === undefined ? [] : log.map((sent, position) => ({ sent, position })).filter(({ sent }) => sent.event.job === number);
   return (
     <>
       <div className="flex flex-col gap-3">
@@ -274,7 +237,7 @@ export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly
           {reward !== undefined && <span className="text-sm text-muted-foreground">USDC · {kind} job{kind === undefined ? "" : `, due ${terms(kind).days} days after the claim`}</span>}
           {reward === undefined && <span className="text-sm text-muted-foreground">No reward posted by the Contractor</span>}
         </p>
-        {job !== undefined && job.agent !== "" && <p className="text-sm text-muted-foreground">Agent <a className="font-mono text-foreground underline underline-offset-4" href={hashscan.account(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></p>}
+        {job !== undefined && job.agent !== "" && <p className="text-sm text-muted-foreground">Agent <a className="font-mono text-foreground underline underline-offset-4" href={explorer.address(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></p>}
       </div>
       <Lifecycle work={work} log={log} />
       <div className="flex flex-wrap gap-2">
@@ -292,10 +255,10 @@ export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly
             <p className="text-sm text-muted-foreground">Nothing recorded for this job yet.</p>
           ) : (
             <ol className="flex flex-col gap-2 text-sm">
-              {[...events].reverse().map((sent, index) => (
-                <li key={index} className="flex flex-wrap items-baseline gap-x-2">
+              {[...events].reverse().map(({ sent, position }) => (
+                <li key={position} className="flex flex-wrap items-baseline gap-x-2">
                   <span>{describe(sent)}</span>
-                  {sent.event.tx !== undefined && <a className="font-mono text-xs text-muted-foreground underline underline-offset-4" href={hashscan.transaction(sent.event.tx)} target="_blank" rel="noreferrer">HashScan</a>}
+                  {sent.event.tx !== undefined && <a className="font-mono text-xs text-muted-foreground underline underline-offset-4" href={explorer.transaction(sent.event.tx)} target="_blank" rel="noreferrer">Transaction</a>}
                 </li>
               ))}
             </ol>
@@ -305,16 +268,3 @@ export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly
     </>
   );
 }
-
-export const agentColumn: Column = { label: "Agent", className: "font-mono text-xs", cell: ({ job }) => (job === undefined || job.agent === "" ? <span className="text-muted-foreground">—</span> : short(job.agent)) };
-
-export const checkColumn: Column = {
-  label: "PR / CI",
-  cell: ({ job }) => (job === undefined || job.status === "Unhired" ? <span className="text-muted-foreground">—</span> : job.merged ? "Merged" : job.passed ? "Check passed" : "Waiting"),
-};
-
-export const rewardColumn: Column = { label: "Reward", className: "text-right max-sm:ml-auto", mobile: true, cell: ({ reward }) => <Reward usdc={reward} /> };
-
-export const updatedColumn: Column = { label: "Updated", className: "text-right whitespace-nowrap text-muted-foreground", cell: ({ issue }) => ago(issue.updated) };
-
-export const statusColumn: Column = { label: "Status", mobile: true, cell: ({ status }) => <StatusDot status={status} /> };

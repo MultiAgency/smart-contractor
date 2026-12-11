@@ -1,28 +1,21 @@
 // spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { retained } from "../../gen/work.effect.vibe"
-import { GitHubAccess, NoToken, type Slug, Unreadable, addLabels, commentOn, ensureLabel, openIssue } from "./github.vibe"
-import { type Issue, proposed } from "./write.vibe"
+import { type Slug, Unreadable, addLabels, commentOn, ensureLabel, openIssue, proposed } from "./github.vibe"
+import { type Issue } from "./write.vibe"
 
-/** Where the Contractor's Worker answers, which keeps each budget. */
 export service ContractorApi { readonly url: string }
 
-/** `CONTRACTOR_URL`, or the production Worker where the environment gives none. */
 export const ContractorApiFromEnv = Layer.effect(ContractorApi, effect {
   const url = Option.getOrElse(try Config.option(Config.String("CONTRACTOR_URL")), () => "").trim()
   return { url: url === "" ? "https://multiagency.services" : url.replace(/\/+$/, "") }
 })
 
-/** The budget's retainer is not paid, so nothing is posted for it. */
 export error NotRetained { budget: string; retainer: number }
 
 schema StandingReply { retainer: number; status: string }
 schema BudgetReply { budget: StandingReply }
 
-/**
- * The retainer paid for the budget this period and its status, as the Worker keeps them: a retainer of 0 for a budget
- * nobody retained. It is read as the Contractor where this machine holds its token, which a private repository's budget needs.
- */
 export effect function standingOf(budget: string) {
   const api = try ContractorApi
   const url = `${api.url}/api/budgets/${encodeURIComponent(budget)}`
@@ -35,22 +28,15 @@ export effect function standingOf(budget: string) {
   return (try Effect.mapError(Schema.decodeUnknownEffect(BudgetReply)(body), (error) => new Unreadable({ url, reason: error.message }))).budget
 }
 
-/** A role the Contractor's Worker signs in by bearer token from this machine. */
 export type Signer = "Contractor" | "Customer"
 
-/** The environment holds no bearer token for the role, `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN`. */
 export error NoBearer { variable: string }
 
-/** The variable that holds the bearer token of `as`, and the token, where the environment holds one. */
 effect function bearerOf(as: Signer) {
   const variable = as === "Contractor" ? "CONTRACTOR_TOKEN" : "CUSTOMER_TOKEN"
   return { variable, token: Option.getOrUndefined(try Config.option(Config.Redacted(variable))) }
 }
 
-/**
- * Sends one step of a budget to the Worker, signed in as `as` by its bearer token, and answers with the Worker's
- * status and reply. The Worker decodes what `body` carries and applies the rules; nothing is judged here.
- */
 export effect function sendStep(budget: string, step: string, body: unknown, as: Signer) {
   const api = try ContractorApi
   const { variable, token } = try bearerOf(as)
@@ -64,15 +50,12 @@ export effect function sendStep(budget: string, step: string, body: unknown, as:
   return { status: response.status, reply }
 }
 
-/** The budget's retainer and status, once there is a token to post with and the retainer is paid; otherwise why nothing may be posted. */
-export effect function readyToPost(slug: Slug, budget: string) {
-  if ((try GitHubAccess).token === undefined) throw new NoToken({ slug })
+export effect function readyToPost(budget: string) {
   const standing = try standingOf(budget)
   if (!retained(standing.retainer)) throw new NotRetained({ budget, retainer: standing.retainer })
   return standing
 }
 
-/** An open issue's write-up posted in place: the Contractor's comment on it, under the written title, and the issue labelled as written. */
 effect function rewrite(slug: Slug, issue: Issue) {
   const number = Number(issue.candidate.link.split("/").pop())
   const link = try commentOn(slug, number, `### ${issue.title}\n\n${issue.body}`)
@@ -80,11 +63,6 @@ effect function rewrite(slug: Slug, issue: Issue) {
   return { number, link }
 }
 
-/**
- * Posts each issue in the repository, one at a time, labelled as written, after making the `proposed` label where it is
- * missing: an open issue's in place, any other work's as a new issue. Answers each by the number of the issue it is
- * posted on and the link of what was posted.
- */
 export effect function postIssues(slug: Slug, issues: readonly Issue[]) {
   if (issues.length === 0) return []
   try ensureLabel(slug, proposed)

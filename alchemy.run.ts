@@ -11,20 +11,35 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { Wallet } from "ethers";
 import {
   assertStageGuard,
   resolveAlchemyStateLayer,
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { AlertsDO, BoardsDO, BudgetDO, InstallationsDO, LinksDO, MergesDO, PaymentsDO, PostsDO, PreviewsDO } from "./deploy/worker.ts";
+import type { AccountLinksDO, AlertsDO, BoardsDO, BudgetLedgerDO, FundingsDO, InstallationsDO, JobPostsDO, MergeWatchDO, PaymentClaimsDO, PreviewsDO, SenderDO } from "./deploy/worker.ts";
+import { CHAINS, DEFAULT_CHAIN } from "./src/chain/chains.ts";
+import { DAILY_AT_NOON_UTC, EVERY_QUARTER_HOUR } from "./deploy/crons.ts";
 
-const FACILITATORS = {
-  "hedera:testnet": "https://api.testnet.blocky402.com",
-  "hedera:mainnet": "https://api.blocky402.com",
-} as const;
-
-const network = (process.env.HEDERA_NETWORK ?? "hedera:testnet") as keyof typeof FACILITATORS;
+const chainSettings = () => {
+  const chain = process.env.CHAIN ?? DEFAULT_CHAIN;
+  const known = CHAINS[chain];
+  const setting = (variable: string, fallback: string | undefined): string => {
+    const value = process.env[variable] || fallback;
+    if (value === undefined) throw new Error(`${variable} is not set, and ${chain} is not a chain with a default for it`);
+    return value;
+  };
+  return {
+    CHAIN: chain,
+    CHAIN_RPC: process.env.CHAIN_RPC ? Redacted.make(process.env.CHAIN_RPC) : setting("CHAIN_RPC", known?.rpc),
+    USDC_ADDRESS: setting("USDC_ADDRESS", known?.usdc.address),
+    USDC_NAME: setting("USDC_NAME", known?.usdc.name),
+    USDC_VERSION: setting("USDC_VERSION", known?.usdc.version),
+    FACILITATOR_URL: setting("FACILITATOR_URL", known?.facilitator),
+    CONTRACTOR_ACCOUNT: setting("CONTRACTOR_ACCOUNT", undefined),
+  };
+};
 
 const BearerTokens = Effect.all({
   Customer: Alchemy.makeRandom("CustomerToken"),
@@ -40,8 +55,6 @@ const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } 
 const GITHUB_APP = { id: "6062487", slug: "general-contractor" } as const;
 
 const ALERT_REPOSITORY = "MultiAgency/smart-contractor";
-
-const DAILY_AT_NOON_UTC = "0 12 * * *";
 
 interface GitHubSecrets {
   readonly webhookSecret: Option.Option<Redacted.Redacted<string>>;
@@ -63,21 +76,15 @@ const SmartContractor = (
     main: "./deploy/dist/deploy/worker.js",
     ...(production ? PRODUCTION : {}),
     workersDev: true,
-    crons: [DAILY_AT_NOON_UTC],
-    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*"], notFoundHandling: "single-page-application" },
+    crons: [DAILY_AT_NOON_UTC, EVERY_QUARTER_HOUR],
+    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*", "/llms.txt"], notFoundHandling: "single-page-application" },
     env: {
-      NETWORK: network,
-      CONTRACTOR_ACCOUNT: process.env.CONTRACTOR_ACCOUNT ?? "0.0.11716572",
-      ...(process.env.HCS_TOPIC ? { HCS_TOPIC: process.env.HCS_TOPIC } : {}),
-      ...(process.env.OPERATOR_ACCOUNT ? { OPERATOR_ACCOUNT: process.env.OPERATOR_ACCOUNT } : {}),
+      ...chainSettings(),
+      ...(process.env.BOOKS_ADDRESS ? { BOOKS_ADDRESS: process.env.BOOKS_ADDRESS } : {}),
       ...(Option.isSome(operatorKey) ? { OPERATOR_KEY: operatorKey.value } : {}),
-      ...(process.env.HEDERA_NODE ? { HEDERA_NODE: process.env.HEDERA_NODE } : {}),
-      ...(process.env.MIRROR_NODE ? { MIRROR_NODE: process.env.MIRROR_NODE } : {}),
-      ...(process.env.CLIENT_ACCOUNT_CONTRACT ? { CLIENT_ACCOUNT_CONTRACT: process.env.CLIENT_ACCOUNT_CONTRACT } : {}),
       ...(process.env.CLIENT_ACCOUNT_ADDRESS ? { CLIENT_ACCOUNT_ADDRESS: process.env.CLIENT_ACCOUNT_ADDRESS } : {}),
-      ...(process.env.COMMERCE_CONTRACT ? { COMMERCE_CONTRACT: process.env.COMMERCE_CONTRACT } : {}),
+      ...(process.env.COMMERCE_ADDRESS ? { COMMERCE_ADDRESS: process.env.COMMERCE_ADDRESS } : {}),
       ...(process.env.RETIRED_CLIENT_ACCOUNTS ? { RETIRED_CLIENT_ACCOUNTS: process.env.RETIRED_CLIENT_ACCOUNTS } : {}),
-      FACILITATOR_URL: process.env.FACILITATOR_URL ?? FACILITATORS[network],
       GITHUB_APP_ID: GITHUB_APP.id,
       GITHUB_APP_SLUG: GITHUB_APP.slug,
       ...(alerting ? { ALERT_REPOSITORY } : {}),
@@ -90,23 +97,23 @@ const SmartContractor = (
       ...(process.env.CONTRACTOR_LOGIN ? { CONTRACTOR_LOGIN: process.env.CONTRACTOR_LOGIN } : {}),
       SESSION_SECRET: sessionSecret,
       BUDGET_KEY_SECRET: budgetKeySecret,
-      BUDGETS: Workers.DurableObject<BudgetDO>("BudgetDO", {
-        className: "BudgetDO",
+      BUDGETS: Workers.DurableObject<BudgetLedgerDO>("BudgetLedgerDO", {
+        className: "BudgetLedgerDO",
       }),
-      PAYMENTS: Workers.DurableObject<PaymentsDO>("PaymentsDO", {
-        className: "PaymentsDO",
+      PAYMENTS: Workers.DurableObject<PaymentClaimsDO>("PaymentClaimsDO", {
+        className: "PaymentClaimsDO",
       }),
       INSTALLATIONS: Workers.DurableObject<InstallationsDO>("InstallationsDO", {
         className: "InstallationsDO",
       }),
-      LINKS: Workers.DurableObject<LinksDO>("LinksDO", {
-        className: "LinksDO",
+      LINKS: Workers.DurableObject<AccountLinksDO>("AccountLinksDO", {
+        className: "AccountLinksDO",
       }),
-      MERGES: Workers.DurableObject<MergesDO>("MergesDO", {
-        className: "MergesDO",
+      MERGES: Workers.DurableObject<MergeWatchDO>("MergeWatchDO", {
+        className: "MergeWatchDO",
       }),
-      POSTS: Workers.DurableObject<PostsDO>("PostsDO", {
-        className: "PostsDO",
+      POSTS: Workers.DurableObject<JobPostsDO>("JobPostsDO", {
+        className: "JobPostsDO",
       }),
       PREVIEWS: Workers.DurableObject<PreviewsDO>("PreviewsDO", {
         className: "PreviewsDO",
@@ -117,13 +124,19 @@ const SmartContractor = (
       ALERTS: Workers.DurableObject<AlertsDO>("AlertsDO", {
         className: "AlertsDO",
       }),
+      SENDER: Workers.DurableObject<SenderDO>("SenderDO", {
+        className: "SenderDO",
+      }),
+      FUNDINGS: Workers.DurableObject<FundingsDO>("FundingsDO", {
+        className: "FundingsDO",
+      }),
       DAY_LENGTH_MS: String(dayMs),
       BEARER_TOKENS: Output.map(
         Output.all(tokens.Customer, tokens.Contractor, tokens.Agent),
         ([customer, contractor, agent]) =>
           Redacted.make(
             JSON.stringify({
-              [Redacted.value(customer)]: { role: "Customer", who: process.env.CUSTOMER_ACCOUNT ?? "customer" },
+              [Redacted.value(customer)]: { role: "Customer", who: (process.env.CUSTOMER_ACCOUNT ?? "customer").toLowerCase() },
               [Redacted.value(contractor)]: { role: "Contractor", who: "contractor" },
               [Redacted.value(agent)]: { role: "Agent", who: "agent" },
             }),
@@ -220,6 +233,9 @@ export default Alchemy.Stack(
     const bearerTokens = yield* BearerTokens;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
     const operatorKey = yield* Config.option(Config.Redacted("OPERATOR_KEY"));
+    if (Option.isSome(operatorKey) && new Wallet(Redacted.value(operatorKey.value)).address.toLowerCase() === process.env.CONTRACTOR_ACCOUNT?.toLowerCase()) {
+      return yield* Effect.die(new Error("CONTRACTOR_ACCOUNT is the operator's own address: the revenue account must not be the key the Worker holds"));
+    }
     const github = {
       webhookSecret: yield* Config.option(Config.Redacted("GITHUB_WEBHOOK_SECRET")),
       appKey: yield* Config.option(Config.Redacted("GITHUB_APP_PRIVATE_KEY")),
@@ -243,7 +259,7 @@ export default Alchemy.Stack(
       workerName: worker.workerName,
       versionId: worker.versionId,
       readOnly: stageTarget.kind === "production",
-      clientAccount: Boolean(process.env.CLIENT_ACCOUNT_CONTRACT && process.env.COMMERCE_CONTRACT),
+      clientAccount: Boolean(process.env.CLIENT_ACCOUNT_ADDRESS && process.env.COMMERCE_ADDRESS),
       customer: bearerTokens.Customer,
     });
     return {

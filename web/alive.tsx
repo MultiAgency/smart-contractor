@@ -80,9 +80,9 @@ export type IconName = keyof typeof icons;
 export function Icon({ name, className = "size-4" }: { readonly name: IconName; readonly className?: string }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" className={`ico shrink-0 overflow-visible ${className}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      {(icons[name] as readonly Part[]).map((part, index) => (
+      {(icons[name] as readonly Part[]).map((part) => (
         <path
-          key={index}
+          key={part.d}
           d={part.d}
           className={part.move === undefined ? undefined : "ico-move"}
           style={part.move === undefined ? undefined : ({ "--to": part.move } as CSSProperties)}
@@ -97,13 +97,10 @@ export function Icon({ name, className = "size-4" }: { readonly name: IconName; 
 
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export function useCountUp(target: number, ms = 700): number {
+function useCountUp(target: number, ms = 700): number {
   const [shown, setShown] = useState(() => (reduced() ? target : 0));
   useEffect(() => {
-    if (reduced()) {
-      setShown(target);
-      return;
-    }
+    if (reduced()) return;
     let frame = 0;
     const start = performance.now();
     const from = 0;
@@ -115,7 +112,7 @@ export function useCountUp(target: number, ms = 700): number {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [target, ms]);
-  return shown;
+  return reduced() ? target : shown;
 }
 
 export function CountMoney({ usdc, className }: { readonly usdc: number; readonly className?: string }) {
@@ -156,7 +153,7 @@ export function Check({ className = "size-3.5" }: { readonly className?: string 
 
 const Lines = ({ widths }: { readonly widths: readonly string[] }) => (
   <div className="flex flex-col gap-1.5">
-    {widths.map((width, index) => <span key={index} className="h-1.5 rounded-full bg-muted" style={{ width }} />)}
+    {widths.map((width) => <span key={width} className="h-1.5 rounded-full bg-muted" style={{ width }} />)}
   </div>
 );
 
@@ -205,7 +202,7 @@ const scenes = {
   activity: (
     <Frame>
       <div className="float-b absolute inset-x-4 top-3 rounded-lg border border-border bg-card p-3 shadow-md">
-        <div className="mb-2 flex items-center gap-1.5"><LiveDot tone="bg-lime" /><span className="font-mono text-micro text-muted-foreground">HCS</span></div>
+        <div className="mb-2 flex items-center gap-1.5"><LiveDot tone="bg-lime" /><span className="font-mono text-micro text-muted-foreground">Books</span></div>
         <svg viewBox="0 0 120 30" className="h-8 w-full text-foreground" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path className="pulse-draw" pathLength="1" d="M2 18h22l6-12 9 20 6-10h20l5-8 7 14 5-6h36" />
         </svg>

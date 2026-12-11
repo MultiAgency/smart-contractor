@@ -2,13 +2,10 @@
 import { type Asks, asked } from "../../gen/work.effect.vibe"
 import catalogue from "../../integrations/bonfires/catalogue.json" with { type: "json" }
 
-/** The checks of the catalogue an acceptance criterion may be, by name. */
 export const checks = new Map(catalogue.tools.map((check) => [check.name, check]))
 
-/** A check of the catalogue, by name, and the value of each argument it takes. */
 export schema Check { check: string; args: Record<string, string> }
 
-/** Each check of the catalogue as the model is offered it: what it does, the arguments it takes and how it reads. */
 export const offered = catalogue.tools.map((check) => ({
   check: check.name,
   does: check.description,
@@ -16,10 +13,8 @@ export const offered = catalogue.tools.map((check) => ({
   reads: check["x-forms"][0],
 }))
 
-/** A path as the writer lists files: no leading `./`, no trailing `/`. */
 export function normalized(path: string): string { return path.replace(/^\.?\//, "").replace(/\/+$/, "") }
 
-/** Whether a criterion is a check of the catalogue with a value for exactly each argument the check takes, of the shape the catalogue gives it. */
 export function isCheck(criterion: string | Check): criterion is Check {
   if (typeof criterion === "string") return false
   const check = checks.get(criterion.check)
@@ -31,7 +26,6 @@ export function isCheck(criterion: string | Check): criterion is Check {
   })
 }
 
-/** What criteria ask of the repository, their paths as the draft lists files; a path left alone covers the draft's files under it, which Quint's strings cannot say. */
 export function asksOf(criteria: readonly Check[], files: readonly string[]): Asks {
   const each = criteria.map((criterion) => asked(criterion))
   const paths = (key: "names" | "changes" | "keeps") => [...new Set(each.flatMap((asks) => asks[key].map(normalized)))]
@@ -44,7 +38,6 @@ export function asksOf(criteria: readonly Check[], files: readonly string[]): As
   }
 }
 
-/** The forms of the checks among criteria, as the catalogue prints them. */
 export function formsOf(criteria: readonly (string | Check)[]): Record<string, string> {
   return Object.fromEntries(criteria.filter(isCheck).flatMap((criterion) => {
     const form = checks.get(criterion.check)?.["x-forms"][0]
@@ -52,29 +45,24 @@ export function formsOf(criteria: readonly (string | Check)[]): Record<string, s
   }))
 }
 
-/** A criterion as the issue prints it: a check in its form with its arguments filled in, text as written, and anything else as its JSON. */
 export function printed(criterion: string | Check, forms: Readonly<Record<string, string>> = {}): string {
   if (typeof criterion === "string") return criterion
   const form = forms[criterion.check]
   return form === undefined ? JSON.stringify(criterion) : form.replace(/\{(\w+)\}/g, (slot, arg: string) => criterion.args[arg] ?? slot)
 }
 
-/** How the line just before an issue's job line starts, carrying its criteria as checks: GitHub does not show it. */
 export const checksMarker = "<!-- checks: "
 
-/** The line carrying criteria that are checks, as JSON with `>` escaped so it cannot close the comment early. */
 export function checksLine(criteria: readonly Check[]): string {
   return `${checksMarker}${JSON.stringify(criteria).replace(/>/g, "\\u003e")} -->`
 }
 
 const carried = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Check)))
 
-/** Checks written as JSON, none where the text is not checks. */
 export function checksIn(json: string): readonly Check[] {
   return Option.getOrElse(carried(json), () => [])
 }
 
-/** The checks the Contractor's text carries in the line just before its job line, its last that is not blank, as JSON; none where that line is not one. */
 export function checksLineOf(text: string): string {
   const line = text.split("\n").filter((each) => each.trim() !== "").at(-2)?.trim() ?? ""
   if (!line.startsWith(checksMarker) || !line.endsWith(" -->")) return "[]"

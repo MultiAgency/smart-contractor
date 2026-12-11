@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
-import { legacyBudgetId } from "../src/github/repository.ts";
-import { type Repository, budgetId, currentBudget, parseRepository } from "./contractor.ts";
-import { keep, stored } from "./github.ts";
+import { keccak_256 } from "@noble/hashes/sha3.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
+import { type Sent as Entry, replay } from "../src/ledger.ts";
+import { type Log, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
+import { present } from "../src/present.ts";
+import { config } from "./config.ts";
+import { type Held, type Repository, budgetId, heldFor, parseRepository } from "./contractor.ts";
+import { type Read, keep, stored, useRead } from "./github.ts";
 
 export interface Job {
   readonly kind: string;
@@ -36,7 +41,7 @@ export interface Sent {
 export type Books =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly id: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly board: string | null; readonly updating: boolean }
+  | { readonly kind: "found"; readonly id: string; readonly key: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly board: string | null; readonly written: readonly string[]; readonly updating: boolean }
   | Hidden
   | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
 
@@ -75,18 +80,23 @@ export function describe({ event, by }: Sent): string {
 export const patience = 8000;
 
 interface Page {
+  readonly key: string;
   readonly budget: Budget;
   readonly log: readonly Sent[];
-  /** The link to the repository's board, once the Contractor made one. */
   readonly board: string | null;
+  readonly written: readonly string[];
 }
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
-/** A budget not shown to whoever asked, as a repository the App is not installed on is not: with the link to sign in while nobody is. */
 export interface Hidden {
   readonly kind: "hidden";
   readonly signIn: string | undefined;
 }
+
+const writtenIn = (page: unknown): readonly string[] => {
+  const written = (page as { readonly written?: unknown }).written;
+  return Array.isArray(written) ? written.filter((hash): hash is string => typeof hash === "string" && TRANSACTION_HASH.test(hash)) : [];
+};
 
 async function readPage(id: string): Promise<Page | Hidden> {
   const answer = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { credentials: "same-origin", signal: AbortSignal.timeout(patience) }).catch((error: unknown) => {
@@ -99,7 +109,7 @@ async function readPage(id: string): Promise<Page | Hidden> {
   }
   if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
   const body = (await answer.json()) as Page;
-  return { budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick"), board: typeof body.board === "string" && body.board.startsWith("https://github.com/") ? body.board : null };
+  return { key: body.key, budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick"), board: typeof body.board === "string" && body.board.startsWith("https://github.com/") ? body.board : null, written: writtenIn(body) };
 }
 
 type Found = Extract<Books, { kind: "found" }>;
@@ -108,14 +118,15 @@ const asking = new Map<string, Promise<Found | Hidden>>();
 
 const remembered = (key: string): Found | undefined => {
   const saved = stored(`books:${key}`);
-  return saved === undefined ? undefined : { ...(saved as Found), updating: true };
+  return saved === undefined ? undefined : { ...(saved as Found), written: writtenIn(saved), updating: true };
 };
 
 function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found | Hidden> {
   const known = asking.get(key);
   if (known !== undefined) return known;
-  const asked = (source.id !== undefined ? readPage(source.id).then((page) => ({ id: source.id!, page })) : currentBudget(source.repository!, new Date(), readPage).then(({ id, body }) => ({ id, page: body! })))
-    .then(({ id, page }): Found | Hidden => ("kind" in page ? page : { kind: "found", id, budget: page.budget, log: page.log, board: page.board, updating: false }))
+  const id = source.id ?? budgetId(present(source.repository, "the budget's repository"), new Date());
+  const asked = readPage(id)
+    .then((page): Found | Hidden => ("kind" in page ? page : { kind: "found", id, key: page.key, budget: page.budget, log: page.log, board: page.board, written: page.written, updating: false }))
     .finally(() => asking.delete(key));
   asking.set(key, asked);
   asked.then((read) => read.kind === "found" && keep(`books:${key}`, read)).catch(() => undefined);
@@ -159,10 +170,9 @@ export function repositoryOfBudget(id: string): Repository | undefined {
 export function budgetPage(id: string | null, now: Date): string {
   if (id === null) return "/r";
   const repository = repositoryOfBudget(id);
-  return repository !== undefined && id === budgetId(repository, now) && legacyBudgetId(repository, now) === undefined ? `/r/${repository.owner}/${repository.name}` : `/r?id=${encodeURIComponent(id)}`;
+  return repository !== undefined && id === budgetId(repository, now) ? `/r/${repository.owner}/${repository.name}` : `/r?id=${encodeURIComponent(id)}`;
 }
 
-/** A job the Contractor posted on a repository, where it stands, as the repository's page shows it. */
 export interface ShownJob {
   readonly budget: string;
   readonly job: number;
@@ -176,7 +186,6 @@ export interface ShownJob {
   readonly paid: string | null;
 }
 
-/** A repository's jobs: shown, or to be signed in for, or not shown to whoever is signed in. */
 export type RepositoryJobs = { readonly kind: "shown"; readonly jobs: readonly ShownJob[] } | { readonly kind: "sign in"; readonly signIn: string } | { readonly kind: "hidden" };
 
 // spec/index.md, "Story: See where each job stands"
@@ -189,4 +198,64 @@ export async function repositoryJobs(repository: Repository): Promise<Repository
   if (answer.status === 401 && typeof body.signIn === "string" && body.signIn.startsWith("/api/github/login")) return { kind: "sign in", signIn: body.signIn };
   if (!answer.ok || body.jobs === undefined) throw new Error(`The Contractor answered ${answer.status}`);
   return { kind: "shown", jobs: body.jobs };
+}
+
+export const useHeld = (id: string | undefined): Read<Held> | undefined => useRead(id === undefined ? undefined : () => heldFor(id), `refunds:${id ?? ""}`);
+
+export const LOGGED = `0x${bytesToHex(keccak_256(new TextEncoder().encode("Logged(bytes32,uint64,bytes)")))}`;
+const KEY = /^[0-9a-f]{64}$/;
+
+interface Message {
+  readonly v: 1;
+  readonly budget: string;
+  readonly seq: number;
+  readonly event: Entry["event"];
+  readonly by: Entry["by"];
+}
+
+const messageOf = (data: string): unknown => {
+  try {
+    const length = Number(BigInt(`0x${data.slice(66, 130)}`));
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(hexToBytes(data.slice(130, 130 + length * 2))));
+  } catch {
+    return undefined;
+  }
+};
+
+const isMessage = (value: unknown, key: string, seq: number): value is Message =>
+  typeof value === "object" &&
+  value !== null &&
+  (value as Message).v === 1 &&
+  (value as Message).budget === key &&
+  (value as Message).seq === seq &&
+  typeof (value as Message).event?.type === "string" &&
+  typeof (value as Message).by === "string";
+
+export interface ChainBooks {
+  readonly events: number;
+  readonly skipped: number | undefined;
+  readonly budget: ReturnType<typeof replay>;
+}
+
+// spec/index.md, "Story: Trust the money"
+export const replayed = (logs: readonly Log[], key: string): ChainBooks => {
+  const bySeq = new Map<number, Entry>();
+  for (const log of logs) {
+    const seq = Number(BigInt(log.topics[2] ?? "0x0"));
+    const message = messageOf(log.data);
+    if (!bySeq.has(seq) && isMessage(message, key, seq)) bySeq.set(seq, { event: message.event, by: message.by });
+  }
+  const ordered: Entry[] = [];
+  for (let entry = bySeq.get(1); entry !== undefined; entry = bySeq.get(ordered.length + 1)) ordered.push(entry);
+  return { events: ordered.length, skipped: bySeq.size > ordered.length ? ordered.length + 1 : undefined, budget: replay(ordered) };
+};
+
+// spec/index.md, "Story: Trust the money"
+export async function chainBooks(key: string, written: readonly string[]): Promise<ChainBooks> {
+  if (config.booksAddress === "" || config.chain.rpc === "") throw new Error("No books contract is configured to read");
+  if (!KEY.test(key)) throw new Error("Not a budget key");
+  const chain = rpc(config.chain.rpc);
+  const books = config.booksAddress.toLowerCase();
+  const receipts = await Promise.all(written.map((transaction) => chain.receipt(transaction)));
+  return replayed(receipts.flatMap((receipt) => (receipt?.succeeded ? receipt.logs.filter((log) => log.address === books && log.topics[0] === LOGGED && log.topics[1] === `0x${key}`) : [])), key);
 }

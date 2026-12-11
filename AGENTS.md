@@ -16,6 +16,14 @@ that section.
 - Open with the user's goal and the smallest change that meets it, and go on
   without waiting. If the evidence rules the change out, show it and stop.
 - Proceed on reversible work. Give your real judgment; "no" is an answer.
+- Keep branches and PRs moving (see the `branches` skill): merge easy, obvious
+  changes and CI fixes directly to `develop` (or `main` where there is no
+  `develop`), ensure every pushed branch is merged or has an open PR, wait for
+  CI and merge your PRs when you have no other work (or merge immediately when
+  obviously green), prune branches when done, and audit/clean leftover LLM
+  branches (`fix/*`, `fix-*`, `claude/*`, `codex/*`, etc.) while leaving
+  `develop`, `main`, `main-old`, `develop-v3`, archive, and in-use branches
+  untouched.
 - Notes a person left on a prototype in Studio are in `prototype/.notes.json`:
   apply each to the prototype and the spec, then remove it.
 
@@ -28,7 +36,11 @@ that section.
 - Logic belongs in the spec as a `pure def`. Hand-write `src/` only for what
   touches the outside world (VibeLang `.vibe` for effects, React `.tsx` for
   what a person sees) or what Quint cannot express.
-- Run `pnpm accept` only when the user asks.
+- Run `pnpm accept` automatically only when the user explicitly asked to
+  change a feature or how it works and the new or changed stories and rules
+  accurately reflect that request; do not auto-accept changes made beyond or
+  separate from the user's request, changes that might not be clear to the
+  user, or `pnpm accept unproved` (always the user's call).
 - Never edit `gen/`, `.spec-cache/`, `.studio/` or `spec/lock.json`, and add no
   Markdown documents: put what you learn in the spec, a test or an existing
   document.
@@ -88,15 +100,22 @@ the compiler and the type-checked lint carry the rest.
 
 ## Definition of done
 
-`pnpm check` and `pnpm lint` are green, and your summary names every rule you
-changed or removed. In the vibestack repository, a change to the tools passes
-`pnpm selftest`, with a case for each new kind of mistake it catches.
+`pnpm check` and `pnpm lint` are green (or only user acceptance remains), and
+at the end of the run always read out any new, changed, or removed stories,
+rules, or contracts with an explanation — whether you accepted them or not. Run
+`pnpm accept` when the user explicitly asked to change a feature or how it works
+and the rules accurately reflect their requested change; if changes go beyond or
+sit separate from what they asked, or might not be clear to them (or if unproved
+obligations need `pnpm accept unproved`), do not auto-accept — explain the
+changes and prompt the user to accept to finish. In the vibestack repository, a
+change to the tools passes `pnpm selftest`, with a case for each new kind of
+mistake it catches.
 
 ## Where the rest is
 
 Skills load when their work comes up: `prove` for a `proof` stage `✗`,
-`remote` for `[remote]` lines and boxes, `alchemy` for deploying, `worktrees`
-for parallel work, and [`benchmark-checklist`](.agents/skills/benchmark-checklist/SKILL.md)
+`remote` for `[remote]` lines and boxes, `alchemy` for deploying, `branches`
+for parallel work, branches and PRs, and [`benchmark-checklist`](.agents/skills/benchmark-checklist/SKILL.md)
 before measuring performance. The commands and Studio are in vibestack's
 [README.md](README.md#commands) (`node_modules/vibestack/README.md` in a
 project); the vibestack repository's own tools, tests and CI in

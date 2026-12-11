@@ -1,6 +1,6 @@
 import { App } from "./app.tsx";
 import { BudgetRedirect, JobPage, JobsPage, NotFound, RepoPage } from "./public.tsx";
-import { match } from "./router.tsx";
+import { match } from "./navigation.ts";
 
 export default function Pages({ pathname }: { readonly pathname: string }) {
   if (pathname === "/app" || pathname.startsWith("/app/")) return <App />;

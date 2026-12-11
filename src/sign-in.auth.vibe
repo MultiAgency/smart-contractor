@@ -2,25 +2,15 @@
 import { type Sender, authenticated } from "../gen/_machine.ts"
 import { type PersonId, type Role, Schemas } from "../gen/index.effect.vibe"
 
-/** A signed-in caller of the Contractor: the role they act in and the person they are. */
 export interface Caller<By extends Role = Role> {
   readonly by: Sender<By>
   readonly who: PersonId
 }
 
-/**
- * Who a caller of the Contractor is: the one place this package makes a sender. The program that hosts the Contractor
- * names the caller's role and person id from how they signed in, a session or a token, and never from what they sent.
- */
 export function signedIn<const By extends Role>(by: By, who: PersonId): Caller<By> { return { by: authenticated(by), who } }
 
-/** The bearer tokens the host issued, as JSON: each token, and the role and person it signs in. */
 const Issued = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ role: Schemas.Role, who: Schema.NonEmptyString })))
 
-/**
- * Who a request's `Authorization: Bearer <token>` signs in, by the tokens the host issued; undefined for a request
- * without one, or with a token nobody was issued. Tokens that are not issued as roles and persons are a defect.
- */
 export effect function bearer(issued: string, authorization: string | null) {
   const tokens = try orDie(Schema.decodeUnknownEffect(Issued)(issued))
   const token = /^Bearer (\S+)$/i.exec(authorization ?? "")?.[1]
@@ -28,23 +18,16 @@ export effect function bearer(issued: string, authorization: string | null) {
   return signed === undefined ? undefined : signedIn(signed.role, signed.who)
 }
 
-/** The customer a retainer's payment signs in: the account its signed transfer debits, never what the request says. */
 export function payer(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
 
-/** The customer a budget's funding signs in: the account the client account's confirmed `Funded` event names, never what the request says. */
 export function funder(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
 
-/** The host's clock, which sends each day's tick as the Contractor and names nobody. */
 export const clock: Caller<"Contractor"> = signedIn("Contractor", "")
 
-/** The host paying a fee it owes, which releases the fee as the Contractor, in the name of the operator account that signed the payment. */
 export function paymaster(account: PersonId): Caller<"Contractor"> { return signedIn("Contractor", account) }
 
-/** The customer a merge on GitHub signs in: the Hedera account the GitHub user who merged linked, never what the delivery says. */
 export function merger(account: PersonId): Caller<"Customer"> { return signedIn("Customer", account) }
 
-/** The App relaying a claim an agent commented on an issue, which hires as the Contractor, in the App's name. */
 export function relayer(app: PersonId): Caller<"Contractor"> { return signedIn("Contractor", app) }
 
-/** The App reading a repository's own CI, which records a passing check as the Contractor, in the App's name. */
 export function checker(app: PersonId): Caller<"Contractor"> { return signedIn("Contractor", app) }

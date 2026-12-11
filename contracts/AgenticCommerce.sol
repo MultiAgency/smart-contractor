@@ -43,13 +43,7 @@ interface IERC20Transfers {
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
 }
 
-interface IHRC719Associate {
-    function associate() external returns (uint256 responseCode);
-}
-
 contract AgenticCommerce is IAgenticCommerce {
-    int64 private constant HTS_SUCCESS = 22;
-
     address public immutable paymentToken;
     uint256 public jobCounter;
     mapping(uint256 => Job) private jobs;
@@ -67,17 +61,15 @@ contract AgenticCommerce is IAgenticCommerce {
     error NotExpired();
     error PastExpiry();
     error HooksUnsupported();
-    error AssociateFailed(int64 responseCode);
     error TransferFailed();
+    error BadSignature();
+
+    bytes32 private constant DOMAIN_TYPE = keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 private constant SUBMIT_TYPE = keccak256("Submit(uint256 jobId,bytes32 deliverable)");
 
     constructor(address paymentToken_) {
         if (paymentToken_ == address(0)) revert BadConfig();
         paymentToken = paymentToken_;
-    }
-
-    function associate() external {
-        int64 code = int64(int256(IHRC719Associate(paymentToken).associate()));
-        if (code != HTS_SUCCESS) revert AssociateFailed(code);
     }
 
     function createJob(address provider, address evaluator, uint256 expiredAt, string calldata description, address hook) external returns (uint256 jobId) {
@@ -126,12 +118,16 @@ contract AgenticCommerce is IAgenticCommerce {
         _call(abi.encodeCall(IERC20Transfers.transferFrom, (msg.sender, address(this), j.budget)));
     }
 
-    function submit(uint256 jobId, bytes32 deliverable, bytes calldata) external {
+    function submit(uint256 jobId, bytes32 deliverable, bytes calldata optParams) external {
         Job storage j = _job(jobId);
-        if (msg.sender != j.provider) revert Unauthorized();
+        if (msg.sender != j.provider && (optParams.length == 0 || _signer(jobId, deliverable, optParams) != j.provider)) revert Unauthorized();
         if (j.status != JobStatus.Funded) revert WrongStatus();
         j.status = JobStatus.Submitted;
-        emit JobSubmitted(jobId, msg.sender, deliverable);
+        emit JobSubmitted(jobId, j.provider, deliverable);
+    }
+
+    function DOMAIN_SEPARATOR() public view returns (bytes32) {
+        return keccak256(abi.encode(DOMAIN_TYPE, keccak256("AgenticCommerce"), keccak256("1"), block.chainid, address(this)));
     }
 
     function complete(uint256 jobId, bytes32 reason, bytes calldata) external {
@@ -176,6 +172,18 @@ contract AgenticCommerce is IAgenticCommerce {
     function _refund(uint256 jobId, Job storage j) private {
         emit Refunded(jobId, j.client, j.budget);
         _call(abi.encodeCall(IERC20Transfers.transfer, (j.client, j.budget)));
+    }
+
+    function _signer(uint256 jobId, bytes32 deliverable, bytes calldata signature) private view returns (address) {
+        if (signature.length != 65) revert BadSignature();
+        bytes32 r = bytes32(signature[0:32]);
+        bytes32 s = bytes32(signature[32:64]);
+        uint8 v = uint8(signature[64]);
+        if (uint256(s) > 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0 || (v != 27 && v != 28)) revert BadSignature();
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", DOMAIN_SEPARATOR(), keccak256(abi.encode(SUBMIT_TYPE, jobId, deliverable))));
+        address signer = ecrecover(digest, v, r, s);
+        if (signer == address(0)) revert BadSignature();
+        return signer;
     }
 
     function _job(uint256 jobId) private view returns (Job storage j) {

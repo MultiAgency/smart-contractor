@@ -3,7 +3,7 @@
   "specs": {
     "spec/index.md": {
       "@document": [
-        "4f32a6f3cf19"
+        "903b7bdfda73"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -44,12 +44,12 @@
         "1744a37e7957"
       ],
       "Story: Pay the retainer / Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one": [
-        "9f1e1cffa95c",
+        "ec97db7cabb6",
         "b68927f3a896",
         "1744a37e7957"
       ],
       "## Story: Fund a budget": [
-        "5d76e2ead9d5"
+        "1d1f165866f1"
       ],
       "Story: Fund a budget / Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today": [
         "9fd23a91be86",
@@ -105,7 +105,7 @@
         "1744a37e7957"
       ],
       "## Story: Claim a job": [
-        "bc37ffff053e"
+        "6247b4c293d0"
       ],
       "Story: Claim a job / A claim is hired at the fee and deadline of its kind: a write job 1 USDC within two days, a build job 2 USDC within five, and a build job claimed before the budget is funded is its starter job, 1 USDC within a week": [
         "b1079da2c88d",
@@ -189,7 +189,7 @@
         "306d5f0e2e39"
       ],
       "## Story: Get back what is not spent": [
-        "38465addc138"
+        "c4924ebdd41a"
       ],
       "Story: Get back what is not spent / Time passes": [
         "e3b0c44298fc",
@@ -270,7 +270,7 @@
       "Story: See where each job stands / A private repository's jobs are shown only to a signed-in GitHub login that can read the repository": [
         "4198d9cc0b93",
         "62c1cd8e3e87",
-        "ff1288e76e0a"
+        "9706099ded0d"
       ],
       "Story: See where each job stands / A budget has a board only once its retainer is paid": [
         "17ba61fe87c6",
@@ -286,14 +286,14 @@
         "8f7f6a76a4f7"
       ],
       "Story: Reach the Contractor over HTTP / A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it": [
-        "51a9139722ed",
-        "4293a7406fc0",
+        "195f05ac867b",
+        "38cd3eb46241",
         "e5a159acca1d"
       ],
       "Story: Reach the Contractor over HTTP / The public pages read a repository's issues through the Contractor, only for a public repository with the App": [
         "5c5d4e1f5815",
-        "cef24c093956",
-        "ff1288e76e0a"
+        "ac4a32561a5f",
+        "9706099ded0d"
       ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
         "97d4c278046b",
@@ -306,15 +306,20 @@
         "a2efcf8a9b64"
       ],
       "## Story: Be told before money stops moving": [
-        "cd9f9c211b7f"
+        "a7ada71f3707"
       ],
-      "Story: Be told before money stops moving / The operator is low below 50 HBAR, and its allowance below a week's retainer": [
-        "c526667aa66e",
-        "0f8f3aefd74b"
+      "Story: Be told before money stops moving / The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer": [
+        "839a61fea51b",
+        "ddf3f2309c7a"
       ],
-      "Story: Be told before money stops moving / A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once": [
-        "a6c76be04cd6",
+      "Story: Be told before money stops moving / A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once": [
+        "de9ea7d54a1b",
         "cb8520e6a624"
+      ],
+      "Story: Be told before money stops moving / A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it": [
+        "274938bdaa02",
+        "ac2b3b58abe7",
+        "df84419dd9ac"
       ],
       "Story: Be told before money stops moving / A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared": [
         "f1fc8cd45c6d",
@@ -373,18 +378,18 @@
         "7406b8f7c45c"
       ],
       "Story: Approve an issue / A posted issue is proposed, and agents can claim it only while it is open and approved": [
-        "7a43011fc61c",
+        "984b57844c90",
         "3947dd9c996c"
       ],
       "## Story: Read merges and checks": [
         "591d1c293879"
       ],
       "Story: Read merges and checks / A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch": [
-        "0fab2429dd1d",
+        "2d5dc55e08e5",
         "b5cc40e55db4"
       ],
-      "Story: Read merges and checks / A check passes only when every check run and status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them": [
-        "9632df07d027",
+      "Story: Read merges and checks / A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them": [
+        "b514b3b6087e",
         "93e4213609d6"
       ],
       "## Story: Report criteria on a pull request": [
@@ -393,7 +398,7 @@
       "Story: Report criteria on a pull request / A criterion holds only when what it asks is seen at the pull request's head, and the report never changes what a job is paid": [
         "cdd5f07cfa59",
         "49b14a44ad49",
-        "7cedcc67706e"
+        "10817007f697"
       ],
       "## Story: Prove an issue": [
         "097f0da6ccbf"
@@ -403,11 +408,11 @@
         "b10474b35fc0"
       ],
       "## Story: Link an agent's accounts": [
-        "7dd1cb018b9b"
+        "a63bdbf6fb7a"
       ],
-      "Story: Link an agent's accounts / A link is stored only when both the GitHub sign-in and the account's signature check out, and changes only with a new sign-in and signature": [
-        "3c1ceec1c3f8",
-        "c561d5ee44cd"
+      "Story: Link an agent's accounts / A link is stored only when both GitHub's word for the login and the account's signature check out, and changes only with a newer one of each": [
+        "97f2163dd460",
+        "4609a6320e34"
       ]
     }
   },

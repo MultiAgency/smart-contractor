@@ -1,0 +1,157 @@
+// spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
+import type { Lane } from "./lane.ts"
+import { type Log, rpc } from "./rpc.ts"
+import { type AccountAt, type AccountBudget, fundingOf, type ClientAccountSettings, FUNDED, SELECTORS, STOPPED, stoppingIn, budgetsData, clientAccountsIn, accountBudgetOf, accountSettledOf, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
+
+export interface Stopping {
+  readonly transaction: string
+  readonly account: string
+  readonly stopper: string
+}
+
+export interface Funding {
+  readonly transaction: string
+  readonly account: string
+  readonly funder: string
+  readonly cents: number
+  readonly periodEnd: number
+}
+
+export error Unconfirmed { transaction: string }
+
+export error NotFunding { reason: string; ofBudget: boolean }
+
+export error NotStopping { reason: string }
+
+export error Unreachable { reason: string }
+
+export interface ClientAccounts {
+  readonly known: readonly AccountAt[]
+  funding(budget: string, transaction: string): Funding!(Unconfirmed | NotFunding | Unreachable)
+  stopping(budget: string, transaction: string): Stopping!(Unconfirmed | NotStopping | Unreachable)
+  stoppedIn(at: AccountAt, customer: string, budget: string): (string | undefined)!Unreachable
+  jobId(at: AccountAt, customer: string, budget: string, job: number): bigint!Unreachable
+  settled(at: AccountAt, customer: string, budget: string, job: number): boolean!Unreachable
+  budget(at: AccountAt, customer: string, budget: string): AccountBudget!Unreachable
+  kernelJob(at: AccountAt, jobId: bigint): { readonly status: number; readonly expiredAt: number }!Unreachable
+  now(): bigint!Unreachable
+}
+
+export interface ClientAccountConfig extends ClientAccountSettings {
+  readonly CHAIN_RPC: string
+}
+
+const ATTEMPTS = 5
+const ADDRESS_TOPIC = /^0x0{24}([0-9a-f]{40})$/
+
+function eventOf(logs: readonly Log[], topic: string, account: string, budget: string): Log | undefined {
+  return logs.find((log) => log.address === account && log.topics[0] === topic && log.topics[1] === `0x${budget}`)
+}
+
+function word(hex: string) {
+  return orDie(Effect.try(() => BigInt(`0x${hex}`)))
+}
+
+export function chainClientAccounts(config: ClientAccountConfig): ClientAccounts | undefined {
+  const known = clientAccountsIn(config)
+  const current = known[0]
+  if (current === undefined) return undefined
+  const chain = rpc(config.CHAIN_RPC)
+  const ask = <A>(read: () => Promise<A>) => tryPromise({ try: read, catch: (error) => new Unreachable({ reason: String(error) }) })
+  const read = effect function (budget: string, transaction: string) {
+    const receipt = try ask(() => chain.settled(transaction))
+    if (receipt === undefined) throw new Unconfirmed({ transaction })
+    if (!receipt.succeeded) throw new NotFunding({ reason: "the transaction reverted", ofBudget: false })
+    const event = eventOf(receipt.logs, FUNDED, current.address, budget)
+    if (event === undefined) throw new NotFunding({ reason: "the client account emitted no Funded event for this budget in the transaction", ofBudget: false })
+    const funding = try orDie(Effect.try(() => fundingOf(event)))
+    if (typeof funding === "string") throw new NotFunding({ reason: funding, ofBudget: true })
+    return { ...funding, transaction }
+  }
+  const stopped = effect function (budget: string, transaction: string) {
+    const receipt = try ask(() => chain.settled(transaction))
+    if (receipt === undefined) throw new Unconfirmed({ transaction })
+    if (!receipt.succeeded) throw new NotStopping({ reason: "the transaction reverted" })
+    for (const at of known) {
+      const customer = ADDRESS_TOPIC.exec(eventOf(receipt.logs, STOPPED, at.address, budget)?.topics[2] ?? "")
+      if (customer !== null) return { transaction, account: at.address, stopper: `0x${customer[1]}` }
+    }
+    throw new NotStopping({ reason: "no client account emitted a Stopped event for this budget in the transaction" })
+  }
+  const held = effect function (at: AccountAt, customer: string, budget: string) {
+    const answer = try ask(() => chain.call(at.address, budgetsData(customer, budget)))
+    const found = try orDie(Effect.try(() => accountBudgetOf(answer)))
+    if (found === undefined) throw new Unreachable({ reason: `budgets answered ${answer}` })
+    return found
+  }
+  return {
+    known,
+    effect funding(budget, transaction) {
+      return try retry(read(budget, transaction), { schedule: Schedule.spaced("1 second"), times: ATTEMPTS - 1, while: (error) => error._tag === "Unconfirmed" })
+    },
+    effect stopping(budget, transaction) {
+      return try retry(stopped(budget, transaction), { schedule: Schedule.spaced("1 second"), times: ATTEMPTS - 1, while: (error) => error._tag === "Unconfirmed" })
+    },
+    effect stoppedIn(at, customer, budget) {
+      return try ask(() => stoppingIn(chain, at.address, customer, budget))
+    },
+    effect now() {
+      const { timestamp } = try ask(() => chain.block())
+      return timestamp
+    },
+    effect jobId(at, customer, budget, job) {
+      const answer = try ask(() => chain.call(at.address, jobsData(customer, budget, job)))
+      return try word(answer.replace(/^0x/, "").slice(0, 64).padEnd(64, "0"))
+    },
+    effect settled(at, customer, budget, job) {
+      const answer = try ask(() => chain.call(at.address, jobsData(customer, budget, job)))
+      const settled = try orDie(Effect.try(() => accountSettledOf(answer)))
+      if (settled === undefined) throw new Unreachable({ reason: `jobs(${job}) answered ${answer}` })
+      return settled
+    },
+    effect budget(at, customer, budget) {
+      return try held(at, customer, budget)
+    },
+    effect kernelJob(at, jobId) {
+      const answer = try ask(() => chain.call(at.commerce, getJobData(jobId)))
+      const status = try orDie(Effect.try(() => jobStatusOf(answer)))
+      const expiredAt = try orDie(Effect.try(() => expiredAtOf(answer)))
+      if (status === undefined || expiredAt === undefined) throw new Unreachable({ reason: `getJob(${jobId}) answered ${answer}` })
+      return { status, expiredAt }
+    },
+  }
+}
+
+export interface AccountCall {
+  readonly label: string
+  readonly to: string
+  readonly data: string
+  readonly gas: number
+}
+
+export interface SignedCall extends AccountCall {
+  readonly transaction: string
+}
+
+export type CallOutcome = "done" | "reverted" | "failed" | "pending"
+
+export error Unsent { reason: string }
+
+export interface AccountWriter {
+  sign(call: AccountCall): SignedCall!Unsent
+  send(signed: SignedCall): CallOutcome!Unsent
+}
+
+export function chainAccountWriter(config: ClientAccountSettings, lane: Lane | undefined): AccountWriter | undefined {
+  if (clientAccountsIn(config).length === 0 || lane === undefined) return undefined
+  const ask = <A>(run: () => Promise<A>) => tryPromise({ try: run, catch: (error) => new Unsent({ reason: String(error) }) })
+  return {
+    effect sign(call) {
+      const { transaction } = try ask(() => lane.sign({ to: call.to, data: call.data, gas: call.gas, settles: !call.data.startsWith(`0x${SELECTORS.commit}`) }))
+      return { ...call, transaction }
+    },
+    effect send(signed) {
+      return try ask(() => lane.landed(signed.transaction))
+    },
+  }
+}

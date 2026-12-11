@@ -1,51 +1,51 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
-import { Contract, ContractFactory, JsonRpcProvider, Wallet, isAddress } from "ethers"
-import { compile, testnetClientAccount } from "../../src/hedera/solidity.ts"
+import { ContractFactory, JsonRpcProvider, Wallet, isAddress } from "ethers"
+import { clientAccountCaps, compile } from "../../src/chain/solidity.ts"
 
 export error NoDeployerKey {}
+
+export error NoChain { variable: string }
 
 export error BadAddress { flag: string, address: string }
 
 export error NotDeployed { reason: string }
 
-/** Deploys the ERC-8183 kernel, then a client account on it whose Contractor is `contractor` and whose owner, who alone may hand the Contractor's role to another key, is `owner`. */
-export effect function deployClientAccount(contractor: string, owner: string) {
-  for (const [flag, address] of [["--contractor", contractor], ["--owner", owner]] as const) {
+export effect function deployClientAccount(contractor: string, owner: string, keptBooks: string) {
+  for (const [flag, address] of [["--contractor", contractor], ["--owner", owner], ...(keptBooks === "" ? [] : [["--books", keptBooks] as const])] as const) {
     if (!(try Effect.orDie(Effect.try({ try: () => isAddress(address), catch: (error) => error })))) throw new BadAddress({ flag, address })
   }
   const key = Option.getOrUndefined(try Config.option(Config.Redacted("CLIENT_ACCOUNT_DEPLOYER_KEY")))
   if (key === undefined) throw new NoDeployerKey()
+  const rpc = Option.getOrUndefined(try Config.option(Config.String("CHAIN_RPC")))
+  if (rpc === undefined) throw new NoChain({ variable: "CHAIN_RPC" })
+  const usdc = Option.getOrUndefined(try Config.option(Config.String("USDC_ADDRESS")))
+  if (usdc === undefined || !(try Effect.orDie(Effect.try({ try: () => isAddress(usdc), catch: (error) => error })))) throw new NoChain({ variable: "USDC_ADDRESS" })
   const read = (name: string) => effect { return try (try FileSystem.FileSystem).readFileString(`contracts/${name}`) }
-  const sources = { "ClientAccount.sol": try read("ClientAccount.sol"), "AgenticCommerce.sol": try read("AgenticCommerce.sol") }
-  const { usdc, rpc, chainId, maxFeePerJob, maxCommitPerDay } = testnetClientAccount
+  const sources = { "ClientAccount.sol": try read("ClientAccount.sol"), "AgenticCommerce.sol": try read("AgenticCommerce.sol"), "Books.sol": try read("Books.sol") }
+  const { maxFeePerJob, maxCommitPerDay } = clientAccountCaps
   const compiled = try Effect.try({ try: () => compile(sources), catch: (error) => new NotDeployed({ reason: String(error) }) })
-  const wallet = try Effect.try({ try: () => new Wallet(Redacted.value(key), new JsonRpcProvider(rpc, chainId)), catch: () => new NotDeployed({ reason: "CLIENT_ACCOUNT_DEPLOYER_KEY is not a hex ECDSA private key" }) })
-  const deploy = (name: "AgenticCommerce" | "ClientAccount", args: readonly unknown[], associateGas: number) => tryPromise({
+  const wallet = try Effect.try({ try: () => new Wallet(Redacted.value(key), new JsonRpcProvider(rpc)), catch: () => new NotDeployed({ reason: "CLIENT_ACCOUNT_DEPLOYER_KEY is not a hex ECDSA private key" }) })
+  const deploy = (name: "AgenticCommerce" | "ClientAccount" | "Books", args: readonly unknown[]) => tryPromise({
     try: async () => {
       const { abi, bytecode } = compiled[name]
       const deploying = await new ContractFactory(abi as never, bytecode, wallet).deploy(...args)
       await deploying.waitForDeployment()
-      const address = await deploying.getAddress()
-      try {
-        const sent = await new Contract(address, abi as never, wallet).getFunction("associate")({ gasLimit: associateGas })
-        await sent.wait()
-      } catch (error) {
-        throw new Error(`${name} deployed at ${address}, but associating it with USDC failed; call associate() on it rather than deploying again: ${String(error)}`)
-      }
-      return { address, transaction: deploying.deploymentTransaction()?.hash ?? "" }
+      return { address: await deploying.getAddress(), transaction: deploying.deploymentTransaction()?.hash ?? "" }
     },
     catch: (error) => new NotDeployed({ reason: String(error) }),
   })
-  const commerce = try deploy("AgenticCommerce", [usdc], 1_000_000)
-  const account = try deploy("ClientAccount", [usdc, contractor, owner, commerce.address, maxFeePerJob, maxCommitPerDay], 1_900_000)
+  const commerce = try deploy("AgenticCommerce", [usdc])
+  const account = try deploy("ClientAccount", [usdc, contractor, owner, commerce.address, maxFeePerJob, maxCommitPerDay])
+  const books = keptBooks === "" ? try deploy("Books", [contractor, owner]) : { address: keptBooks, transaction: "" }
   return {
     commerce: commerce.address,
     clientAccount: account.address,
+    books: books.address,
     contractor,
     owner,
     usdc,
     maxFeePerJob: String(maxFeePerJob),
     maxCommitPerDay: String(maxCommitPerDay),
-    deployed: { commerce: commerce.transaction, clientAccount: account.transaction },
+    deployed: { commerce: commerce.transaction, clientAccount: account.transaction, books: books.transaction },
   }
 }

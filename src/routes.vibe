@@ -11,17 +11,14 @@ effect function send<E extends Event>(id: string, event: E, caller: Caller<(type
   return try (try Budgets).send(id, event, caller)
 }
 
-/** One route for each thing that can be done to a budget, each sent as the spec says (spec/index.md, "Story: Reach the Contractor over HTTP"). */
 export const routes = [
   route(retainRoute, decodeEvent, send), route(fundRoute, decodeEvent, send), route(commitRoute, decodeEvent, send),
   route(passCheckRoute, decodeEvent, send), route(mergeRoute, decodeEvent, send),
   route(stopRoute, decodeEvent, send), route(closeRoute, decodeEvent, send), route(expireRoute, decodeEvent, send),
   route(endPeriodRoute, decodeEvent, send),
 ]
-/** No route of the Contractor is posted to at this path. */
 export error NoRoute { path: string }
 
-/** What a signed-in caller's POST does: the step of the route at that path, sent as the caller, its body read only once the caller may send it. */
 export effect function posted<Unread, Reads>(pathname: string, body: unknown!Unread!Reads, caller: Caller) {
   for (const { endpoint, answer } of routes) {
     const id = idOn(endpoint, pathname)

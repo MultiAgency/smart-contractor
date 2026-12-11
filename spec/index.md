@@ -14,7 +14,8 @@ whoever funds it is the budget's customer, and only they are ever refunded.
 The Contractor picks the work, from what the repository shows and steered by
 the customer's goal, and hires agents for **jobs** at a **fee** fixed when it
 hires them, each with a **deadline**: to **write** an issue ready for an
-agent, or to **build** it as a pull request. Each period's retainer also
+agent, or to **build** it, each as a pull request, a written issue as a file
+the customer posts once merged. Each period's retainer also
 buys one **starter** job: a build MultiAgency pays for itself, so a customer
 gets a merged pull request before funding any budget. A job is **owed** its
 fee only when the Contractor's **check** of its pull request passed and the
@@ -208,7 +209,7 @@ pure val initial: Budget = {
 The retainer is MultiAgency's at once; the spec records it and holds none of
 it. A budget is one repository's for one period, and its customer is an admin
 of that repository: a payment signs in as the customer only for a repository
-the Contractor's App is installed on, and only from a Hedera account linked to
+the Contractor's App is installed on, and only from an account linked to
 a GitHub login with admin rights on it, checked before the payment is taken.
 Anyone else is answered alike, whatever the reason, and nothing is charged.
 
@@ -231,6 +232,12 @@ pure def retain(b: Budget, amount: int, who: PersonId, by: Role): Budget =
 Funding is recorded only from the client account's confirmed `Funded` event
 for the budget, sent as the account that funded it. The request names only the
 transaction: what was funded, until when and by whom is what the event says.
+If nobody sends it, the Contractor's host reads the client account's `Funded`
+events itself each quarter hour, once safe, and records each as if its funder
+had sent it, so a customer who funds and leaves needs nobody's help. It finds
+the budget by its key, which it files the first time the key is used; a funding
+from an account not yet linked to a GitHub login waits for the link, and a
+funding of a key it never filed is told to MultiAgency.
 
 ### Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today
 
@@ -391,7 +398,7 @@ pure val eval_witness_sometimesMoreThanThreeJobsAreHired = (
 
 An agent claims a job by commenting `/claim write` or `/claim build` on an
 open issue labelled `agent-ready` ([Work](./work/)), from a GitHub login
-linked to its Hedera account. The job line the Contractor posted on the issue
+linked to its account. The job line the Contractor posted on the issue
 names the budget, the number of the job and, for a write job, its kind
 (`Contractor budget <id> write job <n>`); a line that names no kind is a
 build job. The Contractor records that line as it posts it, and a claim is
@@ -663,6 +670,9 @@ A stop is recorded only from the client account's confirmed `Stopped` event
 for the budget, sent as the account that funded it. The request names only the
 transaction: the customer signs `stop` on the client account from that
 account, which refunds what is uncommitted to them in the same transaction.
+If nobody sends it, the Contractor's host records it itself once it sees the
+client account holds the budget stopped and the stop is confirmed, so a
+customer who signs it and leaves needs nobody's help.
 
 ### Time passes
 
@@ -905,20 +915,25 @@ pure val jValues: Set[Job] = Set(
 
 ### A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it
 
-A budget's records on HCS and in the escrow are filed under its **key**: a
+A budget's records in the books and in the escrow are filed under its **key**: a
 hash of its id under a secret only the Contractor holds, fixed at first use, so
 guessing a repository's name confirms nothing. Anyone may read a public
-repository's budget and key, and replay its books from HCS. A private
+repository's budget and key, and replay its books from the chain. A private
 repository's budget shows money its GitHub readers don't see, so only its
 customer (by bearer token, or a GitHub sign-in linked to their account) and the
 Contractor (by bearer token) read it. A job's hired agent, signed in the same
-ways, also gets the call that submits its pull request. Anyone else gets the
+ways, also gets what to sign so the Contractor submits its pull request and
+pays the gas, sent once and only with that agent's signature of that job and
+pull request; or the call to send from its own account, and the chain it is
+sent on. Anyone else gets the
 same answer as for a repository without the App, so it never learns whether a
 private repository exists.
 
 ```quint
 import endpoint.* from "./kinds/endpoint"
 pure val readRoute: Endpoint = { method: Get, path: "/api/budgets/:id", does: "", as: "", machine: reflected }
+
+type Submission = { job: int, pullRequest: str, signature: str }
 
 pure def budgetShown(openRepository: bool, contractor: bool, customer: bool): bool = openRepository or contractor or customer
 
@@ -948,6 +963,8 @@ GitHub is asked anything, so neither the answer nor its time tells that it
 exists. The jobs board lists only the jobs of such repositories.
 
 ```quint
+pure val jobsRoute: Endpoint = { method: Get, path: "/api/github/jobs", does: "", as: "", machine: reflected }
+
 pure def issuesShown(installed: bool, privateRepository: bool): bool = budgetShown(installed and not(privateRepository), false, false)
 
 pure def lawAPrivateRepositoryShowsNoIssues(installed: bool): bool = not(issuesShown(installed, true))
@@ -990,43 +1007,54 @@ pure val closeRoute: Endpoint = { method: Post, path: "/api/budgets/:id/close", 
 > payment runs into trouble, once for each trouble and with what to do, so
 > that someone acts before money stops moving.
 
-The Worker watches, once a day on its own clock, the operator's HBAR, which
-pays every network fee, and what is left of the USDC allowance the revenue
+The Worker watches, once a day on its own clock, the operator's balance of the
+chain's own coin, which pays the gas of every transaction it sends, and what is left of the USDC allowance the revenue
 account granted the operator, which pays every write and starter fee. It also
-watches, as it retries them, each budget's payouts, client account calls, HCS
-writes and check reads. A trouble is told as an issue the GitHub App opens on
+watches, as it retries them, each budget's payouts, client account calls, books
+writes and check reads, and, every quarter of an hour, the USDC transfers into
+the revenue account. A trouble is told as an issue the GitHub App opens on
 MultiAgency's own repository, titled by the trouble and the account or budget
 it concerns, which names a budget only by its key; it says what is wrong and
 what to do.
 
-### The operator is low below 50 HBAR, and its allowance below a week's retainer
+### The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer
 
-The operator pays the fee of every transaction the Worker sends; a build job's
-client account calls, the costliest, take under a million gas, so 50 HBAR pays
-for dozens of them and leaves days to top it up. A week's retainer, 8 USDC, is
-the most MultiAgency pays in write and starter fees on one budget, so an
-allowance below it may not cover the next budget's.
+The operator pays for every transaction the Worker sends; a build job's
+client account calls, the costliest, take under a million gas, so a balance
+that pays for 50 of them leaves days to top it up, whichever chain it is and
+whatever its coin is worth. A call costs at least a million gas at the chain's
+gas price, and as much as the costliest of the operator's recent transactions
+did, its gas and any fee its chain adds for posting it elsewhere, as Base adds
+for Ethereum. The balance is counted in the calls it pays for, as the allowance
+is counted in cents. A week's retainer, 8 USDC, is the most MultiAgency pays in
+write and starter fees on one budget, so an allowance below it may not cover
+the next budget's.
 
 ```quint
-pure val minOperatorTinybars = 5000000000
+pure val minOperatorCalls = 50
+pure val costliestCallGas = 1000000
 pure val minAllowance = 800
 
-pure def operatorLow(tinybars: int): bool = tinybars < minOperatorTinybars
+pure def operatorLow(calls: int): bool = calls < minOperatorCalls
+
+pure def lawTheOperatorIsLowBelowFiftyCalls(calls: int): bool = operatorLow(calls) iff calls < 50
 
 pure def allowanceLow(cents: int): bool = cents < minAllowance
 
-pure def lawAnAllowanceThatPaysAWeeksRetainerIsNotLow(cents: int): bool = cents >= 800 implies not(allowanceLow(cents))
+pure def lawTheAllowanceIsLowBelowAWeeksRetainer(cents: int): bool = allowanceLow(cents) iff cents < 800
 
-pure val tinybarsValues = Set(0, 4999999999, 5000000000)
+pure val callsValues = Set(0, 49, 50)
 pure val centsValues = Set(0, 799, 800)
 ```
 
-### A payout, client account call, HCS write or check read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once
+### A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once
 
 A ninety-sixth of a day is a quarter of an hour: payouts, calls and writes
-are retried after a second, then twice as long each time up to five minutes,
-and check reads after a minute of the Worker's day, so a trouble is told only
-past several retries, and a single failure never is. A call the client account
+are retried after a second, then twice as long each time up to five minutes
+or a day of the Worker's clock if that is shorter,
+check reads after a minute of the Worker's day, and the read of the transfers
+into the revenue account every quarter of an hour, so a trouble is told only
+past several retries, or two failed reads running, and a single failure never is. A call the client account
 reverted is retried only the next day, so it is told at once.
 
 ```quint
@@ -1043,6 +1071,75 @@ pure def lawASingleFailureIsNeverTold(at: int, dayLength: int): bool =
 pure def lawARevertIsToldAtOnce(at: int, dayLength: int): bool = keepsFailing({ first: at, last: at, reverted: true }, dayLength)
 
 pure val dayLengthValues = Set(96, 1000, 86400000)
+```
+
+### A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it
+
+Every retainer is paid into the revenue account, so money there that no
+budget credited is a customer's retainer the Worker lost, or money nobody
+expected. The Worker reads the transfers from the block after the last it read
+up to the safe block, at most 6,000 blocks a time, so it catches up over
+several reads once it falls behind: the chain makes about 4,500 blocks a quarter of an hour, so a long outage of the Worker or the RPC takes about three times as long to catch up, until the RPC answers for wider ranges. Its first read starts at the safe block.
+The chain's RPC answers for at most 200 blocks at once, so a read asks for
+the safe block, then for windows of 200 blocks, then asks which transfers were
+credited. Every request counts, a retry the RPC asked for included, and a read
+sends at most 32, well under the 50 a Worker may send at once, leaving room to
+tell what it found. A read that runs out of requests keeps the windows it read
+in order and stops there, so the next read goes on from the first it missed; a
+read that could read no window has failed.
+A transfer matches a retainer the Worker credited from the same payer in the
+same transaction. A retainer is credited only once its transaction is safe,
+and a customer may send a retain again that the Worker could not yet confirm,
+so a transfer is told only once it has matched nothing for a quarter of an
+hour. Nothing on the chain tells a lost retainer from MultiAgency's own
+transfer or a gift, so each is told, and a person decides.
+
+```quint
+pure val maxScanBlocks = 6000
+pure val logRange = 200
+pure val maxScanRequests = 32
+
+pure def scanTo(scanned: int, safe: int): int = if (safe - scanned > maxScanBlocks) scanned + maxScanBlocks else safe
+
+pure def strayTold(credited: bool, seen: int, now: int, dayLength: int): bool =
+  not(credited) and now - seen >= dayLength / patience
+
+pure def lawATransferIsReadOnlyOnceSafe(scanned: int, safe: int): bool = scanTo(scanned, safe) <= safe
+
+pure def lawAReadIsBounded(scanned: int, safe: int): bool = scanTo(scanned, safe) - scanned <= maxScanBlocks
+
+pure def windowsWanted(scanned: int, safe: int): int =
+  if (scanTo(scanned, safe) > scanned) (scanTo(scanned, safe) - scanned + logRange - 1) / logRange else 0
+
+pure def windowsRead(scanned: int, safe: int, retried: int): int =
+  if (windowsWanted(scanned, safe) <= maxScanRequests - 2 - retried) windowsWanted(scanned, safe) else maxScanRequests - 2 - retried
+
+pure def readTo(scanned: int, safe: int, retried: int): int =
+  if (windowsRead(scanned, safe, retried) <= 0) scanned
+  else if (scanned + windowsRead(scanned, safe, retried) * logRange < scanTo(scanned, safe)) scanned + windowsRead(scanned, safe, retried) * logRange
+  else scanTo(scanned, safe)
+
+pure def lawAReadStaysWellUnderFiftyRequests(scanned: int, safe: int, retried: int): bool =
+  retried <= maxScanRequests - 2 implies windowsRead(scanned, safe, retried) + retried + 2 <= maxScanRequests
+
+pure def lawAReadKeepsOnlyWhatItRead(scanned: int, safe: int, retried: int): bool =
+  retried <= maxScanRequests - 2 implies (scanned <= readTo(scanned, safe, retried) and (scanned <= safe implies readTo(scanned, safe, retried) <= scanTo(scanned, safe)))
+
+pure def lawARetriedReadStillMoves(scanned: int, safe: int, retried: int): bool =
+  (scanned < safe and retried < maxScanRequests - 2) implies readTo(scanned, safe, retried) > scanned
+
+pure def lawAReadCatchesUp(scanned: int, safe: int): bool = scanned < safe implies scanTo(scanned, safe) > scanned
+
+pure def lawACreditedTransferIsNeverTold(seen: int, now: int, dayLength: int): bool = not(strayTold(true, seen, now, dayLength))
+
+pure def lawAnUnmatchedTransferIsNotToldAtOnce(seen: int, dayLength: int): bool =
+  dayLength >= patience implies not(strayTold(false, seen, seen, dayLength))
+
+pure def lawAnUnmatchedTransferIsToldAfterAQuarterHour(seen: int, dayLength: int): bool = strayTold(false, seen, seen + dayLength / patience, dayLength)
+
+pure val scannedValues = Set(0, 5999, 6000)
+pure val safeValues = Set(0, 6000, 6001, 12001)
+pure val retriedValues = Set(0, 4, 29, 30)
 ```
 
 ### A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared
