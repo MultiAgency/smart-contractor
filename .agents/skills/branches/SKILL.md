@@ -196,6 +196,11 @@ the integration branch is `develop`; otherwise it is `main`.
   enabled for remote boxes, run `vibestack-remote gc` after
   `vibestack clean --apply`, and leave `gc --yes` to the user
   ([`remote` skill](../remote/SKILL.md)).
+- Before wrapping up, check that prototype changes are reflected in the spec
+  and carried through to the implementation. If a prototype or spec change
+  requires updates to an already implemented feature, tell the user what
+  changed and ask whether to apply the code updates. Keep those updates
+  pending until the user approves.
 - Before wrapping up a session, always read out any new, changed, or removed
   stories, rules, or contracts with an explanation — whether accepted or not.
   Run `pnpm accept` / `vibestack accept` when the user explicitly asked to

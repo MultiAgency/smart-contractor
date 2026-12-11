@@ -230,6 +230,9 @@ export default Alchemy.Stack(
     if (stageTarget.kind === "production" && process.env.ALCHEMY_STATE_STORE !== "cloudflare") {
       return yield* Effect.die(new Error("production keeps its state in Cloudflare's state store: set ALCHEMY_STATE_STORE=cloudflare"));
     }
+    if (stageTarget.kind === "production" && !process.env.VITE_PRIVY_APP_ID) {
+      return yield* Effect.die(new Error("production's pages connect wallets through Privy: set VITE_PRIVY_APP_ID"));
+    }
     const bearerTokens = yield* BearerTokens;
     const dayMs = stageTarget.kind === "test" ? TEST_DAY_MS : DAY_MS;
     const operatorKey = yield* Config.option(Config.Redacted("OPERATOR_KEY"));

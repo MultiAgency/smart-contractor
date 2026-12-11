@@ -36,6 +36,7 @@
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@phala/dcap-qvl": "0.7.3",
+    "@privy-io/react-auth": "3.53.1",
     "@x402/core": "2.33.0",
     "@x402/evm": "2.33.0",
     "effect": "4.1.1",
@@ -73,7 +74,7 @@
     "typescript-eslint": "^8.74.0",
     "vibelang": "0.0.13",
     "vibelang-vite": "0.0.13",
-    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.3/vibestack-0.4.3.tgz",
     "viem": "2.58.10",
     "vite": "8.3.5",
     "vitest": "5.1.0"

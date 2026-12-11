@@ -297,10 +297,10 @@ export function Setup() {
             n={2}
             icon="wallet"
             title="Connect wallet"
-            hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : `A browser wallet with an account on ${config.chain.name}, holding USDC and a little of the chain's coin for gas.`}
+            hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : `Sign in with GitHub for a wallet made for you, or connect your own. It needs USDC and a little of ${config.chain.name}'s coin for gas.`}
             state={connecting}
             current={current === 1}
-            action={<button type="button" className="action px-4 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button>}
+            action={<button type="button" className="action px-4 py-2" onClick={connect} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={wallet && (
               <span className="flex flex-wrap items-baseline gap-x-3">
                 <a className="font-mono text-foreground underline underline-offset-4" href={explorer.address(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>

@@ -24,6 +24,13 @@ that section.
   branches (`fix/*`, `fix-*`, `claude/*`, `codex/*`, etc.) while leaving
   `develop`, `main`, `main-old`, `develop-v3`, archive, and in-use branches
   untouched.
+- Keep the prototype, spec, and codebase in sync. Reflect prototype changes
+  in the spec and carry them through to the code when implementing the
+  feature.
+- If a prototype or spec change affects an already implemented feature,
+  apply the requested prototype or spec changes first. Tell the user what
+  changed and what updates the code needs, and ask whether to apply them.
+  Wait for approval before changing the implementation.
 - Notes a person left on a prototype in Studio are in `prototype/.notes.json`:
   apply each to the prototype and the spec, then remove it.
 

@@ -1,6 +1,6 @@
 import { config } from "./config.ts";
 import type { ContractCall } from "../src/chain/calls.ts";
-import { ADDRESS, TRANSACTION_HASH } from "../src/chain/rpc.ts";
+import { TRANSACTION_HASH } from "../src/chain/rpc.ts";
 import type { Authorization, ExactEvmPayload, PaymentRequirements } from "./x402.ts";
 
 export interface Wallet {
@@ -15,16 +15,6 @@ const UNKNOWN_CHAIN = 4902;
 const hexOf = (value: number | bigint) => `0x${value.toString(16)}`;
 const hexBytes = (bytes: Uint8Array) => `0x${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 
-const browserWallet = (): Eip1193 => {
-  if (window.ethereum === undefined) throw new Error(`No browser wallet found. Install one that holds an account on ${config.chain.name}.`);
-  return window.ethereum;
-};
-
-const accountOf = (answer: unknown): string | undefined => {
-  const first: unknown = Array.isArray(answer) ? answer[0] : undefined;
-  return typeof first === "string" && ADDRESS.test(first.toLowerCase()) ? first.toLowerCase() : undefined;
-};
-
 async function onChain(provider: Eip1193): Promise<void> {
   const chainId = hexOf(config.chain.id);
   if (String(await provider.request({ method: "eth_chainId" })).toLowerCase() === chainId) return;
@@ -32,20 +22,6 @@ async function onChain(provider: Eip1193): Promise<void> {
     if ((error as { readonly code?: unknown }).code === UNKNOWN_CHAIN) throw new Error(`Your wallet doesn't know ${config.chain.name} yet. Add it in your wallet and try again.`);
     throw error;
   });
-}
-
-export async function connectWallet(): Promise<Wallet> {
-  const provider = browserWallet();
-  const account = accountOf(await provider.request({ method: "eth_requestAccounts" }));
-  if (account === undefined) throw new Error("The wallet connected no account");
-  await onChain(provider);
-  return { account, provider };
-}
-
-export async function restoreWallet(): Promise<Wallet | undefined> {
-  const provider = window.ethereum;
-  const account = provider === undefined ? undefined : accountOf(await provider.request({ method: "eth_accounts" }));
-  return provider === undefined || account === undefined ? undefined : { account, provider };
 }
 
 export async function executeCall(wallet: Wallet, call: ContractCall): Promise<string> {
