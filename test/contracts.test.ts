@@ -7,6 +7,8 @@ import { bytesToHex, createAddressFromString, hexToBytes } from "@ethereumjs/uti
 import { authorizationTypes, isEIP3009Payload } from "@x402/evm";
 import { AbiCoder, Interface, Wallet, getAddress, sha256, toUtf8Bytes, verifyTypedData } from "ethers";
 import { describe, expect, it, vi } from "vitest";
+import { logRange, maxScanBlocks, maxScanRequests } from "../gen/index.ts";
+import { rpc } from "../src/chain/rpc.ts";
 import { compile } from "../src/chain/solidity.ts";
 import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, STOP_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, expiredAtOf, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, stopCall, submitData, weekEnd } from "../src/chain/calls.ts";
 import { LOGGED, budgetPage, replayed, repositoryOfBudget } from "../web/books.ts";
@@ -865,5 +867,22 @@ describe(`A failed write waits longer each time (spec/index.md, "A payout, clien
     backoff.succeeded();
     expect(backoff.waiting()).toBe(false);
     vi.useRealTimers();
+  });
+});
+
+// spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"
+describe("the revenue read's requests", () => {
+  it("stop once spent, retries included, and keep the windows read in order", async () => {
+    let sent = 0;
+    vi.stubGlobal("fetch", (_url: string, init: { body: string }) => {
+      sent += 1;
+      if (sent % 2 === 1) return Promise.resolve(new Response(null, { status: 429 }));
+      return Promise.resolve(Response.json({ jsonrpc: "2.0", id: (JSON.parse(init.body) as { id: number }).id, result: [] }));
+    });
+    const requests = { left: maxScanRequests - 2 };
+    const { through } = await rpc("http://rpc.test").logsWithin({ address: "0x0", topics: [], fromBlock: 1n, toBlock: BigInt(maxScanBlocks) }, requests);
+    vi.unstubAllGlobals();
+    expect([sent, requests.left]).toEqual([maxScanRequests - 2, 0]);
+    expect(through > 0n && through < BigInt(maxScanBlocks) && through % BigInt(logRange) === 0n).toBe(true);
   });
 });
