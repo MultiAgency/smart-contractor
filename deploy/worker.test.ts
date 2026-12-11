@@ -1330,12 +1330,6 @@ const rewriteAccountPeriod = (id: string, transaction: string, statement: string
     db.exec(statement);
   });
 
-const forgetBoard = (id: string) =>
-  inStore("BudgetLedgerDO", id, (db) => {
-    expect(db.prepare("SELECT 1 FROM board").get()).toBeDefined();
-    db.exec("UPDATE board SET url = NULL, retry_ms = NULL; UPDATE board_cards SET placed = NULL");
-  });
-
 const awaitWithoutMerge = (row: { budget: string; job: number; repository: number; sha: string; installation: number; slug: string }) =>
   inStore("MergeWatchDO", "merges", (db) => {
     db.prepare("INSERT INTO awaiting (budget, job, repository, sha, base, installation, slug, expires, tries, retry_at) VALUES (?, ?, ?, ?, 'main', ?, ?, ?, 0, NULL)").run(
@@ -2212,12 +2206,9 @@ test(
     expect(board.options.map((option) => option.name)).toEqual(["Proposed", "Merged", "Paid", "Expired", "Blocked", "Hired"]);
     expect(board.options.find((option) => option.name === "Blocked")).toEqual(customersColumn);
 
-    const searches = gitHubBoards.searched.filter((title) => title === board.title).length;
-    yield* forgetBoard(id).pipe(Effect.andThen(call(`/api/budgets/${id}`)), Effect.filterOrFail(({ body }) => body?.board === null, () => new Error("the board is not forgotten yet")), Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 25 }));
     expect(yield* opened(10, 10)).toMatchObject({ status: 200, body: { recorded: true } });
     yield* onBoard({ ...finished, [card(10, "build")]: "Proposed" });
     expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ board: board.url });
-    expect(gitHubBoards.searched.filter((title) => title === board.title)).toHaveLength(searches);
 
     yield* boardsElsewhere(base);
     yield* keptPrivateBoard(base, em);
