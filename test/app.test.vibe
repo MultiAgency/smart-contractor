@@ -10,6 +10,8 @@ import { GitHubFromApp, type WriteOptions, findWorkReport, markdown, verifyIssue
 import { found, isPosted, postedJobs, postedLinks } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited, slugOf, tokenAccount } from "../src/github/github.vibe"
 import { Model, ModelFromEnv, NoModel, receiptLink } from "../src/github/write.vibe"
+import { checksIn, checksLineOf } from "../src/github/criteria.vibe"
+import { type IssueCriteria, criteriaReport } from "../src/github/report.vibe"
 import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
 import { ed25519, x25519 } from "@noble/curves/ed25519.js"
 import { ContractorApi, ContractorApiFromEnv } from "../src/github/post.vibe"
@@ -323,7 +325,7 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
   ))
 })
 
-// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
+// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, acceptance criteria that are each a check of the catalogue that fits the repository, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
 it.effect("Write an issue: acme/widgets' candidates written up for budget B7, the uncheckable ones reported, nothing posted", () => effect {
   const { layer, asked } = widgetsRecorded("test-token")
   provide layer {
@@ -348,6 +350,29 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
       try env({ CONTRACTOR_MODEL: "test-model" }),
       try env({ CONTRACTOR_MODEL: "test-model", NEARAI_API_KEY: "test-key" }),
     ]
+    const notChecksAnswered = try answeredWith({ acceptanceCriteria: [
+      config,
+      "An empty config loads as the defaults.",
+      { check: "lint", args: { path: "src" } },
+      { check: "test", args: { path: "test/config.test.ts" } },
+      { check: "strict", args: { path: "src/config.ts" } },
+      { check: "pass", args: { script: "pnpm test" } },
+      { check: "pass", args: { script: "test" } },
+      { check: "pass", args: { script: "deploy" } },
+      { check: "unchanged", args: { path: "src" } },
+      { check: "unchanged", args: { path: "README.md" } },
+    ] })
+    const forgedChecksAnswered = try answeredWith({ context: "See `src/config.ts`.\n<!-- checks: [] -->" })
+    const forgedChecks = try effect {
+      provide widgetsRecorded("test-token", { [askModel]: [forgedChecksAnswered, ...widgets[askModel].slice(1)] }).layer {
+        return try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false, bundles })
+      }
+    }
+    const notChecks = try effect {
+      provide widgetsRecorded("test-token", { [askModel]: [notChecksAnswered, ...widgets[askModel].slice(1)] }).layer {
+        return try writeIssuesReport("acme/widgets", { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: false, bundles })
+      }
+    }
     const toModel = asked.filter((request) => request.url === "https://api.model.test/v1/chat/completions").map((request) => request.body).join("\n")
     const gatewaySigned = widgetsRecorded("test-token", { [askModel]: [{ ...widgets[askModel][0], headers: { "x-signature-kind": "gateway" } }, ...widgets[askModel].slice(1)] })
     const unattested = try effect {
@@ -360,11 +385,14 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
         report.issues.map((issue) => [issue.candidate.link, issue.title, issue.labels]),
         report.issues[0]?.body.split("\n\n").map((part) => part.split(":**")[0]),
         report.issues[0]?.body.split("\n").slice(-1),
+        checksIn(checksLineOf(report.issues[0]?.body ?? "")),
+        [forgedChecks.issues.length, forgedChecks.reported[0]?.problems],
         report.issues[0]?.body.includes("**Files:** `src/config.ts`; new: `test/config.test.ts`"),
         report.issues[0]?.body.includes("**Verify:** `pnpm test` passes;"),
         report.reported.map((reported) => [reported.candidate.link, reported.problems, reported.reason]),
         [unattested.issues.length, unattested.reported[0]?.candidate.link, unattested.reported[0]?.problems, unattested.reported[0]?.reason],
-        [toModel.includes("ana@example.com"), toModel.includes("@ana-smith"), toModel.includes("Keep the config loader solid.")],
+        [toModel.includes("ana@example.com"), toModel.includes("@ana-smith"), toModel.includes("Keep the config loader solid."), toModel.includes("{script} passes")],
+        [notChecks.issues.length, notChecks.reported[0]?.candidate.link, notChecks.reported[0]?.problems, notChecks.reported[0]?.reason],
         markdown(report).startsWith("# Fix the failing CI workflow on main"),
         fromEnv,
         asked.filter((request) => request.method !== "GET" && !request.url.startsWith("https://api.model.test/")),
@@ -378,22 +406,30 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
           {
             receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" },
             ...recordedEvidence,
-            made: { link: "https://github.com/acme/widgets/actions/workflows/ci.yml", jobs: { budget: "B7", first: 1 }, runner: "pnpm" },
+            made: { link: "https://github.com/acme/widgets/actions/workflows/ci.yml", jobs: { budget: "B7", first: 1 }, runner: "pnpm", forms: { test: "a test in {path} named {name} passes" } },
           },
           false,
         ],
         [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["proposed"]]],
-        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Written by test-model with NEAR AI receipt chatcmpl-test (provider_tee): [verify it](https://cloud.near.ai/verify?model=test-model#receipt=eyJjb21wbGV0aW9uSWQiOiJjaGF0Y21wbC10ZXN0IiwibW9kZWwiOiJ0ZXN0LW1vZGVsIiwic2lnbmF0dXJlS2luZCI6InByb3ZpZGVyX3RlZSIsInNpZ25pbmdBbGdvIjoiZWQyNTUxOSIsInNpZ25pbmdBZGRyZXNzIjoidGVzdCIsInNpZ25lZFRleHQiOiJ0ZXN0LW1vZGVsOnJlcXVlc3Q6YW5zd2VyIiwic2lnbmF0dXJlIjoidGVzdC1zaWduYXR1cmUifQ)", "Contractor budget B7 job 1"],
+        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- a test in test/config.test.ts named \"an empty config loads as the defaults\" passes", "**Verify", "**Out of scope", "Written by test-model with NEAR AI receipt chatcmpl-test (provider_tee): [verify it](https://cloud.near.ai/verify?model=test-model#receipt=eyJjb21wbGV0aW9uSWQiOiJjaGF0Y21wbC10ZXN0IiwibW9kZWwiOiJ0ZXN0LW1vZGVsIiwic2lnbmF0dXJlS2luZCI6InByb3ZpZGVyX3RlZSIsInNpZ25pbmdBbGdvIjoiZWQyNTUxOSIsInNpZ25pbmdBZGRyZXNzIjoidGVzdCIsInNpZ25lZFRleHQiOiJ0ZXN0LW1vZGVsOnJlcXVlc3Q6YW5zd2VyIiwic2lnbmF0dXJlIjoidGVzdC1zaWduYXR1cmUifQ)", '<!-- checks: [{"check":"test","args":{"path":"test/config.test.ts","name":"\\"an empty config loads as the defaults\\""}}] -->', "Contractor budget B7 job 1"],
         ["Contractor budget B7 job 1"],
+        [config],
+        [0, ["ForgedLine"]],
         true,
         true,
         [
-          ["https://github.com/acme/widgets/issues/1", ["UnknownFile", "VerifyNotInCi"], "the draft is not checkable"],
-          ["https://github.com/acme/widgets/issues/5", ["PersonalData"], "the draft is not checkable; it looks like personal data: \"@ana-smith\""],
+          ["https://github.com/acme/widgets/issues/1", ["UnknownFile", "VerifyNotInCi", "MisfitCriterion"], `the draft is not checkable; these criteria do not fit the repository: ${JSON.stringify(configLine)}`],
+          ["https://github.com/acme/widgets/issues/5", ["MisfitCriterion", "PersonalData"], `the draft is not checkable; these criteria do not fit the repository: ${JSON.stringify(configLine)}; it looks like personal data: "@ana-smith"`],
           ["https://www.npmjs.com/package/zod", [], "Upgrading zod to 4 changes its API across the code; no CI script checks the parse results."],
         ],
         [0, "https://github.com/acme/widgets/actions/workflows/ci.yml", ["Unattested"], "the draft is not checkable"],
-        [false, false, true],
+        [false, false, true, true],
+        [
+          0,
+          "https://github.com/acme/widgets/actions/workflows/ci.yml",
+          ["UncheckedCriterion", "MisfitCriterion"],
+          'the draft is not checkable; these criteria are not checks of the catalogue: "An empty config loads as the defaults.", {"check":"lint","args":{"path":"src"}}, {"check":"test","args":{"path":"test/config.test.ts"}}, {"check":"strict","args":{"path":"src/config.ts"}}, {"check":"pass","args":{"script":"pnpm test"}}; these criteria do not fit the repository: "deploy passes", "src stays unchanged"',
+        ],
         true,
         [["CONTRACTOR_MODEL", "NEARAI_API_KEY"], ["NEARAI_API_KEY"], "test-model"],
         [],
@@ -466,6 +502,98 @@ function gitHubServing(replies: Record<string, Reply[]>) {
   const client = recorded(replies)
   return { layer: Layer.mergeAll(client.layer, Layer.succeed(GitHubAccess, { api: "https://api.github.com", token: undefined }), recordedAttestor), asked: client.asked }
 }
+
+// spec/work/index.md, "Story: Report criteria on a pull request"; spec/work/index.md, "A criterion holds only when what it asks is seen at the pull request's head, and the report never changes what a job is paid"
+it.effect("Report criteria on a pull request: each criterion of the issues it closes read at its head, waiting on CI until one of its checks fails or all pass, those the base branch requires among them, unread where a file or the list of changed files cannot be read, and nothing once it is closed", () => effect {
+  const repo = "https://api.github.com/repos/acme/widgets"
+  const head = "a".repeat(40)
+  const base = "b".repeat(40)
+  const at = (path: string, ref: string) => `GET ${repo}/contents/${path}?ref=${ref}`
+  const ran = (status: string, conclusion: string | null) => [{ body: { total_count: 1, check_runs: [{ id: 1, name: "ci", status, conclusion, app: { id: 15368 } }] } }]
+  const replies = (pull: string, runs: Reply[], files = 3, rules: unknown[] = []): Record<string, Reply[]> => ({
+    [`GET ${repo}/pulls/7`]: [{ body: { state: pull, head: { sha: head, ref: "fix" }, base: { sha: base, ref: "main" }, changed_files: files } }],
+    [`GET ${repo}/pulls/7/files?per_page=100`]: [{ body: [{ filename: "src/config.ts" }, { filename: "test/config.test.ts" }, { filename: "src/old.ts", previous_filename: "lib/old.ts" }] }],
+    [`GET ${repo}/commits/${head}/check-runs?per_page=100`]: runs,
+    [`GET ${repo}/commits/${head}/status?per_page=100`]: [{ body: { total_count: 0, statuses: [] } }],
+    [`GET ${repo}/rules/branches/main?per_page=100`]: [{ body: rules }],
+    [`GET ${repo}/branches/main`]: [{ body: {} }],
+    [at("test/config.test.ts", head)]: [{ body: 'it("an empty config loads as the defaults", () => {})\nit.skip("a skipped one", () => {})\n' }],
+    [at("package.json", head)]: [{ body: '{ "dependencies": { "zod": "4.1.12" } }' }],
+    [at("pyproject.toml", head)]: [{ body: "[project]\nname = \"widgets\"\n" }],
+    [at("pnpm-lock.yaml", head)]: [{ body: "lockfileVersion: '9.0'\n\npackages:\n\n  zod@4.1.12:\n    resolution: {integrity: sha512-x}\n" }],
+    [at("tsconfig.json", head)]: [{ body: '{\n  // looser now\n  "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": false, },\n}\n' }],
+    [at("tsconfig.json", base)]: [{ body: '{ "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true } }' }],
+    [at("tsconfig.build.json", head)]: [{ body: '{ "compilerOptions": {} }' }],
+    [at("tsconfig.build.json", base)]: [{ body: '{ "compilerOptions": { "strict": true } ' }],
+    [at("yarn.lock", head)]: [{ body: "# yarn lockfile v1\n\n\nzod@^3.0.0:\n  version \"3.0.0\"\n  resolved \"https://registry.yarnpkg.com/zod/-/zod-3.0.0.tgz\"\n\n\"@acme/p0@^1.0.0\", \"@acme/p0@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p1@^1.0.0\", \"@acme/p1@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p2@^1.0.0\", \"@acme/p2@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p3@^1.0.0\", \"@acme/p3@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p4@^1.0.0\", \"@acme/p4@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p5@^1.0.0\", \"@acme/p5@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p6@^1.0.0\", \"@acme/p6@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p7@^1.0.0\", \"@acme/p7@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p8@^1.0.0\", \"@acme/p8@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p9@^1.0.0\", \"@acme/p9@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p10@^1.0.0\", \"@acme/p10@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n\"@acme/p11@^1.0.0\", \"@acme/p11@^1.1.0\":\n  version \"4.1.12\"\n  dependencies:\n    zod \"^3.0.0\"\n\n" }],
+  })
+  const issues: IssueCriteria[] = [
+    {
+      issue: 1,
+      criteria: [
+        config,
+        { check: "test", args: { path: "test/config.test.ts", name: '"a skipped one"' } },
+        { check: "test", args: { path: "test/missing.test.ts", name: '"anything"' } },
+        { check: "declare", args: { manifest: "package.json", package: "zod", version: "4.1.12" } },
+        { check: "declare", args: { manifest: "pyproject.toml", package: "zod", version: "4.1.12" } },
+        { check: "resolve", args: { lockfile: "pnpm-lock.yaml", package: "zod", version: "4.1.12" } },
+        { check: "strict", args: { path: "tsconfig.json" } },
+        { check: "strict", args: { path: "tsconfig.build.json" } },
+        { check: "resolve", args: { lockfile: "yarn.lock", package: "zod", version: "3.0.0" } },
+        { check: "resolve", args: { lockfile: "yarn.lock", package: "zod", version: "4.1.12" } },
+        { check: "resolve", args: { lockfile: "yarn.lock", package: "@acme/p3", version: "4.1.12" } },
+      ],
+    },
+    {
+      issue: 5,
+      criteria: [
+        { check: "unchanged", args: { path: "README.md" } },
+        { check: "unchanged", args: { path: "src" } },
+        { check: "unchanged", args: { path: "lib" } },
+        { check: "pass", args: { script: "test" } },
+      ],
+    },
+  ]
+  const reportWith = effect (pull: string, runs: Reply[], files = 3, rules: unknown[] = []) => {
+    provide gitHubServing(replies(pull, runs, files, rules)).layer { return try criteriaReport(try slugOf("acme/widgets"), 7, issues) }
+  }
+  const passed = try reportWith("open", ran("completed", "success"))
+  const running = try reportWith("open", ran("in_progress", null))
+  const failed = try reportWith("open", ran("completed", "failure"))
+  const closed = try reportWith("closed", ran("completed", "success"))
+  const lintRequired = try reportWith("open", ran("completed", "success"), 3, [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "lint" }] } }])
+  const capped = try reportWith("open", ran("completed", "success"), 3001)
+  const verdicts = (report: string | undefined) => (report ?? "").split("\n").filter((line) => line.startsWith("- ")).map((line) => line.split(":")[0])
+  try Effect.try(() => assert.deepStrictEqual(
+    [passed, verdicts(running), verdicts(failed), closed, verdicts(lintRequired).at(-1), verdicts(capped).slice(-4)],
+    [
+      [
+        "<!-- criteria report -->",
+        "Acceptance criteria at `aaaaaaa`, as the Smart Contractor reads them. The merge is the customer's; this report changes nothing a job is paid.",
+        [
+          "**#1**",
+          `- holds: ${configLine}`,
+          '- fails: a test in test/config.test.ts named "a skipped one" passes',
+          '- fails: a test in test/missing.test.ts named "anything" passes',
+          "- holds: package.json declares zod at 4.1.12",
+          "- unread: pyproject.toml declares zod at 4.1.12",
+          "- holds: pnpm-lock.yaml resolves zod to 4.1.12",
+          "- fails: tsconfig.json keeps its strictness",
+          "- unread: tsconfig.build.json keeps its strictness",
+          "- holds: yarn.lock resolves zod to 3.0.0",
+          "- fails: yarn.lock resolves zod to 4.1.12",
+          "- holds: yarn.lock resolves @acme/p3 to 4.1.12",
+        ].join("\n"),
+        ["**#5**", "- holds: README.md stays unchanged", "- fails: src stays unchanged", "- fails: lib stays unchanged", "- holds: test passes"].join("\n"),
+      ].join("\n\n"),
+      ["- waiting for CI", "- fails", "- fails", "- holds", "- unread", "- holds", "- fails", "- unread", "- holds", "- fails", "- holds", "- holds", "- fails", "- fails", "- waiting for CI"],
+      ["- fails", "- fails", "- fails", "- holds", "- unread", "- holds", "- fails", "- unread", "- holds", "- fails", "- holds", "- holds", "- fails", "- fails", "- fails"],
+      undefined,
+      "- waiting for CI",
+      ["- unread", "- unread", "- unread", "- holds"],
+    ],
+  ))
+})
 
 // spec/work/index.md, "Story: Prove an issue"; spec/work/index.md, "An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed"
 it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle, and names the first check that fails for an edited issue, a changed answer, a changed signature, another answer's key, its time moved two years later, no collateral for a quote, and a receipt line naming another model or completion; an open issue's write-up posted as a comment proves alike", () => effect {
@@ -546,6 +674,18 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
 
 const listIssues = "GET https://api.github.com/repos/acme/widgets/issues?state=all&per_page=100"
 const askModel = "POST https://api.model.test/v1/chat/completions"
+const config = { check: "test", args: { path: "test/config.test.ts", name: '"an empty config loads as the defaults"' } }
+const configLine = 'a test in test/config.test.ts named "an empty config loads as the defaults" passes'
+
+effect function answeredWith(changes: Readonly<Record<string, unknown>>) {
+  const [answer] = widgets[askModel]
+  const [choice] = answer.body.choices
+  const [call] = choice.message.tool_calls
+  const written: object = try Effect.try(() => JSON.parse(call.function.arguments))
+  const args = JSON.stringify({ ...written, ...changes })
+  const reply: Reply = { ...answer, body: { ...answer.body, choices: [{ ...choice, message: { ...choice.message, tool_calls: [{ ...call, function: { ...call.function, arguments: args } }] } }] } }
+  return reply
+}
 const listComments = "GET https://api.github.com/repos/acme/widgets/issues/comments?sort=created&direction=desc&per_page=100"
 const postIssue = "POST https://api.github.com/repos/acme/widgets/issues"
 const toPost: Omit<WriteOptions, "bundles"> = { labels: [], goal: "Keep the config loader solid.", budget: "B7", firstJob: 1, limit: 5, post: true }
@@ -573,7 +713,7 @@ effect function posting(app: Record<string, string>, overrides: Record<string, R
   }
 }
 
-// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
+// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, acceptance criteria that are each a check of the catalogue that fits the repository, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
 it.effect("Post issues: nothing without the App's key, an installation of it on the repository or a paid retainer, only one issue in all before funding and none once stopped; posted through the App's installation, as its bot, minted with the App's own JWT; B7's checkable drafts posted as proposed, its label made, a failing run as a new issue and an open issue in place; only the job line the Contractor's own text ends with takes a job, and only its Source: links hide work; a draft whose model wrote such a line is not posted; a re-run posts no work and no job twice", () => effect {
   const noApp = try posting({}, {}, {})
   const notInstalled = try posting({ ...appVars, GITHUB_APP_SLUG: "other-contractor" }, { [findInstallation]: [{ status: 404, body: { message: "Not Found" } }] }, {})

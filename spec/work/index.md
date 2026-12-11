@@ -31,37 +31,46 @@ pure val everySection: Set[Section] = Set(Goal, DependsOn, Context, Files, Accep
 Of the repository: every path in it on the default branch, directories
 included, the scripts its CI runs, and the jobs its posted issues are for. Of
 a draft: the sections it fills, the files it lists and which of them it marks
-new, the script it verifies with, whether any customer's personal data appears
-in it, whether the model wrote a line that could pass for the Contractor's
-own, whether the model that wrote it signed it from attested hardware, and
-the jobs it is for.
+new, the script it verifies with, whether any of its acceptance criteria is
+not a check of the catalogue, what its criteria ask of the repository (the
+paths they name, of those the ones they change, the paths they leave alone,
+and the scripts they run), whether any customer's personal data appears in
+it, whether the model wrote a line that could pass for the Contractor's own,
+whether the model that wrote it signed it from attested hardware, and the jobs
+it is for.
 
 ```quint
 type Job = { budget: str, number: int }
 type Repository = { paths: Set[str], ciScripts: Set[str], jobs: List[Job] }
+type Asks = { names: Set[str], changes: Set[str], keeps: Set[str], scripts: Set[str] }
 type Draft = {
   sections: Set[Section],
   files: Set[str],
   newFiles: Set[str],
   verifyScript: str,
+  unchecked: bool,
+  asks: Asks,
   personal: bool,
   forged: bool,
   attested: bool,
   jobs: List[Job],
 }
-type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | ForgedLine | Unattested | NoJob | JobTaken
+type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | UncheckedCriterion | MisfitCriterion | PersonalData | ForgedLine | Unattested | NoJob | JobTaken
 
 pure val rValues: Set[Repository] = Set(
-  { paths: Set("src", "src/a.vibe"), ciScripts: Set("check"), jobs: List() },
+  { paths: Set("src", "src/a.vibe", "README.md"), ciScripts: Set("check"), jobs: List() },
   { paths: Set("src"), ciScripts: Set(), jobs: List({ budget: "B1", number: 2 }) },
 )
+pure val asksNothing: Asks = { names: Set(), changes: Set(), keeps: Set(), scripts: Set() }
 pure val dValues: Set[Draft] = Set(
-  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }) },
-  { sections: everySection, files: Set("src/b.vibe"), newFiles: Set("src/b.vibe"), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 2 }) },
-  { sections: Set(Goal), files: Set("x"), newFiles: Set("src"), verifyScript: "test", personal: true, forged: false, attested: false, jobs: List() },
-  { sections: everySection, files: Set(), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "", number: 0 }) },
-  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: false, jobs: List({ budget: "B1", number: 1 }) },
-  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: true, attested: true, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", unchecked: false, asks: { names: Set("src/a.vibe"), changes: Set("src/a.vibe"), keeps: Set("README.md"), scripts: Set("check") }, personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", unchecked: false, asks: { names: Set("src/c.vibe"), changes: Set("src/b.vibe"), keeps: Set("src/a.vibe"), scripts: Set("lint") }, personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/b.vibe"), newFiles: Set("src/b.vibe"), verifyScript: "check", unchecked: false, asks: asksNothing, personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 2 }) },
+  { sections: Set(Goal), files: Set("x"), newFiles: Set("src"), verifyScript: "test", unchecked: true, asks: asksNothing, personal: true, forged: false, attested: false, jobs: List() },
+  { sections: everySection, files: Set(), newFiles: Set(), verifyScript: "check", unchecked: false, asks: asksNothing, personal: false, forged: false, attested: true, jobs: List({ budget: "", number: 0 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", unchecked: false, asks: asksNothing, personal: false, forged: false, attested: false, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", unchecked: false, asks: asksNothing, personal: false, forged: true, attested: true, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", unchecked: true, asks: asksNothing, personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }) },
 )
 ```
 
@@ -146,10 +155,22 @@ pure val assigneesValues = Set(List(), List("ana"), List("ana", "ben"))
 > only for work whose result is checkable, and nobody's personal data is
 > published.
 
-### A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for
+### A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, acceptance criteria that are each a check of the catalogue that fits the repository, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for
 
-A draft that is not checkable is reported with its problems, never posted. A
-job a posted issue is for, open or closed, is never the job of another. A
+A draft that is not checkable is reported with its problems, never posted. An
+acceptance criterion is a check of the catalogue when it names one of the
+checks in the Contractor's catalogue and gives a value for exactly each
+argument that check takes, so each criterion is one the Contractor can check
+as written; the issue prints it in the check's form, its arguments filled in.
+A manifest's declaration and a lockfile's resolution name their file and
+change it; a test and a tsconfig's strictness name their file; a path left
+unchanged is a path left alone; a script passing is a script run.
+It fits the repository when every path it names exists or is marked new,
+every path it changes is among the draft's files, every path it leaves alone
+exists while neither it nor anything under it is among them, and every script
+it runs is one the repository's CI runs, so no criterion contradicts the issue
+or asks for what cannot be there.
+A job a posted issue is for, open or closed, is never the job of another. A
 draft counts as signed from attested hardware only when its receipt is the
 model's own, verified against the hardware's attestation, not the gateway's.
 A draft in which the model wrote a line that could pass for one the Contractor
@@ -162,11 +183,48 @@ pure def namedJob(j: Job): bool = j.budget != "" and j.number >= 1
 
 pure def problemIf(found: bool, p: Problem): List[Problem] = if (found) List(p) else List()
 
+type Criterion = { check: str, args: str -> str }
+
+pure def argOf(criterion: Criterion, arg: str): str =
+  if (criterion.args.keys().contains(arg)) criterion.args.get(arg) else ""
+
+pure def fileOf(criterion: Criterion): str =
+  if (criterion.check == "declare") argOf(criterion, "manifest")
+  else if (criterion.check == "resolve") argOf(criterion, "lockfile")
+  else if (criterion.check == "test" or criterion.check == "strict") argOf(criterion, "path")
+  else ""
+
+pure def asked(criterion: Criterion): Asks =
+  if (criterion.check == "pass") { names: Set(), changes: Set(), keeps: Set(), scripts: Set(argOf(criterion, "script")) }
+  else if (criterion.check == "unchanged") { names: Set(), changes: Set(), keeps: Set(argOf(criterion, "path")), scripts: Set() }
+  else if (fileOf(criterion) == "") asksNothing
+  else if (criterion.check == "declare" or criterion.check == "resolve") { names: Set(fileOf(criterion)), changes: Set(fileOf(criterion)), keeps: Set(), scripts: Set() }
+  else { names: Set(fileOf(criterion)), changes: Set(), keeps: Set(), scripts: Set() }
+
+pure val criterionValues: Set[Criterion] = Set(
+  { check: "declare", args: Map("manifest" -> "package.json", "package" -> "zod", "version" -> "4.1.12") },
+  { check: "resolve", args: Map("lockfile" -> "pnpm-lock.yaml", "package" -> "zod", "version" -> "4.1.12") },
+  { check: "test", args: Map("path" -> "test/a.test.ts", "name" -> "works") },
+  { check: "strict", args: Map("path" -> "tsconfig.json") },
+  { check: "pass", args: Map("script" -> "test") },
+  { check: "unchanged", args: Map("path" -> "src") },
+  { check: "declare", args: Map() },
+  { check: "install", args: Map("package" -> "zod") },
+)
+
+pure def fits(a: Asks, d: Draft, r: Repository): bool =
+  a.names.forall(p => r.paths.contains(p) or d.newFiles.contains(p))
+    and a.changes.forall(p => d.files.contains(p))
+    and a.keeps.forall(p => r.paths.contains(p) and not(d.files.contains(p)))
+    and a.scripts.forall(s => r.ciScripts.contains(s))
+
 pure def problems(d: Draft, r: Repository): List[Problem] =
   problemIf(not(everySection.subseteq(d.sections)), MissingSection)
     .concat(problemIf(d.files.exists(f => not(r.paths.contains(f) or d.newFiles.contains(f))), UnknownFile))
     .concat(problemIf(d.newFiles.exists(f => r.paths.contains(f)), NewFileExists))
     .concat(problemIf(not(r.ciScripts.contains(d.verifyScript)), VerifyNotInCi))
+    .concat(problemIf(d.unchecked, UncheckedCriterion))
+    .concat(problemIf(not(fits(d.asks, d, r)), MisfitCriterion))
     .concat(problemIf(d.personal, PersonalData))
     .concat(problemIf(d.forged, ForgedLine))
     .concat(problemIf(not(d.attested), Unattested))
@@ -176,7 +234,7 @@ pure def problems(d: Draft, r: Repository): List[Problem] =
 pure def checkable(d: Draft, r: Repository): bool = problems(d, r).length() == 0
 
 pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
-  checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and not(d.forged) and d.attested and everySection.subseteq(d.sections))
+  checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.unchecked) and fits(d.asks, d, r) and not(d.personal) and not(d.forged) and d.attested and everySection.subseteq(d.sections))
 ```
 
 ## Story: Post issues
@@ -353,6 +411,102 @@ pure val resultsValues: Set[List[CiResult]] = Set(
 pure val requiredValues: Set[List[RequiredCheck]] = Set(List(), List({ name: "ci", app: 0 }), List({ name: "ci", app: 15368 }), List({ name: "lint", app: 0 }))
 ```
 
+## Story: Report criteria on a pull request
+
+> As the customer, I want to see which of an issue's acceptance criteria hold
+> on a pull request that closes it, before I merge, so that I merge knowing
+> what the work does and does not do, and the agent can see the same.
+
+GitHub tells the Contractor of a pull request opened, reopened or given a new
+head commit through the App's `pull_request` webhook, and of its CI through
+the `check_suite` and `status` webhooks, as for merges and checks. An issue
+the Contractor writes from criteria that are checks of the catalogue carries
+them, as written, in a line just before its job line that GitHub does not
+show: `<!-- checks: ` and the checks as JSON, then ` -->`. Like the job line, it
+counts only there, in the Contractor's own text as first written, and the
+model can never write it.
+
+### A criterion holds only when what it asks is seen at the pull request's head, and the report never changes what a job is paid
+
+The Contractor reports on a pull request that closes an issue it posted in the
+same repository, in one comment of its own on the pull request, which it edits
+as the head changes, never writing a second; once the customer deletes it, it
+reports on that pull request no more. Each criterion of the issue is
+read at the head commit. A path left unchanged holds unless the pull request
+changes it or anything under it, and is unread when the pull request changes
+more files than GitHub lists. A test, a manifest's declaration, a
+lockfile's resolution and a tsconfig's strictness are read from the file it
+names, at the head: the file must exist and say what the criterion asks, a test by that
+exact name and not skipped, a declaration of that version or range, a
+resolution to that version, and no strictness option looser than at the base.
+A file the Contractor cannot read, in a format it does not know, is unread,
+never failed. A script passing and a test passing also wait for the head's CI,
+read as for a merge: they hold only once it passes, and fail only once one of
+its checks finishes and fails; while a check the base branch requires has not
+reported, they wait. A check the Contractor does not know is unread. The report is the customer's
+and the agent's to read: the merge stays the customer's, and what a job is paid
+follows the merge and its check alone.
+
+```quint
+type Verdict = Holds | Fails | Waiting | Unread
+type Ci = CiPending | CiPassed | CiFailed
+type Seen = { check: str, exists: bool, readable: bool, matches: bool, touched: bool, ci: Ci }
+
+pure val fileChecks = Set("test", "declare", "resolve", "strict")
+pure val ciChecks = Set("pass", "test")
+
+pure def lawACriterionIsReadFromAFileItNames(criterion: Criterion): bool =
+  fileOf(criterion) == "" or (fileChecks.contains(criterion.check) and asked(criterion).names.contains(fileOf(criterion)))
+
+pure def ciOf(results: List[CiResult], required: List[RequiredCheck]): Ci =
+  if (results.some(r => r.done and not(r.ok))) CiFailed
+  else if (checksPass(results, required)) CiPassed
+  else CiPending
+
+pure def lawCiFailsOnlyOnceACheckFinishesAndFails(results: List[CiResult], required: List[RequiredCheck]): bool =
+  ciOf(results, required) == CiFailed implies results.some(r => r.done and not(r.ok))
+
+pure def verdict(s: Seen): Verdict =
+  if (s.check == "unchanged") (if (not(s.readable)) Unread else if (s.touched) Fails else Holds)
+  else if (not(fileChecks.contains(s.check) or ciChecks.contains(s.check))) Unread
+  else if (fileChecks.contains(s.check) and not(s.exists)) Fails
+  else if (fileChecks.contains(s.check) and not(s.readable)) Unread
+  else if (fileChecks.contains(s.check) and not(s.matches)) Fails
+  else if (not(ciChecks.contains(s.check))) Holds
+  else if (s.ci == CiPassed) Holds
+  else if (s.ci == CiFailed) Fails
+  else Waiting
+
+pure def lawACriterionHoldsOnlyWhenWhatItAsksIsSeen(s: Seen): bool =
+  verdict(s) == Holds implies (
+    (s.check == "unchanged" implies (s.readable and not(s.touched)))
+      and (fileChecks.contains(s.check) implies (s.exists and s.readable and s.matches))
+      and (ciChecks.contains(s.check) implies s.ci == CiPassed)
+      and (s.check == "unchanged" or fileChecks.contains(s.check) or ciChecks.contains(s.check))
+  )
+
+pure def lawAnUnreadableFileIsNeverFailed(s: Seen): bool =
+  (fileChecks.contains(s.check) and s.exists and not(s.readable)) implies verdict(s) == Unread
+
+pure def lawACriterionWaitingOnCiNeverHolds(s: Seen): bool =
+  (ciChecks.contains(s.check) and s.ci == CiPending) implies verdict(s) != Holds
+
+pure val sValues: Set[Seen] = Set(
+  { check: "pass", exists: false, readable: false, matches: false, touched: false, ci: CiPassed },
+  { check: "pass", exists: false, readable: false, matches: false, touched: false, ci: CiPending },
+  { check: "test", exists: true, readable: true, matches: true, touched: true, ci: CiFailed },
+  { check: "test", exists: true, readable: true, matches: false, touched: false, ci: CiPassed },
+  { check: "test", exists: true, readable: false, matches: false, touched: false, ci: CiPassed },
+  { check: "declare", exists: true, readable: true, matches: true, touched: true, ci: CiPending },
+  { check: "resolve", exists: false, readable: false, matches: false, touched: false, ci: CiPassed },
+  { check: "strict", exists: true, readable: true, matches: false, touched: false, ci: CiPassed },
+  { check: "unchanged", exists: true, readable: true, matches: true, touched: true, ci: CiPassed },
+  { check: "unchanged", exists: true, readable: true, matches: true, touched: false, ci: CiPending },
+  { check: "unchanged", exists: true, readable: false, matches: false, touched: false, ci: CiPassed },
+  { check: "keep", exists: true, readable: true, matches: true, touched: false, ci: CiPassed },
+)
+```
+
 ## Story: Prove an issue
 
 > As anyone holding an issue's bundle, I want to check that the issue is
@@ -363,7 +517,9 @@ pure val requiredValues: Set[List[RequiredCheck]] = Set(List(), List({ name: "ci
 
 A bundle holds what the receipt signs, the key that opens the answer, the
 model's attestation, and what the Contractor added to the answer: the link
-to the work, the job and the command the repository runs scripts with. The
+to the work, the job, the command the repository runs scripts with and, from
+when criteria are checks of the catalogue, the form each check is printed
+in, so the issue renders the same however the catalogue changes later. The
 checks run in order. The request and answer hash to the receipt's signed
 text, which names the receipt's model. The attestation verifies, and its
 signer signed the receipt: its Intel quotes against the collateral the

@@ -36,6 +36,7 @@ export default vibestackConfig({
           { type: "package", pattern: ["packages/*", "apps/*"], capture: ["name"] },
           { type: "src", pattern: "src" },
           { type: "gen", pattern: "gen" },
+          { type: "integrations", pattern: "integrations/*", capture: ["name"] },
         ],
       },
       rules: {
@@ -44,6 +45,7 @@ export default vibestackConfig({
           policies: [
             { from: { element: { type: "package" } }, allow: { to: { element: { type: "package", captured: { name: "{{ from.element.captured.name }}" } } } } },
             { from: { element: { types: ["package", "src"] } }, allow: { to: { element: { types: ["src", "gen"] } } } },
+            { from: { element: { type: "src" } }, allow: { to: { element: { type: "integrations" } } } },
           ],
         }],
       },

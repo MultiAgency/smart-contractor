@@ -1,0 +1,148 @@
+// spec/work/index.md, "Story: Report criteria on a pull request"; spec/work/index.md, "A criterion holds only when what it asks is seen at the pull request's head, and the report never changes what a job is paid"
+import { type Ci, type Seen, type Verdict, asked, ciOf, fileOf, verdict } from "../../gen/work.effect.vibe"
+import { type Check, formsOf, normalized, printed } from "./criteria.vibe"
+import { type Slug, changedPaths, fileAt, readChecks, readPull } from "./github.vibe"
+
+export const reportMarker = "<!-- criteria report -->"
+
+export interface IssueCriteria { readonly issue: number; readonly criteria: readonly Check[] }
+
+const parsedJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+
+function json(text: string): unknown { return Option.getOrUndefined(parsedJson(text)) }
+
+function record(value: unknown): Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function escaped(text: string): string { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") }
+
+function basename(path: string): string { return path.split("/").at(-1) ?? "" }
+
+function plainJson(text: string): string {
+  let out = ""
+  let i = 0
+  while (i < text.length) {
+    const char = text[i] ?? ""
+    if (char === "\"") {
+      const end = /"(?:[^"\\]|\\.)*"/y
+      end.lastIndex = i
+      const string = end.exec(text)?.[0] ?? text.slice(i)
+      out += string
+      i += string.length
+    } else if (text.startsWith("//", i)) {
+      while (i < text.length && text[i] !== "\n") i += 1
+    } else if (text.startsWith("/*", i)) {
+      const close = text.indexOf("*/", i + 2)
+      i = close === -1 ? text.length : close + 2
+    } else {
+      out += char
+      i += 1
+    }
+  }
+  return out.replace(/,(\s*[}\]])/g, "$1")
+}
+
+const testFile = /\.(?:[cm]?[jt]sx?|vibe)$/
+
+function hasTest(path: string, text: string, name: string): boolean | undefined {
+  if (!testFile.test(path)) return undefined
+  const plain = name.replace(/^"(.*)"$/s, "$1")
+  const call = new RegExp(`\\b(?:it|test)((?:\\.[A-Za-z]+)*)\\(\\s*(['"\`])${escaped(plain)}\\2`, "g")
+  return [...text.matchAll(call)].some((found) => !/\.(?:skip|todo)\b/.test(found[1] ?? ""))
+}
+
+function yarnEntries(text: string): { readonly names: readonly string[]; readonly version: string | undefined }[] {
+  return text.split(/\n[ \t]*\n/).map((block) => {
+    const lines = block.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"))
+    const names = (lines[0] ?? "").replace(/:\s*$/, "").split(",").map((spec) => {
+      const plain = spec.trim().replace(/^"|"$/g, "")
+      const at = plain.indexOf("@", 1)
+      return at === -1 ? plain : plain.slice(0, at)
+    })
+    const version = lines.slice(1).map((line) => /^[ \t]+version:?[ \t]+"?([^"\s]+)"?[ \t]*$/.exec(line)?.[1]).find((found) => found !== undefined)
+    return { names, version }
+  })
+}
+
+const dependencyFields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
+
+function declares(path: string, text: string, name: string, version: string): boolean | undefined {
+  if (basename(path) !== "package.json") return undefined
+  const manifest = json(text)
+  if (manifest === undefined) return undefined
+  return dependencyFields.some((field) => record(record(manifest)[field])[name] === version)
+}
+
+function resolves(path: string, text: string, name: string, version: string): boolean | undefined {
+  const file = basename(path)
+  if (file === "package-lock.json") {
+    const lock = record(json(text))
+    if (Object.keys(lock).length === 0) return undefined
+    return record(record(lock.packages)[`node_modules/${name}`]).version === version || record(record(lock.dependencies)[name]).version === version
+  }
+  if (file === "pnpm-lock.yaml") return new RegExp(`^\\s+'?/?${escaped(name)}@${escaped(version)}(?:\\(|'|:)`, "m").test(text)
+  if (file === "yarn.lock") {
+    const entries = yarnEntries(text).filter((entry) => entry.version !== undefined)
+    return entries.length === 0 ? undefined : entries.some((entry) => entry.names.includes(name) && entry.version === version)
+  }
+  return undefined
+}
+
+const strictFamily = ["noImplicitAny", "strictNullChecks", "strictFunctionTypes", "strictBindCallApply", "strictPropertyInitialization", "noImplicitThis", "alwaysStrict", "useUnknownInCatchVariables"]
+const strictOptions = ["strict", ...strictFamily, "noUncheckedIndexedAccess", "exactOptionalPropertyTypes", "noImplicitReturns", "noFallthroughCasesInSwitch", "noImplicitOverride", "noPropertyAccessFromIndexSignature"]
+
+function strictness(text: string): ReadonlySet<string> | undefined {
+  const config = json(plainJson(text))
+  if (config === undefined) return undefined
+  const options = record(record(config).compilerOptions)
+  return new Set(strictOptions.filter((option) => options[option] === true || (strictFamily.includes(option) && options[option] === undefined && options.strict === true)))
+}
+
+function keepsStrictness(head: string, base: string | undefined): boolean | undefined {
+  const now = strictness(head)
+  const before = base === undefined ? new Set<string>() : strictness(base)
+  if (now === undefined || before === undefined) return undefined
+  return [...before].every((option) => now.has(option))
+}
+
+function says(criterion: Check, path: string, head: string, base: string | undefined): boolean | undefined {
+  const { args } = criterion
+  if (criterion.check === "test") return hasTest(path, head, args.name ?? "")
+  if (criterion.check === "declare") return declares(path, head, args.package ?? "", args.version ?? "")
+  if (criterion.check === "resolve") return resolves(path, head, args.package ?? "", args.version ?? "")
+  if (criterion.check === "strict") return keepsStrictness(head, base)
+  return undefined
+}
+
+effect function seenAt(slug: Slug, pull: { readonly head: string; readonly base: string }, criterion: Check, changed: { readonly paths: readonly string[]; readonly complete: boolean }, ci: Ci) {
+  const nothing: Seen = { check: criterion.check, exists: false, readable: false, matches: false, touched: false, ci }
+  if (criterion.check === "unchanged") {
+    const kept = asked(criterion).keeps.map(normalized)
+    return { ...nothing, exists: true, readable: changed.complete, touched: changed.paths.some((changedPath) => kept.some((path) => changedPath === path || changedPath.startsWith(`${path}/`))) } satisfies Seen
+  }
+  const path = fileOf(criterion)
+  if (path === "") return nothing
+  const head = try fileAt(slug, normalized(path), pull.head)
+  if (head === undefined) return nothing
+  const base = criterion.check === "strict" ? try fileAt(slug, normalized(path), pull.base) : undefined
+  const read = says(criterion, normalized(path), head, base)
+  return { ...nothing, exists: true, readable: read !== undefined, matches: read === true } satisfies Seen
+}
+
+const shown: Readonly<Record<Verdict, string>> = { Holds: "holds", Fails: "fails", Waiting: "waiting for CI", Unread: "unread" }
+
+export effect function criteriaReport(slug: Slug, number: number, issues: readonly IssueCriteria[]) {
+  const pull = try readPull(slug, number)
+  if (!pull.open) return undefined
+  const changed = try changedPaths(slug, number, pull.files)
+  const commit = try readChecks(slug, pull.head, pull.branch)
+  const ci: Ci = commit.complete ? ciOf([...commit.results], [...commit.required]) : "CiPending"
+  const sections: string[] = []
+  for (const { issue, criteria } of issues) {
+    const lines: string[] = []
+    for (const criterion of criteria) lines.push(`- ${shown[verdict(try seenAt(slug, pull, criterion, changed, ci))]}: ${printed(criterion, formsOf([criterion]))}`)
+    sections.push(`**#${issue}**\n${lines.join("\n")}`)
+  }
+  return [reportMarker, `Acceptance criteria at \`${pull.head.slice(0, 7)}\`, as the Smart Contractor reads them. The merge is the customer's; this report changes nothing a job is paid.`, ...sections].join("\n\n")
+}

@@ -1,0 +1,71 @@
+// spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, acceptance criteria that are each a check of the catalogue that fits the repository, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"; spec/work/index.md, "Story: Report criteria on a pull request"
+import { type Asks, asked } from "../../gen/work.effect.vibe"
+import catalogue from "../../integrations/bonfires/catalogue.json" with { type: "json" }
+
+export const checks = new Map(catalogue.tools.map((check) => [check.name, check]))
+
+export schema Check { check: string; args: Record<string, string> }
+
+export const offered = catalogue.tools.map((check) => ({
+  check: check.name,
+  does: check.description,
+  args: Object.fromEntries(Object.entries(check.input_schema.properties).map(([arg, about]) => [arg, about.description])),
+  reads: check["x-forms"][0],
+}))
+
+export function normalized(path: string): string { return path.replace(/^\.?\//, "").replace(/\/+$/, "") }
+
+export function isCheck(criterion: string | Check): criterion is Check {
+  if (typeof criterion === "string") return false
+  const check = checks.get(criterion.check)
+  if (check === undefined) return false
+  const takes = Object.entries(check.input_schema.properties)
+  return Object.keys(criterion.args).length === takes.length && takes.every(([arg, about]) => {
+    const value = (criterion.args[arg] ?? "").trim()
+    return value !== "" && (!("pattern" in about) || new RegExp(about.pattern).test(value))
+  })
+}
+
+export function asksOf(criteria: readonly Check[], files: readonly string[]): Asks {
+  const each = criteria.map((criterion) => asked(criterion))
+  const paths = (key: "names" | "changes" | "keeps") => [...new Set(each.flatMap((asks) => asks[key].map(normalized)))]
+  const keeps = paths("keeps")
+  return {
+    names: paths("names"),
+    changes: paths("changes"),
+    keeps: [...new Set([...keeps, ...files.filter((file) => keeps.some((kept) => file.startsWith(`${kept}/`)))])],
+    scripts: [...new Set(each.flatMap((asks) => asks.scripts))],
+  }
+}
+
+export function formsOf(criteria: readonly (string | Check)[]): Record<string, string> {
+  return Object.fromEntries(criteria.filter(isCheck).flatMap((criterion) => {
+    const form = checks.get(criterion.check)?.["x-forms"][0]
+    return form === undefined ? [] : [[criterion.check, form]]
+  }))
+}
+
+export function printed(criterion: string | Check, forms: Readonly<Record<string, string>> = {}): string {
+  if (typeof criterion === "string") return criterion
+  const form = forms[criterion.check]
+  return form === undefined ? JSON.stringify(criterion) : form.replace(/\{(\w+)\}/g, (slot, arg: string) => criterion.args[arg] ?? slot)
+}
+
+export const checksMarker = "<!-- checks: "
+
+export function checksLine(criteria: readonly Check[]): string {
+  return `${checksMarker}${JSON.stringify(criteria).replace(/>/g, "\\u003e")} -->`
+}
+
+const carried = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Check)))
+
+export function checksIn(json: string): readonly Check[] {
+  return Option.getOrElse(carried(json), () => [])
+}
+
+export function checksLineOf(text: string): string {
+  const line = text.split("\n").filter((each) => each.trim() !== "").at(-2)?.trim() ?? ""
+  if (!line.startsWith(checksMarker) || !line.endsWith(" -->")) return "[]"
+  const json = line.slice(checksMarker.length, -" -->".length)
+  return checksIn(json).length > 0 ? json : "[]"
+}

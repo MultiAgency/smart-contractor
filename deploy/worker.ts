@@ -22,7 +22,25 @@ import type { Lane, Outcome, Sender } from "../src/chain/lane.ts";
 import { type OperatorConfig, operatorAddress } from "../src/chain/operator.vibe";
 import { NotAnAddress, type Payer, type PayerConfig, type Signed, chainPayer } from "../src/chain/payout.vibe";
 import { type Books, type Logged, type Outbox, chainBooks, publish } from "../src/chain/books.vibe";
-import { GitHubAccess, NpmRegistry, type Slug, commentOn, ensureLabel, issueTitled, openIssue, proposed, reopenIssue, slugOf as repositorySlug, writtenIssue } from "../src/github/github.vibe";
+import {
+  GitHubAccess,
+  NpmRegistry,
+  type Slug,
+  commentFor,
+  commentOn,
+  editComment,
+  ensureLabel,
+  issueTitled,
+  openIssue,
+  proposed,
+  pullsAt,
+  readClosing,
+  reopenIssue,
+  slugOf as repositorySlug,
+  writtenIssue,
+} from "../src/github/github.vibe";
+import { checksIn } from "../src/github/criteria.vibe";
+import { type IssueCriteria, criteriaReport } from "../src/github/report.vibe";
 import { found as findWorkIn } from "../src/github/find.vibe";
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
@@ -39,6 +57,7 @@ import {
   type Closed,
   type Commented,
   type GitHubEnv,
+  type Repository,
   MAX_WEBHOOK_BYTES,
   canRead,
   deliveryOf,
@@ -1918,6 +1937,41 @@ const readPasses = async (
   return { ok: true, value: passed };
 };
 
+// spec/work/index.md, "Story: Report criteria on a pull request"; spec/work/index.md, "A criterion holds only when what it asks is seen at the pull request's head, and the report never changes what a job is paid"
+const REPORT_CLAIM_MS = 120_000;
+
+const writeReport = async (env: SmartContractorEnv, installation: number, repository: Repository, number: number, comment: number): Promise<number> => {
+  const slug = repositorySlug(repository.fullName);
+  const closing = await readGitHub(env, installation, Effect.flatMap(slug, (named) => readClosing(named, number)));
+  if (!closing.ok) return comment;
+  const issues: IssueCriteria[] = await env.POSTS.getByName("posts").criteriaOn(repository.id, closing.value.filter((closed) => closed.repository === repository.id).map((closed) => closed.number));
+  if (issues.length === 0) return comment;
+  const report = await readGitHub(env, installation, Effect.flatMap(slug, (named) => criteriaReport(named, number, issues)));
+  if (!report.ok || report.value === undefined) return comment;
+  const body = report.value;
+  if (comment > 0) {
+    const edited = await readGitHub(env, installation, Effect.flatMap(slug, (named) => editComment(named, comment, body)));
+    return !edited.ok || edited.value ? comment : -1;
+  }
+  const written = await readGitHub(env, installation, Effect.flatMap(slug, (named) => commentFor(named, number, body)));
+  return written.ok ? written.value : 0;
+};
+
+const reportPull = async (env: SmartContractorEnv, installation: number, repository: Repository, number: number): Promise<void> => {
+  const posts = env.POSTS.getByName("posts");
+  for (;;) {
+    const at = await posts.reportClaim(repository.id, number, Date.now());
+    if (at === "held" || at === "deleted") return;
+    const comment = await writeReport(env, installation, repository, number, at.comment);
+    if (!(await posts.reportDone(repository.id, number, comment))) return;
+  }
+};
+
+const reportCommit = async (env: SmartContractorEnv, { installation, repository, sha }: Checked): Promise<void> => {
+  const pulls = await readGitHub(env, installation, Effect.flatMap(repositorySlug(repository.fullName), (named) => pullsAt(named, sha)));
+  if (pulls.ok) for (const number of pulls.value) await reportPull(env, installation, repository, number);
+};
+
 const checkCommit = async (env: SmartContractorEnv, { installation, repository, sha }: Checked): Promise<Read<{ budget: string; job: number }[]>> => {
   const merges = env.MERGES.getByName("merges");
   return readPasses(env, { installation, slug: repository.fullName, sha }, await merges.awaiting(repository.id, sha), (budget, job) => merges.settled(budget, job));
@@ -2428,7 +2482,7 @@ const commented = async (env: SmartContractorEnv, origin: string, comment: Comme
   return { status, body: { ...body, replied: posted.ok ? posted.value : null } };
 };
 
-const webhook = async (request: Request, env: SmartContractorEnv): Promise<Handled> => {
+const webhook = async (request: Request, env: SmartContractorEnv, ctx: ExecutionContext): Promise<Handled> => {
   if (env.GITHUB_WEBHOOK_SECRET === undefined) return { status: 503, body: { error: "github_not_configured" } };
   const read = await readBounded(request, MAX_WEBHOOK_BYTES);
   if (!read.ok) return { status: read.status, body: { ok: false, error: read.error } };
@@ -2442,8 +2496,15 @@ const webhook = async (request: Request, env: SmartContractorEnv): Promise<Handl
   if (delivery.kind === "ignored") return { status: 202, body: { ok: true, ignored: delivery.event } };
   if (delivery.kind === "closed") return closedPull(env, delivery.pull);
   if (delivery.kind === "commented") return commented(env, new URL(request.url).origin, delivery.comment);
+  if (delivery.kind === "pulled") {
+    const { installation, repository, number } = delivery.pull;
+    if (!(await env.POSTS.getByName("posts").hasCriteria(repository.id))) return { status: 202, body: { ok: true, ignored: "no issue of the repository has criteria that are checks" } };
+    ctx.waitUntil(reportPull(env, installation, repository, number));
+    return { status: 202, body: { ok: true, reporting: number } };
+  }
   if (delivery.kind === "checked") {
     const passed = await checkCommit(env, delivery.commit);
+    if (await env.POSTS.getByName("posts").hasCriteria(delivery.commit.repository.id)) ctx.waitUntil(reportCommit(env, delivery.commit));
     return passed.ok ? { status: 200, body: { ok: true, passed: passed.value } } : passed.answer;
   }
   const applied = await env.INSTALLATIONS.getByName("installations").apply(read.bytes, delivery.change);
@@ -2507,12 +2568,54 @@ export class JobPostsDO extends DurableObject<ChainEnv> {
     onChain(ctx, env.CHAIN, [
       "CREATE TABLE IF NOT EXISTS posts (budget TEXT NOT NULL, job INTEGER NOT NULL, repository INTEGER NOT NULL, issue INTEGER NOT NULL, content TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (budget, job))",
       "CREATE INDEX IF NOT EXISTS posts_by_issue ON posts (repository, issue)",
+      "CREATE TABLE IF NOT EXISTS criteria (budget TEXT NOT NULL, job INTEGER NOT NULL, checks TEXT NOT NULL, PRIMARY KEY (budget, job))",
+      "CREATE TABLE IF NOT EXISTS reports (repository INTEGER NOT NULL, pull INTEGER NOT NULL, comment INTEGER NOT NULL, claimed INTEGER NOT NULL, stale INTEGER NOT NULL, PRIMARY KEY (repository, pull))",
       "CREATE TABLE IF NOT EXISTS answers (repository INTEGER NOT NULL, issue INTEGER NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (repository, issue, user_id, reason))",
     ]);
   }
 
-  record(repository: number, { budget, job, issue, content, kind }: Posting): boolean {
-    return this.ctx.storage.sql.exec("INSERT INTO posts (budget, job, repository, issue, content, kind) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", budget, job, repository, issue, content, kind).rowsWritten > 0;
+  record(repository: number, { budget, job, issue, content, kind, checks }: Posting): boolean {
+    if (this.ctx.storage.sql.exec("INSERT INTO posts (budget, job, repository, issue, content, kind) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", budget, job, repository, issue, content, kind).rowsWritten === 0) return false;
+    if (checksIn(checks).length > 0) this.ctx.storage.sql.exec("INSERT INTO criteria (budget, job, checks) VALUES (?, ?, ?)", budget, job, checks);
+    return true;
+  }
+
+  // spec/work/index.md, "A criterion holds only when what it asks is seen at the pull request's head, and the report never changes what a job is paid"
+  criteriaOn(repository: number, issues: readonly number[]): IssueCriteria[] {
+    if (issues.length === 0) return [];
+    const rows = this.ctx.storage.sql
+      .exec<{ issue: number; checks: string }>(`SELECT issue, checks FROM posts JOIN criteria USING (budget, job) WHERE repository = ? AND issue IN (${issues.map(() => "?").join(", ")}) ORDER BY posts.rowid`, repository, ...issues)
+      .toArray();
+    return issues.flatMap((issue) => {
+      const criteria = checksIn(rows.find((row) => row.issue === issue && checksIn(row.checks).length > 0)?.checks ?? "[]");
+      return criteria.length > 0 ? [{ issue, criteria }] : [];
+    });
+  }
+
+  hasCriteria(repository: number): boolean {
+    return this.ctx.storage.sql.exec("SELECT 1 FROM posts JOIN criteria USING (budget, job) WHERE repository = ? LIMIT 1", repository).toArray().length > 0;
+  }
+
+  reportClaim(repository: number, pull: number, now: number): { readonly comment: number } | "deleted" | "held" {
+    const row = this.ctx.storage.sql.exec<{ comment: number; claimed: number }>("SELECT comment, claimed FROM reports WHERE repository = ? AND pull = ?", repository, pull).toArray()[0];
+    if (row !== undefined && row.comment < 0) return "deleted";
+    if (row !== undefined && now - row.claimed < REPORT_CLAIM_MS) {
+      this.ctx.storage.sql.exec("UPDATE reports SET stale = 1 WHERE repository = ? AND pull = ?", repository, pull);
+      return "held";
+    }
+    this.ctx.storage.sql.exec(
+      "INSERT INTO reports (repository, pull, comment, claimed, stale) VALUES (?, ?, 0, ?, 0) ON CONFLICT (repository, pull) DO UPDATE SET claimed = excluded.claimed, stale = 0",
+      repository,
+      pull,
+      now,
+    );
+    return { comment: row?.comment ?? 0 };
+  }
+
+  reportDone(repository: number, pull: number, comment: number): boolean {
+    const stale = this.ctx.storage.sql.exec<{ stale: number }>("SELECT stale FROM reports WHERE repository = ? AND pull = ?", repository, pull).toArray()[0]?.stale === 1;
+    this.ctx.storage.sql.exec("UPDATE reports SET comment = ?, claimed = 0, stale = 0 WHERE repository = ? AND pull = ?", comment, repository, pull);
+    return stale && comment >= 0;
   }
 
   answerOnce(repository: number, issue: number, user: string, reason: string): boolean {
@@ -3042,7 +3145,7 @@ const worker = {
     const alerts = env.ALERTS.getByName("alerts");
     ctx.waitUntil(controller.cron === EVERY_QUARTER_HOUR ? alerts.watchRevenue().then(() => env.FUNDINGS.getByName("fundings").read()) : alerts.watch());
   },
-  async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
+  async fetch(request: Request, env: SmartContractorEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true });
@@ -3050,7 +3153,7 @@ const worker = {
     if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/llms.txt") return llms(env);
     if (url.pathname === "/api/github/webhook") {
       if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
-      const { status, body } = await webhook(request, env);
+      const { status, body } = await webhook(request, env, ctx);
       return jsonResponse(body, status);
     }
     const previewing = PREVIEW_PATH.exec(url.pathname);
@@ -3083,7 +3186,7 @@ const worker = {
       if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405, { allow: "POST" });
       const read = await readJsonBounded(request, MAX_BODY_BYTES);
       if (!read.ok) return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: read.error } }, read.status);
-      const answered = await answer(read.data, url.origin, request.headers.get("authorization"), (routed) => worker.fetch(routed, env));
+      const answered = await answer(read.data, url.origin, request.headers.get("authorization"), (routed) => worker.fetch(routed, env, ctx));
       return answered === undefined ? new Response(null, { status: 202, headers: securityHeaders }) : jsonResponse(answered);
     }
     const route = parseBudgetPath(request.method, url.pathname);

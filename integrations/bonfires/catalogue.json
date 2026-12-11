@@ -1,0 +1,204 @@
+{
+  "schema_version": "kernel-catalogue/v1",
+  "comment": "The checks an acceptance criterion of an agent-ready issue the Smart Contractor writes may be, each with the arguments it takes and the forms it is printed in, the first of them in the issue; the criteria grammar reads text in these forms back into the checks.",
+  "tools": [
+    {
+      "name": "declare",
+      "description": "Check that a manifest declares a package at a version.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "manifest": {
+            "type": "string",
+            "description": "the manifest file, such as package.json"
+          },
+          "package": {
+            "type": "string",
+            "description": "the package name"
+          },
+          "version": {
+            "type": "string",
+            "description": "the version or range"
+          }
+        },
+        "required": [
+          "manifest",
+          "package",
+          "version"
+        ]
+      },
+      "x-args": {
+        "manifest": {
+          "role": "location"
+        },
+        "package": {
+          "role": "theme"
+        },
+        "version": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{manifest} declares {package} at {version}"
+      ]
+    },
+    {
+      "name": "resolve",
+      "description": "Check that a lockfile resolves a package to a version.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "lockfile": {
+            "type": "string",
+            "description": "the lockfile, such as pnpm-lock.yaml"
+          },
+          "package": {
+            "type": "string",
+            "description": "the package name"
+          },
+          "version": {
+            "type": "string",
+            "description": "the resolved version"
+          }
+        },
+        "required": [
+          "lockfile",
+          "package",
+          "version"
+        ]
+      },
+      "x-args": {
+        "lockfile": {
+          "role": "location"
+        },
+        "package": {
+          "role": "theme"
+        },
+        "version": {
+          "role": "attribute"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{lockfile} resolves {package} to {version}"
+      ]
+    },
+    {
+      "name": "pass",
+      "description": "Check that a script the repository's CI runs exits 0 on the pull request.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "script": {
+            "type": "string",
+            "description": "the script name, such as check",
+            "pattern": "^\\S+$"
+          }
+        },
+        "required": [
+          "script"
+        ]
+      },
+      "x-args": {
+        "script": {
+          "role": "theme"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{script} passes"
+      ]
+    },
+    {
+      "name": "test",
+      "description": "Check that the test of a name, in a test file, ran in the pull request's CI and passed.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "the test file"
+          },
+          "name": {
+            "type": "string",
+            "description": "the test's name in double quotes, as the test runner reports it"
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ]
+      },
+      "x-args": {
+        "path": {
+          "role": "location"
+        },
+        "name": {
+          "role": "theme"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "a test in {path} named {name} passes"
+      ]
+    },
+    {
+      "name": "strict",
+      "description": "Check that a compiler configuration is not loosened.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "the tsconfig file",
+            "pattern": "(^|/)tsconfig[^/]*\\.json$"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "x-args": {
+        "path": {
+          "role": "theme"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{path} keeps its strictness"
+      ]
+    },
+    {
+      "name": "unchanged",
+      "description": "Check that the pull request leaves a file or directory as it is.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "the file or directory the work leaves alone, which exists"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "x-args": {
+        "path": {
+          "role": "location"
+        }
+      },
+      "x-side-effect": false,
+      "x-consent": "speaker_turn",
+      "x-forms": [
+        "{path} stays unchanged"
+      ]
+    }
+  ]
+}

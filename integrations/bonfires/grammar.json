@@ -1,0 +1,127 @@
+{
+  "schema": "kernel-grammar/v1",
+  "name": "smart-contractor-criteria",
+  "rows": [],
+  "examples": [
+    {
+      "text": "package.json declares @reown/appkit at 2.0.0",
+      "steps": [
+        {
+          "tool": "declare",
+          "args": {
+            "manifest": "package.json",
+            "package": "@reown/appkit",
+            "version": "2.0.0"
+          }
+        }
+      ]
+    },
+    {
+      "text": "pnpm-lock.yaml resolves @reown/appkit to 2.0.0",
+      "steps": [
+        {
+          "tool": "resolve",
+          "args": {
+            "lockfile": "pnpm-lock.yaml",
+            "package": "@reown/appkit",
+            "version": "2.0.0"
+          }
+        }
+      ]
+    },
+    {
+      "text": "typecheck passes",
+      "steps": [
+        {
+          "tool": "pass",
+          "args": {
+            "script": "typecheck"
+          }
+        }
+      ]
+    },
+    {
+      "text": "check passes",
+      "steps": [
+        {
+          "tool": "pass",
+          "args": {
+            "script": "check"
+          }
+        }
+      ]
+    },
+    {
+      "text": "a test in test/config.test.ts named \"an empty config loads as the defaults\" passes",
+      "steps": [
+        {
+          "tool": "test",
+          "args": {
+            "path": "test/config.test.ts",
+            "name": "\"an empty config loads as the defaults\""
+          }
+        }
+      ]
+    },
+    {
+      "text": "a test in src/parse.test.ts named \"rejects a negative amount\" passes",
+      "steps": [
+        {
+          "tool": "test",
+          "args": {
+            "path": "src/parse.test.ts",
+            "name": "\"rejects a negative amount\""
+          }
+        }
+      ]
+    },
+    {
+      "text": "package.json declares @cloudflare/workers-types at 5.20261202.1",
+      "steps": [
+        {
+          "tool": "declare",
+          "args": {
+            "manifest": "package.json",
+            "package": "@cloudflare/workers-types",
+            "version": "5.20261202.1"
+          }
+        }
+      ]
+    },
+    {
+      "text": "pnpm-lock.yaml resolves @cloudflare/workers-types to 5.20261202.1",
+      "steps": [
+        {
+          "tool": "resolve",
+          "args": {
+            "lockfile": "pnpm-lock.yaml",
+            "package": "@cloudflare/workers-types",
+            "version": "5.20261202.1"
+          }
+        }
+      ]
+    },
+    {
+      "text": "deploy/tsconfig.json keeps its strictness",
+      "steps": [
+        {
+          "tool": "strict",
+          "args": {
+            "path": "deploy/tsconfig.json"
+          }
+        }
+      ]
+    },
+    {
+      "text": "pnpm-lock.yaml stays unchanged",
+      "steps": [
+        {
+          "tool": "unchanged",
+          "args": {
+            "path": "pnpm-lock.yaml"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -96,6 +96,12 @@ export interface Checked {
   readonly sha: string;
 }
 
+export interface Pulled {
+  readonly installation: number;
+  readonly repository: Repository;
+  readonly number: number;
+}
+
 export interface Commented {
   readonly installation: number;
   readonly repository: Repository;
@@ -107,6 +113,7 @@ export type Delivery =
   | { readonly kind: "change"; readonly change: Change }
   | { readonly kind: "commented"; readonly comment: Commented }
   | { readonly kind: "closed"; readonly pull: Closed }
+  | { readonly kind: "pulled"; readonly pull: Pulled }
   | { readonly kind: "checked"; readonly commit: Checked }
   | { readonly kind: "ignored"; readonly event: string };
 
@@ -156,6 +163,17 @@ const checkedIn = (payload: Record<string, unknown>, sha: unknown): Delivery | u
   return { kind: "checked", commit: { installation: installation.id, repository, sha } };
 };
 
+// spec/work/index.md, "Story: Report criteria on a pull request"
+const REPORTED_ACTIONS = new Set(["opened", "reopened", "synchronize", "edited", "ready_for_review"]);
+
+const pulledIn = (payload: Record<string, unknown>): Delivery | undefined => {
+  const installation = installationIn(payload);
+  const [repository] = repositoriesIn([payload.repository]) ?? [];
+  const number = isRecord(payload.pull_request) ? payload.pull_request.number : undefined;
+  if (installation === undefined || repository === undefined || !Number.isSafeInteger(number) || (number as number) <= 0) return undefined;
+  return { kind: "pulled", pull: { installation: installation.id, repository, number: number as number } };
+};
+
 const closedIn = (payload: Record<string, unknown>): Delivery | undefined => {
   const installation = installationIn(payload);
   const [repository] = repositoriesIn([payload.repository]) ?? [];
@@ -189,7 +207,10 @@ export const deliveryOf = (event: string, payload: unknown): Delivery | undefine
   if (typeof payload.action !== "string") return undefined;
   if (event === "issue_comment") return commentedIn(payload, event, "created");
   if (event === "issues") return commentedIn(payload, event, "opened");
-  if (event === "pull_request") return payload.action === "closed" ? closedIn(payload) : { kind: "ignored", event: `${event}.${payload.action}` };
+  if (event === "pull_request") {
+    if (payload.action === "closed") return closedIn(payload);
+    return REPORTED_ACTIONS.has(payload.action) ? pulledIn(payload) : { kind: "ignored", event: `${event}.${payload.action}` };
+  }
   if (event === "check_suite") {
     if (payload.action !== "completed") return { kind: "ignored", event: `${event}.${payload.action}` };
     return checkedIn(payload, isRecord(payload.check_suite) ? payload.check_suite.head_sha : undefined);
