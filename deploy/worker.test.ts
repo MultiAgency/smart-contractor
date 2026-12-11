@@ -2521,7 +2521,7 @@ test(
     const base = url.replace(/\/$/, "");
     const readFundings = HttpClient.get(`${base}/cdn-cgi/handler/scheduled?cron=${encodeURIComponent(EVERY_QUARTER_HOUR)}`).pipe(Effect.flatMap((response) => response.text));
     const statusOf = (id: string) => HttpClient.get(`${base}/api/budgets/${id}`).pipe(Effect.flatMap((response) => response.json), Effect.map((body) => (body as unknown as { budget: Budget }).budget.status));
-    const readUntil = (done: Effect.Effect<boolean>, what: string) =>
+    const readUntil = <E, R>(done: Effect.Effect<boolean, E, R>, what: string) =>
       readFundings.pipe(Effect.andThen(Effect.promise(() => chain.send("anvil_mine", ["0x4", "0x0"]))), Effect.andThen(done), Effect.filterOrFail((ok) => ok, () => new Error(what)), Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 40 }));
     yield* installAlerts(base);
     yield* linkCustomer(base);
