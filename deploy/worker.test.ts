@@ -2437,13 +2437,14 @@ test(
       readonly result: {
         readonly tools: readonly { readonly name: string; readonly inputSchema: { readonly properties: Record<string, unknown>; readonly required: string[] } }[];
         readonly isError: boolean;
+        readonly content: readonly { readonly text: string }[];
         readonly structuredContent: { readonly status: number; readonly body: unknown };
       };
       readonly error?: { readonly code: number };
     }
     const rpc = (method: string, params: unknown, headers: Record<string, string> = {}) =>
-      HttpClient.post(`${base}/api/mcp`, { body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id: 1, method, params }), headers }).pipe(
-        Effect.flatMap((response) => Effect.map(response.json, (json) => ({ status: response.status, body: json as unknown as Answered }))),
+      HttpClient.post(`${base}/api/mcp`, { body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id: 1, method, params }), headers: { accept: "application/json, text/event-stream", ...headers } }).pipe(
+        Effect.flatMap((response) => Effect.map(response.text, (text) => ({ status: response.status, body: JSON.parse(text.startsWith("event:") ? present(/^data: (.*)$/m.exec(text)?.[1], "the event's data") : text) as Answered }))),
       );
     const call = (name: string, args: unknown, headers: Record<string, string> = {}) =>
       rpc("tools/call", { name, arguments: args }, headers).pipe(Effect.map(({ body }) => body.result));
@@ -2541,14 +2542,16 @@ test(
     const anotherAgent = { authorization: `Bearer ${Redacted.value(bearerTokens.Agent)}` };
     expect(yield* postAs(hidden, "/submission", submitJob, anotherAgent)).toEqual(yield* postAs(hidden, "/submission", submitJob));
 
-    for (const [args, headers] of [[{ job: 1 }, {}], [{ job: 1 }, { authorization: "Bearer forged" }], [{ job: 1 }, customer], [{ job: "one" }, customer]] as const) {
+    for (const [args, headers] of [[{ job: 1 }, {}], [{ job: 1 }, { authorization: "Bearer forged" }], [{ job: 1 }, customer]] as const) {
       const answered = yield* call("merge", { id, ...args }, headers);
       expect(answered.structuredContent).toEqual(yield* http("merge", args, headers));
       expect(answered.isError).toBe(true);
     }
+    const refusedArguments = (args: unknown) => call("merge", args, customer).pipe(Effect.map(({ isError, structuredContent, content }) => ({ isError, structuredContent, text: content[0]?.text })));
+    expect(yield* refusedArguments({ id, job: "one" })).toEqual({ isError: true, structuredContent: undefined, text: expect.stringContaining("Input validation error") });
     const wrongSender = yield* call("commit", { id, job: 1, kind: "Starter", fee: 50, agent: "agent", deadline: 7 }, customer);
     expect(wrongSender).toMatchObject({ isError: true, structuredContent: { status: 403, body: { ok: false, error: "/api/budgets/:id/commit is sent as Contractor" } } });
-    for (const unsafe of ["..", "a/b", ""]) expect((yield* rpc("tools/call", { name: "merge", arguments: { id: unsafe, job: 1 } }, customer)).body.error).toMatchObject({ code: -32602 });
+    for (const unsafe of ["..", "a/b", ""]) expect(yield* refusedArguments({ id: unsafe, job: 1 })).toMatchObject({ isError: true, structuredContent: undefined });
 
     expect((yield* rpc("tools/call", { name: "retain", arguments: { id } })).body.error).toMatchObject({ code: -32602 });
     expect((yield* rpc("resources/list", {})).body.error).toMatchObject({ code: -32601 });

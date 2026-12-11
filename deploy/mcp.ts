@@ -2,13 +2,16 @@
 import * as generated from "../gen/index.ts";
 import { StandardJsonSchemas } from "../gen/index.effect.vibe";
 import { TRANSACTION_HASH } from "../src/chain/rpc.ts";
+import { type JsonSchemaType, McpServer, fromJsonSchema } from "@modelcontextprotocol/server";
+import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
+import { createMcpHandler } from "agents/mcp/server";
 import { logError } from "./logged.ts";
 
 type Endpoint = (typeof generated.instances.Endpoint)[number];
 
 interface JsonSchemaObject {
   readonly type: "object";
-  readonly properties: Record<string, unknown>;
+  readonly properties: Record<string, JsonSchemaType>;
   readonly required: readonly string[];
   readonly additionalProperties: false;
 }
@@ -20,8 +23,6 @@ interface Tool {
   readonly method: Endpoint["method"];
   readonly path: string;
 }
-
-const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 export const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 
@@ -71,9 +72,11 @@ const carries = (variant: Variant): Variant => ({
   required: variant.required.filter((key) => key !== "type" && key !== "who"),
 });
 
+const isSchema = (value: unknown): value is JsonSchemaType => isRecord(value) || typeof value === "boolean";
+
 const objectSchema = ({ properties, required }: Variant, path: string): JsonSchemaObject => ({
   type: "object",
-  properties: path.includes(":id") ? { id: BUDGET_ID, ...properties } : properties,
+  properties: Object.fromEntries(Object.entries(path.includes(":id") ? { id: BUDGET_ID, ...properties } : properties).filter((entry): entry is [string, JsonSchemaType] => isSchema(entry[1]))),
   required: path.includes(":id") ? ["id", ...required] : [...required],
   additionalProperties: false,
 });
@@ -125,10 +128,9 @@ export const tools: readonly Tool[] = (() => {
   return [...routes, submission()];
 })();
 
-type Id = string | number | null;
+const INSTRUCTIONS = "Each tool is one route of the Contractor's HTTP API, answered as that route answers. Steps are sent with the HTTP header `Authorization: Bearer <token>` for the role the tool names.";
 
-const reply = (id: Id, result: unknown) => ({ jsonrpc: "2.0", id, result });
-const failure = (id: Id, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
+const validator = new CfWorkerJsonSchemaValidator();
 
 const routed = (tool: Tool, args: Record<string, unknown>, origin: string, authorization: string | null): Request | string => {
   const { id, ...body } = args;
@@ -141,40 +143,26 @@ const routed = (tool: Tool, args: Record<string, unknown>, origin: string, autho
   return new Request(url, { method: tool.method.toUpperCase(), headers, body: JSON.stringify(body) });
 };
 
-export const answer = async (message: unknown, origin: string, authorization: string | null, serve: (request: Request) => Promise<Response>) => {
-  if (!isRecord(message) || message.jsonrpc !== "2.0") return failure(null, -32600, "not a JSON-RPC 2.0 request");
-  if (typeof message.method !== "string") return "result" in message || "error" in message ? undefined : failure(null, -32600, "not a JSON-RPC 2.0 request");
-  if (!("id" in message)) return undefined;
-  const id: Id = typeof message.id === "string" || typeof message.id === "number" ? message.id : null;
-  const params = isRecord(message.params) ? message.params : {};
-  switch (message.method) {
-    case "initialize": {
-      const asked = params.protocolVersion;
-      return reply(id, {
-        protocolVersion: typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
-        capabilities: { tools: {} },
-        serverInfo: { name: "smart-contractor", version: "1" },
-        instructions: "Each tool is one route of the Contractor's HTTP API, answered as that route answers. Steps are sent with the HTTP header `Authorization: Bearer <token>` for the role the tool names.",
-      });
-    }
-    case "ping":
-      return reply(id, {});
-    case "tools/list":
-      return reply(id, { tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
-    case "tools/call": {
-      const tool = tools.find(({ name }) => name === params.name);
-      if (tool === undefined) return failure(id, -32602, `no tool ${String(params.name)}`);
-      const request = routed(tool, isRecord(params.arguments) ? params.arguments : {}, origin, authorization);
-      if (typeof request === "string") return failure(id, -32602, request);
-      const response = await serve(request).catch((error: unknown) => {
-        logError("mcp", { tool: tool.name, failure: error });
-        return new Response(JSON.stringify({ error: "internal error" }), { status: 500 });
-      });
-      const text = await response.text();
-      const body: unknown = JSON.parse(text);
-      return reply(id, { content: [{ type: "text", text }], structuredContent: { status: response.status, body }, isError: !response.ok });
-    }
-    default:
-      return failure(id, -32601, `no method ${message.method}`);
-  }
+const called = async (tool: Tool, args: Record<string, unknown>, request: Request, serve: (request: Request) => Promise<Response>) => {
+  const asked = routed(tool, args, new URL(request.url).origin, request.headers.get("authorization"));
+  if (typeof asked === "string") return { content: [{ type: "text" as const, text: asked }], isError: true };
+  const response = await serve(asked).catch((error: unknown) => {
+    logError("mcp", { tool: tool.name, failure: error });
+    return new Response(JSON.stringify({ error: "internal error" }), { status: 500 });
+  });
+  const text = await response.text();
+  const body: unknown = JSON.parse(text);
+  return { content: [{ type: "text" as const, text }], structuredContent: { status: response.status, body }, isError: !response.ok };
 };
+
+export const answer = (request: Request, serve: (request: Request) => Promise<Response>): Promise<Response> =>
+  createMcpHandler(
+    () => {
+      const server = new McpServer({ name: "smart-contractor", version: "1" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+      for (const tool of tools) {
+        server.registerTool(tool.name, { description: tool.description, inputSchema: fromJsonSchema<Record<string, unknown>>(tool.inputSchema, validator) }, (args) => called(tool, args, request, serve));
+      }
+      return server;
+    },
+    { route: "/api/mcp", corsOptions: false },
+  ).fetch(request);

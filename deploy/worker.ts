@@ -3142,8 +3142,10 @@ const worker = {
       if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405, { allow: "POST" });
       const read = await readJsonBounded(request, MAX_BODY_BYTES);
       if (!read.ok) return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: read.error } }, read.status);
-      const answered = await answer(read.data, url.origin, request.headers.get("authorization"), (routed) => worker.fetch(routed, env));
-      return answered === undefined ? new Response(null, { status: 202, headers: securityHeaders }) : jsonResponse(answered);
+      const answered = await answer(new Request(request, { body: JSON.stringify(read.data) }), (routed) => worker.fetch(routed, env));
+      const headers = new Headers(answered.headers);
+      for (const [name, value] of Object.entries(securityHeaders)) headers.set(name, value);
+      return new Response(answered.body, { status: answered.status, headers });
     }
     const route = parseBudgetPath(request.method, url.pathname);
     if (route.kind === "invalid") {
