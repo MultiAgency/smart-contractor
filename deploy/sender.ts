@@ -12,6 +12,7 @@ export interface SenderEnv {
 }
 
 export const VALID_MS = 180_000;
+const UNSENT_MS = 10_000;
 const CANCEL_GAS = 21_000n;
 const BUMP_NUMERATOR = 9n;
 const BUMP_DENOMINATOR = 8n;
@@ -103,7 +104,7 @@ export class SenderDO extends DurableObject<SenderEnv> implements Sender {
         call.settles === true ? 1 : 0,
         call.shows === undefined ? null : JSON.stringify(call.shows),
       );
-      await this.armed(Date.now() + VALID_MS);
+      await this.armed(Date.now() + UNSENT_MS);
       return { transaction: hash, nonce };
     });
   }
@@ -111,6 +112,7 @@ export class SenderDO extends DurableObject<SenderEnv> implements Sender {
   async send(transaction: string): Promise<Outcome> {
     const row = this.row(transaction);
     if (row === undefined) return "failed";
+    this.ctx.storage.sql.exec("UPDATE lane SET broadcast = 1 WHERE nonce = ?", row.nonce);
     const receipt = await (row.settles === 1 ? this.chain.settled(row.hash) : this.chain.receipt(row.hash));
     if (receipt !== undefined) {
       this.ctx.storage.sql.exec("UPDATE lane SET cost = ? WHERE nonce = ?", receipt.cost.toString(), row.nonce);
@@ -119,7 +121,6 @@ export class SenderDO extends DurableObject<SenderEnv> implements Sender {
     const mined = await this.chain.nonce(this.operator().address, "latest");
     if (mined > row.nonce) return (await this.cancelled(row)) ? "failed" : "pending";
     if (row.cancel_raw !== null || Date.now() >= row.signed_ms + VALID_MS) return "pending";
-    this.ctx.storage.sql.exec("UPDATE lane SET broadcast = 1 WHERE nonce = ?", row.nonce);
     for (const each of this.ctx.storage.sql.exec<Row>("SELECT * FROM lane WHERE nonce >= ? AND nonce <= ? AND broadcast = 1 ORDER BY nonce", mined, row.nonce).toArray()) {
       await this.chain.broadcast(each.cancel_raw ?? each.raw);
     }
@@ -142,7 +143,7 @@ export class SenderDO extends DurableObject<SenderEnv> implements Sender {
     const open = this.ctx.storage.sql.exec<Row>("SELECT * FROM lane WHERE nonce >= ? ORDER BY nonce", mined).toArray();
     const now = Date.now();
     for (const row of open) {
-      if (row.cancel_raw === null && now < row.signed_ms + VALID_MS) continue;
+      if (row.cancel_raw === null && now < row.signed_ms + (row.broadcast === 1 ? VALID_MS : UNSENT_MS)) continue;
       if (row.cancel_raw !== null && row.cancel_ms !== null && now < row.cancel_ms + VALID_MS) {
         await this.chain.broadcast(row.cancel_raw);
         continue;
