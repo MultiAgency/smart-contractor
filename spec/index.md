@@ -232,6 +232,12 @@ pure def retain(b: Budget, amount: int, who: PersonId, by: Role): Budget =
 Funding is recorded only from the client account's confirmed `Funded` event
 for the budget, sent as the account that funded it. The request names only the
 transaction: what was funded, until when and by whom is what the event says.
+If nobody sends it, the Contractor's host reads the client account's `Funded`
+events itself each quarter hour, once safe, and records each as if its funder
+had sent it, so a customer who funds and leaves needs nobody's help. It finds
+the budget by its key, which it files the first time the key is used; a funding
+from an account not yet linked to a GitHub login waits for the link, and a
+funding of a key it never filed is told to MultiAgency.
 
 ### Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today
 

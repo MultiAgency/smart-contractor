@@ -18,7 +18,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { AccountLinksDO, AlertsDO, BoardsDO, BudgetLedgerDO, InstallationsDO, JobPostsDO, MergeWatchDO, PaymentClaimsDO, PreviewsDO, SenderDO } from "./deploy/worker.ts";
+import type { AccountLinksDO, AlertsDO, BoardsDO, BudgetLedgerDO, FundingsDO, InstallationsDO, JobPostsDO, MergeWatchDO, PaymentClaimsDO, PreviewsDO, SenderDO } from "./deploy/worker.ts";
 import { CHAINS, DEFAULT_CHAIN } from "./src/chain/chains.ts";
 import { DAILY_AT_NOON_UTC, EVERY_QUARTER_HOUR } from "./deploy/crons.ts";
 
@@ -126,6 +126,9 @@ const SmartContractor = (
       }),
       SENDER: Workers.DurableObject<SenderDO>("SenderDO", {
         className: "SenderDO",
+      }),
+      FUNDINGS: Workers.DurableObject<FundingsDO>("FundingsDO", {
+        className: "FundingsDO",
       }),
       DAY_LENGTH_MS: String(dayMs),
       BEARER_TOKENS: Output.map(

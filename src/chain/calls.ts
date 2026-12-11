@@ -2,7 +2,7 @@
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { verifyTypedData } from "ethers";
 import type { Shown } from "./lane.ts";
-import type { Rpc } from "./rpc.ts";
+import type { Log, Rpc } from "./rpc.ts";
 
 export interface ContractCall {
   readonly label: string;
@@ -209,6 +209,20 @@ const eventIn = async (chain: Rpc, account: string, customer: string, budgetKey:
   const [event] = before === undefined ? [] : await chain.logs({ address: account, topics: [topic, `0x${budgetKey}`, `0x${addressWord(customer)}`], fromBlock: held, toBlock: held });
   if (event === undefined) throw new Error(`the client account holds this budget ${what} by ${customer}, but its event was not found`);
   return event.transactionHash;
+};
+
+const FUNDED_DATA = /^0x([0-9a-f]{64})([0-9a-f]{64})$/;
+const CUSTOMER_TOPIC = /^0x0{24}([0-9a-f]{40})$/;
+const UNITS_PER_CENT = 10_000n;
+
+// spec/index.md, "Story: Fund a budget"
+export const fundingOf = (event: Log): { readonly transaction: string; readonly account: string; readonly funder: string; readonly cents: number; readonly periodEnd: number } | string => {
+  const words = FUNDED_DATA.exec(event.data);
+  const customer = CUSTOMER_TOPIC.exec(event.topics[2] ?? "");
+  if (words === null || customer === null) return "the Funded event is not the client account's";
+  const units = BigInt(`0x${words[1]}`);
+  if (units % UNITS_PER_CENT !== 0n) return `the amount is not a whole number of cents: ${units} units of USDC`;
+  return { transaction: event.transactionHash, account: event.address, funder: `0x${customer[1]}`, cents: Number(units / UNITS_PER_CENT), periodEnd: Number(BigInt(`0x${words[2]}`)) };
 };
 
 // spec/index.md, "Story: Fund a budget"
