@@ -32,7 +32,8 @@ import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster, 
 import type { SmartContractorEnv } from "../alchemy.run.ts";
 import { logError, loggedError } from "./logged.ts";
 import { type ChainEnv, onChain } from "./storage.ts";
-import { SAFE_ID, answer } from "./mcp.ts";
+import { SAFE_ID } from "./mcp.ts";
+import { MCP_METADATA, OAUTH_PATHS, authorize, mcp, oauth } from "./oauth.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, heldBefore, hold, refusedOutright, settlementOf } from "./retainer.ts";
 import {
   type Checked,
@@ -3101,8 +3102,11 @@ const worker = {
     const alerts = env.ALERTS.getByName("alerts");
     ctx.waitUntil(controller.cron === EVERY_QUARTER_HOUR ? alerts.watchRevenue().then(() => env.FUNDINGS.getByName("fundings").read()) : alerts.watch());
   },
-  async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
+  async fetch(request: Request, env: SmartContractorEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    if (OAUTH_PATHS.includes(url.pathname)) return oauth(request, env, ctx);
+    if (url.pathname === "/api/oauth/authorize") return secured(await authorize(request, env));
+    if (url.pathname === MCP_METADATA) return mcp(request, env, ctx, (routed) => worker.fetch(routed, env, ctx));
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true });
     }
@@ -3142,7 +3146,7 @@ const worker = {
       if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405, { allow: "POST" });
       const read = await readJsonBounded(request, MAX_BODY_BYTES);
       if (!read.ok) return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: read.error } }, read.status);
-      const answered = await answer(new Request(request, { body: JSON.stringify(read.data) }), (routed) => worker.fetch(routed, env));
+      const answered = await mcp(new Request(request, { body: JSON.stringify(read.data) }), env, ctx, (routed) => worker.fetch(routed, env, ctx));
       const headers = new Headers(answered.headers);
       for (const [name, value] of Object.entries(securityHeaders)) headers.set(name, value);
       return new Response(answered.body, { status: answered.status, headers });

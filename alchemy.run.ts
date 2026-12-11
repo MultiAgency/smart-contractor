@@ -1,10 +1,13 @@
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
+import * as KV from "@alchemy.run/cloudflare/KV";
 import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
+import type { StackServices } from "alchemy/Stack";
 import type { State } from "alchemy/State/State";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -66,6 +69,7 @@ const SmartContractor = (
   tokens: Effect.Success<typeof BearerTokens>,
   sessionSecret: Effect.Success<ReturnType<typeof Alchemy.makeRandom>>,
   budgetKeySecret: Effect.Success<ReturnType<typeof Alchemy.makeRandom>>,
+  oauthKv: Effect.Success<ReturnType<typeof KV.Namespace>>,
   operatorKey: Option.Option<Redacted.Redacted<string>>,
   github: GitHubSecrets,
   dayMs: number,
@@ -76,8 +80,9 @@ const SmartContractor = (
     main: "./deploy/dist/deploy/worker.js",
     ...(production ? PRODUCTION : {}),
     workersDev: true,
+    compatibility: { flags: ["global_fetch_strictly_public"] },
     crons: [DAILY_AT_NOON_UTC, EVERY_QUARTER_HOUR],
-    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*", "/llms.txt"], notFoundHandling: "single-page-application" },
+    assets: { directory: "./web/dist", runWorkerFirst: ["/api/*", "/llms.txt", "/.well-known/oauth-*"], notFoundHandling: "single-page-application" },
     env: {
       ...chainSettings(),
       ...(process.env.BOOKS_ADDRESS ? { BOOKS_ADDRESS: process.env.BOOKS_ADDRESS } : {}),
@@ -97,6 +102,7 @@ const SmartContractor = (
       ...(process.env.CONTRACTOR_LOGIN ? { CONTRACTOR_LOGIN: process.env.CONTRACTOR_LOGIN } : {}),
       SESSION_SECRET: sessionSecret,
       BUDGET_KEY_SECRET: budgetKeySecret,
+      OAUTH_KV: oauthKv,
       BUDGETS: Workers.DurableObject<BudgetLedgerDO>("BudgetLedgerDO", {
         className: "BudgetLedgerDO",
       }),
@@ -209,7 +215,12 @@ const VerifyDeploy = Alchemy.Action(
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
-const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
+type KVProvider = ReturnType<typeof KV.NamespaceProvider>;
+
+export const kvProviders = async (from: string) =>
+  Layer.provideMerge(KV.NamespaceProvider(), await workerOnlyProviders<Providers | Exclude<Layer.Services<KVProvider>, StackServices>>({ from }));
+
+const providers = await kvProviders(import.meta.url);
 
 const state = await resolveAlchemyStateLayer<State>({
   from: import.meta.url,
@@ -246,7 +257,8 @@ export default Alchemy.Stack(
     };
     const sessionSecret = yield* Alchemy.makeRandom("SessionSecret");
     const budgetKeySecret = yield* Alchemy.makeRandom("BudgetKeySecret");
-    const worker = yield* SmartContractor(bearerTokens, sessionSecret, budgetKeySecret, operatorKey, github, dayMs, stageTarget.kind === "production", stageTarget.kind === "production" || stageTarget.kind === "test").pipe(
+    const oauthKv = yield* KV.Namespace("OAuthKV");
+    const worker = yield* SmartContractor(bearerTokens, sessionSecret, budgetKeySecret, oauthKv, operatorKey, github, dayMs, stageTarget.kind === "production", stageTarget.kind === "production" || stageTarget.kind === "test").pipe(
       Alchemy.AdoptPolicy.adopt(true),
     );
     if (ctx.dev) {

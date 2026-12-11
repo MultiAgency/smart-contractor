@@ -30,6 +30,7 @@
     "cli": "node --env-file-if-exists=.env --import vibelang/register packages/cli/main.vibe"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.4.2",
     "@effect/platform-node": "4.1.1",
     "@modelcontextprotocol/server": "2.4.0",
     "@nearai/inference-sdk": "0.4.0",
