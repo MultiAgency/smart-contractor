@@ -1,6 +1,109 @@
 {
   "version": 1,
   "specs": {
+    "spec/balance/index.md": {
+      "@document": [
+        "3f41ddfbb80d"
+      ],
+      "## Domain": [
+        "e3b0c44298fc"
+      ],
+      "Domain / A balance is one wallet's money for one repository": [
+        "f8995ec27db9",
+        "8d648d77e5e3"
+      ],
+      "Domain / Every cent deposited is held, committed, paid or withdrawn, and what is committed is exactly the fees of the jobs still open": [
+        "d60bb5a9c8df",
+        "333c4f4199b0",
+        "4e63b3ed41ce"
+      ],
+      "Domain / A window is seven days, and the next begins with nothing spent": [
+        "75c79ba2abc8",
+        "311b9160c92b",
+        "89746c0ef20a"
+      ],
+      "## Story: Deposit into a balance": [
+        "8ff1ccbcf9ec"
+      ],
+      "Story: Deposit into a balance / Only the owner deposits, a positive amount, and all of it is held": [
+        "e3b0c44298fc",
+        "23774fc505e8",
+        "89746c0ef20a"
+      ],
+      "## Story: Set the limit": [
+        "210196af7dca"
+      ],
+      "Story: Set the limit / The owner's first limit opens the balance, at a window start no later than now, with nothing spent": [
+        "e3b0c44298fc",
+        "4d38539a3027",
+        "89746c0ef20a"
+      ],
+      "Story: Set the limit / A new limit applies at once and never touches a job or the window": [
+        "fb0b054f8a80",
+        "190a34ef4b83",
+        "02bd686a46f1"
+      ],
+      "## Story: Retain the Contractor for a repository": [
+        "e5ca3350a5d2"
+      ],
+      "Story: Retain the Contractor for a repository / A repository's service has its first window's start, the last window retained, and the owner whose balance serves it": [
+        "e3b0c44298fc",
+        "649994a8ad24",
+        "02bd686a46f1"
+      ],
+      "Story: Retain the Contractor for a repository / Anyone retains a repository's current window, once, for a positive amount; the balance that serves it stays only if the window before was retained": [
+        "9fa9702889ea",
+        "5a54a4a6cc1b",
+        "fa90a98379e2"
+      ],
+      "Story: Retain the Contractor for a repository / A retained repository nobody serves is served by the first opened balance whose window is the repository's, and its owner may give it up": [
+        "ec757cb53747",
+        "38e7ced1e49d",
+        "fa90a98379e2"
+      ],
+      "## Story: Hire from a balance": [
+        "59d993ba9256"
+      ],
+      "Story: Hire from a balance / Only the Contractor hires, for a fee the balance holds, within what the limit leaves of the window, with a deadline within the window": [
+        "50fa3639f1ed",
+        "0feb52e3e62b",
+        "02bd686a46f1"
+      ],
+      "Story: Hire from a balance / The Contractor hires only in a window whose retainer is paid, and only from the balance that serves the repository": [
+        "b4eb32d18f71",
+        "c77f2ce98eba",
+        "abc637ba0f74"
+      ],
+      "## Story: Check, merge and pay a job": [
+        "e4e4a341ead5"
+      ],
+      "Story: Check, merge and pay a job / Only the Contractor records that its check of an open job's pull request passed, and only the owner merges it, by the job's deadline": [
+        "e3b0c44298fc",
+        "c9d1cfb3281f",
+        "89746c0ef20a"
+      ],
+      "Story: Check, merge and pay a job / Only the Contractor pays an open job, once, whose check passed and which the owner merged, and its fee leaves what is committed": [
+        "e3b0c44298fc",
+        "f82e526cbc60",
+        "89746c0ef20a"
+      ],
+      "## Story: Get a fee back": [
+        "73b4ee60cffa"
+      ],
+      "Story: Get a fee back / Anyone gives back the fee of an open job not paid by its deadline and grace; it is held again, and is not given back to the window": [
+        "dd4e5218fb4e",
+        "8647a0c455c0",
+        "96722a2d942b"
+      ],
+      "## Story: Withdraw what no job holds": [
+        "6ffc108a96b5"
+      ],
+      "Story: Withdraw what no job holds / Only the owner withdraws, only what is held, and never a job's fee": [
+        "e3b0c44298fc",
+        "bfbf1e79cc44",
+        "89746c0ef20a"
+      ]
+    },
     "spec/index.md": {
       "@document": [
         "903b7bdfda73"
