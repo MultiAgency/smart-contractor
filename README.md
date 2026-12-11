@@ -87,7 +87,7 @@ Built with [Vibestack](https://vibestack.fun):
 | `test/app.test.vibe` | Journeys through the shell |
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
 | `deploy/worker.ts` | Cloudflare Worker, and the Durable Object that keeps each budget's log in SQLite and answers through `src/routes.vibe` and the `Budgets` service; built with Vite (`deploy/vite.config.ts`) and deployed through Alchemy (`alchemy.run.ts`) |
-| `deploy/mcp.ts` | `POST /api/mcp`: each route of the spec but `retain` as an MCP tool, its input schema generated from the spec's events; a tool call is sent to its route, so it is answered as that route answers |
+| `deploy/mcp.ts` | `POST /api/mcp`: each route of the spec but `retain` as an MCP tool, plus `submission`, their input schemas generated from the spec's events and its `Submission`; a tool call is sent to its route, so it is answered as that route answers |
 | `deploy/retainer.ts` | The retainer over x402, through the facilitator at `FACILITATOR_URL` |
 | `deploy/sender.ts` | The operator's one nonce lane: signs each transaction once, keeps it, sends it again until it lands, and cancels one that never does |
 | `contracts/Books.sol`, `src/chain/books.vibe` | Writes each event a budget accepted to the books contract, from the budget's outbox |

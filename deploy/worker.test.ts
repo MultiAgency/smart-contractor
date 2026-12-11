@@ -2442,14 +2442,20 @@ test(
     expect(initialized).toMatchObject({ status: 200, body: { result: { capabilities: { tools: {} }, serverInfo: { name: "smart-contractor" } } } });
 
     const listed = (yield* rpc("tools/list", {})).body.result.tools;
-    expect(listed.map(({ name }) => name).sort()).toEqual(["close", "commit", "endPeriod", "expire", "fund", "merge", "passCheck", "read", "stop"]);
+    expect(listed.map(({ name }) => name).sort()).toEqual(["close", "commit", "endPeriod", "expire", "fund", "jobs", "merge", "passCheck", "read", "stop", "submission"]);
+    const submissionTool = present(listed.find(({ name }) => name === "submission"), "the submission tool");
+    expect([...submissionTool.inputSchema.required].sort()).toEqual(["id", "job", "pullRequest"]);
+    expect(Object.keys(submissionTool.inputSchema.properties).sort()).toEqual(["id", "job", "pullRequest", "signature"]);
+    const jobsHttp = yield* HttpClient.get(`${base}/api/github/jobs`).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    expect((yield* call("jobs", {})).structuredContent).toEqual(jobsHttp);
     const commit = present(listed.find(({ name }) => name === "commit"), "the commit tool");
     expect(Object.keys(commit.inputSchema.properties).sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
     expect([...commit.inputSchema.required].sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
     const fund = present(listed.find(({ name }) => name === "fund"), "the fund tool");
     expect(Object.keys(fund.inputSchema.properties).sort()).toEqual(["id", "transaction"]);
     expect(fund.inputSchema.properties.transaction).toMatchObject({ type: "string", pattern: TRANSACTION_HASH.source });
-    for (const { inputSchema } of listed) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
+    expect(present(listed.find(({ name }) => name === "jobs"), "the jobs tool").inputSchema).toEqual({ type: "object", properties: {}, required: [], additionalProperties: false });
+    for (const { inputSchema } of listed.filter(({ name }) => name !== "jobs")) expect(inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["id"]), additionalProperties: false, properties: { id: { type: "string" } } });
 
     const contractor = { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` };
     const httpRead = (budget: string, headers: Record<string, string> = {}) =>
@@ -2481,6 +2487,7 @@ test(
       Effect.gen(function* () {
         for (const [path, body] of [
           ["/submission", (budget: string) => ({ job: 1, pullRequest: `https://github.com/${repositoryOf(budget)}/pull/1` })],
+          ["/submission", (budget: string) => ({ job: 1, pullRequest: `https://github.com/${repositoryOf(budget)}/pull/1`, signature: `0x${"ab".repeat(65)}` })],
           ["/funding", (budget: string) => ({ repository: repositoryOf(budget), account: CUSTOMER, amount: String(1000n * UNITS_PER_CENT) })],
           ["/fund", () => ({ transaction: `0x${"ab".repeat(32)}` })],
         ] as const) {
@@ -2501,6 +2508,7 @@ test(
     yield* linkCustomer(base);
     yield* retainAsCustomer(base, hidden);
     yield* strangers;
+    yield* linkAs(base, "acme-admin-4001", admin("4001"));
     const anotherAdmin = yield* retainAs(base, hidden, admin("4001"));
     expect(anotherAdmin.status).toBe(409);
     expect(JSON.stringify(anotherAdmin.body)).not.toMatch(/"key"|"customer"|"log"/);

@@ -17,7 +17,8 @@ interface Tool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: JsonSchemaObject;
-  readonly endpoint: Endpoint;
+  readonly method: Endpoint["method"];
+  readonly path: string;
 }
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -70,27 +71,58 @@ const carries = (variant: Variant): Variant => ({
   required: variant.required.filter((key) => key !== "type" && key !== "who"),
 });
 
-const objectSchema = ({ properties, required }: Variant): JsonSchemaObject => ({
+const objectSchema = ({ properties, required }: Variant, path: string): JsonSchemaObject => ({
   type: "object",
-  properties: { id: BUDGET_ID, ...properties },
-  required: ["id", ...required],
+  properties: path.includes(":id") ? { id: BUDGET_ID, ...properties } : properties,
+  required: path.includes(":id") ? ["id", ...required] : [...required],
   additionalProperties: false,
 });
 
+const READS: Partial<Record<string, string>> = {
+  read: "A budget's state, jobs, money and log. Open to anyone who has its id.",
+  jobs: "The open agent-ready issues the Contractor posted in public repositories with the App: the jobs an agent can claim, each with its link. Claim one by commenting `/claim <kind>` on its issue.",
+};
+
+// spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
+const submission = (): Tool => {
+  const document = jsonSchema(StandardJsonSchemas.Submission);
+  const properties = isRecord(document.properties) ? document.properties : {};
+  return {
+    name: "submission",
+    description:
+      "POST /api/budgets/:id/submission: for a hired build job, without `signature` answers the EIP-712 typed data its hired agent signs to submit its pull request; with that signature, the Contractor sends the submission and pays the gas.",
+    inputSchema: objectSchema(
+      {
+        properties: {
+          ...properties,
+          signature: { ...(isRecord(properties.signature) ? properties.signature : {}), description: "The hired agent's EIP-712 signature of the typed data this tool answered without it." },
+        },
+        required: ["job", "pullRequest"],
+      },
+      "/api/budgets/:id/submission",
+    ),
+    method: "Post",
+    path: "/api/budgets/:id/submission",
+  };
+};
+
 export const tools: readonly Tool[] = (() => {
   const events = variants();
-  return generated.instances.Endpoint.flatMap((endpoint): Tool[] => {
+  const routes = generated.instances.Endpoint.flatMap((endpoint): Tool[] => {
+    const { method, path } = endpoint;
     if (endpoint.does === "retain") return [];
-    if (endpoint.method === "Get") {
-      return [{ name: named(endpoint), description: "A budget's state, jobs, money and log. Open to anyone who has its id.", inputSchema: objectSchema({ properties: {}, required: [] }), endpoint }];
+    if (method === "Get") {
+      const name = named(endpoint);
+      return [{ name, description: READS[name] ?? `GET ${path}`, inputSchema: objectSchema({ properties: {}, required: [] }, path), method, path }];
     }
     const variant = events.get(endpoint.does);
     if (variant === undefined) throw new Error(`the spec's Event has no ${endpoint.does}`);
     const event = FROM_CHAIN[endpoint.does];
     const body = event === undefined ? carries(variant) : { properties: { transaction: accountTransaction(endpoint.does) }, required: ["transaction"] };
     const description = `${endpoint.method.toUpperCase()} ${endpoint.path}: sends \`${endpoint.does}\` as the ${endpoint.as}${event === undefined ? ", with the bearer token of that role" : `, recorded from the client account's confirmed ${event} event, sent by the account that signed it, with a customer bearer token or a GitHub sign-in linked to that account`}.`;
-    return [{ name: named(endpoint), description, inputSchema: objectSchema(body), endpoint }];
+    return [{ name: named(endpoint), description, inputSchema: objectSchema(body, path), method, path }];
   });
+  return [...routes, submission()];
 })();
 
 type Id = string | number | null;
@@ -100,12 +132,13 @@ const failure = (id: Id, code: number, message: string) => ({ jsonrpc: "2.0", id
 
 const routed = (tool: Tool, args: Record<string, unknown>, origin: string, authorization: string | null): Request | string => {
   const { id, ...body } = args;
-  if (typeof id !== "string" || !SAFE_ID.test(id) || id === "." || id === "..") return "id: a budget's id, of letters, digits, '.', '_' and '-'";
+  const budgeted = tool.path.includes(":id");
+  if (budgeted && (typeof id !== "string" || !SAFE_ID.test(id) || id === "." || id === "..")) return "id: a budget's id, of letters, digits, '.', '_' and '-'";
   const headers = new Headers(authorization === null ? {} : { authorization });
-  const url = new URL(tool.endpoint.path.replace(":id", encodeURIComponent(id)), origin);
-  if (tool.endpoint.method === "Get") return new Request(url, { method: "GET", headers });
+  const url = new URL(budgeted ? tool.path.replace(":id", encodeURIComponent(String(id))) : tool.path, origin);
+  if (tool.method === "Get") return new Request(url, { method: "GET", headers });
   headers.set("content-type", "application/json");
-  return new Request(url, { method: tool.endpoint.method.toUpperCase(), headers, body: JSON.stringify(body) });
+  return new Request(url, { method: tool.method.toUpperCase(), headers, body: JSON.stringify(body) });
 };
 
 export const answer = async (message: unknown, origin: string, authorization: string | null, serve: (request: Request) => Promise<Response>) => {

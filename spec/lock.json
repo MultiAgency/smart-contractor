@@ -270,7 +270,7 @@
       "Story: See where each job stands / A private repository's jobs are shown only to a signed-in GitHub login that can read the repository": [
         "4198d9cc0b93",
         "62c1cd8e3e87",
-        "ff1288e76e0a"
+        "9706099ded0d"
       ],
       "Story: See where each job stands / A budget has a board only once its retainer is paid": [
         "17ba61fe87c6",
@@ -286,14 +286,14 @@
         "8f7f6a76a4f7"
       ],
       "Story: Reach the Contractor over HTTP / A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it": [
-        "195f05ac867b",
-        "4293a7406fc0",
+        "698e26279a72",
+        "38cd3eb46241",
         "e5a159acca1d"
       ],
       "Story: Reach the Contractor over HTTP / The public pages read a repository's issues through the Contractor, only for a public repository with the App": [
         "5c5d4e1f5815",
-        "cef24c093956",
-        "ff1288e76e0a"
+        "ac4a32561a5f",
+        "9706099ded0d"
       ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
         "97d4c278046b",
