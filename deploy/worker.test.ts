@@ -2515,6 +2515,37 @@ test(
 );
 
 test(
+  `records a funding the client account holds though no page told the Worker, and tells MultiAgency of a funding of a key it never filed (spec/index.md, "Story: Fund a budget")`,
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const readFundings = HttpClient.get(`${base}/cdn-cgi/handler/scheduled?cron=${encodeURIComponent(EVERY_QUARTER_HOUR)}`).pipe(Effect.flatMap((response) => response.text));
+    const statusOf = (id: string) => HttpClient.get(`${base}/api/budgets/${id}`).pipe(Effect.flatMap((response) => response.json), Effect.map((body) => (body as unknown as { budget: Budget }).budget.status));
+    const readUntil = <E, R>(done: Effect.Effect<boolean, E, R>, what: string) =>
+      readFundings.pipe(Effect.andThen(Effect.promise(() => chain.send("anvil_mine", ["0x4", "0x0"]))), Effect.andThen(done), Effect.filterOrFail((ok) => ok, () => new Error(what)), Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 40 }));
+    yield* installAlerts(base);
+    yield* linkCustomer(base);
+    yield* readFundings;
+    const units = 5000n * UNITS_PER_CENT;
+    const periodEnd = Math.floor(Date.now() / 1000) + 600;
+
+    const paged = yield* installRepository(base, `acme/unpaged-${Date.now()}`);
+    yield* retainAsCustomer(base, paged);
+    const pagedFunding = yield* fundInAccount({ funds: yield* keyOf(base, paged), units, periodEnd });
+    const stray = yield* fundInAccount({ funds: hashOf(`unfiled-${Date.now()}`), units, periodEnd });
+    const strayTitle = `Funding ${stray} in ${CLIENT_ACCOUNT.toLowerCase()} is for no budget the Contractor filed`;
+
+    yield* readUntil(
+      statusOf(paged).pipe(Effect.map((status) => status === "Active" && alertsTitled(strayTitle).length === 1)),
+      "the funding is not recorded, or the unfiled one not told, yet",
+    );
+    expect(yield* fund(base, paged, { transaction: pagedFunding })).toMatchObject({ status: 200, body: { ok: true, budget: { status: "Active", customer: CUSTOMER, funded: 5000 } } });
+    yield* readFundings;
+    expect(alertsTitled(strayTitle)).toHaveLength(1);
+  }),
+);
+
+test(
   `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on gas, its allowance below a week's retainer, books writes and payouts that keep failing, a call the client account reverted, and a USDC transfer into the revenue account that matches no retainer, read 200 blocks at a time and at most four at once, and a read of them that keeps failing; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"; spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;

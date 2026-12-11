@@ -1,7 +1,7 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"
 import type { Lane } from "./lane.ts"
 import { type Log, rpc } from "./rpc.ts"
-import { type AccountAt, type AccountBudget, type ClientAccountSettings, FUNDED, SELECTORS, STOPPED, stoppingIn, budgetsData, clientAccountsIn, accountBudgetOf, accountSettledOf, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
+import { type AccountAt, type AccountBudget, fundingOf, type ClientAccountSettings, FUNDED, SELECTORS, STOPPED, stoppingIn, budgetsData, clientAccountsIn, accountBudgetOf, accountSettledOf, expiredAtOf, getJobData, jobStatusOf, jobsData } from "./calls.ts"
 
 export interface Stopping {
   readonly transaction: string
@@ -41,9 +41,7 @@ export interface ClientAccountConfig extends ClientAccountSettings {
   readonly CHAIN_RPC: string
 }
 
-const UNITS_PER_CENT = 10_000n
 const ATTEMPTS = 5
-const DATA = /^0x([0-9a-f]{64})([0-9a-f]{64})$/
 const ADDRESS_TOPIC = /^0x0{24}([0-9a-f]{40})$/
 
 function eventOf(logs: readonly Log[], topic: string, account: string, budget: string): Log | undefined {
@@ -66,12 +64,9 @@ export function chainClientAccounts(config: ClientAccountConfig): ClientAccounts
     if (!receipt.succeeded) throw new NotFunding({ reason: "the transaction reverted", ofBudget: false })
     const event = eventOf(receipt.logs, FUNDED, current.address, budget)
     if (event === undefined) throw new NotFunding({ reason: "the client account emitted no Funded event for this budget in the transaction", ofBudget: false })
-    const words = DATA.exec(event.data)
-    const customer = ADDRESS_TOPIC.exec(event.topics[2] ?? "")
-    if (words === null || customer === null) throw new NotFunding({ reason: "the Funded event is not the client account's", ofBudget: true })
-    const units = try word(words[1])
-    if (units % UNITS_PER_CENT !== 0n) throw new NotFunding({ reason: `the amount is not a whole number of cents: ${units} units of USDC`, ofBudget: true })
-    return { transaction, account: current.address, funder: `0x${customer[1]}`, cents: Number(units / UNITS_PER_CENT), periodEnd: Number(try word(words[2])) }
+    const funding = try orDie(Effect.try(() => fundingOf(event)))
+    if (typeof funding === "string") throw new NotFunding({ reason: funding, ofBudget: true })
+    return { ...funding, transaction }
   }
   const stopped = effect function (budget: string, transaction: string) {
     const receipt = try ask(() => chain.settled(transaction))

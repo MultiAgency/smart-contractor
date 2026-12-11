@@ -11,12 +11,12 @@ import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
 import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, chainClientAccounts, chainAccountWriter } from "../src/chain/client-account.vibe";
-import { type AccountAt, TRANSFER, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, submissionSigner, submitTyped, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
+import { type AccountAt, FUNDED, TRANSFER, clientAccountsIn, fundingOf, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, submissionSigner, submitTyped, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
 import { present } from "../src/present.ts";
 import { CHAINS } from "../src/chain/chains.ts";
 import guide from "../web/llms.txt?raw";
 import { budgetId, isBudgetOf, parseRepository } from "../src/github/repository.ts";
-import { ADDRESS, type Rpc, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
+import { ADDRESS, type Log, type Rpc, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { EVERY_QUARTER_HOUR } from "./crons.ts";
 import type { Lane, Outcome, Sender } from "../src/chain/lane.ts";
 import { type OperatorConfig, operatorAddress } from "../src/chain/operator.vibe";
@@ -260,6 +260,7 @@ type BudgetEnv = RetainerEnv &
   GitHubReader & {
     readonly BOOKS_ADDRESS?: string;
     readonly SENDER: Senders;
+    readonly FUNDINGS: { getByName(name: string): { filed(key: string, id: string): Promise<void> } };
     readonly DAY_LENGTH_MS: string;
     readonly BEARER_TOKENS: string;
     readonly BUDGET_KEY_SECRET: string;
@@ -343,6 +344,16 @@ const strayAlert = (revenue: string, { transaction, payer }: Transfer, value: bi
   body: `${units(value)} USDC came from \`${payer}\` into the revenue account \`${revenue}\` in transaction \`${transaction}\`, and for a quarter of an hour after the Worker read it, once safe, no retainer was credited with it. If a customer paid it as a retainer, the Worker's logs under \`retain\` and \`retainer\` say why it was not credited: refund it to \`${payer}\` from the revenue account. If MultiAgency sent it, close this issue.`,
 });
 
+const fundingsReadAlert = (account: string): Alert => ({
+  title: `Reading fundings in ${account} keeps failing`,
+  body: `The Worker has tried to read the \`Funded\` events of the client account \`${account}\` for a quarter of an hour of its day without reading them, so a funding whose page never told the Worker stays unrecorded. Check that the chain's RPC answers \`eth_getLogs\`.`,
+});
+
+const unfiledAlert = (log: Log, key: string): Alert => ({
+  title: `Funding ${log.transactionHash} in ${log.address} is for no budget the Contractor filed`,
+  body: `The client account \`${log.address}\` emitted a \`Funded\` event in transaction \`${log.transactionHash}\` for the budget key \`${key}\`, and the Contractor has filed no budget under that key, so it cannot record it. Find whose budget it is, then record it or give the money back.`,
+});
+
 const revenueReadAlert = (revenue: string): Alert => ({
   title: `Reading transfers into ${revenue} keeps failing`,
   body: `The Worker has tried to read the USDC transfers into the revenue account \`${revenue}\` for a quarter of an hour of its day without reading them, so a transfer that matches no retainer goes untold. Check that the chain's RPC answers \`eth_getLogs\` and \`eth_getBlockByNumber\`; the Worker's logs say why under \`alert\`. It resumes from the last block it read.`,
@@ -398,6 +409,7 @@ const BUDGET_TABLES = [
   "CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS submissions (job INTEGER PRIMARY KEY, deliverable TEXT NOT NULL, signature TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS budget_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS key_filed (id INTEGER PRIMARY KEY CHECK (id = 0))",
   "CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), slug TEXT NOT NULL, repository INTEGER NOT NULL, installation INTEGER NOT NULL, url TEXT, retry_ms INTEGER)",
   "CREATE TABLE IF NOT EXISTS board_cards (job INTEGER PRIMARY KEY, placed TEXT)",
 ];
@@ -509,6 +521,14 @@ class BudgetStore implements Logs, Outbox {
   fixKey(key: string): string {
     this.storage.sql.exec("INSERT INTO budget_key (id, key) VALUES (0, ?) ON CONFLICT (id) DO NOTHING", key);
     return this.key() ?? key;
+  }
+
+  keyFiled(): boolean {
+    return this.storage.sql.exec("SELECT 1 FROM key_filed WHERE id = 0").toArray().length > 0;
+  }
+
+  fileKey(): void {
+    this.storage.sql.exec("INSERT INTO key_filed (id) VALUES (0) ON CONFLICT (id) DO NOTHING");
   }
 
   merge(job: number): MergeEvidence | undefined {
@@ -1304,9 +1324,12 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
 
   // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
   async key(): Promise<string> {
-    const fixed = this.store.key();
-    if (fixed !== undefined) return fixed;
-    return this.store.fixKey(await keyedHash(this.env.BUDGET_KEY_SECRET, this.name()));
+    const key = this.store.key() ?? this.store.fixKey(await keyedHash(this.env.BUDGET_KEY_SECRET, this.name()));
+    if (!this.store.keyFiled()) {
+      await this.env.FUNDINGS.getByName("fundings").filed(key, this.name());
+      this.store.fileKey();
+    }
+    return key;
   }
 
   // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
@@ -1675,6 +1698,101 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 }
 
+type EventsEnv = ChainEnv &
+  ClientAccountConfig & {
+    readonly BUDGETS: { getByName(name: string): { fund(id: string, pathname: string, funding: Funding, linked: boolean): Promise<Answer> } };
+    readonly LINKS: { getByName(name: string): { linked(account: string): Promise<boolean> } };
+    readonly ALERTS: { getByName(name: string): { failed(alert: Alert, reverted: boolean): Promise<void>; cleared(title: string): Promise<void>; told(alert: Alert): Promise<boolean> } };
+  };
+
+const FUNDINGS_PER_READ = 4;
+
+// spec/index.md, "Story: Fund a budget"
+export class FundingsDO extends DurableObject<EventsEnv> {
+  private reading: Promise<void> | undefined;
+
+  constructor(ctx: DurableObjectState, env: EventsEnv) {
+    super(ctx, env);
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS budgets (key TEXT PRIMARY KEY, id TEXT NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS scanned (account TEXT PRIMARY KEY, block INTEGER NOT NULL)");
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS found (transaction_id TEXT NOT NULL, budget_key TEXT NOT NULL, log TEXT NOT NULL, tried INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (transaction_id, budget_key))",
+    );
+  }
+
+  filed(key: string, id: string): void {
+    this.ctx.storage.sql.exec("INSERT INTO budgets (key, id) VALUES (?, ?) ON CONFLICT (key) DO NOTHING", key, id);
+  }
+
+  read(): Promise<void> {
+    this.reading ??= this.reads().finally(() => (this.reading = undefined));
+    return this.reading;
+  }
+
+  private async reads(): Promise<void> {
+    const [current] = clientAccountsIn(this.env);
+    if (current === undefined) return;
+    const alerts = this.env.ALERTS.getByName("alerts");
+    const reading = fundingsReadAlert(current.address);
+    await this.scan(current.address).then(
+      () => alerts.cleared(reading.title),
+      (error: unknown) => {
+        logError("fundings", { step: "chain", account: current.address, failure: error });
+        return alerts.failed(reading, false);
+      },
+    );
+    const rows = this.ctx.storage.sql
+      .exec<{ transaction_id: string; budget_key: string; log: string }>("SELECT transaction_id, budget_key, log FROM found ORDER BY tried, rowid LIMIT ?", FUNDINGS_PER_READ)
+      .toArray();
+    for (const row of rows) {
+      const done = await this.recorded(JSON.parse(row.log) as Log).catch((error: unknown) => {
+        logError("fundings", { step: "record", transaction: row.transaction_id, failure: error });
+        return false;
+      });
+      if (done) this.ctx.storage.sql.exec("DELETE FROM found WHERE transaction_id = ? AND budget_key = ?", row.transaction_id, row.budget_key);
+      else this.ctx.storage.sql.exec("UPDATE found SET tried = ? WHERE transaction_id = ? AND budget_key = ?", Date.now(), row.transaction_id, row.budget_key);
+    }
+  }
+
+  private async scan(account: string): Promise<void> {
+    const chain = rpc(this.env.CHAIN_RPC);
+    const requests = { left: maxScanRequests };
+    const safe = Number(BigInt((await chain.block("safe", requests)).number));
+    const [cursor] = this.ctx.storage.sql.exec<{ block: number }>("SELECT block FROM scanned WHERE account = ?", account).toArray();
+    const scanned = cursor?.block ?? safe;
+    const to = scanTo(scanned, safe);
+    const { logs, through } =
+      to > scanned ? await chain.logsWithin({ address: account, topics: [FUNDED], fromBlock: BigInt(scanned + 1), toBlock: BigInt(to) }, requests) : { logs: [], through: BigInt(scanned) };
+    if (to > scanned && through === BigInt(scanned)) throw new Error(`the RPC answered no window of blocks ${scanned + 1} to ${to} before the read's ${maxScanRequests} requests ran out`);
+    this.ctx.storage.transactionSync(() => {
+      for (const log of logs) {
+        this.ctx.storage.sql.exec(
+          "INSERT INTO found (transaction_id, budget_key, log) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+          log.transactionHash,
+          present(log.topics[1], "the funding's budget key"),
+          JSON.stringify(log),
+        );
+      }
+      this.ctx.storage.sql.exec("INSERT INTO scanned (account, block) VALUES (?, ?) ON CONFLICT (account) DO UPDATE SET block = excluded.block", account, Number(through));
+    });
+  }
+
+  private async recorded(log: Log): Promise<boolean> {
+    const key = present(log.topics[1], "the funding's budget key").slice(2);
+    const [budget] = this.ctx.storage.sql.exec<{ id: string }>("SELECT id FROM budgets WHERE key = ?", key).toArray();
+    if (budget === undefined) return this.env.ALERTS.getByName("alerts").told(unfiledAlert(log, key));
+    const funding = fundingOf(log);
+    if (typeof funding === "string") {
+      logError("fundings", { step: "fund", budget: budget.id, transaction: log.transactionHash, failure: funding });
+      return true;
+    }
+    if (!(await this.env.LINKS.getByName("links").linked(funding.funder))) return false;
+    const { status, body } = await this.env.BUDGETS.getByName(budget.id).fund(budget.id, `/api/budgets/${budget.id}/fund`, funding, true);
+    if (status !== 200) logError("fundings", { step: "fund", budget: budget.id, transaction: log.transactionHash, status, body });
+    return true;
+  }
+}
+
 export class PaymentClaimsDO extends DurableObject<ChainEnv> {
   constructor(ctx: DurableObjectState, env: ChainEnv) {
     super(ctx, env);
@@ -1972,6 +2090,15 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
 
   async cleared(title: string): Promise<void> {
     this.ctx.storage.sql.exec("DELETE FROM alerts WHERE title = ?", title);
+  }
+
+  // spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared"
+  async told(alert: Alert): Promise<boolean> {
+    return this.ctx.blockConcurrencyWhile(() => {
+      const now = Date.now();
+      this.ctx.storage.sql.exec("INSERT INTO alerts (title, first, last, reverted) VALUES (?, ?, ?, 0) ON CONFLICT (title) DO UPDATE SET last = excluded.last", alert.title, now, now);
+      return this.tell(alert);
+    });
   }
 
   // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"
@@ -2885,7 +3012,7 @@ const worker = {
   // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"
   scheduled(controller: ScheduledController, env: SmartContractorEnv, ctx: ExecutionContext): void {
     const alerts = env.ALERTS.getByName("alerts");
-    ctx.waitUntil(controller.cron === EVERY_QUARTER_HOUR ? alerts.watchRevenue() : alerts.watch());
+    ctx.waitUntil(controller.cron === EVERY_QUARTER_HOUR ? alerts.watchRevenue().then(() => env.FUNDINGS.getByName("fundings").read()) : alerts.watch());
   },
   async fetch(request: Request, env: SmartContractorEnv): Promise<Response> {
     const url = new URL(request.url);
