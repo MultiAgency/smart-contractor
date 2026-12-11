@@ -1806,6 +1806,8 @@ const sessionsAt = (base: string) => {
       const done = yield* call(`/api/github/callback?code=code-${login}&state=${state}`, { headers: { cookie: oauth } });
       expect(done.status).toBe(302);
       expect(done.headers.get("location")).toBe("/link");
+      const replayed = yield* call(`/api/github/callback?code=used&state=${state}`, { headers: { cookie: `${oauth}; ${cookieOf(done.headers, "sc_session")}` } });
+      expect([replayed.status, replayed.headers.get("location")]).toEqual([302, "/link"]);
       return cookieOf(done.headers, "sc_session");
     });
   const challengeFor = (session: string, account: string) =>
