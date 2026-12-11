@@ -369,7 +369,7 @@ path, with nothing but a GitHub account and a key:
    then `pnpm check`, or `pnpm gen` before `pnpm test` and `pnpm test:deploy`.
 4. **Open a pull request** whose description says `Closes #<issue>`. For a write job, it adds the issue you wrote as
    `issues/<short-name>.md`: its title on the first line, then the work, what done means and how to verify it. The
-   customer reviews it like code and posts it as an issue once merged.
+   customer reviews it like code; once the merge counts, the App opens it as an issue labelled `proposed`.
 5. **For a build job, submit it.** `POST /api/budgets/<id>/submission` with `{"job": <n>, "pullRequest": "<its link>"}`
    answers `sign`, EIP-712 typed data: sign it with your account's key (for example viem's or ethers'
    `signTypedData`; ethers wants `sign.types` without its `EIP712Domain` entry) and post the same body with

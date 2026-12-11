@@ -50,6 +50,7 @@ schema AdvisoryReply { ghsa_id: string; severity: string; withdrawn_at: string |
 schema PostedReply { number: number; html_url: string }
 schema TitledReply { number: number; title: string; state: string }
 schema CommentedReply { html_url: string }
+schema PullFileReply { filename: string; status: string }
 
 export interface Run { readonly workflow: string; readonly path: string; readonly link: string; readonly failed: boolean; readonly sha: string }
 
@@ -422,6 +423,25 @@ export effect function advisoriesOf(published: ReadonlyMap<string, Published>) {
     })),
     warnings: found.flatMap((each) => each.warning),
   }
+}
+
+export const proposed = { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" }
+
+const WRITTEN = /^issues\/[^/]+\.md$/
+const pullFilePages = 30
+
+// spec/work/index.md, "Story: Approve an issue"
+export effect function writtenIssue(slug: Slug, pull: number, ref: string) {
+  const access = try GitHubAccess
+  const base = `${access.api}/repos/${slug}`
+  const files = try getPages(`${base}/pulls/${pull}/files?per_page=100`, Schema.Array(PullFileReply), pullFilePages)
+  const added = files.values.flat().find((file) => file.status === "added" && WRITTEN.test(file.filename))
+  if (added === undefined) return undefined
+  const text = try getText(`${base}/contents/${added.filename.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`)
+  if (text === undefined) return undefined
+  const [first = "", ...rest] = text.split("\n")
+  const title = first.replace(/^#+\s*/, "").trim()
+  return title === "" ? undefined : { path: added.filename, title, body: rest.join("\n").trim() }
 }
 
 export effect function ensureLabel(slug: Slug, label: { name: string; color: string; description: string }) {

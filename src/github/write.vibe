@@ -3,7 +3,7 @@ import { AttestationClient, DEFAULT_NEAR_AI_CLOUD_BASE_URL, InferenceClient, typ
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { type Draft, type Problem, type Repository, type Section, problems } from "../../gen/work.effect.vibe"
 import { type Found, ciScripts, forgesALine, postedJobs, scripts } from "./find.vibe"
-import { type Snapshot, Unreadable, existingPaths } from "./github.vibe"
+import { type Snapshot, Unreadable, existingPaths, proposed } from "./github.vibe"
 import { chatPath, open, seal } from "./e2ee.vibe"
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- Kept is a schema value in a VibeLang schema field, which the untyped .vibe lint reads as a type
 import { Kept, asOf, byQuote, keptFor } from "./intel.vibe"
@@ -160,8 +160,6 @@ export function scrub(text: string): string {
 export function personalData(text: string): string[] {
   return [emailPattern, mentionPattern, phonePattern].flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[0].trim()))
 }
-
-export const proposed = { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" }
 
 export function runner(snapshot: Snapshot): string {
   if (snapshot.paths.includes("pnpm-lock.yaml")) return "pnpm"
