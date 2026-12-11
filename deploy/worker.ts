@@ -22,7 +22,7 @@ import type { Lane, Outcome, Sender } from "../src/chain/lane.ts";
 import { type OperatorConfig, operatorAddress } from "../src/chain/operator.vibe";
 import { NotAnAddress, type Payer, type PayerConfig, type Signed, chainPayer } from "../src/chain/payout.vibe";
 import { type Books, type Logged, type Outbox, chainBooks, publish } from "../src/chain/books.vibe";
-import { GitHubAccess, NpmRegistry, type Slug, commentOn, ensureLabel, issueTitled, openIssue, reopenIssue, slugOf as repositorySlug } from "../src/github/github.vibe";
+import { GitHubAccess, NpmRegistry, type Slug, commentOn, ensureLabel, issueTitled, openIssue, proposed, reopenIssue, slugOf as repositorySlug, writtenIssue } from "../src/github/github.vibe";
 import { found as findWorkIn } from "../src/github/find.vibe";
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
@@ -1575,6 +1575,11 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     });
   }
 
+  // spec/work/index.md, "Story: Approve an issue"
+  async written(job: number): Promise<MergeEvidence | undefined> {
+    return this.gated(async () => (jobAt(await this.current(), job).kind === "Write" ? this.store.merge(job) : undefined));
+  }
+
   // spec/index.md, "Story: See where each job stands"
   async posted(job: number): Promise<void> {
     await this.gated(async () => this.store.card(job));
@@ -1846,7 +1851,7 @@ type MergesEnv = ChainEnv &
   Pick<GitHubEnv, "GITHUB_APP_SLUG"> &
   Alerting & {
     readonly DAY_LENGTH_MS: string;
-    readonly BUDGETS: { getByName(name: string): { passMergedCheck(job: number, app: string): Promise<PassOutcome>; key(): Promise<string> } };
+    readonly BUDGETS: { getByName(name: string): { passMergedCheck(job: number, app: string): Promise<PassOutcome>; written(job: number): Promise<MergeEvidence | undefined>; key(): Promise<string> } };
   };
 
 const GITHUB_UNAVAILABLE: Handled = { status: 502, body: { error: "github_unavailable" } };
@@ -1870,6 +1875,24 @@ const readGitHub = async <A, E>(env: GitHubReader, installation: number, read: E
 
 const contractors = (env: SmartContractorEnv): string[] => [...new Set([`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])])];
 
+// spec/work/index.md, "Story: Approve an issue"
+const openWritten = async (env: GitHubReader, installation: number, repository: string, merged: MergeEvidence): Promise<void> => {
+  const pull = Number(merged.pullRequest.split("/").pop());
+  const read = await readGitHub(
+    env,
+    installation,
+    Effect.gen(function* () {
+      const slug = yield* repositorySlug(repository);
+      const written = yield* writtenIssue(slug, pull, merged.mergeCommit);
+      if (written === undefined) return undefined;
+      yield* ensureLabel(slug, proposed);
+      return yield* openIssue(slug, { title: written.title, body: `${written.body}\n\nWritten in ${merged.pullRequest} as \`${written.path}\`.`, labels: [proposed.name] });
+    }),
+  );
+  if (!read.ok) logError("written", { pullRequest: merged.pullRequest, failure: read.answer.body });
+  else if (read.value === undefined) logError("written", { pullRequest: merged.pullRequest, failure: "the pull request adds no issues/<name>.md with a title on its first line" });
+};
+
 const readPasses = async (
   env: MergesEnv,
   { installation, slug, sha }: { readonly installation: number; readonly slug: string; readonly sha: string },
@@ -1882,8 +1905,13 @@ const readPasses = async (
     if (!read.ok) return read;
     if (!read.value) continue;
     for (const { budget, job } of awaiting.filter((waiting) => waiting.base === base)) {
-      const outcome = await env.BUDGETS.getByName(budget).passMergedCheck(job, env.GITHUB_APP_SLUG);
-      if (outcome === "passed") passed.push({ budget, job });
+      const taken = env.BUDGETS.getByName(budget);
+      const outcome = await taken.passMergedCheck(job, env.GITHUB_APP_SLUG);
+      if (outcome === "passed") {
+        passed.push({ budget, job });
+        const written = await taken.written(job);
+        if (written !== undefined) await openWritten(env, installation, slug, written);
+      }
       if (outcome !== "unmerged") await settled(budget, job);
     }
   }

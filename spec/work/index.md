@@ -234,7 +234,10 @@ The Contractor posts each checkable draft labelled `proposed`. The customer
 approves it by adding `agent-ready`, and declines it by closing it. Only
 people who maintain the repository, and the Contractor, can label its issues,
 the Contractor never adds `agent-ready`, and GitHub records who added a label,
-so `agent-ready` is the approval.
+so `agent-ready` is the approval. An issue a write job's agent wrote, as the
+`issues/<name>.md` its pull request adds, is opened the same way: once the
+customer merges it and the merge counts, the Contractor opens it, its title
+from the file's first line, labelled `proposed`, for the customer to approve.
 
 ```quint
 type Label = Proposed | AgentReady

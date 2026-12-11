@@ -317,6 +317,7 @@ const gitHubRuns = new Map<string, { name: string; status: string; conclusion: s
 const gitHubFailing = new Set<string>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
 const gitHubComments: { path: string; body: string; token: string | undefined }[] = [];
+const gitHubOpened: { path: string; title: string; body: string; labels: string[] }[] = [];
 const githubIds = new Map([["em-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107], ["lu-agent", 108], ["jo-agent", 109]]);
 const repositoryAdmins = new Map<string, readonly string[]>();
 const gitHubReads = new Map<string, unknown>();
@@ -492,6 +493,11 @@ const github = createServer((request, response) => {
         issue.comments.push((JSON.parse(raw) as { body: string }).body);
         return reply(201, { html_url: `https://github.com/${ALERT_REPOSITORY}/issues/${issue.number}#issuecomment-${issue.comments.length}` });
       }
+    }
+    if (request.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/issues$/.test(request.url ?? "") && request.headers.authorization === "Bearer ghs_installation") {
+      const { title, body, labels } = JSON.parse(raw) as { title: string; body: string; labels: string[] };
+      gitHubOpened.push({ path: request.url ?? "", title, body, labels });
+      return reply(201, { number: 100 + gitHubOpened.length, html_url: `https://github.com${request.url?.replace("/repos", "")}/${100 + gitHubOpened.length}` });
     }
     const commenting = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(request.url ?? "");
     if (request.method === "POST" && commenting) {
@@ -1835,6 +1841,17 @@ const mergePullOnGitHub = (
 };
 
 // spec/index.md, "Story: Pay what is owed"
+// spec/work/index.md, "Story: Approve an issue"
+const writtenIssueOpened = (repository: string, pull: number) => {
+  gitHubReads.set(`/repos/${repository}/pulls/${pull}/files?per_page=100`, [{ filename: "README.md", status: "modified" }, { filename: "issues/materials.md", status: "added" }]);
+  gitHubReads.set(`/repos/${repository}/labels/proposed`, { name: "proposed" });
+  gitHubReads.set(`/repos/${repository}/contents/issues/materials.md?ref=${String(pull).repeat(40)}`, "# List three materials\n\nAdd `notes/materials.txt` naming three materials.\n");
+  return Effect.sync(() => gitHubOpened.filter(({ path }) => path === `/repos/${repository}/issues`).map(({ title, body, labels }) => ({ title, body, labels }))).pipe(
+    Effect.filterOrFail((opened) => opened.length > 0, () => new Error("the written issue is not opened yet")),
+    Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 25 }),
+  );
+};
+
 const writeJobPaid = (at: {
   readonly opened: Effect.Effect<unknown>;
   readonly claimed: Effect.Effect<unknown>;
@@ -2187,7 +2204,9 @@ test(
     expect(yield* onChain("commit")).toHaveLength(1);
     expect(yield* onChain("settle")).toEqual([]);
     expect((yield* relay({ ...merge, mergeCommit: "4".repeat(40) }, "Contractor")).status).toBe(409);
+    const written = writtenIssueOpened(repository, 7);
     const writeMerged = yield* writeJobPaid({ opened: opened(5, 5, "write "), claimed: claim(delivery("cy-agent", "/claim write", 5)), merged: mergePull(7, 5, "b".repeat(40)), budget: call(`/api/budgets/${id}`).pipe(Effect.map(({ body }) => (body as { budget: Budget }).budget)) });
+    expect(yield* written).toEqual([{ title: "List three materials", body: `Add \`notes/materials.txt\` naming three materials.\n\nWritten in ${writeMerged.pull} as \`issues/materials.md\`.`, labels: ["proposed"] }]);
     const finished = { [card(1, "build")]: "Paid", [card(2, "write")]: "Expired", [card(3, "build")]: "Paid", [card(4, "write")]: "Proposed", [card(5, "write")]: "Paid" };
     yield* onBoard(finished);
     const listed = yield* page(repository);

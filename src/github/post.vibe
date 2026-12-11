@@ -1,8 +1,8 @@
 // spec/index.md, "Story: Reach the Contractor over HTTP"; spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { retained } from "../../gen/work.effect.vibe"
-import { type Slug, Unreadable, addLabels, commentOn, ensureLabel, openIssue } from "./github.vibe"
-import { type Issue, proposed } from "./write.vibe"
+import { type Slug, Unreadable, addLabels, commentOn, ensureLabel, openIssue, proposed } from "./github.vibe"
+import { type Issue } from "./write.vibe"
 
 export service ContractorApi { readonly url: string }
 
