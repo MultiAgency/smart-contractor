@@ -623,10 +623,22 @@ const booksOf = (key: string) =>
       }),
     ),
   );
+const laneReport = Effect.promise(async () => {
+  const [mined, pending] = await Promise.all([chain.getTransactionCount(OPERATOR.address, "latest"), chain.getTransactionCount(OPERATOR.address, "pending")]);
+  const db = storeOf("SenderDO", "operator");
+  try {
+    const rows = db.prepare("SELECT nonce, hash, broadcast, signed_ms, cancel_raw IS NOT NULL AS cancelling FROM lane WHERE nonce >= ? ORDER BY nonce").all(mined - 2);
+    process.stderr.write(`LANE ${JSON.stringify({ now: Date.now(), mined, pending, rows })}\n`);
+  } finally {
+    db.close();
+  }
+});
+
 const booksUntil = (key: string, enough: number, what: string) =>
   booksOf(key).pipe(
     Effect.filterOrFail((written) => written.length >= enough, () => new Error(what)),
     Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
+    Effect.tapError(() => laneReport),
   );
 
 const payer = (wallet: Person) => ({
@@ -1911,6 +1923,7 @@ const boardsElsewhere = (base: string) =>
     yield* call(`/api/budgets/${lockedId}`).pipe(
       Effect.filterOrFail(({ body }) => typeof body?.board === "string" && body.board.includes(`/orgs/${locked}/`), () => new Error("the board refused before is not asked for again yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
+      Effect.tapError(() => laneReport),
     );
   });
 
