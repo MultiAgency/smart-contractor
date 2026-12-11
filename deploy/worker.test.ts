@@ -30,7 +30,7 @@ import Stack from "../alchemy.run.ts";
 import { installationToken } from "./github.ts";
 import { type Budget, grace, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/chain/books.vibe";
-import { type ContractCall, SETTLE_GAS, decodeCall, fundingIn, fundingRefusal, refundRefusal, settleData, submitData } from "../src/chain/calls.ts";
+import { type ContractCall, type FundingAuthorization, SETTLE_GAS, decodeCall, fundData, fundingIn, fundingTyped, refundRefusal, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
 import { TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { EVERY_QUARTER_HOUR } from "./crons.ts";
 import { present } from "../src/present.ts";
@@ -545,20 +545,34 @@ await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
 process.env.GITHUB_WEB = `http://127.0.0.1:${(github.address() as AddressInfo).port}`;
 process.env.GITHUB_API = process.env.GITHUB_WEB;
 
-const fundData = (key: string, units: bigint, periodEnd: number) => accountAbi.encodeFunctionData("fund", [`0x${key}`, units, periodEnd]);
-const approving = (funder: Person, account: string, units: bigint) => mined(funder, USDC, approveData(account, units));
+// spec/index.md, "Story: Fund a budget"
+const authorizedFunding = async (funder: Person, account: string, budgetKey: string, units: bigint, periodEnd: number, chainId = 31_337) => {
+  const authorization: FundingAuthorization = {
+    usdc: { address: USDC, name: "USDC", version: "2" },
+    chainId,
+    account,
+    customer: addressOf(funder),
+    budgetKey,
+    units,
+    periodEnd,
+    validAfter: (await chain.getBlock("latest").then((block) => present(block, "the latest block").timestamp)) - 600,
+  };
+  const { domain, types: { ReceiveWithAuthorization }, message } = fundingTyped(authorization);
+  return { authorization, signature: await funder.signTypedData(domain, { ReceiveWithAuthorization: [...ReceiveWithAuthorization] }, message) };
+};
+const signedFundData = async (funder: Person, account: string, budgetKey: string, units: bigint, periodEnd: number) => {
+  const { authorization, signature } = await authorizedFunding(funder, account, budgetKey, units, periodEnd);
+  return fundData(authorization, signature);
+};
 const fundInAccount = ({ funds, units, periodEnd, account = CLIENT_ACCOUNT, funder = CUSTOMER_WALLET }: { funds: string; units: bigint; periodEnd: number; account?: string; funder?: Person }) =>
-  Effect.promise(async () => {
-    await approving(funder, account, units);
-    return mined(funder, account, fundData(funds, units, periodEnd));
-  });
+  Effect.promise(async () => mined(funder, account, await signedFundData(funder, account, funds, units, periodEnd)));
 const unsentFunding = ({ funds, units, periodEnd, funder = CUSTOMER_WALLET }: { funds: string; units: bigint; periodEnd: number; funder?: Person }) =>
   Effect.promise(async () => {
-    await approving(funder, CLIENT_ACCOUNT, units);
+    const data = await signedFundData(funder, CLIENT_ACCOUNT, funds, units, periodEnd);
     const signer = sender(funder);
     const nonce = signer.getNonce("pending");
     signer.increment();
-    const raw = await signer.signTransaction(await signer.populateTransaction({ to: CLIENT_ACCOUNT, data: fundData(funds, units, periodEnd), nonce: await nonce }));
+    const raw = await signer.signTransaction(await signer.populateTransaction({ to: CLIENT_ACCOUNT, data, nonce: await nonce }));
     const transaction = present(Transaction.from(raw).hash, "the signed transaction's hash").toLowerCase();
     return { transaction, land: Effect.promise(async () => void (await (await chain.broadcastTransaction(raw)).wait())) };
   });
@@ -1119,8 +1133,7 @@ test(
     expect(fundedBody.budget.periodEnd).toBeGreaterThanOrEqual(Math.floor((periodEnd * 1000 - after) / 1000));
     expect(fundedBody.budget.periodEnd).toBeLessThanOrEqual(Math.floor((periodEnd * 1000 - firstEvent) / 1000));
     expect(yield* fund(base, id, { transaction })).toEqual(funded);
-    yield* Effect.promise(() => approving(CUSTOMER_WALLET, CLIENT_ACCOUNT, units));
-    const twice = yield* fund(base, id, { transaction: yield* Effect.promise(() => reverting(CUSTOMER_WALLET, CLIENT_ACCOUNT, fundData(key, units, periodEnd))) });
+    const twice = yield* fund(base, id, { transaction: yield* Effect.promise(async () => reverting(CUSTOMER_WALLET, CLIENT_ACCOUNT, await signedFundData(CUSTOMER_WALLET, CLIENT_ACCOUNT, key, units, periodEnd))) });
     expect(twice).toEqual({ status: 400, body: { ok: false, error: "the transaction reverted" } });
     const afterTwice = (yield* (yield* HttpClient.get(`${base}/api/budgets/${id}`)).json) as unknown as { budget: Budget; log: Sent[] };
     expect(afterTwice.budget.funded).toBe(10000);
@@ -2097,14 +2110,15 @@ test(
     const partCent = yield* funding({ ...asking, amount: String(units + 1n) });
     expect([signedOut.status, notLinked.status, notTheirs.status, otherRepository.status, partCent.status]).toEqual([401, 403, 403, 409, 400]);
     yield* linkCustomer(base);
-    const asked2 = yield* funding(asking);
-    expect(asked2).toMatchObject({ status: 200, body: { goal: "Ship the importer" } });
-    const { calls, periodEnd } = asked2.body as unknown as { calls: ContractCall[]; periodEnd: number };
-    expect(fundingRefusal(calls, { usdc: USDC, account: CLIENT_ACCOUNT, budgetKey: key, units }, Math.floor(Date.now() / 1000))).toBeUndefined();
-    const sentCalls: string[] = [];
-    for (const made of calls) sentCalls.push(yield* Effect.promise(() => mined(CUSTOMER_WALLET, made.to, made.data, { gasLimit: BigInt(made.gas) })));
-    const funded = yield* fund(base, id, { transaction: present(sentCalls.at(-1), "the funding transaction") });
-    expect(funded.status).toBe(200);
+    const periodEnd = present(weekEnd(id), "the budget's week");
+    const [authorized, stranger] = yield* Effect.promise(() => Promise.all([CUSTOMER_WALLET, STRANGER_WALLET].map((by) => authorizedFunding(by, CLIENT_ACCOUNT, key, units, periodEnd))));
+    expect(yield* funding(asking)).toMatchObject({ status: 200, body: { goal: "Ship the importer", periodEnd, sign: { domain: fundingTyped(authorized.authorization).domain, message: { ...fundingTyped(authorized.authorization).message, validAfter: expect.any(String) } } } });
+    expect(yield* funding({ ...asking, validAfter: stranger.authorization.validAfter, signature: stranger.signature })).toMatchObject({ status: 409, body: { error: `the signature is not ${CUSTOMER}'s authorization of this funding` } });
+    const customerSent = yield* Effect.promise(() => chain.getTransactionCount(CUSTOMER_WALLET.address));
+    const relayed = yield* funding({ ...asking, validAfter: authorized.authorization.validAfter, signature: authorized.signature });
+    expect(relayed).toMatchObject({ status: 202, body: { ok: true, transaction: expect.stringMatching(/^0x[0-9a-f]{64}$/) } });
+    const funded = yield* fund(base, id, { transaction: String(relayed.body?.transaction) });
+    expect([funded.status, (yield* Effect.promise(() => chain.getTransaction(String(relayed.body?.transaction))))?.from, yield* Effect.promise(() => chain.getTransactionCount(CUSTOMER_WALLET.address))]).toEqual([200, OPERATOR.address, customerSent]);
     expect((yield* funding(asking))).toMatchObject({ status: 409, body: { ok: false } });
     const writer = yield* claim(delivery("cy-agent", "/claim write", 2));
     expect(writer.status).toBe(200);

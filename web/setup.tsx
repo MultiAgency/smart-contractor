@@ -211,9 +211,9 @@ export function Setup() {
     setFunding({ kind: "busy", doing: "Checking whether the client account already holds this budget funded" });
     try {
       const known = (await fundedOnChain(wallet.account, id)) ?? fundedIn;
-      if (known !== undefined) signed.push({ label: "Fund the budget", id: known });
-      setFunding({ kind: "busy", doing: known === undefined ? "Sign the approval, then the funding, in your wallet" : "Recording the funding" });
-      const transaction = known ?? (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })));
+      setFunding({ kind: "busy", doing: known === undefined ? "Sign the funding in your wallet: the Contractor sends it and pays its gas" : "Recording the funding" });
+      const transaction = known ?? (await fundBudget(wallet, id, repository, amount, goal));
+      signed.push({ label: "Fund the budget", id: transaction });
       setFundedFor({ repository, transaction });
       setFunding({ kind: "busy", doing: confirming });
       await recordFunding(id, transaction);
@@ -297,7 +297,7 @@ export function Setup() {
             n={2}
             icon="wallet"
             title="Connect wallet"
-            hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : `Sign in with GitHub for a wallet made for you, or connect your own. It needs USDC and a little of ${config.chain.name}'s coin for gas.`}
+            hint={retaining.kind === "done" ? "Connect the wallet that paid the retainer, to link GitHub and fund the budget." : `Sign in with GitHub for a wallet made for you, or connect your own, holding USDC on ${config.chain.name}. Paying and funding are signatures: the Contractor pays their gas.`}
             state={connecting}
             current={current === 1}
             action={<button type="button" className="action px-4 py-2" onClick={connect} disabled={connecting.kind === "busy"}>Connect <span aria-hidden="true" className="nudge">→</span></button>}
@@ -337,7 +337,7 @@ export function Setup() {
             n={5}
             icon="budget"
             title="Fund budget"
-            hint="Two signatures: one approves this amount of USDC for the budget, the other moves it in."
+            hint="One signature lets the client account take this amount of USDC for this budget. The Contractor sends it and pays the gas."
             state={fundState}
             current={current === 4}
             after="After step 4"

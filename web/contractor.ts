@@ -5,7 +5,8 @@ import { type PaymentRequirements, paymentHeaders, paymentRequired, settlement }
 
 export type { PaymentRequirements } from "./x402.ts";
 
-import { type ContractCall, fundingIn, fundingRefusal, refundRefusal, stopCall } from "../src/chain/calls.ts";
+import { type ContractCall, VALID_FROM_SECONDS, fundingIn, fundingTyped, refundRefusal, stopCall, weekEnd } from "../src/chain/calls.ts";
+import { present } from "../src/present.ts";
 import { TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { confirmed } from "../src/chain/confirmed.vibe";
 
@@ -74,28 +75,30 @@ async function budgetKey(id: string): Promise<string> {
   return body.key;
 }
 
-export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number, goal: string, onSigned: (call: ContractCall, transactionId: string) => void): Promise<string> {
-  const { executeCall } = await import("./wallet.ts");
+// spec/index.md, "Story: Fund a budget"
+export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number, goal: string): Promise<string> {
+  const { signTyped } = await import("./wallet.ts");
   if (config.clientAccountAddress === "") throw new Error("No client account contract is configured to fund");
   const units = toUnits(usdc);
-  const answer = await postJson(budgetPath(id, "funding"), { repository, account: wallet.account, amount: units.toString(), ...(goal.trim() === "" ? {} : { goal: goal.trim() }) });
-  if (!answer.ok) throw await refusal(answer, "The Contractor has no funding calls for this budget");
-  const { calls } = (await answer.json()) as { readonly calls: readonly ContractCall[] };
-  const expected = { usdc: config.usdc.address, account: config.clientAccountAddress, budgetKey: await budgetKey(id), units };
-  const refused = fundingRefusal(calls, expected, Math.floor(Date.now() / 1000));
-  if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
-  let funded = "";
-  for (const call of calls) {
-    try {
-      funded = await executeCall(wallet, call);
-    } catch (error) {
-      const landed = await fundedOnChain(wallet.account, id).catch(() => undefined);
-      if (landed === undefined) throw error;
-      funded = landed;
-    }
-    onSigned(call, funded);
-  }
-  return funded;
+  const asked = { repository, account: wallet.account, amount: units.toString(), ...(goal.trim() === "" ? {} : { goal: goal.trim() }) };
+  const checked = await postJson(budgetPath(id, "funding"), asked);
+  if (!checked.ok) throw await refusal(checked, "The Contractor will not take this funding");
+  const validAfter = Math.floor(Date.now() / 1000) - VALID_FROM_SECONDS;
+  const typed = fundingTyped({
+    usdc: config.usdc,
+    chainId: config.chain.id,
+    account: config.clientAccountAddress,
+    customer: wallet.account,
+    budgetKey: await budgetKey(id),
+    units,
+    periodEnd: present(weekEnd(id), `the week of budget ${id}`),
+    validAfter,
+  });
+  const signature = await signTyped(wallet, typed);
+  const sent = await postJson(budgetPath(id, "funding"), { ...asked, validAfter, signature });
+  if (!sent.ok) throw await refusal(sent, "The Contractor did not send the funding");
+  const { transaction } = (await sent.json()) as { readonly transaction: string };
+  return transaction;
 }
 
 // spec/index.md, "Story: Fund a budget"

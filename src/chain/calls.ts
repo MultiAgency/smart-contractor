@@ -23,8 +23,7 @@ const word = (value: bigint) => value.toString(16).padStart(64, "0");
 const addressWord = (address: string) => address.slice(2).toLowerCase().padStart(64, "0");
 
 export const SELECTORS = {
-  approve: selector("approve(address,uint256)"),
-  fund: selector("fund(bytes32,uint64,uint64)"),
+  fundWithAuthorization: selector("fundWithAuthorization(address,bytes32,uint64,uint64,uint256,uint256,bytes)"),
   commit: selector("commit(address,bytes32,uint32,address,uint64,uint64,string)"),
   complete: selector("complete(address,bytes32,uint32,bytes32)"),
   submit: selector("submit(uint256,bytes32,bytes)"),
@@ -42,7 +41,8 @@ export const SELECTORS = {
 
 type Fn = keyof typeof SELECTORS;
 
-const FUNDING_GAS = { approve: 800_000, fund: 300_000 } as const;
+export const FUND_GAS = 300_000;
+export const VALID_FROM_SECONDS = 600;
 export const COMMIT_GAS = 600_000;
 export const COMPLETE_GAS = 150_000;
 export const SUBMIT_GAS = 60_000;
@@ -82,21 +82,54 @@ export const clientAccountsIn = ({ CLIENT_ACCOUNT_ADDRESS, COMMERCE_ADDRESS, RET
 
 export type BudgetKey = string;
 
-export interface Funding {
-  readonly usdc: string;
+export interface FundingAuthorization {
+  readonly usdc: { readonly address: string; readonly name: string; readonly version: string };
+  readonly chainId: number;
   readonly account: string;
+  readonly customer: string;
   readonly budgetKey: BudgetKey;
   readonly units: bigint;
   readonly periodEnd: number;
+  readonly validAfter: number;
 }
 
-export const fundingCalls = ({ usdc, account, budgetKey, units, periodEnd }: Funding): readonly ContractCall[] => {
-  if (!isAddress(account) || !isAddress(usdc)) throw new Error(`not addresses: ${usdc}, ${account}`);
+const RECEIVE_TYPES = {
+  ReceiveWithAuthorization: [
+    { name: "from", type: "address" },
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "validAfter", type: "uint256" },
+    { name: "validBefore", type: "uint256" },
+    { name: "nonce", type: "bytes32" },
+  ],
+};
+
+const bytesOfHex = (body: string) => Uint8Array.from(body.match(/.{2}/g) ?? [], (pair) => Number.parseInt(pair, 16));
+
+export const fundingNonce = (account: string, budgetKey: BudgetKey, periodEnd: number): string => hex(keccak_256(bytesOfHex(`${addressWord(account)}${budgetKey}${word(BigInt(periodEnd))}`)));
+
+const fundingChecked = (funding: FundingAuthorization): FundingAuthorization => {
+  const { usdc, account, customer, budgetKey, units, periodEnd, validAfter } = funding;
+  if (!isAddress(account) || !isAddress(usdc.address) || !isAddress(customer)) throw new Error(`not addresses: ${usdc.address}, ${account}, ${customer}`);
   if (!HEX_WORD.test(budgetKey) || units <= 0n || units > UINT64_MAX) throw new Error("a budget key of 32 bytes and an amount within uint64");
-  return [
-    { label: "Approve USDC", to: usdc, data: `0x${SELECTORS.approve}${addressWord(account)}${word(units)}`, gas: FUNDING_GAS.approve },
-    { label: "Fund the budget", to: account, data: `0x${SELECTORS.fund}${budgetKey}${word(units)}${word(BigInt(periodEnd))}`, gas: FUNDING_GAS.fund },
-  ];
+  if (!Number.isSafeInteger(validAfter) || !Number.isSafeInteger(periodEnd) || validAfter >= periodEnd) throw new Error("an authorization valid from before the period ends");
+  return funding;
+};
+
+// spec/index.md, "Story: Fund a budget"
+export const fundingTyped = (funding: FundingAuthorization) => {
+  const { usdc, chainId, account, customer, budgetKey, units, periodEnd, validAfter } = fundingChecked(funding);
+  return {
+    types: { EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }, { name: "chainId", type: "uint256" }, { name: "verifyingContract", type: "address" }], ...RECEIVE_TYPES },
+    primaryType: "ReceiveWithAuthorization",
+    domain: { name: usdc.name, version: usdc.version, chainId, verifyingContract: usdc.address },
+    message: { from: customer, to: account, value: String(units), validAfter: String(validAfter), validBefore: String(periodEnd), nonce: `0x${fundingNonce(account, budgetKey, periodEnd)}` },
+  } as const;
+};
+
+export const fundData = (funding: FundingAuthorization, signature: string): string => {
+  const { customer, budgetKey, units, periodEnd, validAfter } = fundingChecked(funding);
+  return `0x${SELECTORS.fundWithAuthorization}${addressWord(customer)}${budgetKey}${word(units)}${word(BigInt(periodEnd))}${word(BigInt(validAfter))}${word(BigInt(periodEnd))}${word(7n * 32n)}${bytesOf(signature)}`;
 };
 
 export const payoutData = (from: string, to: string, cents: number): string | undefined =>
@@ -151,6 +184,15 @@ export const submissionSigner = (typed: ReturnType<typeof submitTyped>, signatur
   if (!SIGNATURE.test(signature)) return undefined;
   try {
     return verifyTypedData(typed.domain, SUBMIT_TYPES, typed.message, signature).toLowerCase();
+  } catch {
+    return undefined;
+  }
+};
+
+export const fundingSigner = (typed: ReturnType<typeof fundingTyped>, signature: string): string | undefined => {
+  if (!SIGNATURE.test(signature)) return undefined;
+  try {
+    return verifyTypedData(typed.domain, RECEIVE_TYPES, typed.message, signature).toLowerCase();
   } catch {
     return undefined;
   }
@@ -288,7 +330,7 @@ export const decodeCall = (data: string): Decoded | undefined => {
   return { fn, words: rest.match(/.{64}/g) ?? [] };
 };
 
-const ARITY: Partial<Record<Fn, number>> = { approve: 2, fund: 3, refundUncommitted: 2, settle: 3 };
+const ARITY: Partial<Record<Fn, number>> = { refundUncommitted: 2, settle: 3 };
 
 const REFUND_GAS_OF: Partial<Record<Fn, number>> = { refundUncommitted: REFUND_GAS, settle: SETTLE_GAS };
 
@@ -301,28 +343,6 @@ export const refundRefusal = (calls: readonly ContractCall[], account: string, b
     if (decoded.words.length !== ARITY[decoded.fn] || decoded.words[1] !== budgetKey) return `${call.label} is not for this budget`;
     if (call.gas !== gas) return `${call.label} asks for ${call.gas} gas, not ${gas}`;
   }
-  return undefined;
-};
-
-export const fundingRefusal = (calls: readonly ContractCall[], expected: Omit<Funding, "periodEnd">, now: number): string | undefined => {
-  const spender = isAddress(expected.account) ? expected.account : undefined;
-  if (calls.length !== 2) return `expected two calls, the approval and the funding, not ${calls.length}`;
-  const decodedCalls: { readonly call: ContractCall; readonly decoded: Decoded }[] = [];
-  for (const call of calls) {
-    const decoded = decodeCall(call.data);
-    if (decoded === undefined) return `${call.label} calls a function the Contractor never asks a customer to sign`;
-    if (decoded.words.length !== ARITY[decoded.fn]) return `${call.label} does not carry the arguments of ${decoded.fn}`;
-    decodedCalls.push({ call, decoded });
-  }
-  const [approval, funding] = decodedCalls;
-  const [approveWords, fundWords] = [approval.decoded.words, funding.decoded.words];
-  if (approval.decoded.fn !== "approve" || approval.call.to !== expected.usdc) return `the first call must be USDC's approve, not ${approval.decoded.fn} on ${approval.call.to}`;
-  if (spender === undefined || approveWords[0] !== addressWord(spender)) return `the approval names spender 0x${approveWords[0].slice(24)}, not the client account ${spender}`;
-  if (BigInt(`0x${approveWords[1]}`) !== expected.units) return `the approval is for ${BigInt(`0x${approveWords[1]}`)} units, not the ${expected.units} entered`;
-  if (funding.decoded.fn !== "fund" || funding.call.to !== expected.account) return `the second call must be the client account's fund, not ${funding.decoded.fn} on ${funding.call.to}`;
-  if (fundWords[0] !== expected.budgetKey.toLowerCase()) return "the funding names another budget";
-  if (BigInt(`0x${fundWords[1]}`) !== expected.units) return `the funding is for ${BigInt(`0x${fundWords[1]}`)} units, not the ${expected.units} entered`;
-  if (BigInt(`0x${fundWords[2]}`) <= BigInt(now)) return "the funding's period is already over";
   return undefined;
 };
 

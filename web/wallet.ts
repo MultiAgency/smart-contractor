@@ -1,6 +1,7 @@
 import { config } from "./config.ts";
 import type { ContractCall } from "../src/chain/calls.ts";
 import { TRANSACTION_HASH } from "../src/chain/rpc.ts";
+import { VALID_FROM_SECONDS } from "../src/chain/calls.ts";
 import type { Authorization, ExactEvmPayload, PaymentRequirements } from "./x402.ts";
 
 export interface Wallet {
@@ -9,7 +10,6 @@ export interface Wallet {
 }
 
 const SIGNATURE = /^0x[0-9a-f]{130}$/;
-const VALID_FROM_SECONDS = 600;
 const UNKNOWN_CHAIN = 4902;
 
 const hexOf = (value: number | bigint) => `0x${value.toString(16)}`;
@@ -75,9 +75,12 @@ export function transferAuthorization(requirements: PaymentRequirements, from: s
   } as const;
 }
 
-export async function signPayment(wallet: Wallet, requirements: PaymentRequirements): Promise<ExactEvmPayload> {
+export async function signTyped(wallet: Wallet, typed: object): Promise<string> {
   await onChain(wallet.provider);
+  return signature(await wallet.provider.request({ method: "eth_signTypedData_v4", params: [wallet.account, JSON.stringify(typed)] }));
+}
+
+export async function signPayment(wallet: Wallet, requirements: PaymentRequirements): Promise<ExactEvmPayload> {
   const typed = transferAuthorization(requirements, wallet.account, hexBytes(crypto.getRandomValues(new Uint8Array(32))), Math.floor(Date.now() / 1000));
-  const signed = signature(await wallet.provider.request({ method: "eth_signTypedData_v4", params: [wallet.account, JSON.stringify(typed)] }));
-  return { signature: signed, authorization: typed.message };
+  return { signature: await signTyped(wallet, typed), authorization: typed.message };
 }

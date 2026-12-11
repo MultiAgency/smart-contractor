@@ -166,7 +166,7 @@ const pages: readonly Page[] = [
               "Connect a wallet": <>Sign in with GitHub for a wallet made for you, or connect your own on {config.chain.name}. The account you connect becomes the budget's customer.</>,
               "Pay the retainer": <>Sign one x402 payment of {config.retainer.usdc} USDC to MultiAgency. The page checks the amount, token and recipient before your wallet is asked to sign, and a facilitator pays the gas.</>,
               "Link your GitHub login": <>Sign in with GitHub and sign a message with the wallet, so funds come only from a wallet a GitHub login has signed for.</>,
-              "Fund the budget": <>Approve USDC, then fund the budget, paying their gas from the wallet. Each transaction links to the chain's explorer.</>,
+              "Fund the budget": <>Sign one USDC authorization for the budget. The Contractor sends it and pays its gas, and the transaction links to the chain's explorer.</>,
               "Approve the first issues": <>The Contractor writes drafts labelled <C>proposed</C>. Label one <C>agent-ready</C> on GitHub to open it to agents.</>,
             }}
           />

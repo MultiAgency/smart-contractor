@@ -11,7 +11,7 @@ import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
 import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, chainClientAccounts, chainAccountWriter } from "../src/chain/client-account.vibe";
-import { type AccountAt, FUNDED, TRANSFER, clientAccountsIn, fundingOf, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, submissionSigner, submitTyped, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, fundingCalls, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
+import { type AccountAt, FUNDED, TRANSFER, clientAccountsIn, fundingOf, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, submissionSigner, submitTyped, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, FUND_GAS, VALID_FROM_SECONDS, type FundingAuthorization, fundData, fundingSigner, fundingTyped, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
 import { present } from "../src/present.ts";
 import { CHAINS } from "../src/chain/chains.ts";
 import guide from "../web/llms.txt?raw";
@@ -372,7 +372,8 @@ const owedBuild = (budget: Budget, who: string): number[] =>
 
 const UNITS_PER_CENT = 10_000n;
 
-const ACCOUNT_STEPS = ["commit", "submit", "release", "settle", "refund"] as const;
+const ACCOUNT_STEPS = ["fund", "commit", "submit", "release", "settle", "refund"] as const;
+const FUNDING_JOB = 0;
 type AccountStep = (typeof ACCOUNT_STEPS)[number];
 
 type AccountCallState = "sent" | "done" | "reverted";
@@ -408,6 +409,7 @@ const BUDGET_TABLES = [
   "CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, settled_ms INTEGER, PRIMARY KEY (job, step))",
   "CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS submissions (job INTEGER PRIMARY KEY, deliverable TEXT NOT NULL, signature TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS signed_funding (id INTEGER PRIMARY KEY CHECK (id = 0), funding TEXT NOT NULL, signature TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS budget_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS key_filed (id INTEGER PRIMARY KEY CHECK (id = 0))",
   "CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), slug TEXT NOT NULL, repository INTEGER NOT NULL, installation INTEGER NOT NULL, url TEXT, retry_ms INTEGER)",
@@ -507,6 +509,17 @@ class BudgetStore implements Logs, Outbox {
 
   signSubmission(job: number, deliverable: string, signature: string): void {
     this.storage.sql.exec("INSERT INTO submissions (job, deliverable, signature) VALUES (?, ?, ?) ON CONFLICT (job) DO UPDATE SET deliverable = excluded.deliverable, signature = excluded.signature", job, deliverable, signature);
+  }
+
+  signedFunding(): { readonly funding: FundingAuthorization; readonly signature: string } | undefined {
+    const [row] = this.storage.sql.exec<{ funding: string; signature: string }>("SELECT funding, signature FROM signed_funding WHERE id = 0").toArray();
+    if (row === undefined) return undefined;
+    const { units, ...rest } = JSON.parse(row.funding) as Omit<FundingAuthorization, "units"> & { readonly units: string };
+    return { funding: { ...rest, units: BigInt(units) }, signature: row.signature };
+  }
+
+  signFunding(funding: FundingAuthorization, signature: string): void {
+    this.storage.sql.exec("INSERT INTO signed_funding (id, funding, signature) VALUES (0, ?, ?) ON CONFLICT (id) DO UPDATE SET funding = excluded.funding, signature = excluded.signature", JSON.stringify({ ...funding, units: String(funding.units) }), signature);
   }
 
   dropAccountCall(job: number, step: AccountStep): void {
@@ -844,6 +857,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       }
     }
     if (writer !== undefined) {
+      if (this.toFund(budget) && (await this.fundInAccount(writer)) === undefined) unpaid += 1;
       for (const job of this.toCommit(budget)) {
         if ((await this.commitInAccount(writer, budget, job)) === false) unpaid += 1;
       }
@@ -951,6 +965,18 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
 
   private parked(budget: Budget): boolean {
     return budget.hired.some((job) => jobAt(budget, job).kind === "Build" && ACCOUNT_STEPS.some((step) => this.store.accountCall(job, step)?.state === "reverted" && !this.accountDue(job, step)));
+  }
+
+  private toFund(budget: Budget): boolean {
+    return budget.status === "Unfunded" && this.store.signedFunding() !== undefined && this.accountDue(FUNDING_JOB, "fund");
+  }
+
+  // spec/index.md, "Story: Fund a budget"
+  private fundInAccount(writer: AccountWriter): Promise<SignedCall | "parked" | undefined> {
+    return this.callAccount(writer, FUNDING_JOB, "fund", async () => {
+      const signed = this.store.signedFunding();
+      return signed === undefined ? undefined : { label: "Smart Contractor fund the budget", to: signed.funding.account, data: fundData(signed.funding, signed.signature), gas: FUND_GAS };
+    });
   }
 
   private toCommit(budget: Budget): number[] {
@@ -1314,7 +1340,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private payAt(budget: Budget): number | undefined {
     if (this.operator === undefined) return undefined;
     const own = this.payer !== undefined && owed(budget, this.operator).length > 0;
-    const build = this.writer !== undefined && (this.toCommit(budget).length > 0 || this.toSubmit(budget).length > 0 || this.toRelease(budget, this.operator).length > 0 || this.toSettle(budget).length > 0 || this.toRefund(budget));
+    const build = this.writer !== undefined && (this.toFund(budget) || this.toCommit(budget).length > 0 || this.toSubmit(budget).length > 0 || this.toRelease(budget, this.operator).length > 0 || this.toSettle(budget).length > 0 || this.toRefund(budget));
     const tomorrow = this.writer !== undefined && this.parked(budget) ? (Math.floor(Date.now() / DAY_MS) + 1) * DAY_MS : undefined;
     const expiry = this.writer === undefined ? undefined : this.nextExpiry(budget);
     const retry = own || build ? this.payouts.next() : undefined;
@@ -1684,6 +1710,21 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       if (enabled(budget, { type: "fund", amount: cents, periodEnd: day, who: account }, "Customer")) return undefined;
       return tooLate(budget, account, cents, periodEnd, day) ?? `fund is not allowed for this ${budget.status} budget from ${account}`;
     });
+  }
+
+  // spec/index.md, "Story: Fund a budget"
+  async fundingSigned(funding: FundingAuthorization, signature: string): Promise<{ readonly transaction: string } | { readonly error: string }> {
+    const writer = this.writer;
+    if (writer === undefined) return { error: "the Contractor has no key to send a funding with" };
+    if (fundingSigner(fundingTyped(funding), signature) !== funding.customer) return { error: `the signature is not ${funding.customer}'s authorization of this funding` };
+    const taken = await rpc(this.env.CHAIN_RPC).call(funding.account, fundData(funding, signature)).then(() => true, () => false);
+    if (!taken) return { error: "the client account does not take this signed funding now" };
+    const sent = await this.gated(async () => {
+      const kept = this.store.accountCall(FUNDING_JOB, "fund");
+      if (kept?.state !== "sent" && kept?.state !== "done") this.store.signFunding(funding, signature);
+      return this.fundInAccount(writer);
+    });
+    return sent === undefined || sent === "parked" ? { error: "the funding could not be sent now: try again" } : { transaction: sent.transaction };
   }
 
   // spec/index.md, "Story: Pay what is owed"
@@ -2725,21 +2766,23 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
   return undefined;
 };
 
-const FUNDING_BODY = 'the body is { "repository": "owner/repo", "account": "0x<its 40 hex digits>", "amount": "<USDC units, in whole cents>", "goal": "<optional, up to 500 characters>" }';
+const FUNDING_BODY = 'the body is { "repository": "owner/repo", "account": "0x<its 40 hex digits>", "amount": "<USDC units, in whole cents>", "goal": "<optional, up to 500 characters>" }, with "validAfter" and "signature": the account\'s signature of the authorization it answers to sign, for the Contractor to send it';
 const MERGED_BODY = 'the body is { "job": 1, "pullRequest": "https://github.com/owner/repo/pull/1", "mergeCommit": "<40 hex digits>", "mergedAt": "<ISO 8601>" }';
 const UNITS = /^[1-9][0-9]{0,19}$/;
 const UINT64_MAX = 2n ** 64n - 1n;
 
 const fundingBody = (read: BodyRead) => {
   if (!read.ok || !isRecord(read.data)) return undefined;
-  const { repository, amount, goal } = read.data;
+  const { repository, amount, goal, validAfter, signature } = read.data;
   const account = addressIn(read.data.account);
+  if ((signature === undefined) !== (validAfter === undefined)) return undefined;
+  if (signature !== undefined && (typeof signature !== "string" || !Number.isSafeInteger(validAfter))) return undefined;
   const parsed = typeof repository === "string" ? parseRepository(repository) : undefined;
   if (parsed === undefined || account === undefined || typeof amount !== "string" || !UNITS.test(amount)) return undefined;
   if (goal !== undefined && (typeof goal !== "string" || goal.length > 500)) return undefined;
   const units = BigInt(amount);
   if (units % UNITS_PER_CENT !== 0n || units > UINT64_MAX) return undefined;
-  return { repository: parsed, account, units, goal };
+  return { repository: parsed, account, units, goal, signed: signature === undefined ? undefined : { signature, validAfter: Number(validAfter) } };
 };
 
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
@@ -2794,8 +2837,24 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
   const periodEnd = present(weekEnd(id), `the week of budget ${id}`);
   const refused = await budget.fundingRefused(body.account, Number(body.units / UNITS_PER_CENT), periodEnd);
   if (refused !== undefined) return jsonResponse({ ok: false, error: refused }, 409, shown.headers);
-  const calls = fundingCalls({ usdc: env.USDC_ADDRESS.toLowerCase(), account: env.CLIENT_ACCOUNT_ADDRESS.toLowerCase(), budgetKey: await env.BUDGETS.getByName(id).key(), units: body.units, periodEnd });
-  return jsonResponse({ calls, periodEnd, ...(body.goal === undefined ? {} : { goal: body.goal }) }, 200, shown.headers);
+  const key = await budget.key();
+  const clientAccount = env.CLIENT_ACCOUNT_ADDRESS.toLowerCase();
+  const chainId = Number(/^eip155:(\d+)$/.exec(env.CHAIN)?.[1]);
+  const authorization = (validAfter: number): FundingAuthorization => ({
+    usdc: { address: env.USDC_ADDRESS.toLowerCase(), name: env.USDC_NAME, version: env.USDC_VERSION },
+    chainId,
+    account: clientAccount,
+    customer: body.account,
+    budgetKey: key,
+    units: body.units,
+    periodEnd,
+    validAfter,
+  });
+  const goal = body.goal === undefined ? {} : { goal: body.goal };
+  if (body.signed === undefined) return jsonResponse({ sign: fundingTyped(authorization(Math.floor(Date.now() / 1000) - VALID_FROM_SECONDS)), periodEnd, ...goal }, 200, shown.headers);
+  const sent = await budget.fundingSigned(authorization(body.signed.validAfter), body.signed.signature);
+  if ("error" in sent) return jsonResponse({ ok: false, error: sent.error }, 409, shown.headers);
+  return jsonResponse({ ok: true, transaction: sent.transaction, periodEnd, ...goal }, 202, shown.headers);
 };
 
 type RetainerVetting = Pick<SmartContractorEnv, "LINKS" | "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API">;

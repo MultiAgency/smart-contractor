@@ -233,6 +233,11 @@ pure def retain(b: Budget, amount: int, who: PersonId, by: Role): Budget =
 > the Contractor can hire agents with it, and only I can get back what is not
 > spent.
 
+The customer funds with one signature and no gas: a USDC authorization
+(EIP-3009 `receiveWithAuthorization`) for the client account to receive the
+amount, whose nonce names the client account, the budget and its period, so
+it funds that budget there and nothing else. Anyone may send it; the Contractor does, and pays the gas.
+
 Funding is recorded only from the client account's confirmed `Funded` event
 for the budget, sent as the account that funded it. The request names only the
 transaction: what was funded, until when and by whom is what the event says.

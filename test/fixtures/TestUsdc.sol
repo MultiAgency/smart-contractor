@@ -6,6 +6,8 @@ contract TestUsdc {
     string public constant version = "2";
     bytes32 private constant TRANSFER_WITH_AUTHORIZATION =
         keccak256("TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)");
+    bytes32 private constant RECEIVE_WITH_AUTHORIZATION =
+        keccak256("ReceiveWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)");
     bytes32 private constant CANCEL_AUTHORIZATION = keccak256("CancelAuthorization(address authorizer,bytes32 nonce)");
 
     mapping(address => uint256) public balanceOf;
@@ -21,6 +23,7 @@ contract TestUsdc {
     error AuthorizationAlreadyUsed();
     error InvalidSignature();
     error TransferRefused();
+    error CallerNotPayee();
 
     function mint(address to, uint256 amount) external {
         balanceOf[to] += amount;
@@ -71,6 +74,25 @@ contract TestUsdc {
         if (block.timestamp <= validAfter || block.timestamp >= validBefore) revert AuthorizationNotValid();
         if (authorizationState[from][nonce]) revert AuthorizationAlreadyUsed();
         signedBy(from, keccak256(abi.encode(TRANSFER_WITH_AUTHORIZATION, from, to, value, validAfter, validBefore, nonce)), v, r, s);
+        authorizationState[from][nonce] = true;
+        emit AuthorizationUsed(from, nonce);
+        if (!move(from, to, value)) revert TransferRefused();
+    }
+
+    function receiveWithAuthorization(
+        address from,
+        address to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        bytes calldata signature
+    ) external {
+        if (to != msg.sender) revert CallerNotPayee();
+        if (block.timestamp <= validAfter || block.timestamp >= validBefore) revert AuthorizationNotValid();
+        if (authorizationState[from][nonce]) revert AuthorizationAlreadyUsed();
+        if (signature.length != 65) revert InvalidSignature();
+        signedBy(from, keccak256(abi.encode(RECEIVE_WITH_AUTHORIZATION, from, to, value, validAfter, validBefore, nonce)), uint8(signature[64]), bytes32(signature[0:32]), bytes32(signature[32:64]));
         authorizationState[from][nonce] = true;
         emit AuthorizationUsed(from, nonce);
         if (!move(from, to, value)) revert TransferRefused();

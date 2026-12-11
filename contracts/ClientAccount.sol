@@ -12,7 +12,8 @@ interface IClientAccount {
     event Closed(bytes32 indexed budgetKey, address indexed customer);
     event ContractorChanged(address indexed previous, address indexed next);
 
-    function fund(bytes32 budgetKey, uint64 amount, uint64 periodEnd) external;
+    function fundWithAuthorization(address customer, bytes32 budgetKey, uint64 amount, uint64 periodEnd, uint256 validAfter, uint256 validBefore, bytes calldata signature) external;
+    function fundingNonce(bytes32 budgetKey, uint64 periodEnd) external view returns (bytes32);
     function commit(address customer, bytes32 budgetKey, uint32 job, address agent, uint64 fee, uint64 deadline, string calldata description) external;
     function complete(address customer, bytes32 budgetKey, uint32 job, bytes32 reason) external;
     function reject(address customer, bytes32 budgetKey, uint32 job, bytes32 reason) external;
@@ -26,7 +27,7 @@ interface IClientAccount {
 interface IERC20 {
     function approve(address spender, uint256 amount) external returns (bool);
     function transfer(address to, uint256 amount) external returns (bool);
-    function transferFrom(address from, address to, uint256 amount) external returns (bool);
+    function receiveWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, bytes calldata signature) external;
 }
 
 contract ClientAccount is IClientAccount {
@@ -108,8 +109,8 @@ contract ClientAccount is IClientAccount {
         contractor = next;
     }
 
-    function fund(bytes32 budgetKey, uint64 amount, uint64 periodEnd) external {
-        Budget storage b = budgets[msg.sender][budgetKey];
+    function fundWithAuthorization(address customer, bytes32 budgetKey, uint64 amount, uint64 periodEnd, uint256 validAfter, uint256 validBefore, bytes calldata signature) external {
+        Budget storage b = budgets[customer][budgetKey];
         if (b.status != Status.Unfunded) revert AlreadyFunded();
         if (amount == 0) revert ZeroAmount();
         if (periodEnd <= block.timestamp) revert PeriodOver();
@@ -117,8 +118,12 @@ contract ClientAccount is IClientAccount {
         b.periodEnd = periodEnd;
         b.funded = amount;
         b.uncommitted = amount;
-        emit Funded(budgetKey, msg.sender, amount, periodEnd);
-        _call(abi.encodeCall(IERC20.transferFrom, (msg.sender, address(this), amount)));
+        emit Funded(budgetKey, customer, amount, periodEnd);
+        _call(abi.encodeCall(IERC20.receiveWithAuthorization, (customer, address(this), amount, validAfter, validBefore, fundingNonce(budgetKey, periodEnd), signature)));
+    }
+
+    function fundingNonce(bytes32 budgetKey, uint64 periodEnd) public view returns (bytes32) {
+        return keccak256(abi.encode(address(this), budgetKey, periodEnd));
     }
 
     function commit(address customer, bytes32 budgetKey, uint32 job, address agent, uint64 fee, uint64 deadline, string calldata description) external onlyContractor {
