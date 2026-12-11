@@ -88,6 +88,7 @@ Built with [Vibestack](https://vibestack.fun):
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
 | `deploy/worker.ts` | Cloudflare Worker, and the Durable Object that keeps each budget's log in SQLite and answers through `src/routes.vibe` and the `Budgets` service; built with Vite (`deploy/vite.config.ts`) and deployed through Alchemy (`alchemy.run.ts`) |
 | `deploy/mcp.ts` | `POST /api/mcp`: each route of the spec but `retain` as an MCP tool, plus `submission`, their input schemas generated from the spec's events and its `Submission`; a tool call is sent to its route, so it is answered as that route answers |
+| `deploy/oauth.ts` | Signs MCP clients in with GitHub over OAuth 2.1 (`@cloudflare/workers-oauth-provider`): the authorization server under `/api/oauth/*` and its discovery documents, the consent page at `/api/oauth/authorize` for whoever is signed in to the site, and the resource server in front of `/api/mcp`, which takes its tokens or a role's bearer token; grants live in the KV namespace `OAUTH_KV` |
 | `deploy/retainer.ts` | The retainer over x402, through the facilitator at `FACILITATOR_URL` |
 | `deploy/sender.ts` | The operator's one nonce lane: signs each transaction once, keeps it, sends it again until it lands, and cancels one that never does |
 | `contracts/Books.sol`, `src/chain/books.vibe` | Writes each event a budget accepted to the books contract, from the budget's outbox |

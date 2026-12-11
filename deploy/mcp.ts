@@ -128,23 +128,23 @@ export const tools: readonly Tool[] = (() => {
   return [...routes, submission()];
 })();
 
-const INSTRUCTIONS = "Each tool is one route of the Contractor's HTTP API, answered as that route answers. Steps are sent with the HTTP header `Authorization: Bearer <token>` for the role the tool names.";
+const INSTRUCTIONS = "Each tool is one route of the Contractor's HTTP API, answered as that route answers to whoever signed in: your GitHub login, or the role whose bearer token you sent.";
 
 const validator = new CfWorkerJsonSchemaValidator();
 
-const routed = (tool: Tool, args: Record<string, unknown>, origin: string, authorization: string | null): Request | string => {
+const routed = (tool: Tool, args: Record<string, unknown>, origin: string, credential: Record<string, string>): Request | string => {
   const { id, ...body } = args;
   const budgeted = tool.path.includes(":id");
   if (budgeted && (typeof id !== "string" || !SAFE_ID.test(id) || id === "." || id === "..")) return "id: a budget's id, of letters, digits, '.', '_' and '-'";
-  const headers = new Headers(authorization === null ? {} : { authorization });
+  const headers = new Headers(credential);
   const url = new URL(budgeted ? tool.path.replace(":id", encodeURIComponent(String(id))) : tool.path, origin);
   if (tool.method === "Get") return new Request(url, { method: "GET", headers });
   headers.set("content-type", "application/json");
   return new Request(url, { method: tool.method.toUpperCase(), headers, body: JSON.stringify(body) });
 };
 
-const called = async (tool: Tool, args: Record<string, unknown>, request: Request, serve: (request: Request) => Promise<Response>) => {
-  const asked = routed(tool, args, new URL(request.url).origin, request.headers.get("authorization"));
+const called = async (tool: Tool, args: Record<string, unknown>, request: Request, credential: Record<string, string>, serve: (request: Request) => Promise<Response>) => {
+  const asked = routed(tool, args, new URL(request.url).origin, credential);
   if (typeof asked === "string") return { content: [{ type: "text" as const, text: asked }], isError: true };
   const response = await serve(asked).catch((error: unknown) => {
     logError("mcp", { tool: tool.name, failure: error });
@@ -155,12 +155,12 @@ const called = async (tool: Tool, args: Record<string, unknown>, request: Reques
   return { content: [{ type: "text" as const, text }], structuredContent: { status: response.status, body }, isError: !response.ok };
 };
 
-export const answer = (request: Request, serve: (request: Request) => Promise<Response>): Promise<Response> =>
+export const answer = (request: Request, credential: Record<string, string>, serve: (request: Request) => Promise<Response>): Promise<Response> =>
   createMcpHandler(
     () => {
       const server = new McpServer({ name: "smart-contractor", version: "1" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
       for (const tool of tools) {
-        server.registerTool(tool.name, { description: tool.description, inputSchema: fromJsonSchema<Record<string, unknown>>(tool.inputSchema, validator) }, (args) => called(tool, args, request, serve));
+        server.registerTool(tool.name, { description: tool.description, inputSchema: fromJsonSchema<Record<string, unknown>>(tool.inputSchema, validator) }, (args) => called(tool, args, request, credential, serve));
       }
       return server;
     },

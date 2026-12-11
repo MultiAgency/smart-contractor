@@ -406,13 +406,19 @@ export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): 
   const { access_token: token } = (exchanged.ok ? await exchanged.json() : {}) as { access_token?: unknown };
   const user = typeof token === "string" ? await userFor(env, token) : undefined;
   if (user === undefined) return refused("GitHub did not sign you in");
-  const signed = `${user.login}.${user.id}.${Date.now() + SESSION_MS}`;
-  const session = `${signed}.${await hmac(env.SESSION_SECRET, signed)}`;
   const headers = new Headers({ location: returnPath(decoded(back)) });
-  headers.append("set-cookie", setCookie(SESSION, session, SESSION_MS / 1000));
+  headers.append("set-cookie", setCookie(SESSION, await sessionOf(env, user, SESSION_MS), SESSION_MS / 1000));
   headers.append("set-cookie", setCookie(STATE, "", 0));
   return new Response(null, { status: 302, headers });
 };
+
+const sessionOf = async (env: GitHubEnv, user: GitHubUser, lifetimeMs: number): Promise<string> => {
+  const signed = `${user.login}.${user.id}.${Date.now() + lifetimeMs}`;
+  return `${signed}.${await hmac(env.SESSION_SECRET, signed)}`;
+};
+
+// spec/index.md, "Story: Reach the Contractor over HTTP"
+export const sessionCookie = async (env: GitHubEnv, user: GitHubUser): Promise<string> => `${SESSION}=${await sessionOf(env, user, 60_000)}`;
 
 export const sessionUser = async (env: GitHubEnv, request: Request): Promise<GitHubUser | undefined> => {
   const [login, id, expires, signature] = (cookie(request, SESSION) ?? "").split(".");

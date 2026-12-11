@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, verify } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -16,7 +16,6 @@ import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, NonceMa
 import { createWalletClient, http, publicActions } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -25,8 +24,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
-import Stack from "../alchemy.run.ts";
+import { resolveStage } from "vibestack/alchemy";
+import Stack, { kvProviders } from "../alchemy.run.ts";
 import { installationToken } from "./github.ts";
 import { type Budget, grace, jobAt } from "../gen/index.ts";
 import type { Message } from "../src/chain/books.vibe";
@@ -669,7 +668,7 @@ const paidIn = ({ wallet, nonce }: { readonly wallet: Person; readonly nonce: st
   });
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
-const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
+const providers = await kvProviders(import.meta.url);
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers,
@@ -694,6 +693,37 @@ const signIn = async (base: string, login: string): Promise<string> => {
   const cookie = (headers: Headers, name: string) => headers.getSetCookie().map((line) => line.split(";")[0]).find((pair) => pair.startsWith(`${name}=`)) ?? "";
   const done = await fetch(`${base}/api/github/callback?code=code-${login}&state=${state}`, { redirect: "manual", headers: { cookie: cookie(started.headers, "sc_oauth") } });
   return cookie(done.headers, "sc_session");
+};
+
+// spec/index.md, "Story: Reach the Contractor over HTTP"
+const mcpSignIn = async (base: string, login: string, decision: "approve" | "deny") => {
+  const session = await signIn(base, login);
+  const redirect = "http://127.0.0.1:9/callback";
+  const registered = await fetch(`${base}/api/oauth/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: "Test <client>", redirect_uris: [redirect], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }),
+  });
+  const { client_id: client } = (await registered.json()) as { client_id: string };
+  const verifier = randomBytes(32).toString("base64url");
+  const asked = new URL(`${base}/api/oauth/authorize`);
+  const query = { response_type: "code", client_id: client, redirect_uri: redirect, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", state: "s1", scope: "contractor", resource: `${base}/api/mcp` };
+  for (const [name, value] of Object.entries(query)) asked.searchParams.set(name, value);
+  const signedOut = await fetch(asked, { redirect: "manual" });
+  const page = await fetch(asked, { redirect: "manual", headers: { cookie: session } });
+  const html = await page.text();
+  const consent = page.headers.getSetCookie().map((line) => line.split(";")[0]).join("; ");
+  const handle = present(/name="handle" value="([^"]+)"/.exec(html)?.[1], "the consent form's handle");
+  const answered = await fetch(asked, { method: "POST", redirect: "manual", headers: { cookie: `${session}; ${consent}`, origin: base, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ handle, decision }) });
+  const back = new URL(answered.headers.get("location") ?? redirect);
+  const code = back.searchParams.get("code");
+  const exchanged = code === null ? undefined : await fetch(`${base}/api/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id: client, code_verifier: verifier, resource: `${base}/api/mcp` }),
+  });
+  const token = exchanged === undefined ? undefined : ((await exchanged.json()) as { access_token?: string }).access_token;
+  return { signedOut: { status: signedOut.status, location: signedOut.headers.get("location") }, page: { status: page.status, html }, back: { origin: back.origin, error: back.searchParams.get("error"), state: back.searchParams.get("state") }, token };
 };
 
 const linkAs = (base: string, login: string, wallet: Person) =>
@@ -2433,6 +2463,7 @@ test(
     const base = url.replace(/\/$/, "");
     const id = `acme-mcp-${Date.now()}`;
     const customer = { authorization: `Bearer ${Redacted.value(bearerTokens.Customer)}` };
+    const agent = { authorization: `Bearer ${Redacted.value(bearerTokens.Agent)}` };
     interface Answered {
       readonly result: {
         readonly tools: readonly { readonly name: string; readonly inputSchema: { readonly properties: Record<string, unknown>; readonly required: string[] } }[];
@@ -2443,7 +2474,7 @@ test(
       readonly error?: { readonly code: number };
     }
     const rpc = (method: string, params: unknown, headers: Record<string, string> = {}) =>
-      HttpClient.post(`${base}/api/mcp`, { body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id: 1, method, params }), headers: { accept: "application/json, text/event-stream", ...headers } }).pipe(
+      HttpClient.post(`${base}/api/mcp`, { body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id: 1, method, params }), headers: { accept: "application/json, text/event-stream", ...agent, ...headers } }).pipe(
         Effect.flatMap((response) => Effect.map(response.text, (text) => ({ status: response.status, body: JSON.parse(text.startsWith("event:") ? present(/^data: (.*)$/m.exec(text)?.[1], "the event's data") : text) as Answered }))),
       );
     const call = (name: string, args: unknown, headers: Record<string, string> = {}) =>
@@ -2461,7 +2492,7 @@ test(
     const submissionTool = present(listed.find(({ name }) => name === "submission"), "the submission tool");
     expect([...submissionTool.inputSchema.required].sort()).toEqual(["id", "job", "pullRequest"]);
     expect(Object.keys(submissionTool.inputSchema.properties).sort()).toEqual(["id", "job", "pullRequest", "signature"]);
-    const jobsHttp = yield* HttpClient.get(`${base}/api/github/jobs`).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    const jobsHttp = yield* HttpClient.get(`${base}/api/github/jobs`, { headers: agent }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
     expect((yield* call("jobs", {})).structuredContent).toEqual(jobsHttp);
     const commit = present(listed.find(({ name }) => name === "commit"), "the commit tool");
     expect(Object.keys(commit.inputSchema.properties).sort()).toEqual(["agent", "deadline", "fee", "id", "job", "kind"]);
@@ -2480,7 +2511,16 @@ test(
     const read = yield* call("read", { id }, contractor);
     expect(read).toMatchObject({ isError: false, structuredContent: { status: 200, body: (yield* httpRead(id, contractor)).body } });
     expect(read.structuredContent.body).toMatchObject({ id, key: expect.stringMatching(/^[0-9a-f]{64}$/), budget: { status: "Unfunded" }, log: [] });
-    expect(yield* call("read", { id })).toMatchObject({ structuredContent: { status: 401, body: (yield* httpRead(id)).body } });
+    const routeAnswer = (read: { readonly status: number; readonly body: unknown }) => ({ status: read.status, body: read.body });
+    expect((yield* call("read", { id })).structuredContent).toEqual(routeAnswer(yield* httpRead(id, agent)));
+    const unsigned = (headers: Record<string, string>) =>
+      Effect.promise(async () => {
+        const answered = await fetch(`${base}/api/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+        return { status: answered.status, challenge: answered.headers.get("www-authenticate") ?? "" };
+      });
+    for (const headers of [{}, { authorization: "Bearer forged" }] as Record<string, string>[]) expect(yield* unsigned(headers)).toEqual({ status: 401, challenge: expect.stringContaining(`resource_metadata="${base}/.well-known/oauth-protected-resource/api/mcp"`) });
+    const metadata = yield* Effect.promise(async () => (await fetch(`${base}/.well-known/oauth-protected-resource/api/mcp`)).json());
+    expect(metadata).toMatchObject({ resource: `${base}/api/mcp`, authorization_servers: [base], scopes_supported: ["contractor"] });
 
     // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
     const stamp = Date.now();
@@ -2542,7 +2582,7 @@ test(
     const anotherAgent = { authorization: `Bearer ${Redacted.value(bearerTokens.Agent)}` };
     expect(yield* postAs(hidden, "/submission", submitJob, anotherAgent)).toEqual(yield* postAs(hidden, "/submission", submitJob));
 
-    for (const [args, headers] of [[{ job: 1 }, {}], [{ job: 1 }, { authorization: "Bearer forged" }], [{ job: 1 }, customer]] as const) {
+    for (const [args, headers] of [[{ job: 1 }, agent], [{ job: 1 }, customer]] as const) {
       const answered = yield* call("merge", { id, ...args }, headers);
       expect(answered.structuredContent).toEqual(yield* http("merge", args, headers));
       expect(answered.isError).toBe(true);
@@ -2552,6 +2592,14 @@ test(
     const wrongSender = yield* call("commit", { id, job: 1, kind: "Starter", fee: 50, agent: "agent", deadline: 7 }, customer);
     expect(wrongSender).toMatchObject({ isError: true, structuredContent: { status: 403, body: { ok: false, error: "/api/budgets/:id/commit is sent as Contractor" } } });
     for (const unsafe of ["..", "a/b", ""]) expect(yield* refusedArguments({ id: unsafe, job: 1 })).toMatchObject({ isError: true, structuredContent: undefined });
+
+    const denied = yield* Effect.promise(() => mcpSignIn(base, "acme-owner", "deny"));
+    expect(denied).toMatchObject({ signedOut: { status: 302, location: expect.stringMatching(/^\/api\/github\/login\?return=%2Fapi%2Foauth%2Fauthorize%3F/) }, page: { status: 200 }, back: { origin: "http://127.0.0.1:9", error: "access_denied", state: "s1" }, token: undefined });
+    expect(denied.page.html).toContain("Allow Test &#60;client&#62; to act as @acme-owner?");
+    const approved = yield* Effect.promise(() => mcpSignIn(base, "acme-owner", "approve"));
+    const asOwner = { authorization: `Bearer ${present(approved.token, "the owner's MCP token")}` };
+    expect(yield* call("read", { id: hidden }, asOwner)).toMatchObject({ isError: false, structuredContent: { status: 200, body: (yield* httpRead(hidden, owner)).body } });
+    expect(yield* call("read", { id: hidden }, { authorization: `Bearer ${present((yield* Effect.promise(() => mcpSignIn(base, "eve-agent", "approve"))).token, "a stranger's MCP token")}` })).toMatchObject({ isError: true, structuredContent: routeAnswer(yield* httpRead(hidden, eve)) });
 
     expect((yield* rpc("tools/call", { name: "retain", arguments: { id } })).body.error).toMatchObject({ code: -32602 });
     expect((yield* rpc("resources/list", {})).body.error).toMatchObject({ code: -32601 });
