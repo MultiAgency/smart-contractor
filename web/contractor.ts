@@ -86,7 +86,13 @@ export async function fundBudget(wallet: Wallet, id: string, repository: string,
   if (refused !== undefined) throw new Error(`Refusing to sign: ${refused}`);
   let funded = "";
   for (const call of calls) {
-    funded = await executeCall(wallet, call).catch(async (error: unknown) => (await fundedOnChain(wallet.account, id).catch(() => undefined)) ?? Promise.reject(error));
+    try {
+      funded = await executeCall(wallet, call);
+    } catch (error) {
+      const landed = await fundedOnChain(wallet.account, id).catch(() => undefined);
+      if (landed === undefined) throw error;
+      funded = landed;
+    }
     onSigned(call, funded);
   }
   return funded;
