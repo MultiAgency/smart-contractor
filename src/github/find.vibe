@@ -1,7 +1,7 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "An open issue someone is assigned to is not found"
 import { type Candidate, type Job, isNew, unassigned } from "../../gen/work.effect.vibe"
 import semver from "semver"
-import { type Advised, type Advisory, type Issue, type Published, type Release, type Slug, type Snapshot, advisoriesOf, publishedVersions, readRepository, within } from "./github.vibe"
+import { type Advised, type Advisory, type Issue, type Published, type Release, type Slug, type Snapshot, advisoriesOf, publishedActions, publishedVersions, readRepository, within } from "./github.vibe"
 
 export interface Found extends Candidate {
   readonly title: string
@@ -126,6 +126,36 @@ function blockedWarning(name: string, version: string, found: readonly Blocker[]
   return `Not proposing ${name} ${version}: ${asks.join("; ")}.`
 }
 
+export interface ActionUse { readonly action: string; readonly ref: string; readonly major: number; readonly path: string }
+
+const usesLine = /^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?([^\s"'#]+)/gm
+const versionTag = /^v?(\d+)(?:\.\d+){0,2}$/
+
+export function actionsUsed(snapshot: Snapshot): ActionUse[] {
+  return snapshot.workflows.flatMap((workflow) => [...workflow.text.matchAll(usesLine)].flatMap((match) => {
+    const step = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)(?:\/[^@]*)?@(v\d+(?:\.\d+){0,2})$/.exec(match[1])
+    return step === null ? [] : [{ action: step[1].toLowerCase(), ref: step[2], major: Number(step[2].slice(1).split(".")[0]), path: workflow.path }]
+  }))
+}
+
+function outdatedActions(snapshot: Snapshot, actions: ReadonlyMap<string, string>): Found[] {
+  const uses = actionsUsed(snapshot)
+  return [...new Set(uses.map((use) => use.action))].flatMap((action) => {
+    const latest = actions.get(action)
+    const newest = latest === undefined ? null : versionTag.exec(latest)
+    if (latest === undefined || newest === null) return []
+    const behind = uses.filter((use) => use.action === action && use.major < Number(newest[1]))
+    if (behind.length === 0) return []
+    const pins = [...new Set(behind.map((use) => use.path))].map((path) => `https://github.com/${snapshot.slug}/blob/${snapshot.branch}/${path} pins ${action} at ${[...new Set(behind.filter((use) => use.path === path).map((use) => use.ref))].join(", ")}`)
+    return [{
+      source: "OutdatedAction",
+      link: `https://github.com/${action}`,
+      title: `Upgrade ${action} to ${latest}`,
+      detail: `${pins.join("; ")}; the latest release is ${latest}.`,
+    }]
+  })
+}
+
 export interface Steer { readonly labels: readonly string[] }
 
 const severities = ["critical", "high", "medium", "low"]
@@ -141,7 +171,7 @@ function patchedReleases(installed: string, advised: Advised): Release[] {
     .sort((a, b) => semver.compare(a.version, b.version))
 }
 
-export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Published>, advised: ReadonlyMap<string, Advised>, steer: Steer, unread: number): { candidates: Found[]; warnings: string[] } {
+export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Published>, advised: ReadonlyMap<string, Advised>, actions: ReadonlyMap<string, string>, steer: Steer, unread: number): { candidates: Found[]; warnings: string[] } {
   const repo = `https://github.com/${snapshot.slug}`
   const failing: Found[] = snapshot.runs.filter((run) => run.failed).map((run) => ({
     source: "FailingRun",
@@ -197,6 +227,7 @@ export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Publ
     ...issues.filter((found) => isNew(found, everPosted)),
     ...fixes.filter((found) => isNew(found, stillPosted)),
     ...outdated.filter((found) => isNew(found, stillPosted)),
+    ...outdatedActions(snapshot, actions).filter((found) => isNew(found, stillPosted)),
   ]
   return { candidates, warnings }
 }
@@ -208,11 +239,21 @@ export function dependenciesRead(snapshot: Snapshot, most: number | undefined): 
   return { read, unread, warnings: unread > 0 ? [`Showing work from the first ${read.length} of ${named.length} dependencies.`] : [] }
 }
 
+const previewActions = 5
+
+export function actionsRead(snapshot: Snapshot, most: number | undefined): { read: string[]; warnings: string[] } {
+  const named = [...new Set(actionsUsed(snapshot).map((use) => use.action))]
+  const read = most === undefined ? named : named.slice(0, Math.min(most, previewActions))
+  return { read, warnings: read.length < named.length ? [`Showing outdated actions from the first ${read.length} of ${named.length} actions.`] : [] }
+}
+
 export effect function found(slug: Slug, labels: readonly string[], contractors: readonly string[], most: number | undefined) {
   const snapshot = try readRepository(slug, contractors)
   const named = dependenciesRead(snapshot, most)
   const published = try publishedVersions(named.read)
   const advisories = try advisoriesOf(published)
-  const work = findWork(snapshot, published, advisories.advised, { labels }, named.unread)
-  return { snapshot, candidates: work.candidates, warnings: [...snapshot.warnings, ...named.warnings, ...advisories.warnings, ...work.warnings] }
+  const used = actionsRead(snapshot, most)
+  const actions = try publishedActions(used.read)
+  const work = findWork(snapshot, published, advisories.advised, actions.latest, { labels }, named.unread)
+  return { snapshot, candidates: work.candidates, warnings: [...snapshot.warnings, ...named.warnings, ...advisories.warnings, ...used.warnings, ...actions.warnings, ...work.warnings] }
 }
