@@ -30,6 +30,7 @@ export const config = {
   booksAddress: address(env.VITE_BOOKS_ADDRESS),
   multiAgencyAccount: address(env.VITE_MULTIAGENCY_ACCOUNT),
   contractorLogin: import.meta.env.VITE_CONTRACTOR_LOGIN ?? "",
+  privyAppId: env.VITE_PRIVY_APP_ID ?? "",
   retainer: { usdc: 8, per: "week" },
   githubApp: { name: "General Contractor", install: "https://github.com/apps/general-contractor/installations/new" },
   usdcDecimals: 6,

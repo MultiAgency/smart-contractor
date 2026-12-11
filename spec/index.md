@@ -195,6 +195,10 @@ pure def lawAnAdminOfAnInstalledRepositoryIsPreviewed(signedIn: bool, admin: boo
 > As a customer, I want to pay MultiAgency its retainer for the period, so
 > that it keeps working on my repository.
 
+A customer pays from a wallet of their own: one they connect, or one made for
+them when they sign in to Privy with GitHub. Either is theirs alone: the
+Contractor holds no key, login or session that signs for a customer.
+
 ### A new budget is unfunded, with no customer, no money and no jobs, on day nothing
 
 ```quint

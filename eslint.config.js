@@ -16,7 +16,7 @@ export default vibestackConfig({
   own: ["src/**", "web/**", "test/**", "deploy/**", "packages/**"],
   uiPackage: "web/ui",
   scheduled: {
-    "deploy/retainer.ts": 1, "web/alive.tsx": 4, "web/app.tsx": 4, "web/books.ts": 2, "web/github.ts": 2,
+    "deploy/retainer.ts": 1, "web/alive.tsx": 4, "web/app.tsx": 3, "web/books.ts": 2, "web/github.ts": 2,
     "web/public.tsx": 2, "web/setup.tsx": 7, "web/ui.tsx": 2, "web/work.tsx": 4,
   },
   extra: [

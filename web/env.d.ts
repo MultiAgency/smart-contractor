@@ -11,12 +11,9 @@ interface ImportMetaEnv {
   readonly VITE_BOOKS_ADDRESS?: string;
   readonly VITE_MULTIAGENCY_ACCOUNT?: string;
   readonly VITE_CONTRACTOR_LOGIN?: string;
+  readonly VITE_PRIVY_APP_ID?: string;
 }
 
 interface Eip1193 {
   request(args: { readonly method: string; readonly params?: readonly unknown[] }): Promise<unknown>;
-}
-
-interface Window {
-  readonly ethereum?: Eip1193;
 }

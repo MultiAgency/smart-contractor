@@ -3,15 +3,15 @@ import { type Books, type Sent, cents, describe, prefetchBooks, useBooks } from 
 import { config, explorer } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
 import { type Issue, openJobIssues, prefetch, repositoryIssues, stage, useRead } from "./github.ts";
-import type { Wallet } from "./wallet.ts";
+import { useWallet } from "./wallets.ts";
+import { WalletProvider } from "./wallet-provider.tsx";
 import { CountMoney, CountNumber, Icon, type IconName, LiveDot, Scene, type SceneName } from "./alive.tsx";
 import { usePath } from "./navigation.ts";
 import { Link } from "./router.tsx";
 import { BudgetView, RepositoryJobsView } from "./public.tsx";
 import { Setup } from "./setup.tsx";
 import { AccountContext, useAccount } from "./account.ts";
-import { errorText } from "./errors.ts";
-import { Logo, Money, type StepState } from "./ui.tsx";
+import { Logo, Money } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
 import { CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable } from "./work.tsx";
 import { agentColumn, checkColumn, rewardColumn, statusColumn, updatedColumn } from "./columns.tsx";
@@ -20,38 +20,11 @@ import { byUrgency, workOf } from "./work-items.ts";
 
 function AccountProvider({ children }: { readonly children: ReactNode }) {
   const [repository, setRepository] = useState(() => sessionStorage.getItem("checkout.repository") ?? "");
-  const [wallet, setWallet] = useState<Wallet>();
-  const [connecting, setConnecting] = useState<StepState>({ kind: "ready" });
+  const { wallet, connecting, connect } = useWallet();
 
   useEffect(() => {
     sessionStorage.setItem("checkout.repository", repository);
   }, [repository]);
-
-  useEffect(() => {
-    let live = true;
-    import("./wallet.ts")
-      .then(({ restoreWallet }) => restoreWallet())
-      .then((restored) => {
-        if (!live || restored === undefined) return;
-        setWallet((current) => current ?? restored);
-        setConnecting({ kind: "done", transactions: [] });
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const connect = async () => {
-    setConnecting({ kind: "busy", doing: "Waiting for your wallet" });
-    try {
-      const { connectWallet } = await import("./wallet.ts");
-      setWallet(await connectWallet());
-      setConnecting({ kind: "done", transactions: [] });
-    } catch (error) {
-      setConnecting({ kind: "failed", error: errorText(error), transactions: [] });
-    }
-  };
 
   return <AccountContext value={{ repository, setRepository, repo: parseRepository(repository), wallet, connecting, connect }}>{children}</AccountContext>;
 }
@@ -500,8 +473,10 @@ export function App() {
   const pathname = path.split("?")[0].replace(/\/$/, "") || "/";
   const page = appRoutes[pathname];
   return (
-    <AccountProvider>
-      <AppShell pathname={pathname}>{page === undefined ? <Empty scene="inbox" title="No such page" hint="This part of the app doesn't exist." action={<Link to="/app" className="action px-4 py-2">Back to overview</Link>} /> : page()}</AppShell>
-    </AccountProvider>
+    <WalletProvider>
+      <AccountProvider>
+        <AppShell pathname={pathname}>{page === undefined ? <Empty scene="inbox" title="No such page" hint="This part of the app doesn't exist." action={<Link to="/app" className="action px-4 py-2">Back to overview</Link>} /> : page()}</AppShell>
+      </AccountProvider>
+    </WalletProvider>
   );
 }
