@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -1300,85 +1300,53 @@ test(
   }),
 );
 
-const storeAt = (file: string) => new DatabaseSync(file, { timeout: 5_000 });
+const storeOf = (className: string, name: string) => {
+  const local = path.resolve(import.meta.dirname, "../.alchemy/local");
+  const files = readdirSync(local)
+    .filter((dir) => dir.endsWith(`-${className}`) && statSync(path.join(local, dir)).birthtimeMs >= performance.timeOrigin)
+    .map((dir) => {
+      const key = createHash("sha256").update(dir).digest();
+      const id = createHmac("sha256", key).update(name).digest().subarray(0, 16);
+      return path.join(local, dir, `${Buffer.concat([id, createHmac("sha256", key).update(id).digest().subarray(0, 16)]).toString("hex")}.sqlite`);
+    })
+    .filter((file) => existsSync(file));
+  expect(files).toHaveLength(1);
+  return new DatabaseSync(files[0] as string, { timeout: 5_000 });
+};
 
-const rewriteAccountPeriod = (id: string, transaction: string, statement: string) =>
+const inStore = (className: string, name: string, edit: (db: DatabaseSync) => void) =>
   Effect.sync(() => {
-    const local = path.resolve(import.meta.dirname, "../.alchemy/local");
-    const files = readdirSync(local, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name.endsWith("-BudgetLedgerDO"))
-      .flatMap((dir) =>
-        readdirSync(path.join(local, dir.name))
-          .filter((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite")
-          .map((name) => path.join(local, dir.name, name)),
-      );
-    const forgotten = files.filter((file) => {
-      const db = storeAt(file);
-      try {
-        const funded =
-          db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'fundings'").get() !== undefined &&
-          db.prepare("SELECT 1 FROM fundings WHERE transaction_id = ? AND instr(answer, ?) > 0").get(transaction, JSON.stringify({ id }).slice(1, -1)) !== undefined;
-        if (funded) db.exec(statement);
-        return funded;
-      } finally {
-        db.close();
-      }
-    });
-    expect(forgotten).toHaveLength(1);
+    const db = storeOf(className, name);
+    try {
+      edit(db);
+    } finally {
+      db.close();
+    }
   });
 
-const forgetBoard = (slug: string) =>
-  Effect.sync(() => {
-    const local = path.resolve(import.meta.dirname, "../.alchemy/local");
-    const files = readdirSync(local, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name.endsWith("-BudgetLedgerDO"))
-      .flatMap((dir) =>
-        readdirSync(path.join(local, dir.name))
-          .filter((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite")
-          .map((name) => path.join(local, dir.name, name)),
-      );
-    const forgotten = files.filter((file) => {
-      const db = storeAt(file);
-      try {
-        const kept = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'board'").get() !== undefined && db.prepare("SELECT 1 FROM board WHERE slug = ?").get(slug) !== undefined;
-        if (kept) db.exec("UPDATE board SET url = NULL, retry_ms = NULL; UPDATE board_cards SET placed = NULL");
-        return kept;
-      } finally {
-        db.close();
-      }
-    });
-    expect(forgotten).toHaveLength(1);
+const rewriteAccountPeriod = (id: string, transaction: string, statement: string) =>
+  inStore("BudgetLedgerDO", id, (db) => {
+    expect(db.prepare("SELECT 1 FROM fundings WHERE transaction_id = ?").get(transaction)).toBeDefined();
+    db.exec(statement);
+  });
+
+const forgetBoard = (id: string) =>
+  inStore("BudgetLedgerDO", id, (db) => {
+    expect(db.prepare("SELECT 1 FROM board").get()).toBeDefined();
+    db.exec("UPDATE board SET url = NULL, retry_ms = NULL; UPDATE board_cards SET placed = NULL");
   });
 
 const awaitWithoutMerge = (row: { budget: string; job: number; repository: number; sha: string; installation: number; slug: string }) =>
-  Effect.sync(() => {
-    const local = path.resolve(import.meta.dirname, "../.alchemy/local");
-    const files = readdirSync(local, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name.endsWith("-MergeWatchDO") && statSync(path.join(local, entry.name)).birthtimeMs >= performance.timeOrigin)
-      .flatMap((dir) =>
-        readdirSync(path.join(local, dir.name))
-          .filter((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite")
-          .map((name) => path.join(local, dir.name, name)),
-      );
-    const stored = files.filter((file) => {
-      const db = storeAt(file);
-      try {
-        if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'awaiting'").get() === undefined) return false;
-        db.prepare("INSERT INTO awaiting (budget, job, repository, sha, base, installation, slug, expires, tries, retry_at) VALUES (?, ?, ?, ?, 'main', ?, ?, ?, 0, NULL)").run(
-          row.budget,
-          row.job,
-          row.repository,
-          row.sha,
-          row.installation,
-          row.slug,
-          Date.now() + 60_000,
-        );
-        return true;
-      } finally {
-        db.close();
-      }
-    });
-    expect(stored).toHaveLength(1);
+  inStore("MergeWatchDO", "merges", (db) => {
+    db.prepare("INSERT INTO awaiting (budget, job, repository, sha, base, installation, slug, expires, tries, retry_at) VALUES (?, ?, ?, ?, 'main', ?, ?, ?, 0, NULL)").run(
+      row.budget,
+      row.job,
+      row.repository,
+      row.sha,
+      row.installation,
+      row.slug,
+      Date.now() + 60_000,
+    );
   });
 
 // spec/index.md, "Story: Be told before money stops moving"
@@ -2245,7 +2213,7 @@ test(
     expect(board.options.find((option) => option.name === "Blocked")).toEqual(customersColumn);
 
     const searches = gitHubBoards.searched.filter((title) => title === board.title).length;
-    yield* forgetBoard(repository).pipe(Effect.andThen(call(`/api/budgets/${id}`)), Effect.filterOrFail(({ body }) => body?.board === null, () => new Error("the board is not forgotten yet")), Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 25 }));
+    yield* forgetBoard(id).pipe(Effect.andThen(call(`/api/budgets/${id}`)), Effect.filterOrFail(({ body }) => body?.board === null, () => new Error("the board is not forgotten yet")), Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 25 }));
     expect(yield* opened(10, 10)).toMatchObject({ status: 200, body: { recorded: true } });
     yield* onBoard({ ...finished, [card(10, "build")]: "Proposed" });
     expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ board: board.url });
