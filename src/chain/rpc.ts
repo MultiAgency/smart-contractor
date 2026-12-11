@@ -10,6 +10,13 @@ export interface Log {
   readonly transactionHash: string;
 }
 
+export interface LogFilter {
+  readonly address: string;
+  readonly topics: readonly (string | readonly string[] | null)[];
+  readonly fromBlock: bigint;
+  readonly toBlock: bigint;
+}
+
 export interface Receipt {
   readonly succeeded: boolean;
   readonly block: bigint;
@@ -56,22 +63,32 @@ export const word = (value: bigint): string => value.toString(16).padStart(64, "
 
 const RATE_WAITS_MS = [250, 500, 1000, 2000];
 
+export interface Requests {
+  left: number;
+}
+
+class RequestsSpent extends Error {}
+
 export const rpc = (url: string) => {
   let id = 0;
-  const ask = async (method: string, params: readonly unknown[], waits = RATE_WAITS_MS): Promise<unknown> => {
+  const ask = async (method: string, params: readonly unknown[], requests?: Requests, waits = RATE_WAITS_MS): Promise<unknown> => {
+    if (requests !== undefined) {
+      if (requests.left <= 0) throw new RequestsSpent(method);
+      requests.left -= 1;
+    }
     const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) });
     const answer = response.ok ? ((await response.json()) as { result?: unknown; error?: { code?: number; message?: string } }) : undefined;
     const [wait, ...later] = waits;
     if (wait !== undefined && (response.status === 429 || answer?.error?.code === -32007)) {
       await Effect.runPromise(Effect.sleep(`${wait} millis`));
-      return ask(method, params, later);
+      return ask(method, params, requests, later);
     }
     if (answer === undefined) throw new RpcError(method, undefined, `HTTP ${response.status}`);
     if (answer.error !== undefined) throw new RpcError(method, answer.error.code, answer.error.message ?? "failed");
     return answer.result;
   };
-  const block = async (tag = "latest"): Promise<{ readonly number: string; readonly timestamp: bigint; readonly baseFee: bigint }> => {
-    const found = (await ask("eth_getBlockByNumber", [tag, false])) as { number?: unknown; timestamp?: unknown; baseFeePerGas?: string } | null;
+  const block = async (tag = "latest", requests?: Requests): Promise<{ readonly number: string; readonly timestamp: bigint; readonly baseFee: bigint }> => {
+    const found = (await ask("eth_getBlockByNumber", [tag, false], requests)) as { number?: unknown; timestamp?: unknown; baseFeePerGas?: string } | null;
     const number = quantity(found?.number, "eth_getBlockByNumber");
     return { number: `0x${number.toString(16)}`, timestamp: quantity(found?.timestamp, "eth_getBlockByNumber"), baseFee: quantity(found?.baseFeePerGas ?? "0x0", "eth_getBlockByNumber") };
   };
@@ -81,6 +98,29 @@ export const rpc = (url: string) => {
     if (found === null) return undefined;
     const cost = quantity(found.gasUsed, method) * quantity(found.effectiveGasPrice, method) + quantity(found.l1Fee ?? "0x0", method);
     return { succeeded: found.status === "0x1", block: quantity(found.blockNumber, method), cost, logs: (found.logs ?? []).filter(isLog).map(lower) };
+  };
+  // spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"
+  const logsWithin = async (filter: LogFilter, requests: Requests): Promise<{ readonly logs: readonly Log[]; readonly through: bigint }> => {
+    const windows: { readonly from: bigint; readonly to: bigint }[] = [];
+    for (let from = filter.fromBlock; from <= filter.toBlock; from += LOG_RANGE) windows.push({ from, to: from + LOG_RANGE - 1n < filter.toBlock ? from + LOG_RANGE - 1n : filter.toBlock });
+    const found: (readonly Log[] | undefined)[] = windows.map(() => undefined);
+    let next = 0;
+    const reader = async (): Promise<void> => {
+      for (let index = next++; index < windows.length; index = next++) {
+        const { from, to } = windows[index];
+        try {
+          const each = await ask("eth_getLogs", [{ address: filter.address, topics: filter.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }], requests);
+          found[index] = Array.isArray(each) ? each.filter(isLog).map(lower) : [];
+        } catch (error) {
+          if (error instanceof RequestsSpent) return;
+          throw error;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(LOG_READERS, windows.length) }, reader));
+    const unread = found.indexOf(undefined);
+    const kept = found.slice(0, unread < 0 ? found.length : unread);
+    return { logs: kept.flatMap((each) => each ?? []), through: kept.length === 0 ? filter.fromBlock - 1n : windows[kept.length - 1].to };
   };
   return {
     async call(to: string, data: string, block = "latest"): Promise<string> {
@@ -112,19 +152,9 @@ export const rpc = (url: string) => {
         throw error;
       });
     },
-    async logs(filter: { readonly address: string; readonly topics: readonly (string | readonly string[] | null)[]; readonly fromBlock: bigint; readonly toBlock: bigint }): Promise<readonly Log[]> {
-      const windows: { readonly from: bigint; readonly to: bigint }[] = [];
-      for (let from = filter.fromBlock; from <= filter.toBlock; from += LOG_RANGE) windows.push({ from, to: from + LOG_RANGE - 1n < filter.toBlock ? from + LOG_RANGE - 1n : filter.toBlock });
-      const found: unknown[] = [];
-      let next = 0;
-      const reader = async (): Promise<void> => {
-        for (let index = next++; index < windows.length; index = next++) {
-          const { from, to } = windows[index];
-          found[index] = await ask("eth_getLogs", [{ address: filter.address, topics: filter.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }]);
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(LOG_READERS, windows.length) }, reader));
-      return found.flatMap((each) => (Array.isArray(each) ? each.filter(isLog).map(lower) : []));
+    logsWithin,
+    async logs(filter: LogFilter): Promise<readonly Log[]> {
+      return (await logsWithin(filter, { left: Number.POSITIVE_INFINITY })).logs;
     },
   };
 };

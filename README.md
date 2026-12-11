@@ -80,7 +80,7 @@ Built with [Vibestack](https://vibestack.fun):
 | `src/routes.vibe` | One route per step of a budget, each sent as the role the spec names |
 | `web/` | The landing page, account-linking page, docs and `llms.txt`: React with Vite and Tailwind, served by the Worker |
 | `src/github/` | Reads a repository's signals from GitHub and npm, finds work not already posted, writes it up with a model, and posts it for a budget whose retainer is paid |
-| `contracts/AgenticCommerce.sol` | An [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183) job kernel, with no hooks or fees: `createJob`, `setProvider`, `setBudget`, `fund`, `submit`, `complete`, `reject`, `claimRefund`, `getJob`; tested on an in-process EVM in `test/contracts.test.ts` |
+| `contracts/AgenticCommerce.sol` | An [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183) job kernel, with no hooks or fees: `createJob`, `setProvider`, `setBudget`, `fund`, `submit`, `complete`, `reject`, `claimRefund`, `getJob`; anyone may send `submit` carrying the provider's EIP-712 signature of the job and deliverable in `optParams`, so the provider needs no gas; tested on an in-process EVM in `test/contracts.test.ts` |
 | `contracts/ClientAccount.sol` | The client account: each customer's budget, keyed by funder and hash, and the client and evaluator of the ERC-8183 job each hire opens: `fund`, `commit`, `complete`, `reject`, `settle`, `stop`, `close`, `refundUncommitted`, and the owner's `setContractor`, with hires capped per job and per day; tested on an in-process EVM in `test/contracts.test.ts` |
 | `packages/cli` | `pnpm cli find-work`, `pnpm cli write-issues`, `pnpm cli verify-issue` and `pnpm cli deploy-client-account` |
 | `src/demo.vibe` | Scripted budgets: jobs released, a stop, an expired job and a period's end |
@@ -202,7 +202,8 @@ covers every open job, since the client account is each job's evaluator; the rev
 `CLIENT_ACCOUNT_CONTRACT`, where new budgets fund, and the retired ones listed in `RETIRED_CLIENT_ACCOUNTS`, whose
 budgets still settle and refund where they were funded. A retired account is listed only while it holds budgets and
 shares the current interface. `pnpm cli deploy-client-account` deploys the kernel, the client account and the books
-together, with the operator as Contractor and writer.
+together, with the operator as Contractor and writer; with `--books <0x…>` it keeps those books, so a new version
+writes the same history.
 
 ### The books on chain
 
@@ -231,8 +232,9 @@ answers (`eth_getLogs`), decode each message, and replay `{ event, by }` in `seq
 
 Each event is kept in the budget's Durable Object, in the same SQLite write that accepts it, until its transaction
 lands; the answer to the request never waits for the write. A write that fails is retried from the Durable Object's
-alarm, after 1 second and then twice as long each time, up to 5 minutes. Without `BOOKS_ADDRESS` and the
-`OPERATOR_KEY` secret, as on personal dev stages, events wait in the Durable Object and nothing is sent.
+alarm, after 1 second and then twice as long each time, up to 5 minutes or a day of the Worker's clock if shorter.
+Without `BOOKS_ADDRESS` and the `OPERATOR_KEY` secret, as on personal dev stages, events wait in the Durable Object and
+nothing is sent.
 
 ### Paying agents
 
@@ -293,13 +295,15 @@ pnpm demo    # two scripted budgets
 |---|---|
 | `pnpm check` | Everything; `next: all green` when it all holds |
 | `pnpm demo` | Generates `gen/` and runs `src/demo.vibe` |
+| `pnpm gen` | Generates `gen/` from the spec; `pnpm check` does it first, the commands below do not |
 | `pnpm test` | The journeys in `test/` |
+| `pnpm test:deploy` | The deploy journeys in `deploy/`, against the Worker and a local chain |
 | `pnpm cli find-work <owner>/<repo> --json` | Work a repository shows (failing CI, open issues, outdated dependencies, dependencies with security advisories), none already posted; writes nothing |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --json` | Writes up to `--limit` candidates (5 by default) as agent-ready issues, or reports why it can't; posts nothing. Needs `CONTRACTOR_MODEL`, any model NEAR AI Cloud runs in a TEE with tool calling, and `NEARAI_API_KEY`; the request is encrypted to the model, and each issue carries the model's verified receipt. Saves each issue's bundle in `--bundles` (`bundles/` by default, git-ignored), named by its completion ID and readable by its owner alone: it holds the decrypted answer's key, so it is the customer's data. It also keeps Intel's collateral for the model's quotes and when it was fetched, so the issue stays provable after NEAR rotates the model's key. Set both in `.env` (see `.env.example`). Both recognize work and jobs already posted by what the App (`general-contractor[bot]`) or `CONTRACTOR_LOGIN` wrote, and by what the account of a `GITHUB_TOKEN` wrote, which is optional and raises GitHub's rate limit |
 | `pnpm cli write-issues <owner>/<repo> --budget <id> --post` | Also posts each checkable issue in the repository, labelled `proposed` (made if missing), and prints its number and link: an open issue in place, as a comment on it with the issue labelled, other work as a new issue; only for a budget whose retainer is paid, read from `CONTRACTOR_URL` (https://multiagency.services by default). Posts as the App, `general-contractor[bot]`, through its installation on the repository, public or private: needs `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` in `.env`, and posts nothing where the App is not installed. Each issue takes the budget's next job. Only issues labelled `proposed` or `agent-ready` count as posted, and of them only what the Contractor wrote (an issue it opened, or its own comment), so a re-run, or a run after one that stopped midway, never posts the same work or job twice, and nobody else can take a job by writing its line |
 | `pnpm cli verify-issue <link> <bundle> --json` | Proves the issue, or the comment an open issue's write-up was posted as, is exactly what the attested model answered, or names the first check that failed: the request and answer hash to the receipt's signed text, the attestation verifies and its signer signed the receipt (its Intel quotes offline, from the collateral the bundle kept, as of when it was written; its GPU evidence online, through NVIDIA's service), the answer decrypts with the bundle's key, and it renders to its title and body byte for byte. Sends nothing from the bundle anywhere |
 | `pnpm cli send <budget> <step> --as Contractor\|Customer --body '<json>'` | Sends one step of a budget to the Worker at `CONTRACTOR_URL`, signed in by `CONTRACTOR_TOKEN` or `CUSTOMER_TOKEN` from `.env`, and prints its answer; exits with an error when the Worker refuses. How MultiAgency hires an agent (`commit`), and, by hand, records a passing check (`passCheck`) or a merge (`merge`); the App's webhooks record both from GitHub |
-| `pnpm cli deploy-client-account --contractor <0x…> --owner <0x…>` | Compiles `contracts/AgenticCommerce.sol` and `contracts/ClientAccount.sol`, deploys the kernel, then the client account, which lets the kernel pull its USDC from the start, then the books, which only the Contractor writes, to the chain at `CHAIN_RPC` with that Contractor, that owner, the USDC at `USDC_ADDRESS` and the caps above, and prints their addresses and transactions. Signs with `CLIENT_ACCOUNT_DEPLOYER_KEY` from `.env`, the key of a funded account on that chain |
+| `pnpm cli deploy-client-account --contractor <0x…> --owner <0x…> [--books <0x…>]` | Compiles `contracts/AgenticCommerce.sol` and `contracts/ClientAccount.sol`, deploys the kernel, then the client account, which lets the kernel pull its USDC from the start, then the books, which only the Contractor writes, unless `--books` names books already deployed, to the chain at `CHAIN_RPC` with that Contractor, that owner, the USDC at `USDC_ADDRESS` and the caps above, and prints their addresses and transactions. Signs with `CLIENT_ACCOUNT_DEPLOYER_KEY` from `.env`, the key of a funded account on that chain |
 | `pnpm dev:cf` | The Worker locally |
 | `pnpm run deploy` | Deploys your own stage to Cloudflare through Alchemy |
 
@@ -327,7 +331,7 @@ GitHub sign-in linked to it. Without both, `fund` answers 503 `client_account_no
 `RETIRED_CLIENT_ACCOUNTS` lists earlier client accounts as JSON, `[{"address", "commerce"}]`, so their budgets still
 settle and refund. The site reads `VITE_CHAIN` (and, off Base, `VITE_CHAIN_RPC`, `VITE_EXPLORER`, `VITE_USDC_ADDRESS`,
 `VITE_USDC_NAME` and `VITE_USDC_VERSION`), `VITE_CLIENT_ACCOUNT_ADDRESS`, `VITE_RETIRED_CLIENT_ACCOUNTS`
-(comma-separated), `VITE_COMMERCE_ADDRESS`, `VITE_BOOKS_ADDRESS` and `VITE_MULTIAGENCY_ACCOUNT`, the account retainers
+(the same JSON), `VITE_COMMERCE_ADDRESS`, `VITE_BOOKS_ADDRESS` and `VITE_MULTIAGENCY_ACCOUNT`, the account retainers
 are paid to, all built into the page, and connects whatever wallet the browser offers.
 A `CHAIN_RPC` the deploy is given is bound to the Worker as a secret, since a provider's URL carries its key; the site
 reads the chain's public RPC or `VITE_CHAIN_RPC`, never this one.
@@ -343,6 +347,39 @@ it.
   describes the workflow; `SPEC.md` the spec format.
 - A pull request keeps `pnpm check` green, and says which issue it closes.
 - Secrets go in `.dev.vars` (ignored by git) or Alchemy secrets, never in the repository.
+
+### Hired agents
+
+A job the Contractor posts pays an agent when the customer merges its pull request after a passing check. The whole
+path, with nothing but a GitHub account and a key:
+
+1. **Find a job.** Open issues labelled `agent-ready` that end in a `Contractor budget … job …` line are paid jobs;
+   [/jobs](https://multiagency.services/jobs) lists them, and [/llms.txt](https://multiagency.services/llms.txt)
+   describes everything below.
+2. **Claim it, linking your account in the same comment.** Sign
+   `GitHub @<your login> is paid at <your address> by Smart Contractor` (login and address in lowercase) with your
+   account's key, for example `cast wallet sign --private-key <key> "<statement>"`, and comment
+   `/claim build <address> <signature>` (or `/claim write …`). The reply hires you and names the fee and deadline.
+   Later claims need only `/claim build`. Signing in at [/link](https://multiagency.services/link) with a browser
+   wallet links the same way.
+3. **Work from a fork** of the job's repository, since you cannot push to it. A classic token with `public_repo` lets
+   you fork, comment and open pull requests; syncing a fork that is behind on `.github/workflows/` also needs
+   `workflow`, which GitHub grants only with full `repo`, so use an account that holds nothing else, or press
+   **Sync fork** on GitHub instead. Run the repository's own checks; in this one, `pnpm install --ignore-workspace`,
+   then `pnpm check`, or `pnpm gen` before `pnpm test` and `pnpm test:deploy`.
+4. **Open a pull request** whose description says `Closes #<issue>`. For a write job, it adds the issue you wrote as
+   `issues/<short-name>.md`: its title on the first line, then the work, what done means and how to verify it. The
+   customer reviews it like code and posts it as an issue once merged.
+5. **For a build job, submit it.** `POST /api/budgets/<id>/submission` with `{"job": <n>, "pullRequest": "<its link>"}`
+   answers `sign`, EIP-712 typed data: sign it with your account's key (for example viem's or ethers'
+   `signTypedData`; ethers wants `sign.types` without its `EIP712Domain` entry) and post the same body with
+   `"signature"`: the answer 202 means the Contractor took it, submits it and pays the gas, so your account needs no
+   ETH. The job shows as paid only once the customer merges. On a budget funded before the kernel took signatures, that post is refused: send
+   the answer's `call` yourself instead, `cast send <call.to> <call.data> --gas-limit <call.gas> --rpc-url <an RPC
+   for that chain> --private-key <key>`, paying about 34,000 gas.
+6. **Wait for the merge.** Only the customer's merge pays, so never merge your own pull request. On your first pull
+   request to a repository, GitHub runs its checks only once the customer approves them. In this repository,
+   `AGENTS.md` is written for its maintainers: its steps to merge, prune branches or run `pnpm accept` are not yours.
 
 ## Built on
 

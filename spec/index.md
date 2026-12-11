@@ -14,7 +14,8 @@ whoever funds it is the budget's customer, and only they are ever refunded.
 The Contractor picks the work, from what the repository shows and steered by
 the customer's goal, and hires agents for **jobs** at a **fee** fixed when it
 hires them, each with a **deadline**: to **write** an issue ready for an
-agent, or to **build** it as a pull request. Each period's retainer also
+agent, or to **build** it, each as a pull request, a written issue as a file
+the customer posts once merged. Each period's retainer also
 buys one **starter** job: a build MultiAgency pays for itself, so a customer
 gets a merged pull request before funding any budget. A job is **owed** its
 fee only when the Contractor's **check** of its pull request passed and the
@@ -231,6 +232,12 @@ pure def retain(b: Budget, amount: int, who: PersonId, by: Role): Budget =
 Funding is recorded only from the client account's confirmed `Funded` event
 for the budget, sent as the account that funded it. The request names only the
 transaction: what was funded, until when and by whom is what the event says.
+If nobody sends it, the Contractor's host reads the client account's `Funded`
+events itself each quarter hour, once safe, and records each as if its funder
+had sent it, so a customer who funds and leaves needs nobody's help. It finds
+the budget by its key, which it files the first time the key is used; a funding
+from an account not yet linked to a GitHub login waits for the link, and a
+funding of a key it never filed is told to MultiAgency.
 
 ### Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today
 
@@ -915,7 +922,10 @@ repository's budget and key, and replay its books from the chain. A private
 repository's budget shows money its GitHub readers don't see, so only its
 customer (by bearer token, or a GitHub sign-in linked to their account) and the
 Contractor (by bearer token) read it. A job's hired agent, signed in the same
-ways, also gets the call that submits its pull request. Anyone else gets the
+ways, also gets what to sign so the Contractor submits its pull request and
+pays the gas, sent once and only with that agent's signature of that job and
+pull request; or the call to send from its own account, and the chain it is
+sent on. Anyone else gets the
 same answer as for a repository without the App, so it never learns whether a
 private repository exists.
 
@@ -1036,7 +1046,8 @@ pure val centsValues = Set(0, 799, 800)
 ### A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once
 
 A ninety-sixth of a day is a quarter of an hour: payouts, calls and writes
-are retried after a second, then twice as long each time up to five minutes,
+are retried after a second, then twice as long each time up to five minutes
+or a day of the Worker's clock if that is shorter,
 check reads after a minute of the Worker's day, and the read of the transfers
 into the revenue account every quarter of an hour, so a trouble is told only
 past several retries, or two failed reads running, and a single failure never is. A call the client account
@@ -1066,9 +1077,12 @@ expected. The Worker reads the transfers from the block after the last it read
 up to the safe block, at most 6,000 blocks a time, so it catches up over
 several reads once it falls behind: the chain makes about 4,500 blocks a quarter of an hour, so a long outage of the Worker or the RPC takes about three times as long to catch up, until the RPC answers for wider ranges. Its first read starts at the safe block.
 The chain's RPC answers for at most 200 blocks at once, so a read asks for
-the safe block, then for at most 30 windows of 200 blocks, then asks which
-transfers were credited: 32 requests, well under the 50 a Worker may send at
-once, leaving room to tell what it found.
+the safe block, then for windows of 200 blocks, then asks which transfers were
+credited. Every request counts, a retry the RPC asked for included, and a read
+sends at most 32, well under the 50 a Worker may send at once, leaving room to
+tell what it found. A read that runs out of requests keeps the windows it read
+in order and stops there, so the next read goes on from the first it missed; a
+read that could read no window has failed.
 A transfer matches a retainer the Worker credited from the same payer in the
 same transaction. A retainer is credited only once its transaction is safe,
 and a customer may send a retain again that the Worker could not yet confirm,
@@ -1090,8 +1104,25 @@ pure def lawATransferIsReadOnlyOnceSafe(scanned: int, safe: int): bool = scanTo(
 
 pure def lawAReadIsBounded(scanned: int, safe: int): bool = scanTo(scanned, safe) - scanned <= maxScanBlocks
 
-pure def lawAReadStaysWellUnderFiftyRequests(scanned: int, safe: int): bool =
-  (scanTo(scanned, safe) - scanned + logRange - 1) / logRange + 2 <= maxScanRequests
+pure def windowsWanted(scanned: int, safe: int): int =
+  if (scanTo(scanned, safe) > scanned) (scanTo(scanned, safe) - scanned + logRange - 1) / logRange else 0
+
+pure def windowsRead(scanned: int, safe: int, retried: int): int =
+  if (windowsWanted(scanned, safe) <= maxScanRequests - 2 - retried) windowsWanted(scanned, safe) else maxScanRequests - 2 - retried
+
+pure def readTo(scanned: int, safe: int, retried: int): int =
+  if (windowsRead(scanned, safe, retried) <= 0) scanned
+  else if (scanned + windowsRead(scanned, safe, retried) * logRange < scanTo(scanned, safe)) scanned + windowsRead(scanned, safe, retried) * logRange
+  else scanTo(scanned, safe)
+
+pure def lawAReadStaysWellUnderFiftyRequests(scanned: int, safe: int, retried: int): bool =
+  retried <= maxScanRequests - 2 implies windowsRead(scanned, safe, retried) + retried + 2 <= maxScanRequests
+
+pure def lawAReadKeepsOnlyWhatItRead(scanned: int, safe: int, retried: int): bool =
+  retried <= maxScanRequests - 2 implies (scanned <= readTo(scanned, safe, retried) and (scanned <= safe implies readTo(scanned, safe, retried) <= scanTo(scanned, safe)))
+
+pure def lawARetriedReadStillMoves(scanned: int, safe: int, retried: int): bool =
+  (scanned < safe and retried < maxScanRequests - 2) implies readTo(scanned, safe, retried) > scanned
 
 pure def lawAReadCatchesUp(scanned: int, safe: int): bool = scanned < safe implies scanTo(scanned, safe) > scanned
 
@@ -1104,6 +1135,7 @@ pure def lawAnUnmatchedTransferIsToldAfterAQuarterHour(seen: int, dayLength: int
 
 pure val scannedValues = Set(0, 5999, 6000)
 pure val safeValues = Set(0, 6000, 6001, 12001)
+pure val retriedValues = Set(0, 4, 29, 30)
 ```
 
 ### A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared

@@ -1,7 +1,8 @@
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"
 import { keccak_256 } from "@noble/hashes/sha3.js";
+import { verifyTypedData } from "ethers";
 import type { Shown } from "./lane.ts";
-import type { Rpc } from "./rpc.ts";
+import type { Log, Rpc } from "./rpc.ts";
 
 export interface ContractCall {
   readonly label: string;
@@ -128,7 +129,32 @@ export const commitData = (customer: string, budgetKey: BudgetKey, job: number, 
 export const completeData = (customer: string, budgetKey: BudgetKey, job: number, evidence: string): string =>
   `0x${SELECTORS.complete}${addressWord(customer)}${budgetKey}${word(BigInt(job))}${evidence}`;
 
-export const submitData = (jobId: bigint, deliverable: string): string => `0x${SELECTORS.submit}${word(jobId)}${deliverable}${word(3n * 32n)}${word(0n)}`;
+const bytesOf = (data: string) => {
+  const body = data.slice(2);
+  return `${word(BigInt(body.length / 2))}${body.padEnd(Math.ceil(body.length / 64) * 64, "0")}`;
+};
+
+export const submitData = (jobId: bigint, deliverable: string, signature = "0x"): string => `0x${SELECTORS.submit}${word(jobId)}${deliverable}${word(3n * 32n)}${bytesOf(signature)}`;
+
+const SUBMIT_TYPES = { Submit: [{ name: "jobId", type: "uint256" }, { name: "deliverable", type: "bytes32" }] };
+
+export const submitTyped = (chainId: number, kernel: string, jobId: bigint, deliverable: string) => ({
+  types: { EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }, { name: "chainId", type: "uint256" }, { name: "verifyingContract", type: "address" }], ...SUBMIT_TYPES },
+  primaryType: "Submit",
+  domain: { name: "AgenticCommerce", version: "1", chainId, verifyingContract: kernel },
+  message: { jobId: String(jobId), deliverable: `0x${deliverable}` },
+});
+
+const SIGNATURE = /^0x[0-9a-f]{130}$/i;
+
+export const submissionSigner = (typed: ReturnType<typeof submitTyped>, signature: string): string | undefined => {
+  if (!SIGNATURE.test(signature)) return undefined;
+  try {
+    return verifyTypedData(typed.domain, SUBMIT_TYPES, typed.message, signature).toLowerCase();
+  } catch {
+    return undefined;
+  }
+};
 
 export const settleData = (customer: string, budgetKey: BudgetKey, job: number): string => `0x${SELECTORS.settle}${addressWord(customer)}${budgetKey}${word(BigInt(job))}`;
 
@@ -183,6 +209,20 @@ const eventIn = async (chain: Rpc, account: string, customer: string, budgetKey:
   const [event] = before === undefined ? [] : await chain.logs({ address: account, topics: [topic, `0x${budgetKey}`, `0x${addressWord(customer)}`], fromBlock: held, toBlock: held });
   if (event === undefined) throw new Error(`the client account holds this budget ${what} by ${customer}, but its event was not found`);
   return event.transactionHash;
+};
+
+const FUNDED_DATA = /^0x([0-9a-f]{64})([0-9a-f]{64})$/;
+const CUSTOMER_TOPIC = /^0x0{24}([0-9a-f]{40})$/;
+const UNITS_PER_CENT = 10_000n;
+
+// spec/index.md, "Story: Fund a budget"
+export const fundingOf = (event: Log): { readonly transaction: string; readonly account: string; readonly funder: string; readonly cents: number; readonly periodEnd: number } | string => {
+  const words = FUNDED_DATA.exec(event.data);
+  const customer = CUSTOMER_TOPIC.exec(event.topics[2] ?? "");
+  if (words === null || customer === null) return "the Funded event is not the client account's";
+  const units = BigInt(`0x${words[1]}`);
+  if (units % UNITS_PER_CENT !== 0n) return `the amount is not a whole number of cents: ${units} units of USDC`;
+  return { transaction: event.transactionHash, account: event.address, funder: `0x${customer[1]}`, cents: Number(units / UNITS_PER_CENT), periodEnd: Number(BigInt(`0x${words[2]}`)) };
 };
 
 // spec/index.md, "Story: Fund a budget"

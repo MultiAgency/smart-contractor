@@ -5,7 +5,7 @@ import { PageTitle } from "./app.tsx";
 import { config, explorer } from "./config.ts";
 import { type Repository, type WorkPreview, appInstalled, budgetId, checkoutSignIn, confirming, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
-import { openJobIssues, type Read, stage, useRead } from "./github.ts";
+import { type Read, openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
 import { errorText } from "./errors.ts";
 import { Money, type StepState, type Transaction } from "./ui.tsx";
@@ -244,15 +244,7 @@ export function Setup() {
       const known = (await fundedOnChain(wallet.account, id)) ?? fundedIn;
       if (known !== undefined) signed.push({ label: "Fund the budget", id: known });
       setFunding({ kind: "busy", doing: known === undefined ? "Sign the approval, then the funding, in your wallet" : "Recording the funding" });
-      const transaction =
-        known ??
-        (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })).catch(async (error: unknown) => {
-          setFunding({ kind: "busy", doing: "Checking the chain for the funding" });
-          const landed = await fundedOnChain(wallet.account, id).catch(() => undefined);
-          if (landed === undefined) throw error;
-          if (!signed.some((transaction) => transaction.id === landed)) signed.push({ label: "Fund the budget", id: landed });
-          return landed;
-        }));
+      const transaction = known ?? (await fundBudget(wallet, id, repository, amount, goal, (call, transactionId) => signed.push({ label: call.label, id: transactionId })));
       setFundedFor({ repository, transaction });
       setFunding({ kind: "busy", doing: confirming });
       await recordFunding(id, transaction);

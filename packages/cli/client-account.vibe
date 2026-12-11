@@ -10,8 +10,8 @@ export error BadAddress { flag: string, address: string }
 
 export error NotDeployed { reason: string }
 
-export effect function deployClientAccount(contractor: string, owner: string) {
-  for (const [flag, address] of [["--contractor", contractor], ["--owner", owner]] as const) {
+export effect function deployClientAccount(contractor: string, owner: string, keptBooks: string) {
+  for (const [flag, address] of [["--contractor", contractor], ["--owner", owner], ...(keptBooks === "" ? [] : [["--books", keptBooks] as const])] as const) {
     if (!(try Effect.orDie(Effect.try({ try: () => isAddress(address), catch: (error) => error })))) throw new BadAddress({ flag, address })
   }
   const key = Option.getOrUndefined(try Config.option(Config.Redacted("CLIENT_ACCOUNT_DEPLOYER_KEY")))
@@ -36,7 +36,7 @@ export effect function deployClientAccount(contractor: string, owner: string) {
   })
   const commerce = try deploy("AgenticCommerce", [usdc])
   const account = try deploy("ClientAccount", [usdc, contractor, owner, commerce.address, maxFeePerJob, maxCommitPerDay])
-  const books = try deploy("Books", [contractor, owner])
+  const books = keptBooks === "" ? try deploy("Books", [contractor, owner]) : { address: keptBooks, transaction: "" }
   return {
     commerce: commerce.address,
     clientAccount: account.address,

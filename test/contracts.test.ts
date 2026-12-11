@@ -6,11 +6,14 @@ import { createEVM } from "@ethereumjs/evm";
 import { bytesToHex, createAddressFromString, hexToBytes } from "@ethereumjs/util";
 import { authorizationTypes, isEIP3009Payload } from "@x402/evm";
 import { AbiCoder, Interface, Wallet, getAddress, sha256, toUtf8Bytes, verifyTypedData } from "ethers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { logRange, maxScanBlocks, maxScanRequests } from "../gen/index.ts";
+import { rpc } from "../src/chain/rpc.ts";
 import { compile } from "../src/chain/solidity.ts";
 import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, STOP_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, expiredAtOf, fundingCalls, fundingRefusal, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, stopCall, submitData, weekEnd } from "../src/chain/calls.ts";
 import { LOGGED, budgetPage, replayed, repositoryOfBudget } from "../web/books.ts";
 import { type Sent, replay } from "../src/ledger.ts";
+import { Backoff } from "../src/backoff.ts";
 import type { Event } from "../gen/index.ts";
 import { budgetId, parseRepository } from "../web/contractor.ts";
 import { isBudgetOf } from "../src/github/repository.ts";
@@ -206,6 +209,30 @@ describe('The job kernel follows ERC-8183 (spec/index.md, "Story: Trust the mone
     expect(await w.acp("eve", "claimRefund", 1n)).toEqual(refused("WrongStatus"));
     expect([await w.balance("ben"), await w.balance("commerce")]).toEqual([usdc(50), 0n]);
     expect(await w.onChain(1n)).toMatchObject({ id: 1n, status: Acp.Completed, budget: usdc(50), description: issue });
+  });
+
+  it("takes a submission anyone relays only with the provider's EIP-712 signature of that job and deliverable, once", async () => {
+    const w = await world();
+    const agent = new Wallet(`0x${"22".repeat(32)}`);
+    const signed = (signer: Wallet, jobId: bigint, what: string) =>
+      signer.signTypedData({ name: "AgenticCommerce", version: "1", chainId: 1, verifyingContract: w.commerce }, { Submit: [{ name: "jobId", type: "uint256" }, { name: "deliverable", type: "bytes32" }] }, { jobId, deliverable: what });
+    await w.acp("ana", "createJob", agent.address, people.contractor, w.now + day, issue, zero);
+    await w.acp("ana", "setBudget", 1n, usdc(10), "0x");
+    await w.usdc("ana", "mint", people.ana, usdc(10));
+    await w.usdc("ana", "approve", w.commerce, usdc(10));
+    await w.acp("ana", "fund", 1n, usdc(10), "0x");
+    const good = await signed(agent, 1n, deliverable);
+    const n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+    const high = `0x${good.slice(2, 66)}${(n - BigInt(`0x${good.slice(66, 130)}`)).toString(16).padStart(64, "0")}${good.endsWith("1b") ? "1c" : "1b"}`;
+    expect(await w.acp("eve", "submit", 1n, deliverable, "0x")).toEqual(refused("Unauthorized"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, await signed(new Wallet(`0x${"33".repeat(32)}`), 1n, deliverable))).toEqual(refused("Unauthorized"));
+    expect(await w.acp("eve", "submit", 1n, evidence, good)).toEqual(refused("Unauthorized"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, await signed(agent, 2n, deliverable))).toEqual(refused("Unauthorized"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, good.slice(0, -2))).toEqual(refused("BadSignature"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, high)).toEqual(refused("BadSignature"));
+    expect(await w.acp("eve", "submit", 1n, deliverable, good)).toMatchObject({ ok: true, events: [{ name: "JobSubmitted", args: { jobId: 1n, provider: agent.address, deliverable } }] });
+    expect(await w.acp("eve", "submit", 1n, deliverable, good)).toEqual(refused("WrongStatus"));
+    expect(await w.onChain(1n)).toMatchObject({ status: Acp.Submitted, provider: agent.address });
   });
 
   it("creates a job only with an evaluator, an expiry in the future and no hook, and numbers jobs from one", async () => {
@@ -827,5 +854,35 @@ describe(`Read GitHub for the public pages through the Contractor (spec/index.md
     expect(issue).toEqual({ owner: "Acme", repo: "app", number: 7, author: "", title: "Dark mode", url: raw.html_url, body: "", labels: ["agent-ready", "bug"], state: "open", updated: raw.updated_at, comments: 2 });
     expect([issueOf({ ...raw, pull_request: {} }), issueOf({ ...raw, number: "7" }), issueOf(null)]).toEqual([undefined, undefined, undefined]);
     expect([isOpenJob(issue!), isOpenJob({ ...issue!, state: "closed" }), isOpenJob({ ...issue!, labels: ["bug"] })]).toEqual([true, false, false]);
+  });
+});
+
+describe(`A failed write waits longer each time (spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once")`, () => {
+  it("waits a second, then twice as long each time up to its longest, and not at all once it succeeds", () => {
+    vi.useFakeTimers({ now: 0 });
+    const backoff = new Backoff(5_000);
+    const waits = [1, 2, 3, 4, 5].map(() => (backoff.failed(), backoff.next() - Date.now()));
+    expect(waits).toEqual([1_000, 2_000, 4_000, 5_000, 5_000]);
+    expect(backoff.waiting()).toBe(true);
+    backoff.succeeded();
+    expect(backoff.waiting()).toBe(false);
+    vi.useRealTimers();
+  });
+});
+
+// spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"
+describe("the revenue read's requests", () => {
+  it("stop once spent, retries included, and keep the windows read in order", async () => {
+    let sent = 0;
+    vi.stubGlobal("fetch", (_url: string, init: { body: string }) => {
+      sent += 1;
+      if (sent % 2 === 1) return Promise.resolve(new Response(null, { status: 429 }));
+      return Promise.resolve(Response.json({ jsonrpc: "2.0", id: (JSON.parse(init.body) as { id: number }).id, result: [] }));
+    });
+    const requests = { left: maxScanRequests - 2 };
+    const { through } = await rpc("http://rpc.test").logsWithin({ address: "0x0", topics: [], fromBlock: 1n, toBlock: BigInt(maxScanBlocks) }, requests);
+    vi.unstubAllGlobals();
+    expect([sent, requests.left]).toEqual([maxScanRequests - 2, 0]);
+    expect(through > 0n && through < BigInt(maxScanBlocks) && through % BigInt(logRange) === 0n).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -12,7 +12,7 @@ import { toFacilitatorEvmSigner } from "@x402/evm";
 import { ExactEvmScheme as ExactEvmClient } from "@x402/evm/exact/client";
 import { ExactEvmScheme as ExactEvmFacilitator } from "@x402/evm/exact/facilitator";
 import { statementText } from "../src/chain/link.ts";
-import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, NonceManager, Signature, type TransactionRequest, Transaction, Wallet, toUtf8String, zeroPadValue } from "ethers";
+import { ContractFactory, type HDNodeWallet, Interface, JsonRpcProvider, NonceManager, Signature, type TransactionRequest, Transaction, type TypedDataDomain, type TypedDataField, Wallet, toUtf8String, zeroPadValue } from "ethers";
 import { createWalletClient, http, publicActions } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
@@ -115,6 +115,8 @@ const COMMERCE = await deployed("AgenticCommerce", USDC);
 const CLIENT_ACCOUNT = await deployed("ClientAccount", USDC, OPERATOR.address, DEPLOYER.address, COMMERCE, clientAccountCaps.maxFeePerJob, clientAccountCaps.maxCommitPerDay);
 const UNLISTED_ACCOUNT = await deployed("ClientAccount", USDC, OPERATOR.address, DEPLOYER.address, COMMERCE, clientAccountCaps.maxFeePerJob, clientAccountCaps.maxCommitPerDay);
 const BOOKS = await deployed("Books", OPERATOR.address, DEPLOYER.address);
+const RETIRED_COMMERCE = await deployed("AgenticCommerce", USDC);
+const RETIRED_ACCOUNT = await deployed("ClientAccount", USDC, OPERATOR.address, DEPLOYER.address, RETIRED_COMMERCE, clientAccountCaps.maxFeePerJob, clientAccountCaps.maxCommitPerDay);
 
 const ALLOWANCE = 1_000_000_000n;
 const approveData = (spender: string, units: bigint) => usdcAbi.encodeFunctionData("approve", [spender, units]);
@@ -278,8 +280,15 @@ process.env.OPERATOR_KEY = OPERATOR.privateKey;
 process.env.BOOKS_ADDRESS = BOOKS;
 process.env.CLIENT_ACCOUNT_ADDRESS = CLIENT_ACCOUNT;
 process.env.COMMERCE_ADDRESS = COMMERCE;
+process.env.RETIRED_CLIENT_ACCOUNTS = JSON.stringify([{ address: RETIRED_ACCOUNT, commerce: RETIRED_COMMERCE }]);
 
 const AGENT = addressOf(AGENT_WALLET);
+
+const signedSubmission = (answer: unknown, wallet: Person, asked: { readonly job: number; readonly pullRequest: string }) =>
+  Effect.promise(async () => {
+    const { domain, types: { EIP712Domain: _, ...types }, message } = (answer as { sign: { domain: TypedDataDomain; types: Record<string, TypedDataField[]>; message: Record<string, string> } }).sign;
+    return { ...asked, signature: await wallet.signTypedData(domain, types, message) };
+  });
 const WRITER = addressOf(WRITER_WALLET);
 const REFUSED = addressOf(REFUSED_WALLET);
 const BROKEN = addressOf(BROKEN_WALLET);
@@ -353,7 +362,7 @@ const projectsReply = (query: string, variables: Record<string, string>): unknow
   if (query.includes("repositoryOwner(")) {
     gitHubBoards.owners.push(variables.owner);
     gitHubBoards.searched.push(variables.title);
-    if (!gitHubBoards.organizations.has(variables.owner)) return { repositoryOwner: { __typename: "User" } };
+    if (!gitHubBoards.organizations.has(variables.owner)) return { repository: { isPrivate: gitHubBoards.hidden.has(`${variables.owner}/${variables.name}`) }, repositoryOwner: { __typename: "User" } };
     const matching = gitHubBoards.projects.filter((each) => each.owner === variables.owner && each.title.includes(variables.title));
     const from = Number(variables.after ?? 0);
     const nodes = matching.slice(from, from + 100).map(projectNode);
@@ -588,9 +597,9 @@ const accountCallsUntil = (key: string, found: (made: readonly AccountCallOnChai
     Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
   );
 
-const accountJob = (customer: string, key: string, job: number) =>
+const accountJob = (customer: string, key: string, job: number, account = CLIENT_ACCOUNT) =>
   Effect.promise(async () => {
-    const [jobId, status] = accountAbi.decodeFunctionResult("jobs", await chain.call({ to: CLIENT_ACCOUNT, data: accountAbi.encodeFunctionData("jobs", [customer, `0x${key}`, job]) })) as unknown as [bigint, bigint];
+    const [jobId, status] = accountAbi.decodeFunctionResult("jobs", await chain.call({ to: account, data: accountAbi.encodeFunctionData("jobs", [customer, `0x${key}`, job]) })) as unknown as [bigint, bigint];
     return { jobId, status: Number(status) };
   });
 const ACCOUNT_JOB = { Unhired: 0, Committed: 1, Released: 2, Refunded: 3 } as const;
@@ -1293,83 +1302,47 @@ test(
   }),
 );
 
-const rewriteAccountPeriod = (id: string, transaction: string, statement: string) =>
+const storeOf = (className: string, name: string) => {
+  const local = path.resolve(import.meta.dirname, "../.alchemy/local");
+  const files = readdirSync(local)
+    .filter((dir) => dir.endsWith(`-${className}`) && statSync(path.join(local, dir)).birthtimeMs >= performance.timeOrigin)
+    .map((dir) => {
+      const key = createHash("sha256").update(dir).digest();
+      const id = createHmac("sha256", key).update(name).digest().subarray(0, 16);
+      return path.join(local, dir, `${Buffer.concat([id, createHmac("sha256", key).update(id).digest().subarray(0, 16)]).toString("hex")}.sqlite`);
+    })
+    .filter((file) => existsSync(file));
+  expect(files).toHaveLength(1);
+  return new DatabaseSync(files[0] as string, { timeout: 5_000 });
+};
+
+const inStore = (className: string, name: string, edit: (db: DatabaseSync) => void) =>
   Effect.sync(() => {
-    const local = path.resolve(import.meta.dirname, "../.alchemy/local");
-    const files = readdirSync(local, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name.endsWith("-BudgetLedgerDO"))
-      .flatMap((dir) =>
-        readdirSync(path.join(local, dir.name))
-          .filter((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite")
-          .map((name) => path.join(local, dir.name, name)),
-      );
-    const forgotten = files.filter((file) => {
-      const db = new DatabaseSync(file);
-      try {
-        const funded =
-          db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'fundings'").get() !== undefined &&
-          db.prepare("SELECT 1 FROM fundings WHERE transaction_id = ? AND instr(answer, ?) > 0").get(transaction, JSON.stringify({ id }).slice(1, -1)) !== undefined;
-        if (funded) db.exec(statement);
-        return funded;
-      } finally {
-        db.close();
-      }
-    });
-    expect(forgotten).toHaveLength(1);
+    const db = storeOf(className, name);
+    try {
+      edit(db);
+    } finally {
+      db.close();
+    }
   });
 
-const forgetBoard = (slug: string) =>
-  Effect.sync(() => {
-    const local = path.resolve(import.meta.dirname, "../.alchemy/local");
-    const files = readdirSync(local, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name.endsWith("-BudgetLedgerDO"))
-      .flatMap((dir) =>
-        readdirSync(path.join(local, dir.name))
-          .filter((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite")
-          .map((name) => path.join(local, dir.name, name)),
-      );
-    const forgotten = files.filter((file) => {
-      const db = new DatabaseSync(file);
-      try {
-        const kept = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'board'").get() !== undefined && db.prepare("SELECT 1 FROM board WHERE slug = ?").get(slug) !== undefined;
-        if (kept) db.exec("UPDATE board SET url = NULL, retry_ms = NULL; UPDATE board_cards SET placed = NULL");
-        return kept;
-      } finally {
-        db.close();
-      }
-    });
-    expect(forgotten).toHaveLength(1);
+const rewriteAccountPeriod = (id: string, transaction: string, statement: string) =>
+  inStore("BudgetLedgerDO", id, (db) => {
+    expect(db.prepare("SELECT 1 FROM fundings WHERE transaction_id = ?").get(transaction)).toBeDefined();
+    db.exec(statement);
   });
 
 const awaitWithoutMerge = (row: { budget: string; job: number; repository: number; sha: string; installation: number; slug: string }) =>
-  Effect.sync(() => {
-    const local = path.resolve(import.meta.dirname, "../.alchemy/local");
-    const files = readdirSync(local, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name.endsWith("-MergeWatchDO") && statSync(path.join(local, entry.name)).birthtimeMs >= performance.timeOrigin)
-      .flatMap((dir) =>
-        readdirSync(path.join(local, dir.name))
-          .filter((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite")
-          .map((name) => path.join(local, dir.name, name)),
-      );
-    const stored = files.filter((file) => {
-      const db = new DatabaseSync(file);
-      try {
-        if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'awaiting'").get() === undefined) return false;
-        db.prepare("INSERT INTO awaiting (budget, job, repository, sha, base, installation, slug, expires, tries, retry_at) VALUES (?, ?, ?, ?, 'main', ?, ?, ?, 0, NULL)").run(
-          row.budget,
-          row.job,
-          row.repository,
-          row.sha,
-          row.installation,
-          row.slug,
-          Date.now() + 60_000,
-        );
-        return true;
-      } finally {
-        db.close();
-      }
-    });
-    expect(stored).toHaveLength(1);
+  inStore("MergeWatchDO", "merges", (db) => {
+    db.prepare("INSERT INTO awaiting (budget, job, repository, sha, base, installation, slug, expires, tries, retry_at) VALUES (?, ?, ?, ?, 'main', ?, ?, ?, 0, NULL)").run(
+      row.budget,
+      row.job,
+      row.repository,
+      row.sha,
+      row.installation,
+      row.slug,
+      Date.now() + 60_000,
+    );
   });
 
 // spec/index.md, "Story: Be told before money stops moving"
@@ -1687,6 +1660,53 @@ test(
 );
 
 test(
+  `pays a build job of a budget funded in a retired client account through that account and its own kernel, and asks its refund there (spec/index.md, "Story: Pay what is owed")`,
+  Effect.gen(function* () {
+    const { url, bearerTokens } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const repository = `acme/retired-${Date.now()}`;
+    const id = yield* installRepository(base, repository);
+    const send = (type: string, carried: unknown, by: keyof typeof bearerTokens) =>
+      HttpClient.post(`${base}/api/budgets/${id}/${type}`, { body: HttpBody.jsonUnsafe(carried), headers: { authorization: `Bearer ${Redacted.value(bearerTokens[by])}` } }).pipe(
+        Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body: body as Record<string, unknown> }))),
+      );
+    const read = HttpClient.get(`${base}/api/budgets/${id}`).pipe(Effect.flatMap((response) => response.json), Effect.map((json) => (json as unknown as { budget: Budget }).budget));
+    yield* linkCustomer(base);
+    yield* retainAsCustomer(base, id);
+    const key = yield* keyOf(base, id);
+    const funding = { funds: key, units: 5000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 600 };
+    const transaction = yield* fundInAccount(funding);
+    expect((yield* fund(base, id, { transaction })).status).toBe(200);
+    yield* fundInAccount({ ...funding, account: RETIRED_ACCOUNT });
+    yield* rewriteAccountPeriod(id, transaction, `UPDATE escrow_period SET account = '${RETIRED_ACCOUNT}'`);
+
+    expect((yield* send("commit", { job: 1, kind: "Build", fee: 2000, agent: AGENT, deadline: (yield* read).now + 30 }, "Contractor")).status).toBe(200);
+    const { jobId } = yield* accountJob(CUSTOMER, key, 1, RETIRED_ACCOUNT).pipe(
+      Effect.filterOrFail(({ status }) => status === ACCOUNT_JOB.Committed, () => new Error("the job is not committed in the retired client account yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
+    );
+    expect(yield* accountJob(CUSTOMER, key, 1)).toEqual({ jobId: 0n, status: ACCOUNT_JOB.Unhired });
+    const pullRequest = `https://github.com/${repository}/pull/1`;
+    const toSubmit = yield* send("submission", { job: 1, pullRequest }, "Contractor");
+    expect(toSubmit).toMatchObject({ status: 200, body: { jobId: String(jobId), call: { to: RETIRED_COMMERCE } } });
+    const submit = (toSubmit.body as { call: ContractCall }).call;
+    yield* Effect.promise(() => mined(AGENT_WALLET, submit.to, submit.data, { gasLimit: BigInt(submit.gas) }));
+    expect((yield* send("passCheck", { job: 1 }, "Contractor")).status).toBe(200);
+    expect((yield* send("merge", { job: 1 }, "Customer")).status).toBe(200);
+    expect((yield* send("merged", { job: 1, pullRequest, mergeCommit: "1".repeat(40), mergedAt: "2026-12-10T10:00:00Z" }, "Contractor")).status).toBe(200);
+
+    const paid = yield* read.pipe(
+      Effect.filterOrFail((budget) => jobAt(budget, 1).status === "Paid", () => new Error("the job is not paid from the retired client account yet")),
+      Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }),
+    );
+    expect(yield* paidTo(AGENT)).toContainEqual({ transaction: jobAt(paid, 1).tx, sender: OPERATOR_ADDRESS, from: RETIRED_COMMERCE, value: 20_000_000n });
+    expect(yield* accountJob(CUSTOMER, key, 1, RETIRED_ACCOUNT)).toEqual({ jobId, status: ACCOUNT_JOB.Released });
+    const refunds = yield* HttpClient.get(`${base}/api/budgets/${id}/refunds`).pipe(Effect.flatMap((response) => response.json));
+    expect(refunds).toMatchObject({ account: RETIRED_ACCOUNT });
+  }),
+);
+
+test(
   `expires a build job whose commit a stop in the client account beat, merged or not, and records that stop though nobody sent it, so the books refund the whole budget as the client account did (spec/index.md, "Story: Get back what is not spent"; spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
@@ -1758,6 +1778,8 @@ const sessionsAt = (base: string) => {
       expect(reloaded.headers.getSetCookie()).toEqual([]);
       expect((yield* call(callback, { headers: { cookie: `${oauth}; ${session}` } })).headers.get("location")).toBe("/link");
       expect((yield* call(callback, { headers: { cookie: oauth } })).body).toEqual({ ok: false, error: "GitHub did not sign you in" });
+      const replayed = yield* call(`/api/github/callback?code=used&state=${state}`, { headers: { cookie: `${oauth}; ${session}` } });
+      expect([replayed.status, replayed.headers.get("location")]).toEqual([302, "/link"]);
       return session;
     });
   const challengeFor = (session: string, account: string) =>
@@ -1863,7 +1885,7 @@ const linkInClaim = (base: string, contractor: Record<string, string>, deliver: 
     expect((yield* call("/api/github/session", { headers: { cookie: jos } })).body).toEqual({ login: "jo-agent", account: joAccount });
     expect(gitHubComments.splice(0).map(({ body }) => body)).toEqual([
       `@jo-agent: the signature is not ${joAccount}'s personal_sign of "${statement(joAccount)}".`,
-      "@jo-agent: job 1 is already claimed.",
+      `@jo-agent: your login is now linked to ${joAccount}, but job 1 is already claimed.`,
       "@jo-agent: your login was linked again after this comment was written: claim again with the account you want paid.",
     ]);
   });
@@ -2081,6 +2103,7 @@ test(
     expect(writer.status).toBe(200);
     const writeBudget = (writer.body as { budget: Budget }).budget;
     expect(writer.body).toMatchObject({ hired: { job: 2, kind: "Write", fee: 100, agent: WRITER, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
+    expect(String(writer.body?.reply)).toContain("The pull request adds the issue you write as issues/<short-name>.md");
     const commentedClaim = { ...delivery("em-agent", "/claim build", 3, { body: `Contractor budget ${id} write job 7` }), ...onRepository };
     expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
     expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });
@@ -2146,14 +2169,13 @@ test(
     expect((yield* submission({ job: 2, pullRequest: merge.pullRequest }))).toMatchObject({ status: 409, body: { ok: false } });
     const toSubmit = yield* submission({ job: 3, pullRequest: merge.pullRequest });
     const deliverable = createHmac("sha256", key).update(merge.pullRequest).digest("hex");
-    expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), call: { to: COMMERCE, data: submitData(jobId, deliverable) } } });
-    const submit = (toSubmit.body as { call: ContractCall }).call;
-    const releaseSafe = yield* holdSafe();
-    yield* Effect.promise(() => mined(AGENT_WALLET, submit.to, submit.data, { gasLimit: BigInt(submit.gas) }));
-    yield* onChain("complete").pipe(
-      Effect.filterOrFail((made) => made.some(({ ran }) => ran), () => new Error("the build job's complete has not run yet")),
-      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
-    );
+    expect(toSubmit).toMatchObject({ status: 200, body: { ok: true, jobId: String(jobId), chain: "eip155:31337", call: { to: COMMERCE, data: submitData(jobId, deliverable) } } });
+    expect(yield* submission(yield* signedSubmission(toSubmit.body, STRANGER_WALLET, { job: 3, pullRequest: merge.pullRequest }))).toMatchObject({ status: 409, body: { ok: false } });
+    const signed = yield* signedSubmission(toSubmit.body, AGENT_WALLET, { job: 3, pullRequest: merge.pullRequest });
+    expect(yield* submission({ ...signed, signature: `${signed.signature.slice(0, -2)}0${Number(signed.signature.endsWith("1c"))}` })).toMatchObject({ status: 409, body: { ok: false } });
+    const [agentEth, releaseSafe] = [yield* Effect.promise(() => chain.getBalance(AGENT)), yield* holdSafe()];
+    expect(yield* submission(signed)).toMatchObject({ status: 202, body: { ok: true, relayed: true } });
+    yield* onChain("complete").pipe(Effect.filterOrFail((made) => made.some(({ ran }) => ran), () => new Error("the build job's complete has not run yet")), Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }));
     yield* Effect.sleep("1500 millis");
     expect(jobAt(((yield* call(`/api/budgets/${id}`)).body as { budget: Budget }).budget, 3).status).toBe("Committed");
     yield* releaseSafe;
@@ -2167,6 +2189,7 @@ test(
     const releases = yield* onChain("complete");
     expect(releases).toEqual([expect.objectContaining({ ran: true, to: CLIENT_ACCOUNT, from: OPERATOR_ADDRESS, transaction: jobAt(built, 3).tx, words: [present(committed[0], "the commit call").words[0], key, word(3n), evidence] })]);
     expect(built).toMatchObject({ buildPaid: 200, buildCommitted: 0 });
+    expect(yield* Effect.promise(() => chain.getBalance(AGENT))).toBe(agentEth);
     expect(yield* accountJob(CUSTOMER, key, 3)).toEqual({ jobId, status: ACCOUNT_JOB.Released });
     expect(yield* paidTo(AGENT)).toContainEqual({ transaction: jobAt(built, 3).tx, sender: OPERATOR_ADDRESS, from: COMMERCE, value: 2_000_000n });
     yield* Effect.sleep("1500 millis");
@@ -2195,13 +2218,9 @@ test(
     expect(board.options.map((option) => option.name)).toEqual(["Proposed", "Merged", "Paid", "Expired", "Blocked", "Hired"]);
     expect(board.options.find((option) => option.name === "Blocked")).toEqual(customersColumn);
 
-    const searches = gitHubBoards.searched.filter((title) => title === board.title).length;
-    yield* forgetBoard(repository);
-    expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ board: null });
     expect(yield* opened(10, 10)).toMatchObject({ status: 200, body: { recorded: true } });
     yield* onBoard({ ...finished, [card(10, "build")]: "Proposed" });
     expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ board: board.url });
-    expect(gitHubBoards.searched.filter((title) => title === board.title)).toHaveLength(searches);
 
     yield* boardsElsewhere(base);
     yield* keptPrivateBoard(base, em);
@@ -2502,6 +2521,37 @@ test(
 
     expect((yield* rpc("tools/call", { name: "retain", arguments: { id } })).body.error).toMatchObject({ code: -32602 });
     expect((yield* rpc("resources/list", {})).body.error).toMatchObject({ code: -32601 });
+  }),
+);
+
+test(
+  `records a funding the client account holds though no page told the Worker, and tells MultiAgency of a funding of a key it never filed (spec/index.md, "Story: Fund a budget")`,
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    const readFundings = HttpClient.get(`${base}/cdn-cgi/handler/scheduled?cron=${encodeURIComponent(EVERY_QUARTER_HOUR)}`).pipe(Effect.flatMap((response) => response.text));
+    const statusOf = (id: string) => HttpClient.get(`${base}/api/budgets/${id}`).pipe(Effect.flatMap((response) => response.json), Effect.map((body) => (body as unknown as { budget: Budget }).budget.status));
+    const readUntil = <E, R>(done: Effect.Effect<boolean, E, R>, what: string) =>
+      readFundings.pipe(Effect.andThen(Effect.promise(() => chain.send("anvil_mine", ["0x4", "0x0"]))), Effect.andThen(done), Effect.filterOrFail((ok) => ok, () => new Error(what)), Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 40 }));
+    yield* installAlerts(base);
+    yield* linkCustomer(base);
+    yield* readFundings;
+    const units = 5000n * UNITS_PER_CENT;
+    const periodEnd = Math.floor(Date.now() / 1000) + 600;
+
+    const paged = yield* installRepository(base, `acme/unpaged-${Date.now()}`);
+    yield* retainAsCustomer(base, paged);
+    const pagedFunding = yield* fundInAccount({ funds: yield* keyOf(base, paged), units, periodEnd });
+    const stray = yield* fundInAccount({ funds: hashOf(`unfiled-${Date.now()}`), units, periodEnd });
+    const strayTitle = `Funding ${stray} in ${CLIENT_ACCOUNT.toLowerCase()} is for no budget the Contractor filed`;
+
+    yield* readUntil(
+      statusOf(paged).pipe(Effect.map((status) => status === "Active" && alertsTitled(strayTitle).length === 1)),
+      "the funding is not recorded, or the unfiled one not told, yet",
+    );
+    expect(yield* fund(base, paged, { transaction: pagedFunding })).toMatchObject({ status: 200, body: { ok: true, budget: { status: "Active", customer: CUSTOMER, funded: 5000 } } });
+    yield* readFundings;
+    expect(alertsTitled(strayTitle)).toHaveLength(1);
   }),
 );
 

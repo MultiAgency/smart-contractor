@@ -3,7 +3,7 @@
   "specs": {
     "spec/index.md": {
       "@document": [
-        "4f32a6f3cf19"
+        "903b7bdfda73"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -49,7 +49,7 @@
         "1744a37e7957"
       ],
       "## Story: Fund a budget": [
-        "5d76e2ead9d5"
+        "1d1f165866f1"
       ],
       "Story: Fund a budget / Only the customer who paid the budget's retainer funds it, once, a positive amount for a period that ends after today": [
         "9fd23a91be86",
@@ -286,7 +286,7 @@
         "8f7f6a76a4f7"
       ],
       "Story: Reach the Contractor over HTTP / A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it": [
-        "05f47f2f9fe4",
+        "195f05ac867b",
         "4293a7406fc0",
         "e5a159acca1d"
       ],
@@ -313,12 +313,12 @@
         "ddf3f2309c7a"
       ],
       "Story: Be told before money stops moving / A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once": [
-        "b3acd16c9469",
+        "de9ea7d54a1b",
         "cb8520e6a624"
       ],
       "Story: Be told before money stops moving / A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it": [
-        "53c7a9edc476",
-        "7c3b6faf94c3",
+        "274938bdaa02",
+        "ac2b3b58abe7",
         "df84419dd9ac"
       ],
       "Story: Be told before money stops moving / A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared": [
