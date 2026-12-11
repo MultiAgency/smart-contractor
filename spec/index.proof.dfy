@@ -95,3 +95,69 @@ lemma lawAnIssueWithNoPostTakesNoClaim_ensures(posts: seq<JobPost>, issue: int, 
     ClaimFoldNone(issue, asked, noJobPost, posts);
   }
 }
+
+lemma ClaimFoldKeeps(issue: int, asked: JobKind, acc: JobPost, xs: seq<JobPost>)
+  requires acc != noJobPost
+  ensures Std.Collections.Seq.FoldLeft((found: JobPost, p: JobPost) => (if (((found == noJobPost) && (p.issue == issue)) && (p.kind == asked)) then p else found), acc, xs) == acc
+  decreases |xs|
+{
+  if |xs| > 0 {
+    ClaimFoldKeeps(issue, asked, acc, xs[1..]);
+  }
+}
+
+lemma ClaimFoldFinds(issue: int, asked: JobKind, acc: JobPost, xs: seq<JobPost>, post: JobPost)
+  requires post in xs && post.issue == issue && post.kind == asked && post != noJobPost
+  ensures Std.Collections.Seq.FoldLeft((found: JobPost, p: JobPost) => (if (((found == noJobPost) && (p.issue == issue)) && (p.kind == asked)) then p else found), acc, xs) != noJobPost
+  decreases |xs|
+{
+  var next := if (acc == noJobPost && xs[0].issue == issue && xs[0].kind == asked) then xs[0] else acc;
+  if xs[0] == post {
+    ClaimFoldKeeps(issue, asked, next, xs[1..]);
+  } else {
+    ClaimFoldFinds(issue, asked, next, xs[1..], post);
+  }
+}
+
+lemma ClaimFoldFound(issue: int, asked: JobKind, acc: JobPost, xs: seq<JobPost>, ys: seq<JobPost>)
+  requires Std.Collections.Seq.FoldLeft((found: JobPost, p: JobPost) => (if (((found == noJobPost) && (p.issue == issue)) && (p.kind == asked)) then p else found), acc, xs) != noJobPost
+  ensures Std.Collections.Seq.FoldLeft((found: JobPost, p: JobPost) => (if (((found == noJobPost) && (p.issue == issue)) && (p.kind == asked)) then p else found), acc, xs + ys)
+    == Std.Collections.Seq.FoldLeft((found: JobPost, p: JobPost) => (if (((found == noJobPost) && (p.issue == issue)) && (p.kind == asked)) then p else found), acc, xs)
+  decreases |xs|
+{
+  if |xs| == 0 {
+    assert xs + ys == ys;
+    ClaimFoldKeeps(issue, asked, acc, ys);
+  } else {
+    var next := if (acc == noJobPost && xs[0].issue == issue && xs[0].kind == asked) then xs[0] else acc;
+    assert (xs + ys)[0] == xs[0];
+    assert (xs + ys)[1..] == xs[1..] + ys;
+    ClaimFoldFound(issue, asked, next, xs[1..], ys);
+  }
+}
+
+lemma lawAJobPostedOnAnIssueCanBeClaimedThereAtItsKind_ensures(posts: seq<JobPost>, post: JobPost)
+  ensures (lawAJobPostedOnAnIssueCanBeClaimedThereAtItsKind(posts, post) == true)
+{
+  SeenFold(post, false, posts);
+  if post.issue > 0 && post in posts {
+    ClaimFoldFinds(post.issue, post.kind, noJobPost, posts, post);
+  }
+}
+
+lemma lawALaterPostNeverChangesAClaimAlreadyFound_ensures(posts: seq<JobPost>, later: JobPost, issue: int, asked: JobKind)
+  ensures (lawALaterPostNeverChangesAClaimAlreadyFound(posts, later, issue, asked) == true)
+{
+  if claimedPost(posts, issue, asked) != noJobPost {
+    ClaimFoldFound(issue, asked, noJobPost, posts, [later]);
+  }
+}
+
+lemma lawAMergeCountsForEveryJobPostedOnTheIssuesItCloses_ensures(posts: seq<JobPost>, post: JobPost, closed: seq<int>)
+  ensures (lawAMergeCountsForEveryJobPostedOnTheIssuesItCloses(posts, post, closed) == true)
+{
+  SeenFold(post, false, posts);
+  SeenFold(post, false, mergedPosts(posts, closed));
+  MergedView(posts, closed);
+  ProofLib.FilterMember((p: JobPost) => (p.issue in closed), posts, post);
+}
