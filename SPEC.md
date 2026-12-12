@@ -27,9 +27,79 @@ the installed package does not ship. There, "the order example" is
 | `traces` | the application, through its drivers, `driver:` programs and recorded traces, agrees with the spec ([Conformance](#conformance)) | a stage above failed |
 | `explore` | Bombadil explores the package's page, served by its `start` or `dev` script, and the properties of `test/bombadil.ts`, or Bombadil's defaults, hold in every state it reaches ([Exploring the page](#exploring-the-page)) | a stage above failed; a `-` line on a platform Bombadil has no executable for |
 | `review` | every story, rule and contract changed since `spec/lock.json` was recorded; without sign-off a check that passes everything else records it ([Review](#review)) | never |
-| `prototype` | no note a person left on a prototype in Studio waits in `prototype/.notes.json`, and Studio can read the file | reported only while the file holds notes or cannot be read |
+| `prototype` | Studio notes are resolved and prototype and interface [story links](#story-links) resolve to the model, source and journeys | no notes, prototype pages or bindings |
 
 Types and proofs start once every model is valid, and run while the simulations do; they are reported only if every simulation passed, and otherwise finish unreported before the check returns. Tests, traces and explore wait for all three.
+
+### Story links
+
+One story has one address, the project-relative spec path and its exact `##`
+heading. A project with a custom spec directory uses that directory. Put the
+address in the prototype and the rendered interface, including HTML served by
+Rust or Python. In JSX, use a literal or a string literal in braces. For a
+control, `data-quint` names a definition introduced in a rule of that story.
+
+```html
+<button data-story='spec/index.md, "Story: Check out"' data-quint="submit">Submit order</button>
+```
+
+Each HTML page under `prototype/` needs at least one real element with
+`data-story`. Comments, script text, metadata, hidden inputs, literal
+`display: none` and statically disabled JSX branches do not count. When a
+story has both a prototype and a rendered interface, the two must link the
+same set of Quint actions. A cited JSX interface or configured exploration
+page needs a matching control. Studio opens the linked story from a prototype and shows
+the prototype on the story card. Stories in a specs-only owner can use the markup before a shell
+exists. Owners implementing that story need a source citation and an active
+journey. Keep prototype notes until their edits have been applied. Pending
+notes and broken bindings block review recording.
+
+Use `// spec/index.md, "Story: Check out"` in TypeScript, VibeLang or Rust,
+and `# spec/index.md, "Story: Check out"` in Python. The exact `###` heading
+also works. If several stories use the same rule heading, qualify it with the
+story title and ` / `, as in `spec/index.md, "Story: Check out / Payment is bounded"`.
+A test title can carry a citation. A string literal used as sample data cannot.
+Keep shared headers for journeys that really share a requirement. Place other
+citations immediately before or inside their own test.
+
+Run `pnpm exec vibestack qa trace --json` to inspect the graph, or filter its
+output with `--story`. The full project is validated even for filtered output.
+`qa trace` also checks source and test links on stories without markup. A story
+with neither link appears separately. Inspect it against the product scope.
+The template and reference examples require a source link and an active
+journey for every story. `check --only prototype` runs the markup
+checks after model generation. A full `check` also runs the configured proof,
+replay, type, test and exploration stages.
+
+A successful trace validates links. Its `summary.passing` counts linked
+stories with a current automated pass. Read `stories[].qa` for the status,
+reason, fingerprint and, when available, the receipt's time, result, branch
+and manual flag. `cached` means the automated pass matches this fingerprint.
+For `new`, `stale` or `failed` run `qa run --changed` and trace again.
+For `uncovered` inspect the missing journey. Trace uses the same branch
+fallback as the planner and reads inputs without changing the cache. A
+malformed result cannot certify a story.
+
+Each linked test must run. A skipped row of a linked table or parameterized
+test leaves the story without a pass even if another row succeeds. Read the
+case name in the failure and run it in the environment it needs. If a runner
+cannot resolve a computed Vitest setup path or pytest plugin, QA reruns
+the affected journeys. Use literal paths inside the project and assign
+`pytest_plugins` directly to a list of module names. If Cargo reports an
+ambiguous module, give each source its own module name and link the journey
+to a single test target. Rerun `qa run --changed` and confirm the pass
+with `qa trace --json`.
+
+`qa plan --json` distinguishes citing `testFiles` from `journeyFiles` with
+active registrations. `supportFiles` such as drivers and exploration scripts
+are tracked separately. The module's local drivers and recorded traces appear
+under `driverFiles` and `traceFiles`. File and line citations identify the code
+to update. The selected tests depend on linked prototype and interface files,
+source, resolvable local imports at every depth, rules and configuration. `qa run --changed`
+checks current results and rechecks the inputs before recording a passing
+receipt. A manual record cannot stand in for running an automated test. A
+valid address establishes traceability. Only execution can check a handler's
+behavior, and model proof covers the obligations reported by the prover.
 
 ## Writing a spec
 
@@ -259,6 +329,7 @@ or multi-target owners configure them in `vibestack.json`
   `faces.proptest` (default `true` for Rust) enables auto-generated `proptest`
   property tests in `gen/tests/properties.rs`, and `faces.hypothesis` enables
   auto-generated Hypothesis property suites in `gen/test_properties.py`.
+  Both default on for the corresponding target, including secondary targets.
   `runtime` selects `"effect"` (default) or `"plain"` for TypeScript owners
   (emitting `gen/<m>.kinds.ts` whenever `everything__plugin` `EveryEndpoint` /
   `EveryMount` instances are present).
@@ -273,7 +344,10 @@ or multi-target owners configure them in `vibestack.json`
   lockfile integrity (`cargo --locked`, `uv lock --check`) in addition to
   refusing unwritten `spec/lock.json` review changes, while
   `vibestack check --only <stage|owner>` runs a focused subset of stages or
-  owners without modifying `spec/lock.json`.
+  owners without modifying `spec/lock.json`. A check with `--skip-tests`
+  also leaves the review ledger unchanged. A focused success or skipped
+  test run directs the agent to run the full check. The `--frozen` check
+  still detects ledger drift when CI runs the test suite separately.
   `testCommand` and `verifyCommand` configure custom per-owner test/verification
   commands (`stages.tests: "custom"` / `stages.verify: "custom"`).
   `verify` enables target-native formal verifiers and static auditors
@@ -642,7 +716,7 @@ check wrote.
 | document | title, introduction and links before the first story, whitespace collapsed |
 | story | its text, whitespace collapsed |
 | rule | 1. its prose, whitespace collapsed<br>2. its Quint<br>3. the Quint of every rule it relies on |
-| contract | its `//@` lines and the declarations they belong to |
+| contract | its TypeScript `//@` or Python `#@` lines and the declarations they belong to |
 
 ```mermaid
 flowchart LR
@@ -705,7 +779,7 @@ you gave them and, for a state machine, `Event`, `parseEvent`, `parseState`,
     exists, `src/<name>.rs`, `src/<name>_machine.rs` with Tokio `AsyncMachine`
     + compile-time `AdmittedBy`, `src/<name>_kinds.rs`, `tests/replay.rs`, and
     `tests/properties.rs` when `faces.proptest` is enabled, plus optional
-    UniFFI exports) verified by policy lint, split strict `cargo clippy`,
+    UniFFI exports) checked by policy lint, strict `cargo clippy`, `cargo fmt --check`,
     `cargo nextest`/`test`, and `replay`; `lang: "python"` emits `gen/<name>.py`
     (frozen dataclasses, `FrozenMap`, Pydantic v2 strict models, exact
     truncating division), `gen/_machine.py`, `gen/<name>_machine.py`
@@ -713,7 +787,7 @@ you gave them and, for a state machine, `Event`, `parseEvent`, `parseState`,
     (`bind_fastapi_router`), `gen/_conformance.py` (JSONL v2 driver runner),
     `gen/_emulate.py` (when `emulators/manifest.json` exists), and
     `gen/test_properties.py` (Hypothesis properties when `faces.hypothesis` is
-    enabled) verified by Python AST policy lint, Pyright strict, Ruff, pytest,
+    enabled) checked by Python AST policy lint, Pyright strict, Ruff, pytest,
     and `replay`.
   - **Mode 2 — Interfaces, IDL Parity & Native Verifiers:** `lang: "solidity"`
     emits `<owner>/src/gen/I<Name>.sol` (rejecting unbounded Quint `int` in
@@ -728,6 +802,70 @@ you gave them and, for a state machine, `Event`, `parseEvent`, `parseState`,
   when every spec is valid). For non-TS owners, `check` also
   writes an ephemeral TypeScript oracle under `<cacheDir>/oracle/<module>.ts`
   so `traces` conformance and Studio `/api/sim` work uniformly in every target.
+
+### Native verification and Python contracts
+
+The `proof` stage checks the Quint model in Dafny. Rust and Python
+`replay` read the original observations that TypeScript checked, including
+imported modules, refusals, law results and sampled definitions when present.
+A replay count measures finite coverage. Check the list of definitions
+without standalone probes and use a driver to exercise the shell.
+
+Use `stages.verify` for a separate implementation check. Explicitly requesting
+`--only verify` fails when all selected owners have verification disabled.
+For Rust and Python, a full check marks the optional implementation verifier
+as skipped when the owner selects `none` or an advisory audit. Read these rows
+alongside the model proof, contract and replay results.
+With `"kani"`,
+install Kani and run `vibestack check --only verify`. Check the harnesses
+in the generated Rust crate for bounds on integers, strings, collection
+sizes, opaque calls and loop unwinding. A successful run requires positive
+harness counts and confirmation of every expected generated initialization,
+transition and law harness. Each selected crate must report verification.
+Kani discovers handwritten harnesses separately. Symbolic strings range
+over `""`, `"a"` and `"b"`. Lists, sets and maps have at most one entry
+and are empty past nesting depth three, counting from zero. Read each
+generated `#[kani::unwind]` attribute for its loop bound.
+The fixed-width Rust shim for `std/num.md` has model proofs for its BigInt
+laws. Those laws have no generated Kani harnesses.
+With `"verus"`, author Verus proofs in the checked source.
+With `"crosshair"`, provide native CrossHair contracts or the Python
+directives below. An empty or inconclusive report fails. Use `"custom"` and `verifyCommand` for an
+external checker. Custom commands rerun because they can read arbitrary
+inputs. A named verifier cannot be replaced by a passing shell command.
+
+For a pure Python function in an owner's `src/**/*.py`, place one or more
+`#@ ensures` comments before its first statement. Ruff’s spaced forms
+`# @ requires` and `# @ ensures` have the same meaning and review history. For example,
+
+```python
+def smaller(x: int, y: int) -> int:
+    #@ ensures result <= x and result <= y
+    #@ ensures result == x or result == y
+    return x if x <= y else y
+```
+
+Once a file uses these directives, every top-level item must be a plain
+function with required positional arguments, explicit `int` or `bool`
+annotations and a postcondition. Expressions can use comparisons, Boolean
+operators, integer `+`, `-`, `*`, `//`, `%` and conditionals. Every path
+must return. Imports, calls, mutation, loops, decorators, defaults and
+unsupported or misplaced directives fail translation. The translator parses
+the source without importing the module. Signed division and remainder use
+Python's floor convention, which differs from Quint's truncating arithmetic.
+
+A `#@ requires` narrows the input domain. Dafny also checks that the domain
+has a witness. If automatic proof fails, put lemma bodies matching the
+generated signatures in `src/<path>.py.proof.dfy`. Review covers the
+signature and directives. The body is checked again when it changes.
+A hand-written proof obligation must pass and cannot be accepted as
+simulated. This check assumes exact built-in values and callers that meet
+the preconditions. It covers neither arbitrary Python objects nor runtime
+resource limits. Opting into CrossHair additionally runs temporary PEP 316
+wrappers against the original functions. Each translated postcondition
+must be confirmed. Diagnostics point back to the Python source. This
+symbolic check runs alongside the independent Dafny proof and any native
+CrossHair contracts. CrossHair executes Python code, so use trusted projects.
 
 ### Proofs, receipts and senders
 
