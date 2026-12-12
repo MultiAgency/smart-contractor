@@ -1041,6 +1041,7 @@ test(
   }),
 );
 
+// spec/index.md, "Story: Reach the Contractor over HTTP"
 test(
   "serves the landing page, the link page, the docs, llms.txt and the health check with security headers in local workerd",
   Effect.gen(function* () {
@@ -1436,6 +1437,7 @@ const openedIssue = (repository: { id: number; full_name: string }, issue: numbe
   issue: { number: issue, node_id: `I_${issue}`, state: "open", labels: [], user: { login: author }, body: `## Goal\nShip it.\n\nContractor budget ${budget} ${kind}job ${job}`, html_url: `https://github.com/${repository.full_name}/issues/${issue}` },
 });
 
+// spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
 test(
   "refuses a webhook GitHub did not sign, records which repositories each installation of the App grants, as its signed deliveries say and as GitHub lists them, follows a repository renamed, transferred, made private or public, or deleted, and never confirms a private repository to anyone who asks",
   Effect.gen(function* () {
@@ -2457,6 +2459,7 @@ test(
   }),
 );
 
+// spec/work/index.md, "Story: Post issues"
 test(
   "mints an installation token with the App's JWT, signed by its private key in GitHub's PKCS#1 form or PKCS#8, with real or escaped newlines",
   Effect.promise(async () => {
