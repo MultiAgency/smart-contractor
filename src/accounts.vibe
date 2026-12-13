@@ -1,0 +1,57 @@
+// spec/balance/account.md, "Story: Keep a repository worked on"; spec/balance/account.md, "Story: Hire, check, merge and pay"; spec/balance/account.md, "Story: Take back what no job holds"; spec/balance/account.md, "Story: Trust the account"
+import type { Proven } from "../gen/_machine.ts"
+import { type Account, type Event, type admits, type NotAnEvent, type Rejected, apply, decodeEvent, decodeSender, initial, step } from "../gen/balance__account.effect.vibe"
+import { type Kept, NotTheCaller, sentBy } from "./app.vibe"
+import type { Role } from "../gen/balance.ts"
+import type { Caller } from "./sign-in.auth.vibe"
+
+export service Accounts {
+  get(id: string): Account!!
+  dispatch(id: string, input: unknown, caller: Caller<Role>): Account!(NotAnEvent | Rejected)
+  send<E extends Event>(id: string, event: E, caller: Caller<(typeof admits)[E["type"]][number]>): Proven<Account, "balance__account", E>!(NotTheCaller | Rejected)
+}
+
+export interface Histories {
+  read(id: string): Kept[]!!
+  append(id: string, kept: Kept): void!!
+}
+
+effect function replayed(kept: Kept[]) {
+  let account: Account = initial
+  for (const { event, by } of kept) account = step(account, try orDie(decodeEvent(event)), try orDie(decodeSender(by)))
+  return account
+}
+
+export effect function accountsIn(histories: Histories): Accounts.Shape!! {
+  const one = try Semaphore.make(1)
+  effect function get(id: string) { return try replayed(try histories.read(id)) }
+  effect function send<E extends Event>(id: string, event: E, caller: Caller<(typeof admits)[E["type"]][number]>): Proven<Account, "balance__account", E>!(NotTheCaller | Rejected) {
+    if ("who" in event && event.who !== caller.who) throw new NotTheCaller({ who: event.who })
+    const by = caller.by
+    return try one.withPermits(1)(effect {
+      const account = try apply(try get(id), event, by)
+      try histories.append(id, { event, by })
+      return account
+    })
+  }
+  return {
+    get,
+    send,
+    effect dispatch(id, input, caller) {
+      const event = try decodeEvent(sentBy(input, caller.who))
+      return send(id, event, caller) catch effect (error) => match (error) {
+        when NotTheCaller: try die(`${error.who} was sent as the caller's own person`);
+        default: throw error;
+      }
+    },
+  }
+}
+
+export const AccountsMemory = Layer.effect(Accounts, effect {
+  const histories = try Ref.make(HashMap.empty<string, Kept[]>())
+  const history = (all: HashMap.HashMap<string, Kept[]>, id: string) => Option.getOrElse(HashMap.get(all, id), (): Kept[] => [])
+  return try accountsIn({
+    effect read(id) { return history(try Ref.get(histories), id) },
+    effect append(id, kept) { try Ref.update(histories, (all) => HashMap.set(all, id, [...history(all, id), kept])) },
+  })
+})
