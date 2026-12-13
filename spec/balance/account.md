@@ -1,0 +1,333 @@
+# Account
+
+A repository's account is what the Contractor's host keeps for it: the
+retainers paid, which balance serves it, every wallet's
+[balance](index.md) for it, and its jobs. Each event the host accepts is one
+step of the account, and the money rules of a balance hold of every balance
+in it after every step.
+
+## Domain
+
+### An account has the day, the repository's service, and each owner's balance with the jobs it holds
+
+It keeps the day it is **now**, the repository's **service**, the retainers
+**retained** in total, the **owners** who have a balance and each one's
+**balance**, and the **numbers** of its jobs in the order they were hired,
+with each job's **holder**, the owner whose balance pays it, its **agent**
+and the **transaction id** it was paid with. A job number is hired once for
+the repository, whoever's balance holds it.
+
+```quint
+import balance as B from "./index"
+
+type TxId = str
+type Account = {
+  now: int,
+  service: B::Service,
+  retained: int,
+  owners: List[B::PersonId],
+  balances: B::PersonId -> B::Balance,
+  numbers: List[int],
+  holders: int -> B::PersonId,
+  agents: int -> B::PersonId,
+  txs: int -> TxId,
+}
+
+pure val initial: Account = {
+  now: 0, service: B::unserved, retained: 0, owners: List(), balances: Map(), numbers: List(), holders: Map(), agents: Map(), txs: Map(),
+}
+
+pure def balanceOf(a: Account, who: B::PersonId): B::Balance =
+  if (a.owners.includes(who)) (if (a.balances.keys().contains(who)) a.balances.get(who) else B::fresh(who)) else B::fresh(who)
+
+pure def holderOf(a: Account, job: int): B::PersonId =
+  if (a.numbers.includes(job)) (if (a.holders.keys().contains(job)) a.holders.get(job) else "") else ""
+
+pure def agentOf(a: Account, job: int): B::PersonId =
+  if (a.numbers.includes(job)) (if (a.agents.keys().contains(job)) a.agents.get(job) else "") else ""
+
+pure def txOf(a: Account, job: int): TxId =
+  if (a.numbers.includes(job)) (if (a.txs.keys().contains(job)) a.txs.get(job) else "") else ""
+
+pure def holding(a: Account, job: int): B::Balance = balanceOf(a, holderOf(a, job))
+
+pure def jobOf(a: Account, job: int): B::Job = B::jobAt(holding(a, job), job)
+
+pure def withBalance(who: B::PersonId, b: B::Balance, a: Account): Account =
+  { ...a, balances: a.balances.put(who, b), owners: if (a.owners.includes(who)) a.owners else a.owners.append(who) }
+
+pure def windowStart(a: Account): int = a.service.origin + B::windowOf(a.service, a.now) * B::window
+
+pure val whoValues = Set("", "ana", "ben")
+pure val agentValues = Set("", "cy")
+pure val byValues = Set(B::Customer, B::Contractor)
+pure val amountValues = Set(0, 100, 300)
+pure val limitValues = Set(0, 100, 200)
+pure val feeValues = Set(0, 100, 200)
+pure val deadlineValues = Set(0, 2, 5, 9, 16)
+pure val jobValues = Set(0, 1, 2, 3)
+pure val txValues = Set("", "t1", "t2")
+pure val daysValues = Set(0, 1, 4, 8)
+```
+
+### Time passes
+
+```quint
+pure def canTick(a: Account, days: int): bool = days > 0
+
+pure def tick(a: Account, days: int): Account = { ...a, now: a.now + days }
+```
+
+## Story: Keep a repository worked on
+
+> As a customer, I want to retain the Contractor for my repository, deposit
+> for it and set my limit, so that it keeps hiring from my balance for as
+> long as I keep both up.
+
+### Anyone named retains the repository's current window, once
+
+```quint
+pure def canRetain(a: Account, amount: int, who: B::PersonId, by: B::Role): bool =
+  by == B::Customer and B::named(who) and B::canRetain(a.service, amount, a.now)
+
+pure def retain(a: Account, amount: int, who: B::PersonId, by: B::Role): Account =
+  { ...a, service: B::retain(a.service, a.now), retained: a.retained + amount }
+```
+
+### An owner deposits into their own balance, which the first deposit makes
+
+```quint
+pure def canDeposit(a: Account, amount: int, who: B::PersonId, by: B::Role): bool = B::canDeposit(balanceOf(a, who), amount, who, by)
+
+pure def deposit(a: Account, amount: int, who: B::PersonId, by: B::Role): Account =
+  withBalance(who, B::deposit(balanceOf(a, who), amount), a)
+```
+
+### An owner opens their balance with a limit at the start of the repository's current window, once the repository was retained, and changes the limit after
+
+```quint
+pure def canOpen(a: Account, limit: int, who: B::PersonId, by: B::Role): bool =
+  a.service.begun and a.now >= a.service.origin and B::canOpen(balanceOf(a, who), limit, windowStart(a), who, by, a.now)
+
+pure def open(a: Account, limit: int, who: B::PersonId, by: B::Role): Account =
+  withBalance(who, B::open(balanceOf(a, who), limit, windowStart(a)), a)
+
+pure def canSetLimit(a: Account, limit: int, who: B::PersonId, by: B::Role): bool = B::canSetLimit(balanceOf(a, who), limit, who, by)
+
+pure def setLimit(a: Account, limit: int, who: B::PersonId, by: B::Role): Account =
+  withBalance(who, B::setLimit(balanceOf(a, who), limit, a.now), a)
+```
+
+### An owner's opened balance serves a retained repository nobody serves, and its owner may give it up
+
+```quint
+pure def canServe(a: Account, who: B::PersonId, by: B::Role): bool =
+  a.owners.includes(who) and B::canServe(a.service, balanceOf(a, who), who, by, a.now)
+
+pure def serve(a: Account, who: B::PersonId, by: B::Role): Account = { ...a, service: B::serve(a.service, balanceOf(a, who)) }
+
+pure def canGiveUp(a: Account, who: B::PersonId, by: B::Role): bool = B::canGiveUp(a.service, who, by)
+
+pure def giveUp(a: Account, who: B::PersonId, by: B::Role): Account = { ...a, service: B::giveUp(a.service) }
+```
+
+## Story: Hire, check, merge and pay
+
+> As the Contractor, I want to hire an agent from the balance that serves a
+> repository, and pay them once my check passed and the owner merged, so that
+> each fee is paid once, to its agent, from the balance that held it.
+
+### Only the Contractor hires a named agent for a job number not used before, from the balance that serves the repository, in a window whose retainer is paid
+
+```quint
+pure def canCommit(a: Account, job: int, fee: int, agent: B::PersonId, deadline: int, who: B::PersonId, by: B::Role): bool =
+  B::named(who) and B::named(agent) and not(a.numbers.includes(job)) and a.owners.includes(a.service.server)
+    and B::canHire(a.service, balanceOf(a, a.service.server), job, fee, deadline, by, a.now)
+
+pure def commit(a: Account, job: int, fee: int, agent: B::PersonId, deadline: int, who: B::PersonId, by: B::Role): Account =
+  val owner = a.service.server
+  val held = withBalance(owner, B::commit(balanceOf(a, owner), job, fee, deadline, a.now), a)
+  { ...held, numbers: a.numbers.append(job), holders: a.holders.put(job, owner), agents: a.agents.put(job, agent), txs: a.txs.put(job, "") }
+```
+
+### Only the Contractor records that its check passed, and only the owner whose balance holds the job merges it, by its deadline
+
+```quint
+pure def canPassCheck(a: Account, job: int, who: B::PersonId, by: B::Role): bool =
+  B::named(who) and B::canPassCheck(holding(a, job), job, by)
+
+pure def passCheck(a: Account, job: int, who: B::PersonId, by: B::Role): Account =
+  withBalance(holderOf(a, job), B::passCheck(holding(a, job), job), a)
+
+pure def canMerge(a: Account, job: int, who: B::PersonId, by: B::Role): bool = B::canMerge(holding(a, job), job, who, by, a.now)
+
+pure def merge(a: Account, job: int, who: B::PersonId, by: B::Role): Account =
+  withBalance(holderOf(a, job), B::merge(holding(a, job), job), a)
+```
+
+### Only the Contractor pays a checked and merged job, once, under a transaction id not used before on the account
+
+```quint
+pure def txUsed(a: Account, tx: TxId): bool = a.numbers.some(job => txOf(a, job) == tx)
+
+pure def canPay(a: Account, job: int, tx: TxId, who: B::PersonId, by: B::Role): bool =
+  B::named(who) and B::named(tx) and not(txUsed(a, tx)) and B::canPay(holding(a, job), job, by)
+
+pure def pay(a: Account, job: int, tx: TxId, who: B::PersonId, by: B::Role): Account =
+  val paid = withBalance(holderOf(a, job), B::pay(holding(a, job), job), a)
+  { ...paid, txs: a.txs.put(job, tx) }
+```
+
+### Anyone gives back the fee of a job not paid by its deadline and grace, to the balance that held it
+
+```quint
+pure def canGiveBack(a: Account, job: int): bool = B::canGiveBack(holding(a, job), job, a.now)
+
+pure def giveBack(a: Account, job: int): Account = withBalance(holderOf(a, job), B::giveBack(holding(a, job), job), a)
+```
+
+## Story: Take back what no job holds
+
+> As a customer, I want to withdraw from my own balance whatever no job
+> holds, whoever else has a balance for the repository and whichever serves
+> it.
+
+### An owner withdraws only from their own balance, only what it holds
+
+```quint
+pure def canWithdraw(a: Account, amount: int, who: B::PersonId, by: B::Role): bool = B::canWithdraw(balanceOf(a, who), amount, who, by)
+
+pure def withdraw(a: Account, amount: int, who: B::PersonId, by: B::Role): Account =
+  withBalance(who, B::withdraw(balanceOf(a, who), amount), a)
+```
+
+## Story: Trust the account
+
+> As anyone with a stake in a repository's account, I want every balance in
+> it accounted for after every event, so that no event on one balance moves
+> another's money.
+
+### Every balance in the account is sound and its named owner's own
+
+```quint
+pure def alwaysEveryBalanceIsSound(a: Account): bool =
+  a.owners.every(who => B::named(who) and B::sound(balanceOf(a, who)) and balanceOf(a, who).owner == who)
+```
+
+### The retainers paid and the service agree, and the day is never before the repository's first window
+
+```quint
+pure def alwaysTheServiceFollowsTheRetainers(a: Account): bool =
+  0 <= a.retained and (a.service.begun iff a.retained > 0)
+    and (if (a.service.begun) a.now >= a.service.origin and 0 <= a.service.through and a.service.through <= B::windowOf(a.service, a.now)
+      else not(B::named(a.service.server)))
+```
+
+### Every opened balance counts the repository's window, and the balance that serves is opened
+
+```quint
+pure def alwaysEveryOpenedBalanceCountsTheRepositorysWindow(a: Account): bool =
+  a.owners.every(who => balanceOf(a, who).opened implies B::aligned(a.service, balanceOf(a, who)))
+    and (B::named(a.service.server) implies (a.owners.includes(a.service.server) and balanceOf(a, a.service.server).opened))
+```
+
+### Each job is held by one owner's balance, and has an agent
+
+```quint
+pure def placed(a: Account, job: int): bool =
+  B::isJob(job) and a.owners.includes(holderOf(a, job)) and B::has(holding(a, job), job) and B::named(agentOf(a, job))
+
+pure def alwaysEachJobIsHeldByAnOwnersBalance(a: Account): bool = a.numbers.every(job => placed(a, job))
+```
+
+### A paid job's check passed and its owner merged it, and only a paid job has a transaction id
+
+```quint
+pure def paidWhenAccepted(j: B::Job, tx: TxId): bool =
+  (j.status == B::Paid implies (j.passed and j.merged)) and (B::named(tx) iff j.status == B::Paid)
+
+pure def alwaysPaidOnlyWhenCheckedAndMerged(a: Account): bool = a.numbers.every(job => paidWhenAccepted(jobOf(a, job), txOf(a, job)))
+```
+
+### Money leaves a balance only by a payment or its owner's withdrawal
+
+What a balance holds and has committed never falls by any other event,
+whoever sends it and whichever balance it is about.
+
+```quint
+pure def kept(b: B::Balance): int = b.held + b.committed
+
+pure def stepMoneyLeavesABalanceOnlyByAPaymentOrAWithdrawal(before: Account, via: str, after: Account): bool =
+  after.owners.every(who => kept(balanceOf(after, who)) < kept(balanceOf(before, who)) implies (via == "pay" or via == "withdraw"))
+```
+
+### A job is paid once, only by a payment, and nothing about a paid or given-back job changes again
+
+```quint
+pure def paidOnce(before: B::Job, via: str, after: B::Job): bool =
+  (after.status == B::Paid and before.status != B::Paid) implies (via == "pay" and before.status == B::Open and before.passed and before.merged)
+
+pure def stays(before: B::Job, after: B::Job): bool = (before.status == B::Paid or before.status == B::GivenBack) implies after == before
+
+pure def stepEachJobIsPaidOnce(before: Account, via: str, after: Account): bool =
+  after.numbers.every(job => paidOnce(jobOf(before, job), via, jobOf(after, job)) and stays(jobOf(before, job), jobOf(after, job)))
+```
+
+### Time and the retainers paid never go back
+
+```quint
+pure def stepNothingGoesBack(before: Account, after: Account): bool = after.now >= before.now and after.retained >= before.retained
+```
+
+### A job can be paid from the balance that serves
+
+```quint
+pure def sometimesAJobIsPaid(a: Account): bool = a.numbers.some(job => jobOf(a, job).status == B::Paid)
+
+pure val eval_witness_sometimesAJobIsPaid = (
+  ("retain", 300, "ana", B::Customer), ("deposit", 300, "ana", B::Customer), ("open", 200, "ana", B::Customer), ("serve", "ana", B::Customer),
+  ("commit", 1, 100, "cy", 2, "ben", B::Contractor), ("passCheck", 1, "ben", B::Contractor), ("merge", 1, "ana", B::Customer),
+  ("pay", 1, "t1", "ben", B::Contractor),
+)
+```
+
+### A fee can come back and be withdrawn
+
+```quint
+pure def sometimesAFeeGivenBackIsWithdrawn(a: Account): bool =
+  a.numbers.some(job => jobOf(a, job).status == B::GivenBack and holding(a, job).held == 0 and holding(a, job).withdrawn == holding(a, job).deposited)
+
+pure val eval_witness_sometimesAFeeGivenBackIsWithdrawn = (
+  ("retain", 300, "ana", B::Customer), ("deposit", 300, "ana", B::Customer), ("open", 200, "ana", B::Customer), ("serve", "ana", B::Customer),
+  ("commit", 1, 100, "cy", 2, "ben", B::Contractor), ("tick", 8, B::Customer), ("giveBack", 1, B::Customer), ("withdraw", 300, "ana", B::Customer),
+)
+```
+
+### Another owner's balance can serve after a window nobody retained, while the first still holds its job
+
+```quint
+pure def sometimesAnotherBalanceServesAfterALapse(a: Account): bool =
+  B::named(a.service.server) and a.numbers.some(job => holderOf(a, job) != a.service.server)
+
+pure val eval_witness_sometimesAnotherBalanceServesAfterALapse = (
+  ("retain", 300, "ana", B::Customer), ("deposit", 300, "ana", B::Customer), ("open", 200, "ana", B::Customer), ("serve", "ana", B::Customer),
+  ("commit", 1, 100, "cy", 2, "ben", B::Contractor), ("tick", 8, B::Customer), ("tick", 8, B::Customer), ("retain", 300, "ben", B::Customer),
+  ("deposit", 100, "ben", B::Customer), ("open", 100, "ben", B::Customer), ("serve", "ben", B::Customer),
+)
+```
+
+### What is owed is paid or given back
+
+The Contractor does not leave a fee it owes unpaid for ever; if it never pays
+it, the fee comes back to the balance after the job's grace.
+
+```quint
+pure def awaitsPay(j: B::Job): bool = j.status == B::Open and j.passed and j.merged
+
+pure def unpaid(a: Account): bool = a.numbers.some(job => awaitsPay(jobOf(a, job)))
+
+pure def leadsToWhatIsOwedIsPaidOrGivenBack(a: Account, later: Account): bool = unpaid(a) implies not(unpaid(later))
+
+pure val fair_pay = "weak"
+pure val fair_giveBack = "weak"
+```
