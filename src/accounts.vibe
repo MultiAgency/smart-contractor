@@ -2,7 +2,7 @@
 import type { Proven } from "../gen/_machine.ts"
 import { type Account, type Event, type admits, type NotAnEvent, type Rejected, apply, decodeEvent, decodeSender, initial, step } from "../gen/balance__account.effect.vibe"
 import { type Kept, NotTheCaller, sentBy } from "./app.vibe"
-import type { Role } from "../gen/balance.ts"
+import type { Role } from "../gen/balance__account.ts"
 import type { Caller } from "./sign-in.auth.vibe"
 
 export service Accounts {

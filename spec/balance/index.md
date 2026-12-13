@@ -16,7 +16,9 @@ what the owner **withdrew**. Once **opened** it has the owner's **limit**, the
 most that may be committed in one window, the **start** of its current window
 and what was **spent**, committed, in that window. It keeps each job under its
 number, and the numbers **hired**, in the order the jobs were hired. A person
-is named by an id; an empty id means nobody.
+is named by an id; an empty id means nobody. A balance says whose it is and
+what its money allows; whether the customer or the Contractor may send an
+event is the rule of the [account](account.md) that holds it.
 
 Its key is a keyed hash of GitHub's numeric id of the repository, made with a
 secret only the Contractor holds, so only who can read a private repository
@@ -25,7 +27,6 @@ balance, and a repository made again under an old name has none.
 
 ```quint
 type PersonId = str
-type Role = Customer | Contractor
 type JobStatus = Unhired | Open | Paid | GivenBack
 type Job = { fee: int, deadline: int, status: JobStatus, passed: bool, merged: bool }
 type Balance = {
@@ -58,7 +59,6 @@ pure def jobAt(b: Balance, job: int): Job =
 pure def isOpen(b: Balance, job: int): bool = jobAt(b, job).status == Open
 
 pure val whoValues = Set("", "ana", "ben")
-pure val byValues = Set(Customer, Contractor)
 pure val amountValues = Set(0, 100, 300)
 pure val feeValues = Set(0, 100, 200)
 pure val limitValues = Set(0, 200, 500)
@@ -141,14 +141,14 @@ repository.
 ### Only the owner deposits, a positive amount, and all of it is held
 
 ```quint
-pure def canDeposit(b: Balance, amount: int, who: PersonId, by: Role): bool =
-  by == Customer and named(who) and who == b.owner and amount > 0
+pure def canDeposit(b: Balance, amount: int, who: PersonId): bool =
+  named(who) and who == b.owner and amount > 0
 
 pure def deposit(b: Balance, amount: int): Balance = { ...b, deposited: b.deposited + amount, held: b.held + amount }
 
-pure def lawADepositIsHeld(b: Balance, amount: int, who: PersonId, by: Role): bool =
+pure def lawADepositIsHeld(b: Balance, amount: int, who: PersonId): bool =
   val after = deposit(b, amount)
-  (sound(b) and canDeposit(b, amount, who, by)) implies
+  (sound(b) and canDeposit(b, amount, who)) implies
     (sound(after) and after.held == b.held + amount and after.committed == b.committed and after.jobs == b.jobs and after.owner == b.owner)
 ```
 
@@ -164,14 +164,14 @@ does not depend on the Contractor.
 ### The owner's first limit opens the balance, at a window start no later than now, with nothing spent
 
 ```quint
-pure def canOpen(b: Balance, limit: int, start: int, who: PersonId, by: Role, now: int): bool =
-  by == Customer and named(who) and who == b.owner and not(b.opened) and limit >= 0 and start <= now
+pure def canOpen(b: Balance, limit: int, start: int, who: PersonId, now: int): bool =
+  named(who) and who == b.owner and not(b.opened) and limit >= 0 and start <= now
 
 pure def open(b: Balance, limit: int, start: int): Balance = { ...b, opened: true, limit: limit, start: start, spent: 0 }
 
-pure def lawTheFirstLimitOpensTheBalanceAndMovesNoMoney(b: Balance, limit: int, start: int, who: PersonId, by: Role, now: int): bool =
+pure def lawTheFirstLimitOpensTheBalanceAndMovesNoMoney(b: Balance, limit: int, start: int, who: PersonId, now: int): bool =
   val after = open(b, limit, start)
-  (sound(b) and canOpen(b, limit, start, who, by, now)) implies
+  (sound(b) and canOpen(b, limit, start, who, now)) implies
     (sound(after) and after.opened and after.held == b.held and after.committed == b.committed and after.jobs == b.jobs)
 ```
 
@@ -181,15 +181,15 @@ Lowering the limit below what the window already spent hires nothing more in
 it and takes nothing back.
 
 ```quint
-pure def canSetLimit(b: Balance, limit: int, who: PersonId, by: Role): bool =
-  by == Customer and named(who) and who == b.owner and b.opened and limit >= 0
+pure def canSetLimit(b: Balance, limit: int, who: PersonId): bool =
+  named(who) and who == b.owner and b.opened and limit >= 0
 
 pure def setLimit(b: Balance, limit: int, now: int): Balance = { ...at(b, now), limit: limit }
 
-pure def lawANewLimitMovesNoMoneyAndKeepsTheWindow(b: Balance, limit: int, who: PersonId, by: Role, now: int): bool =
+pure def lawANewLimitMovesNoMoneyAndKeepsTheWindow(b: Balance, limit: int, who: PersonId, now: int): bool =
   val before = at(b, now)
   val after = setLimit(b, limit, now)
-  (sound(b) and canSetLimit(b, limit, who, by)) implies
+  (sound(b) and canSetLimit(b, limit, who)) implies
     (sound(after) and after.limit == limit and after.held == b.held and after.committed == b.committed and after.jobs == b.jobs
       and after.start == before.start and after.spent == before.spent)
 ```
@@ -263,20 +263,20 @@ a first limit only at the start of the repository's current window.
 pure def aligned(s: Service, b: Balance): bool =
   s.begun and b.opened and b.start >= s.origin and (b.start - s.origin) % window == 0
 
-pure def canServe(s: Service, b: Balance, who: PersonId, by: Role, now: int): bool =
-  by == Customer and named(who) and who == b.owner and retainedAt(s, now) and not(named(s.server)) and aligned(s, b)
+pure def canServe(s: Service, b: Balance, who: PersonId, now: int): bool =
+  named(who) and who == b.owner and retainedAt(s, now) and not(named(s.server)) and aligned(s, b)
 
 pure def serve(s: Service, b: Balance): Service = { ...s, server: b.owner }
 
-pure def canGiveUp(s: Service, who: PersonId, by: Role): bool = by == Customer and named(who) and who == s.server
+pure def canGiveUp(s: Service, who: PersonId): bool = named(who) and who == s.server
 
 pure def giveUp(s: Service): Service = { ...s, server: "" }
 
-pure def lawOnlyARepositoryNobodyServesTakesABalance(s: Service, b: Balance, who: PersonId, by: Role, now: int): bool =
-  canServe(s, b, who, by, now) implies (not(named(s.server)) and serve(s, b).server == who and retainedAt(serve(s, b), now))
+pure def lawOnlyARepositoryNobodyServesTakesABalance(s: Service, b: Balance, who: PersonId, now: int): bool =
+  canServe(s, b, who, now) implies (not(named(s.server)) and serve(s, b).server == who and retainedAt(serve(s, b), now))
 
-pure def lawOnlyItsOwnerGivesUpServing(s: Service, who: PersonId, by: Role): bool =
-  canGiveUp(s, who, by) implies (who == s.server and not(named(giveUp(s).server)) and giveUp(s).through == s.through)
+pure def lawOnlyItsOwnerGivesUpServing(s: Service, who: PersonId): bool =
+  canGiveUp(s, who) implies (who == s.server and not(named(giveUp(s).server)) and giveUp(s).through == s.through)
 
 pure def lawAnAlignedBalanceCountsTheRepositorysWindow(s: Service, b: Balance, now: int): bool =
   (aligned(s, b) and now >= b.start) implies at(b, now).start == s.origin + windowOf(s, now) * window
@@ -290,7 +290,7 @@ pure def lawAnAlignedBalanceCountsTheRepositorysWindow(s: Service, b: Balance, n
 Each hire opens a job on the commerce contract with the client account as its
 client and evaluator, as a budget's build job does.
 
-### Only the Contractor hires, for a fee the balance holds, within what the limit leaves of the window, with a deadline within the window
+### A job is hired for a fee the balance holds, within what the limit leaves of the window, with a deadline within the window
 
 So once a window is over, every job hired in it is merged, paid or about to
 be given back, and no hire holds the owner's money longer than a window and
@@ -301,8 +301,8 @@ pure val maxJob = 4294967295
 
 pure def isJob(job: int): bool = 1 <= job and job <= maxJob
 
-pure def canCommit(b: Balance, job: int, fee: int, deadline: int, by: Role, now: int): bool =
-  by == Contractor and b.opened and now >= b.start and isJob(job) and not(has(b, job))
+pure def canCommit(b: Balance, job: int, fee: int, deadline: int, now: int): bool =
+  b.opened and now >= b.start and isJob(job) and not(has(b, job))
     and fee > 0 and fee <= b.held and at(b, now).spent + fee <= b.limit
     and now < deadline and deadline <= windowEnd(at(b, now))
 
@@ -311,9 +311,9 @@ pure def commit(b: Balance, job: int, fee: int, deadline: int, now: int): Balanc
   { ...w, held: w.held - fee, committed: w.committed + fee, spent: w.spent + fee,
     jobs: w.jobs.put(job, { ...noJob, fee: fee, deadline: deadline, status: Open }), hired: w.hired.append(job) }
 
-pure def lawAHireStaysWithinTheLimitAndWhatIsHeld(b: Balance, job: int, fee: int, deadline: int, by: Role, now: int): bool =
+pure def lawAHireStaysWithinTheLimitAndWhatIsHeld(b: Balance, job: int, fee: int, deadline: int, now: int): bool =
   val after = commit(b, job, fee, deadline, now)
-  (sound(b) and canCommit(b, job, fee, deadline, by, now)) implies
+  (sound(b) and canCommit(b, job, fee, deadline, now)) implies
     (sound(after) and after.spent <= after.limit and after.held == b.held - fee and after.committed == b.committed + fee
       and isOpen(after, job) and jobAt(after, job).deadline <= windowEnd(after))
 ```
@@ -325,14 +325,14 @@ retainer and no repository, and holds the Contractor only to the owner's
 limit, to what the balance holds and to the window.
 
 ```quint
-pure def canHire(s: Service, b: Balance, job: int, fee: int, deadline: int, by: Role, now: int): bool =
-  retainedAt(s, now) and named(s.server) and s.server == b.owner and aligned(s, b) and canCommit(b, job, fee, deadline, by, now)
+pure def canHire(s: Service, b: Balance, job: int, fee: int, deadline: int, now: int): bool =
+  retainedAt(s, now) and named(s.server) and s.server == b.owner and aligned(s, b) and canCommit(b, job, fee, deadline, now)
 
-pure def lawNothingIsHiredInAWindowNobodyRetained(s: Service, b: Balance, job: int, fee: int, deadline: int, by: Role, now: int): bool =
-  not(retainedAt(s, now)) implies not(canHire(s, b, job, fee, deadline, by, now))
+pure def lawNothingIsHiredInAWindowNobodyRetained(s: Service, b: Balance, job: int, fee: int, deadline: int, now: int): bool =
+  not(retainedAt(s, now)) implies not(canHire(s, b, job, fee, deadline, now))
 
-pure def lawOnlyTheServingBalanceIsHiredFrom(s: Service, b: Balance, job: int, fee: int, deadline: int, by: Role, now: int): bool =
-  canHire(s, b, job, fee, deadline, by, now) implies (s.server == b.owner and canCommit(b, job, fee, deadline, by, now)
+pure def lawOnlyTheServingBalanceIsHiredFrom(s: Service, b: Balance, job: int, fee: int, deadline: int, now: int): bool =
+  canHire(s, b, job, fee, deadline, now) implies (s.server == b.owner and canCommit(b, job, fee, deadline, now)
     and jobAt(commit(b, job, fee, deadline, now), job).deadline <= s.origin + (s.through + 1) * window)
 ```
 
@@ -343,37 +343,37 @@ pure def lawOnlyTheServingBalanceIsHiredFrom(s: Service, b: Balance, job: int, f
 > I want its fee once both happened, so that a fee is paid once, only for work
 > both accepted.
 
-### Only the Contractor records that its check of an open job's pull request passed, and only the owner merges it, by the job's deadline
+### The check of an open job's pull request is recorded as passed once, and only the owner merges it, by the job's deadline
 
 ```quint
-pure def canPassCheck(b: Balance, job: int, by: Role): bool = by == Contractor and isOpen(b, job) and not(jobAt(b, job).passed)
+pure def canPassCheck(b: Balance, job: int): bool = isOpen(b, job) and not(jobAt(b, job).passed)
 
 pure def passCheck(b: Balance, job: int): Balance = { ...b, jobs: b.jobs.put(job, { ...jobAt(b, job), passed: true }) }
 
-pure def canMerge(b: Balance, job: int, who: PersonId, by: Role, now: int): bool =
-  by == Customer and named(who) and who == b.owner and isOpen(b, job) and not(jobAt(b, job).merged) and now <= jobAt(b, job).deadline
+pure def canMerge(b: Balance, job: int, who: PersonId, now: int): bool =
+  named(who) and who == b.owner and isOpen(b, job) and not(jobAt(b, job).merged) and now <= jobAt(b, job).deadline
 
 pure def merge(b: Balance, job: int): Balance = { ...b, jobs: b.jobs.put(job, { ...jobAt(b, job), merged: true }) }
 
-pure def lawACheckOrAMergeMovesNoMoney(b: Balance, job: int, who: PersonId, by: Role, now: int): bool =
-  (sound(b) implies ((canPassCheck(b, job, by) implies (sound(passCheck(b, job)) and isOpen(passCheck(b, job), job)))
-    and (canMerge(b, job, who, by, now) implies (sound(merge(b, job)) and isOpen(merge(b, job), job) and now <= jobAt(b, job).deadline))))
+pure def lawACheckOrAMergeMovesNoMoney(b: Balance, job: int, who: PersonId, now: int): bool =
+  (sound(b) implies ((canPassCheck(b, job) implies (sound(passCheck(b, job)) and isOpen(passCheck(b, job), job)))
+    and (canMerge(b, job, who, now) implies (sound(merge(b, job)) and isOpen(merge(b, job), job) and now <= jobAt(b, job).deadline))))
 ```
 
-### Only the Contractor pays an open job, once, whose check passed and which the owner merged, and its fee leaves what is committed
+### An open job is paid once, only when its check passed and the owner merged it, and its fee leaves what is committed
 
 ```quint
-pure def canPay(b: Balance, job: int, by: Role): bool = by == Contractor and isOpen(b, job) and jobAt(b, job).passed and jobAt(b, job).merged
+pure def canPay(b: Balance, job: int): bool = isOpen(b, job) and jobAt(b, job).passed and jobAt(b, job).merged
 
 pure def pay(b: Balance, job: int): Balance =
   val j = jobAt(b, job)
   { ...b, committed: b.committed - j.fee, paid: b.paid + j.fee, jobs: b.jobs.put(job, { ...j, status: Paid }) }
 
-pure def lawAJobIsPaidOnceOnlyWhenCheckedAndMerged(b: Balance, job: int, by: Role): bool =
+pure def lawAJobIsPaidOnceOnlyWhenCheckedAndMerged(b: Balance, job: int): bool =
   val after = pay(b, job)
-  (sound(b) and canPay(b, job, by)) implies
+  (sound(b) and canPay(b, job)) implies
     (sound(after) and jobAt(b, job).passed and jobAt(b, job).merged and after.held == b.held and after.paid == b.paid + jobAt(b, job).fee
-      and not(canPay(after, job, by)))
+      and not(canPay(after, job)))
 ```
 
 ## Story: Get a fee back
@@ -401,7 +401,7 @@ pure def lawAFeeComesBackOnlyAfterTheDeadlineAndGrace(b: Balance, job: int, now:
   val after = giveBack(b, job)
   (sound(b) and canGiveBack(b, job, now)) implies
     (sound(after) and now > jobAt(b, job).deadline + grace and after.held == b.held + jobAt(b, job).fee and after.paid == b.paid
-      and after.spent == b.spent and not(canGiveBack(after, job, now)) and not(canPay(after, job, Contractor)))
+      and after.spent == b.spent and not(canGiveBack(after, job, now)) and not(canPay(after, job)))
 ```
 
 ## Story: Withdraw what no job holds
@@ -417,16 +417,15 @@ withdraws everything held.
 ### Only the owner withdraws, only what is held, and never a job's fee
 
 ```quint
-pure def canWithdraw(b: Balance, amount: int, who: PersonId, by: Role): bool =
-  by == Customer and named(who) and who == b.owner and amount > 0 and amount <= b.held
+pure def canWithdraw(b: Balance, amount: int, who: PersonId): bool =
+  named(who) and who == b.owner and amount > 0 and amount <= b.held
 
 pure def withdraw(b: Balance, amount: int): Balance = { ...b, held: b.held - amount, withdrawn: b.withdrawn + amount }
 
-pure def lawOnlyTheOwnerWithdrawsAndOnlyWhatNoJobHolds(b: Balance, amount: int, who: PersonId, by: Role): bool =
+pure def lawOnlyTheOwnerWithdrawsAndOnlyWhatNoJobHolds(b: Balance, amount: int, who: PersonId): bool =
   val after = withdraw(b, amount)
-  (sound(b) and canWithdraw(b, amount, who, by)) implies
+  (sound(b) and canWithdraw(b, amount, who)) implies
     (sound(after) and who == b.owner and after.committed == b.committed and after.paid == b.paid and after.jobs == b.jobs
       and after.withdrawn == b.withdrawn + amount)
 
-pure def lawTheContractorNeverWithdraws(b: Balance, amount: int, who: PersonId): bool = not(canWithdraw(b, amount, who, Contractor))
 ```

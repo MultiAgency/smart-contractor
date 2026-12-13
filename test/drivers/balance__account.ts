@@ -1,6 +1,6 @@
 import { Effect, ManagedRuntime } from "effect";
 import type { Driver } from "../../gen/balance__account.conformance.ts";
-import type { Role } from "../../gen/balance.ts";
+import type { Role } from "../../gen/balance__account.ts";
 import type { PersonId } from "../../gen/index.ts";
 import { Accounts, AccountsMemory } from "../../src/accounts.vibe";
 import { signedIn } from "../../src/sign-in.auth.vibe";
