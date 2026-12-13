@@ -131,17 +131,17 @@
       ],
       "Story: Keep a repository worked on / An owner deposits into their own balance, which the first deposit makes": [
         "e3b0c44298fc",
-        "0652d377ebb5",
+        "4dba3d01f9a1",
         "1ca4113da449"
       ],
       "Story: Keep a repository worked on / An owner opens their balance with a limit at the start of the repository's current window, once the repository was retained, and changes the limit after": [
         "e3b0c44298fc",
-        "6dd2961b2c84",
+        "3b79c4e4dde5",
         "9edbae856e18"
       ],
       "Story: Keep a repository worked on / An owner's opened balance serves a retained repository nobody serves, and its owner may give it up": [
         "e3b0c44298fc",
-        "3f930156df1d",
+        "4081ddcf3302",
         "1e98454439f3"
       ],
       "## Story: Hire, check, merge and pay": [
@@ -149,22 +149,22 @@
       ],
       "Story: Hire, check, merge and pay / A write or starter job is hired within its window's retainer, a starter job once a window, for one USDC at most, due within a week": [
         "2cdc107c9ea0",
-        "6579c6f56c9a",
+        "f4fe190282cc",
         "4fc47c063f73"
       ],
       "Story: Hire, check, merge and pay / Only the Contractor hires a named agent for a job number not used before: a build job from the balance that serves the repository, in a window whose retainer is paid": [
         "e3b0c44298fc",
-        "0379a973d439",
-        "34f90b28b16d"
+        "f30f9f227f8c",
+        "3ae570335610"
       ],
       "Story: Hire, check, merge and pay / Only the Contractor records that its check passed, and only a job's holder merges it, by its deadline": [
         "e3b0c44298fc",
-        "b6939d3b0461",
+        "f91fbfaff4f9",
         "2dfbddc0c8b3"
       ],
       "Story: Hire, check, merge and pay / Only the Contractor pays a checked and merged job, once, under a transaction id not used before on the account": [
         "e3b0c44298fc",
-        "e2e2d380de3b",
+        "00913019a051",
         "a443d2250a68"
       ],
       "Story: Hire, check, merge and pay / Anyone gives back the fee of a job not paid by its deadline and grace: a build fee to the balance that held it": [
@@ -177,7 +177,7 @@
       ],
       "Story: Take back what no job holds / An owner withdraws only from their own balance, only what it holds": [
         "e3b0c44298fc",
-        "46731f42b8f0",
+        "a4aae4f203d3",
         "1222583749f3"
       ],
       "## Story: Trust the account": [
@@ -206,7 +206,7 @@
       "Story: Trust the account / The write and starter fees hired in a window stay within its retainer, and a starter fee is one USDC at most": [
         "e3b0c44298fc",
         "d83bf33b4378",
-        "cb3fccf78531"
+        "fedc3012b1d6"
       ],
       "Story: Trust the account / A paid job's check passed and its owner merged it, and only a paid job has a transaction id": [
         "e3b0c44298fc",
