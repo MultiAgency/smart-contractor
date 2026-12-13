@@ -144,10 +144,10 @@ lemma lawAnOpenJobsFeeIsCommitted_ensures(b: Balance, job: int)
   }
 }
 
-lemma lawAHireStaysWithinTheLimitAndWhatIsHeld_ensures(b: Balance, job: int, fee: int, deadline: int, by_: Role, now: int)
-  ensures (lawAHireStaysWithinTheLimitAndWhatIsHeld(b, job, fee, deadline, by_, now) == true)
+lemma lawAHireStaysWithinTheLimitAndWhatIsHeld_ensures(b: Balance, job: int, fee: int, deadline: int, now: int)
+  ensures (lawAHireStaysWithinTheLimitAndWhatIsHeld(b, job, fee, deadline, now) == true)
 {
-  if sound(b) && canCommit(b, job, fee, deadline, by_, now) {
+  if sound(b) && canCommit(b, job, fee, deadline, now) {
     var w := at(b, now);
     var after := commit(b, job, fee, deadline, now);
     assert w.jobs == b.jobs && w.hired == b.hired;
@@ -166,23 +166,23 @@ lemma lawAHireStaysWithinTheLimitAndWhatIsHeld_ensures(b: Balance, job: int, fee
   }
 }
 
-lemma lawACheckOrAMergeMovesNoMoney_ensures(b: Balance, job: int, who: string, by_: Role, now: int)
-  ensures (lawACheckOrAMergeMovesNoMoney(b, job, who, by_, now) == true)
+lemma lawACheckOrAMergeMovesNoMoney_ensures(b: Balance, job: int, who: string, now: int)
+  ensures (lawACheckOrAMergeMovesNoMoney(b, job, who, now) == true)
 {
   if sound(b) {
-    if canPassCheck(b, job, by_) {
+    if canPassCheck(b, job) {
       SumSame(b.jobs, passCheck(b, job).jobs, b.hired);
     }
-    if canMerge(b, job, who, by_, now) {
+    if canMerge(b, job, who, now) {
       SumSame(b.jobs, merge(b, job).jobs, b.hired);
     }
   }
 }
 
-lemma lawAJobIsPaidOnceOnlyWhenCheckedAndMerged_ensures(b: Balance, job: int, by_: Role)
-  ensures (lawAJobIsPaidOnceOnlyWhenCheckedAndMerged(b, job, by_) == true)
+lemma lawAJobIsPaidOnceOnlyWhenCheckedAndMerged_ensures(b: Balance, job: int)
+  ensures (lawAJobIsPaidOnceOnlyWhenCheckedAndMerged(b, job) == true)
 {
-  if sound(b) && canPay(b, job, by_) {
+  if sound(b) && canPay(b, job) {
     var after := pay(b, job);
     assert job in b.hired;
     SumBounds(b.jobs, b.hired);

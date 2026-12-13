@@ -26,6 +26,7 @@ was hired.
 import balance as B from "./index"
 
 type TxId = str
+type Role = Customer | Contractor
 type Kind = Build | Write | Starter
 type Account = {
   now: int,
@@ -82,7 +83,7 @@ pure def windowStart(a: Account): int = a.service.origin + B::windowOf(a.service
 pure val whoValues = Set("", "ana", "ben")
 pure val agentValues = Set("", "cy")
 pure val kindValues = Set(Build, Write, Starter)
-pure val byValues = Set(B::Customer, B::Contractor)
+pure val byValues = Set(Customer, Contractor)
 pure val amountValues = Set(0, 100, 300)
 pure val limitValues = Set(0, 100, 200)
 pure val feeValues = Set(0, 100, 200)
@@ -109,50 +110,50 @@ pure def tick(a: Account, days: int): Account = { ...a, now: a.now + days }
 ### Anyone named retains the repository's current window, once, and that retainer is the window's allowance for write and starter jobs
 
 ```quint
-pure def canRetain(a: Account, amount: int, who: B::PersonId, by: B::Role): bool =
-  by == B::Customer and B::named(who) and B::canRetain(a.service, amount, a.now)
+pure def canRetain(a: Account, amount: int, who: B::PersonId, by: Role): bool =
+  by == Customer and B::named(who) and B::canRetain(a.service, amount, a.now)
 
-pure def retain(a: Account, amount: int, who: B::PersonId, by: B::Role): Account =
+pure def retain(a: Account, amount: int, who: B::PersonId, by: Role): Account =
   { ...a, service: B::retain(a.service, a.now), retained: a.retained + amount, payer: who, allowance: amount, ownSpent: 0, starter: false }
 ```
 
 ### An owner deposits into their own balance, which the first deposit makes
 
 ```quint
-pure def canDeposit(a: Account, amount: int, who: B::PersonId, by: B::Role): bool =
-  by == B::Customer and B::canDeposit(balanceOf(a, who), amount, who, B::Customer)
+pure def canDeposit(a: Account, amount: int, who: B::PersonId, by: Role): bool =
+  by == Customer and B::canDeposit(balanceOf(a, who), amount, who)
 
-pure def deposit(a: Account, amount: int, who: B::PersonId, by: B::Role): Account =
+pure def deposit(a: Account, amount: int, who: B::PersonId, by: Role): Account =
   withBalance(who, B::deposit(balanceOf(a, who), amount), a)
 ```
 
 ### An owner opens their balance with a limit at the start of the repository's current window, once the repository was retained, and changes the limit after
 
 ```quint
-pure def canOpen(a: Account, limit: int, who: B::PersonId, by: B::Role): bool =
-  by == B::Customer and a.service.begun and a.now >= a.service.origin and B::canOpen(balanceOf(a, who), limit, windowStart(a), who, B::Customer, a.now)
+pure def canOpen(a: Account, limit: int, who: B::PersonId, by: Role): bool =
+  by == Customer and a.service.begun and a.now >= a.service.origin and B::canOpen(balanceOf(a, who), limit, windowStart(a), who, a.now)
 
-pure def open(a: Account, limit: int, who: B::PersonId, by: B::Role): Account =
+pure def open(a: Account, limit: int, who: B::PersonId, by: Role): Account =
   withBalance(who, B::open(balanceOf(a, who), limit, windowStart(a)), a)
 
-pure def canSetLimit(a: Account, limit: int, who: B::PersonId, by: B::Role): bool =
-  by == B::Customer and B::canSetLimit(balanceOf(a, who), limit, who, B::Customer)
+pure def canSetLimit(a: Account, limit: int, who: B::PersonId, by: Role): bool =
+  by == Customer and B::canSetLimit(balanceOf(a, who), limit, who)
 
-pure def setLimit(a: Account, limit: int, who: B::PersonId, by: B::Role): Account =
+pure def setLimit(a: Account, limit: int, who: B::PersonId, by: Role): Account =
   withBalance(who, B::setLimit(balanceOf(a, who), limit, a.now), a)
 ```
 
 ### An owner's opened balance serves a retained repository nobody serves, and its owner may give it up
 
 ```quint
-pure def canServe(a: Account, who: B::PersonId, by: B::Role): bool =
-  by == B::Customer and a.owners.includes(who) and B::canServe(a.service, balanceOf(a, who), who, B::Customer, a.now)
+pure def canServe(a: Account, who: B::PersonId, by: Role): bool =
+  by == Customer and a.owners.includes(who) and B::canServe(a.service, balanceOf(a, who), who, a.now)
 
-pure def serve(a: Account, who: B::PersonId, by: B::Role): Account = { ...a, service: B::serve(a.service, balanceOf(a, who)) }
+pure def serve(a: Account, who: B::PersonId, by: Role): Account = { ...a, service: B::serve(a.service, balanceOf(a, who)) }
 
-pure def canGiveUp(a: Account, who: B::PersonId, by: B::Role): bool = by == B::Customer and B::canGiveUp(a.service, who, B::Customer)
+pure def canGiveUp(a: Account, who: B::PersonId, by: Role): bool = by == Customer and B::canGiveUp(a.service, who)
 
-pure def giveUp(a: Account, who: B::PersonId, by: B::Role): Account = { ...a, service: B::giveUp(a.service) }
+pure def giveUp(a: Account, who: B::PersonId, by: Role): Account = { ...a, service: B::giveUp(a.service) }
 ```
 
 ## Story: Hire, check, merge and pay
@@ -180,12 +181,12 @@ pure def hiresOwn(a: Account, kind: Kind, job: int, fee: int, deadline: int): bo
 ### Only the Contractor hires a named agent for a job number not used before: a build job from the balance that serves the repository, in a window whose retainer is paid
 
 ```quint
-pure def canCommit(a: Account, job: int, kind: Kind, fee: int, agent: B::PersonId, deadline: int, who: B::PersonId, by: B::Role): bool =
-  by == B::Contractor and B::named(who) and B::named(agent) and not(a.numbers.includes(job))
-    and (if (kind == Build) a.owners.includes(a.service.server) and B::canHire(a.service, balanceOf(a, a.service.server), job, fee, deadline, B::Contractor, a.now)
+pure def canCommit(a: Account, job: int, kind: Kind, fee: int, agent: B::PersonId, deadline: int, who: B::PersonId, by: Role): bool =
+  by == Contractor and B::named(who) and B::named(agent) and not(a.numbers.includes(job))
+    and (if (kind == Build) a.owners.includes(a.service.server) and B::canHire(a.service, balanceOf(a, a.service.server), job, fee, deadline, a.now)
       else hiresOwn(a, kind, job, fee, deadline))
 
-pure def commit(a: Account, job: int, kind: Kind, fee: int, agent: B::PersonId, deadline: int, who: B::PersonId, by: B::Role): Account =
+pure def commit(a: Account, job: int, kind: Kind, fee: int, agent: B::PersonId, deadline: int, who: B::PersonId, by: Role): Account =
   val owner = a.service.server
   val listed = {
     ...a, numbers: a.numbers.append(job), holders: a.holders.put(job, if (kind == Build) owner else a.payer),
@@ -201,20 +202,20 @@ pure def commit(a: Account, job: int, kind: Kind, fee: int, agent: B::PersonId, 
 ### Only the Contractor records that its check passed, and only a job's holder merges it, by its deadline
 
 ```quint
-pure def canPassCheck(a: Account, job: int, who: B::PersonId, by: B::Role): bool =
-  by == B::Contractor and B::named(who) and (if (kindOf(a, job) == Build) B::canPassCheck(holding(a, job), job, B::Contractor)
+pure def canPassCheck(a: Account, job: int, who: B::PersonId, by: Role): bool =
+  by == Contractor and B::named(who) and (if (kindOf(a, job) == Build) B::canPassCheck(holding(a, job), job)
     else ownJob(a, job).status == B::Open and not(ownJob(a, job).passed))
 
-pure def passCheck(a: Account, job: int, who: B::PersonId, by: B::Role): Account =
+pure def passCheck(a: Account, job: int, who: B::PersonId, by: Role): Account =
   if (kindOf(a, job) == Build) withBalance(holderOf(a, job), B::passCheck(holding(a, job), job), a)
   else withOwn(job, { ...ownJob(a, job), passed: true }, a)
 
-pure def canMerge(a: Account, job: int, who: B::PersonId, by: B::Role): bool =
-  by == B::Customer and (if (kindOf(a, job) == Build) B::canMerge(holding(a, job), job, who, B::Customer, a.now)
+pure def canMerge(a: Account, job: int, who: B::PersonId, by: Role): bool =
+  by == Customer and (if (kindOf(a, job) == Build) B::canMerge(holding(a, job), job, who, a.now)
     else B::named(who) and who == holderOf(a, job) and ownJob(a, job).status == B::Open
       and not(ownJob(a, job).merged) and a.now <= ownJob(a, job).deadline)
 
-pure def merge(a: Account, job: int, who: B::PersonId, by: B::Role): Account =
+pure def merge(a: Account, job: int, who: B::PersonId, by: Role): Account =
   if (kindOf(a, job) == Build) withBalance(holderOf(a, job), B::merge(holding(a, job), job), a)
   else withOwn(job, { ...ownJob(a, job), merged: true }, a)
 ```
@@ -224,12 +225,12 @@ pure def merge(a: Account, job: int, who: B::PersonId, by: B::Role): Account =
 ```quint
 pure def txUsed(a: Account, tx: TxId): bool = a.numbers.some(job => txOf(a, job) == tx)
 
-pure def canPay(a: Account, job: int, tx: TxId, who: B::PersonId, by: B::Role): bool =
-  by == B::Contractor and B::named(who) and B::named(tx) and not(txUsed(a, tx))
-    and (if (kindOf(a, job) == Build) B::canPay(holding(a, job), job, B::Contractor)
+pure def canPay(a: Account, job: int, tx: TxId, who: B::PersonId, by: Role): bool =
+  by == Contractor and B::named(who) and B::named(tx) and not(txUsed(a, tx))
+    and (if (kindOf(a, job) == Build) B::canPay(holding(a, job), job)
       else ownJob(a, job).status == B::Open and ownJob(a, job).passed and ownJob(a, job).merged)
 
-pure def pay(a: Account, job: int, tx: TxId, who: B::PersonId, by: B::Role): Account =
+pure def pay(a: Account, job: int, tx: TxId, who: B::PersonId, by: Role): Account =
   val paid = if (kindOf(a, job) == Build) withBalance(holderOf(a, job), B::pay(holding(a, job), job), a)
     else withOwn(job, { ...ownJob(a, job), status: B::Paid }, a)
   { ...paid, txs: a.txs.put(job, tx) }
@@ -253,14 +254,56 @@ pure def giveBack(a: Account, job: int): Account =
 > holds, whoever else has a balance for the repository and whichever serves
 > it.
 
-### An owner withdraws only from their own balance, only what it holds
+### An owner withdraws only from their own balance, only what it holds, and the Contractor never does
 
 ```quint
-pure def canWithdraw(a: Account, amount: int, who: B::PersonId, by: B::Role): bool =
-  by == B::Customer and B::canWithdraw(balanceOf(a, who), amount, who, B::Customer)
+pure def canWithdraw(a: Account, amount: int, who: B::PersonId, by: Role): bool =
+  by == Customer and B::canWithdraw(balanceOf(a, who), amount, who)
 
-pure def withdraw(a: Account, amount: int, who: B::PersonId, by: B::Role): Account =
+pure def withdraw(a: Account, amount: int, who: B::PersonId, by: Role): Account =
   withBalance(who, B::withdraw(balanceOf(a, who), amount), a)
+
+pure def lawTheContractorNeverWithdraws(a: Account, amount: int, who: B::PersonId): bool = not(canWithdraw(a, amount, who, Contractor))
+```
+
+## Story: Reach a repository's account over HTTP
+
+> As a customer or the Contractor, I want one address for each thing I can do
+> to a repository's account, so that what I am allowed to send is plain from
+> where I send it, and who I am is taken from how I signed in.
+
+### An account is read at one address
+
+```quint
+import endpoint.* from "../kinds/endpoint"
+pure val readRoute: Endpoint = { method: Get, path: "/api/accounts/:id", does: "", as: "", machine: reflected }
+```
+
+### Retaining, depositing, opening, setting the limit, serving, giving up, merging and withdrawing each have a route of their own, sent as the customer
+
+The customer may also give a fee back, as anyone may.
+
+```quint
+pure val retainRoute: Endpoint = { method: Post, path: "/api/accounts/:id/retain", does: "retain", as: senderName(Customer), machine: reflected }
+pure val depositRoute: Endpoint = { method: Post, path: "/api/accounts/:id/deposit", does: "deposit", as: senderName(Customer), machine: reflected }
+pure val openRoute: Endpoint = { method: Post, path: "/api/accounts/:id/open", does: "open", as: senderName(Customer), machine: reflected }
+pure val setLimitRoute: Endpoint = { method: Post, path: "/api/accounts/:id/setLimit", does: "setLimit", as: senderName(Customer), machine: reflected }
+pure val serveRoute: Endpoint = { method: Post, path: "/api/accounts/:id/serve", does: "serve", as: senderName(Customer), machine: reflected }
+pure val giveUpRoute: Endpoint = { method: Post, path: "/api/accounts/:id/giveUp", does: "giveUp", as: senderName(Customer), machine: reflected }
+pure val mergeRoute: Endpoint = { method: Post, path: "/api/accounts/:id/merge", does: "merge", as: senderName(Customer), machine: reflected }
+pure val withdrawRoute: Endpoint = { method: Post, path: "/api/accounts/:id/withdraw", does: "withdraw", as: senderName(Customer), machine: reflected }
+pure val giveBackRoute: Endpoint = { method: Post, path: "/api/accounts/:id/giveBack", does: "giveBack", as: senderName(Customer), machine: reflected }
+```
+
+### Hiring and passing a check each have a route of their own, sent as the Contractor
+
+Paying a fee has none: the Contractor's host sends `pay` itself, only once it
+has paid the fee, with the payment's transaction id, as its clock sends `tick`
+and `giveBack`.
+
+```quint
+pure val commitRoute: Endpoint = { method: Post, path: "/api/accounts/:id/commit", does: "commit", as: senderName(Contractor), machine: reflected }
+pure val passCheckRoute: Endpoint = { method: Post, path: "/api/accounts/:id/passCheck", does: "passCheck", as: senderName(Contractor), machine: reflected }
 ```
 
 ## Story: Trust the account
@@ -358,9 +401,9 @@ pure def stepNothingGoesBack(before: Account, after: Account): bool = after.now 
 pure def sometimesAJobIsPaid(a: Account): bool = a.numbers.some(job => jobOf(a, job).status == B::Paid)
 
 pure val eval_witness_sometimesAJobIsPaid = (
-  ("retain", 300, "ana", B::Customer), ("deposit", 300, "ana", B::Customer), ("open", 200, "ana", B::Customer), ("serve", "ana", B::Customer),
-  ("commit", 1, Build, 100, "cy", 2, "ben", B::Contractor), ("passCheck", 1, "ben", B::Contractor), ("merge", 1, "ana", B::Customer),
-  ("pay", 1, "t1", "ben", B::Contractor),
+  ("retain", 300, "ana", Customer), ("deposit", 300, "ana", Customer), ("open", 200, "ana", Customer), ("serve", "ana", Customer),
+  ("commit", 1, Build, 100, "cy", 2, "ben", Contractor), ("passCheck", 1, "ben", Contractor), ("merge", 1, "ana", Customer),
+  ("pay", 1, "t1", "ben", Contractor),
 )
 ```
 
@@ -371,8 +414,8 @@ pure def sometimesAFeeGivenBackIsWithdrawn(a: Account): bool =
   a.numbers.some(job => jobOf(a, job).status == B::GivenBack and holding(a, job).held == 0 and holding(a, job).withdrawn == holding(a, job).deposited)
 
 pure val eval_witness_sometimesAFeeGivenBackIsWithdrawn = (
-  ("retain", 300, "ana", B::Customer), ("deposit", 300, "ana", B::Customer), ("open", 200, "ana", B::Customer), ("serve", "ana", B::Customer),
-  ("commit", 1, Build, 100, "cy", 2, "ben", B::Contractor), ("tick", 8, B::Customer), ("giveBack", 1, B::Customer), ("withdraw", 300, "ana", B::Customer),
+  ("retain", 300, "ana", Customer), ("deposit", 300, "ana", Customer), ("open", 200, "ana", Customer), ("serve", "ana", Customer),
+  ("commit", 1, Build, 100, "cy", 2, "ben", Contractor), ("tick", 8, Customer), ("giveBack", 1, Customer), ("withdraw", 300, "ana", Customer),
 )
 ```
 
@@ -383,9 +426,9 @@ pure def sometimesAnotherBalanceServesAfterALapse(a: Account): bool =
   B::named(a.service.server) and a.numbers.some(job => holderOf(a, job) != a.service.server)
 
 pure val eval_witness_sometimesAnotherBalanceServesAfterALapse = (
-  ("retain", 300, "ana", B::Customer), ("deposit", 300, "ana", B::Customer), ("open", 200, "ana", B::Customer), ("serve", "ana", B::Customer),
-  ("commit", 1, Build, 100, "cy", 2, "ben", B::Contractor), ("tick", 8, B::Customer), ("tick", 8, B::Customer), ("retain", 300, "ben", B::Customer),
-  ("deposit", 100, "ben", B::Customer), ("open", 100, "ben", B::Customer), ("serve", "ben", B::Customer),
+  ("retain", 300, "ana", Customer), ("deposit", 300, "ana", Customer), ("open", 200, "ana", Customer), ("serve", "ana", Customer),
+  ("commit", 1, Build, 100, "cy", 2, "ben", Contractor), ("tick", 8, Customer), ("tick", 8, Customer), ("retain", 300, "ben", Customer),
+  ("deposit", 100, "ben", Customer), ("open", 100, "ben", Customer), ("serve", "ben", Customer),
 )
 ```
 
@@ -397,15 +440,15 @@ pure def paidAs(a: Account, kind: Kind): bool = a.numbers.some(job => kindOf(a, 
 pure def sometimesAWriteJobIsPaidWithNoBalance(a: Account): bool = a.owners.length() == 0 and paidAs(a, Write)
 
 pure val eval_witness_sometimesAWriteJobIsPaidWithNoBalance = (
-  ("retain", 300, "ana", B::Customer), ("commit", 1, Write, 100, "cy", 2, "ben", B::Contractor), ("passCheck", 1, "ben", B::Contractor),
-  ("merge", 1, "ana", B::Customer), ("pay", 1, "t1", "ben", B::Contractor),
+  ("retain", 300, "ana", Customer), ("commit", 1, Write, 100, "cy", 2, "ben", Contractor), ("passCheck", 1, "ben", Contractor),
+  ("merge", 1, "ana", Customer), ("pay", 1, "t1", "ben", Contractor),
 )
 
 pure def sometimesAStarterJobIsPaidWithNoBalance(a: Account): bool = a.owners.length() == 0 and paidAs(a, Starter)
 
 pure val eval_witness_sometimesAStarterJobIsPaidWithNoBalance = (
-  ("retain", 300, "ana", B::Customer), ("commit", 1, Starter, 100, "cy", 5, "ben", B::Contractor), ("passCheck", 1, "ben", B::Contractor),
-  ("merge", 1, "ana", B::Customer), ("pay", 1, "t1", "ben", B::Contractor),
+  ("retain", 300, "ana", Customer), ("commit", 1, Starter, 100, "cy", 5, "ben", Contractor), ("passCheck", 1, "ben", Contractor),
+  ("merge", 1, "ana", Customer), ("pay", 1, "t1", "ben", Contractor),
 )
 ```
 
