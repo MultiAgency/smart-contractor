@@ -119,7 +119,8 @@ pure def retain(a: Account, amount: int, who: B::PersonId, by: B::Role): Account
 ### An owner deposits into their own balance, which the first deposit makes
 
 ```quint
-pure def canDeposit(a: Account, amount: int, who: B::PersonId, by: B::Role): bool = B::canDeposit(balanceOf(a, who), amount, who, by)
+pure def canDeposit(a: Account, amount: int, who: B::PersonId, by: B::Role): bool =
+  by == B::Customer and B::canDeposit(balanceOf(a, who), amount, who, B::Customer)
 
 pure def deposit(a: Account, amount: int, who: B::PersonId, by: B::Role): Account =
   withBalance(who, B::deposit(balanceOf(a, who), amount), a)
@@ -129,12 +130,13 @@ pure def deposit(a: Account, amount: int, who: B::PersonId, by: B::Role): Accoun
 
 ```quint
 pure def canOpen(a: Account, limit: int, who: B::PersonId, by: B::Role): bool =
-  a.service.begun and a.now >= a.service.origin and B::canOpen(balanceOf(a, who), limit, windowStart(a), who, by, a.now)
+  by == B::Customer and a.service.begun and a.now >= a.service.origin and B::canOpen(balanceOf(a, who), limit, windowStart(a), who, B::Customer, a.now)
 
 pure def open(a: Account, limit: int, who: B::PersonId, by: B::Role): Account =
   withBalance(who, B::open(balanceOf(a, who), limit, windowStart(a)), a)
 
-pure def canSetLimit(a: Account, limit: int, who: B::PersonId, by: B::Role): bool = B::canSetLimit(balanceOf(a, who), limit, who, by)
+pure def canSetLimit(a: Account, limit: int, who: B::PersonId, by: B::Role): bool =
+  by == B::Customer and B::canSetLimit(balanceOf(a, who), limit, who, B::Customer)
 
 pure def setLimit(a: Account, limit: int, who: B::PersonId, by: B::Role): Account =
   withBalance(who, B::setLimit(balanceOf(a, who), limit, a.now), a)
@@ -144,11 +146,11 @@ pure def setLimit(a: Account, limit: int, who: B::PersonId, by: B::Role): Accoun
 
 ```quint
 pure def canServe(a: Account, who: B::PersonId, by: B::Role): bool =
-  a.owners.includes(who) and B::canServe(a.service, balanceOf(a, who), who, by, a.now)
+  by == B::Customer and a.owners.includes(who) and B::canServe(a.service, balanceOf(a, who), who, B::Customer, a.now)
 
 pure def serve(a: Account, who: B::PersonId, by: B::Role): Account = { ...a, service: B::serve(a.service, balanceOf(a, who)) }
 
-pure def canGiveUp(a: Account, who: B::PersonId, by: B::Role): bool = B::canGiveUp(a.service, who, by)
+pure def canGiveUp(a: Account, who: B::PersonId, by: B::Role): bool = by == B::Customer and B::canGiveUp(a.service, who, B::Customer)
 
 pure def giveUp(a: Account, who: B::PersonId, by: B::Role): Account = { ...a, service: B::giveUp(a.service) }
 ```
@@ -170,8 +172,8 @@ window. A starter job needs no balance: no customer money waits on it.
 pure val maxStarterFee = 100
 pure val starterDays = 7
 
-pure def hiresOwn(a: Account, kind: Kind, job: int, fee: int, deadline: int, by: B::Role): bool =
-  by == B::Contractor and B::isJob(job) and B::retainedAt(a.service, a.now) and fee > 0 and a.ownSpent + fee <= a.allowance and a.now < deadline
+pure def hiresOwn(a: Account, kind: Kind, job: int, fee: int, deadline: int): bool =
+  B::isJob(job) and B::retainedAt(a.service, a.now) and fee > 0 and a.ownSpent + fee <= a.allowance and a.now < deadline
     and (if (kind == Starter) fee <= maxStarterFee and not(a.starter) and deadline <= a.now + starterDays else deadline <= windowStart(a) + B::window)
 ```
 
@@ -179,9 +181,9 @@ pure def hiresOwn(a: Account, kind: Kind, job: int, fee: int, deadline: int, by:
 
 ```quint
 pure def canCommit(a: Account, job: int, kind: Kind, fee: int, agent: B::PersonId, deadline: int, who: B::PersonId, by: B::Role): bool =
-  B::named(who) and B::named(agent) and not(a.numbers.includes(job))
-    and (if (kind == Build) a.owners.includes(a.service.server) and B::canHire(a.service, balanceOf(a, a.service.server), job, fee, deadline, by, a.now)
-      else hiresOwn(a, kind, job, fee, deadline, by))
+  by == B::Contractor and B::named(who) and B::named(agent) and not(a.numbers.includes(job))
+    and (if (kind == Build) a.owners.includes(a.service.server) and B::canHire(a.service, balanceOf(a, a.service.server), job, fee, deadline, B::Contractor, a.now)
+      else hiresOwn(a, kind, job, fee, deadline))
 
 pure def commit(a: Account, job: int, kind: Kind, fee: int, agent: B::PersonId, deadline: int, who: B::PersonId, by: B::Role): Account =
   val owner = a.service.server
@@ -200,17 +202,17 @@ pure def commit(a: Account, job: int, kind: Kind, fee: int, agent: B::PersonId, 
 
 ```quint
 pure def canPassCheck(a: Account, job: int, who: B::PersonId, by: B::Role): bool =
-  B::named(who) and (if (kindOf(a, job) == Build) B::canPassCheck(holding(a, job), job, by)
-    else by == B::Contractor and ownJob(a, job).status == B::Open and not(ownJob(a, job).passed))
+  by == B::Contractor and B::named(who) and (if (kindOf(a, job) == Build) B::canPassCheck(holding(a, job), job, B::Contractor)
+    else ownJob(a, job).status == B::Open and not(ownJob(a, job).passed))
 
 pure def passCheck(a: Account, job: int, who: B::PersonId, by: B::Role): Account =
   if (kindOf(a, job) == Build) withBalance(holderOf(a, job), B::passCheck(holding(a, job), job), a)
   else withOwn(job, { ...ownJob(a, job), passed: true }, a)
 
 pure def canMerge(a: Account, job: int, who: B::PersonId, by: B::Role): bool =
-  if (kindOf(a, job) == Build) B::canMerge(holding(a, job), job, who, by, a.now)
-  else by == B::Customer and B::named(who) and who == holderOf(a, job) and ownJob(a, job).status == B::Open
-    and not(ownJob(a, job).merged) and a.now <= ownJob(a, job).deadline
+  by == B::Customer and (if (kindOf(a, job) == Build) B::canMerge(holding(a, job), job, who, B::Customer, a.now)
+    else B::named(who) and who == holderOf(a, job) and ownJob(a, job).status == B::Open
+      and not(ownJob(a, job).merged) and a.now <= ownJob(a, job).deadline)
 
 pure def merge(a: Account, job: int, who: B::PersonId, by: B::Role): Account =
   if (kindOf(a, job) == Build) withBalance(holderOf(a, job), B::merge(holding(a, job), job), a)
@@ -223,9 +225,9 @@ pure def merge(a: Account, job: int, who: B::PersonId, by: B::Role): Account =
 pure def txUsed(a: Account, tx: TxId): bool = a.numbers.some(job => txOf(a, job) == tx)
 
 pure def canPay(a: Account, job: int, tx: TxId, who: B::PersonId, by: B::Role): bool =
-  B::named(who) and B::named(tx) and not(txUsed(a, tx))
-    and (if (kindOf(a, job) == Build) B::canPay(holding(a, job), job, by)
-      else by == B::Contractor and ownJob(a, job).status == B::Open and ownJob(a, job).passed and ownJob(a, job).merged)
+  by == B::Contractor and B::named(who) and B::named(tx) and not(txUsed(a, tx))
+    and (if (kindOf(a, job) == Build) B::canPay(holding(a, job), job, B::Contractor)
+      else ownJob(a, job).status == B::Open and ownJob(a, job).passed and ownJob(a, job).merged)
 
 pure def pay(a: Account, job: int, tx: TxId, who: B::PersonId, by: B::Role): Account =
   val paid = if (kindOf(a, job) == Build) withBalance(holderOf(a, job), B::pay(holding(a, job), job), a)
@@ -254,7 +256,8 @@ pure def giveBack(a: Account, job: int): Account =
 ### An owner withdraws only from their own balance, only what it holds
 
 ```quint
-pure def canWithdraw(a: Account, amount: int, who: B::PersonId, by: B::Role): bool = B::canWithdraw(balanceOf(a, who), amount, who, by)
+pure def canWithdraw(a: Account, amount: int, who: B::PersonId, by: B::Role): bool =
+  by == B::Customer and B::canWithdraw(balanceOf(a, who), amount, who, B::Customer)
 
 pure def withdraw(a: Account, amount: int, who: B::PersonId, by: B::Role): Account =
   withBalance(who, B::withdraw(balanceOf(a, who), amount), a)
