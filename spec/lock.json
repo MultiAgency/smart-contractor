@@ -112,60 +112,65 @@
         "e3b0c44298fc"
       ],
       "Domain / An account has the day, the repository's service, and each owner's balance with the jobs it holds": [
-        "edb68f52054a",
-        "05cec49a886d",
+        "7804a7672d9e",
+        "d2d43997870a",
         "fa90a98379e2"
       ],
       "Domain / Time passes": [
         "e3b0c44298fc",
         "36b733783253",
-        "13fcbb786cd7"
+        "16e34c6178ea"
       ],
       "## Story: Keep a repository worked on": [
         "460274d45801"
       ],
-      "Story: Keep a repository worked on / Anyone named retains the repository's current window, once": [
+      "Story: Keep a repository worked on / Anyone named retains the repository's current window, once, and that retainer is the window's allowance for write and starter jobs": [
         "e3b0c44298fc",
-        "d63ebabd2030",
-        "abb02d8b8f8c"
+        "02c34a541572",
+        "6f3ef680e37b"
       ],
       "Story: Keep a repository worked on / An owner deposits into their own balance, which the first deposit makes": [
         "e3b0c44298fc",
         "0652d377ebb5",
-        "d23b03eeb3dd"
+        "1ca4113da449"
       ],
       "Story: Keep a repository worked on / An owner opens their balance with a limit at the start of the repository's current window, once the repository was retained, and changes the limit after": [
         "e3b0c44298fc",
         "6dd2961b2c84",
-        "826c25e94b9d"
+        "9edbae856e18"
       ],
       "Story: Keep a repository worked on / An owner's opened balance serves a retained repository nobody serves, and its owner may give it up": [
         "e3b0c44298fc",
         "3f930156df1d",
-        "ee9e711811ce"
+        "1e98454439f3"
       ],
       "## Story: Hire, check, merge and pay": [
-        "eed64f98dfda"
+        "f4a469e4040c"
       ],
-      "Story: Hire, check, merge and pay / Only the Contractor hires a named agent for a job number not used before, from the balance that serves the repository, in a window whose retainer is paid": [
-        "e3b0c44298fc",
-        "94b6a01b56c5",
-        "ff2e7476d57d"
+      "Story: Hire, check, merge and pay / A write or starter job is hired within its window's retainer, a starter job once a window, for one USDC at most, due within a week": [
+        "2cdc107c9ea0",
+        "6579c6f56c9a",
+        "4fc47c063f73"
       ],
-      "Story: Hire, check, merge and pay / Only the Contractor records that its check passed, and only the owner whose balance holds the job merges it, by its deadline": [
+      "Story: Hire, check, merge and pay / Only the Contractor hires a named agent for a job number not used before: a build job from the balance that serves the repository, in a window whose retainer is paid": [
         "e3b0c44298fc",
-        "19e24a7fb6fe",
-        "e621d59595e2"
+        "0379a973d439",
+        "34f90b28b16d"
+      ],
+      "Story: Hire, check, merge and pay / Only the Contractor records that its check passed, and only a job's holder merges it, by its deadline": [
+        "e3b0c44298fc",
+        "b6939d3b0461",
+        "2dfbddc0c8b3"
       ],
       "Story: Hire, check, merge and pay / Only the Contractor pays a checked and merged job, once, under a transaction id not used before on the account": [
         "e3b0c44298fc",
-        "f4534665eaba",
-        "020122204ca9"
+        "e2e2d380de3b",
+        "a443d2250a68"
       ],
-      "Story: Hire, check, merge and pay / Anyone gives back the fee of a job not paid by its deadline and grace, to the balance that held it": [
+      "Story: Hire, check, merge and pay / Anyone gives back the fee of a job not paid by its deadline and grace: a build fee to the balance that held it": [
         "e3b0c44298fc",
-        "b1b05376c8ae",
-        "4de0640b0d2d"
+        "a1bfdd0bec98",
+        "21bed4cdab32"
       ],
       "## Story: Take back what no job holds": [
         "0cf3b2cf12fe"
@@ -173,7 +178,7 @@
       "Story: Take back what no job holds / An owner withdraws only from their own balance, only what it holds": [
         "e3b0c44298fc",
         "46731f42b8f0",
-        "716cec7f666b"
+        "1222583749f3"
       ],
       "## Story: Trust the account": [
         "e6a2e64c0620"
@@ -181,62 +186,72 @@
       "Story: Trust the account / Every balance in the account is sound and its named owner's own": [
         "e3b0c44298fc",
         "099cfe72a796",
-        "13fcbb786cd7"
+        "16e34c6178ea"
       ],
       "Story: Trust the account / The retainers paid and the service agree, and the day is never before the repository's first window": [
         "e3b0c44298fc",
         "2d05bd5d68ad",
-        "13fcbb786cd7"
+        "16e34c6178ea"
       ],
       "Story: Trust the account / Every opened balance counts the repository's window, and the balance that serves is opened": [
         "e3b0c44298fc",
         "916f509517de",
-        "ee9e711811ce"
+        "1e98454439f3"
       ],
-      "Story: Trust the account / Each job is held by one owner's balance, and has an agent": [
+      "Story: Trust the account / Each build job is held by one owner's balance, each write or starter job by whoever retained its window, and each has an agent": [
         "e3b0c44298fc",
-        "d654b0e8e3ed",
-        "c6576c94a9ba"
+        "f6fe16341b84",
+        "4fc47c063f73"
+      ],
+      "Story: Trust the account / The write and starter fees hired in a window stay within its retainer, and a starter fee is one USDC at most": [
+        "e3b0c44298fc",
+        "d83bf33b4378",
+        "cb3fccf78531"
       ],
       "Story: Trust the account / A paid job's check passed and its owner merged it, and only a paid job has a transaction id": [
         "e3b0c44298fc",
         "0bfab7930c4d",
-        "13fcbb786cd7"
+        "16e34c6178ea"
       ],
       "Story: Trust the account / Money leaves a balance only by a payment or its owner's withdrawal": [
         "f075de596d00",
         "448dc83b1ae9",
-        "13fcbb786cd7"
+        "16e34c6178ea"
       ],
       "Story: Trust the account / A job is paid once, only by a payment, and nothing about a paid or given-back job changes again": [
         "e3b0c44298fc",
         "145d3be5e117",
-        "13fcbb786cd7"
+        "16e34c6178ea"
       ],
       "Story: Trust the account / Time and the retainers paid never go back": [
         "e3b0c44298fc",
         "43c8660427e3",
-        "13fcbb786cd7"
+        "16e34c6178ea"
       ],
       "Story: Trust the account / A job can be paid from the balance that serves": [
         "e3b0c44298fc",
-        "fb5adc19c4a6",
-        "13fcbb786cd7"
+        "0f4817ee249f",
+        "16e34c6178ea"
       ],
       "Story: Trust the account / A fee can come back and be withdrawn": [
         "e3b0c44298fc",
-        "247b768ef346",
-        "13fcbb786cd7"
+        "07701612d8fa",
+        "16e34c6178ea"
       ],
       "Story: Trust the account / Another owner's balance can serve after a window nobody retained, while the first still holds its job": [
         "e3b0c44298fc",
-        "d72f0e5c74a8",
-        "13fcbb786cd7"
+        "98e408019d83",
+        "16e34c6178ea"
+      ],
+      "Story: Trust the account / A write job can be paid with no balance at all, and a starter job too": [
+        "e3b0c44298fc",
+        "ca0096307eda",
+        "16e34c6178ea"
       ],
       "Story: Trust the account / What is owed is paid or given back": [
         "ff15f7e7d57c",
         "451146b8ae96",
-        "13fcbb786cd7"
+        "16e34c6178ea"
       ]
     },
     "spec/index.md": {
