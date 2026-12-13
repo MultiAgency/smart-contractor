@@ -55,8 +55,6 @@ contract BalanceAccount is IBalanceAccount {
         uint64 fee;
     }
 
-    uint64 public constant WINDOW = 7 days;
-    uint256 public constant GRACE = 3 days;
 
     bytes32 private constant DOMAIN_TYPE = keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 private constant OPEN_TYPE = keccak256("Open(address customer,bytes32 key,uint64 limit,uint64 start,uint256 nonce,uint256 validBefore)");
@@ -69,6 +67,8 @@ contract BalanceAccount is IBalanceAccount {
     IAgenticCommerce public immutable commerce;
     uint64 public immutable maxFeePerJob;
     uint64 public immutable maxCommitPerDay;
+    uint64 public immutable window;
+    uint64 public immutable grace;
 
     mapping(address => mapping(bytes32 => Balance)) public balances;
     mapping(address => mapping(bytes32 => mapping(uint32 => Job))) public jobs;
@@ -98,8 +98,8 @@ contract BalanceAccount is IBalanceAccount {
     error BadSignature();
     error TransferFailed();
 
-    constructor(address usdc_, address contractor_, address owner_, address commerce_, uint64 maxFeePerJob_, uint64 maxCommitPerDay_) {
-        if (usdc_ == address(0) || contractor_ == address(0) || owner_ == address(0) || commerce_ == address(0) || maxFeePerJob_ == 0 || maxFeePerJob_ > maxCommitPerDay_) {
+    constructor(address usdc_, address contractor_, address owner_, address commerce_, uint64 maxFeePerJob_, uint64 maxCommitPerDay_, uint64 window_, uint64 grace_) {
+        if (usdc_ == address(0) || contractor_ == address(0) || owner_ == address(0) || commerce_ == address(0) || window_ == 0 || grace_ == 0 || maxFeePerJob_ == 0 || maxFeePerJob_ > maxCommitPerDay_) {
             revert BadConfig();
         }
         if (IPaidIn(commerce_).paymentToken() != usdc_) revert BadConfig();
@@ -109,6 +109,8 @@ contract BalanceAccount is IBalanceAccount {
         commerce = IAgenticCommerce(commerce_);
         maxFeePerJob = maxFeePerJob_;
         maxCommitPerDay = maxCommitPerDay_;
+        window = window_;
+        grace = grace_;
         _call(abi.encodeCall(IUsdc.approve, (commerce_, type(uint256).max)));
         emit ContractorChanged(address(0), contractor_);
     }
@@ -166,7 +168,7 @@ contract BalanceAccount is IBalanceAccount {
         if (fee > maxFeePerJob) revert FeeOverJobCap();
         if (fee > b.held) revert FeeOverHeld();
         if (b.spent + fee > b.limit) revert FeeOverLimit();
-        if (deadline <= block.timestamp || deadline > b.start + WINDOW) revert BadDeadline();
+        if (deadline <= block.timestamp || deadline > b.start + window) revert BadDeadline();
         uint64 today = uint64(block.timestamp / 1 days);
         uint64 sameDay = commitDay == today ? committedThatDay : 0;
         if (sameDay + fee > maxCommitPerDay) revert OverDayCap();
@@ -177,7 +179,7 @@ contract BalanceAccount is IBalanceAccount {
         b.spent += fee;
         j.status = JobStatus.Open;
         j.fee = fee;
-        uint256 jobId = commerce.createJob(agent, address(this), uint256(deadline) + GRACE, description, address(0));
+        uint256 jobId = commerce.createJob(agent, address(this), uint256(deadline) + grace, description, address(0));
         j.jobId = jobId;
         emit Committed(key, customer, job, jobId, agent, fee, deadline);
         commerce.setBudget(jobId, fee, "");
@@ -229,8 +231,8 @@ contract BalanceAccount is IBalanceAccount {
     function _opened(address customer, bytes32 key) private returns (Balance storage b) {
         b = balances[customer][key];
         if (!b.opened) revert NotOpened();
-        if (block.timestamp >= b.start + WINDOW) {
-            b.start += ((uint64(block.timestamp) - b.start) / WINDOW) * WINDOW;
+        if (block.timestamp >= b.start + window) {
+            b.start += ((uint64(block.timestamp) - b.start) / window) * window;
             b.spent = 0;
         }
     }

@@ -68,7 +68,10 @@ const world = async () => {
   const commerce = await deploy(compiled.AgenticCommerce.bytecode, coder.encode(["address"], [token]));
   const account = await deploy(
     compiled.BalanceAccount.bytecode,
-    coder.encode(["address", "address", "address", "address", "uint64", "uint64"], [token, people.contractor, people.owner, commerce, caps.perJob, caps.perDay]),
+    coder.encode(
+      ["address", "address", "address", "address", "uint64", "uint64", "uint64", "uint64"],
+      [token, people.contractor, people.owner, commerce, caps.perJob, caps.perDay, 7 * day, 3 * day],
+    ),
   );
 
   const send = async (abi: Interface, to: string, as: Person, method: string, values: readonly unknown[]): Promise<Outcome> => {
