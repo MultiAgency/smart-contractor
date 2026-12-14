@@ -1,5 +1,5 @@
-// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies"
-import { foundRank, postCount } from "../../gen/work.effect.vibe"
+// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies"; spec/work/index.md, "An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once"
+import { draftCap, foundRank, postCount } from "../../gen/work.effect.vibe"
 import { type Found, found, postedJobs } from "./find.vibe"
 import { type Slug } from "./github.vibe"
 import { postIssues } from "./post.vibe"
@@ -26,8 +26,8 @@ export effect function writeOnItsOwn(slug: Slug, budget: string, standing: Stand
   const { snapshot, candidates, warnings } = try found(slug, [requested], contractors, undefined)
   const ordered = inRankOrder(candidates)
   const count = postCount(standing.retainer, standing.status, budget, postedJobs(snapshot.issues), RUN_LIMIT, ordered.length)
-  if (count < 1) return { posted: [], reported: [], warnings }
-  const written = try writeIssues(ordered, snapshot, "", { budget, first: 1 }, count)
+  if (count < 1) return { may: 0, posted: [], reported: [], warnings }
+  const written = try writeIssues(ordered.slice(0, draftCap(count)), snapshot, "", { budget, first: 1 }, count)
   const posted = try postIssues(slug, written.issues)
-  return { posted, reported: written.reported, warnings }
+  return { may: count, posted, reported: written.reported, warnings }
 }

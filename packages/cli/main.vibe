@@ -8,6 +8,7 @@ import { CannotPost, type GitHubAccess, GitHubFromEnv, NoApp, type NotASlug, Not
 import { type ContractorApi, ContractorApiFromEnv, NoBearer, NotRetained, sendStep } from "../../src/github/post.vibe"
 import { Nvidia } from "../../src/github/prove.vibe"
 import { ModelFromEnv, NoModel } from "../../src/github/model-node.vibe"
+import { Unreached } from "../../src/github/write.vibe"
 import { GitHubFromApp, NoBundle, Unsaved, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "./commands.vibe"
 import { BadAddress, NoChain, NoDeployerKey, NotDeployed, deployClientAccount } from "./client-account.vibe"
 
@@ -52,7 +53,7 @@ const writeIssuesCommand = Command.make("write-issues", {
   bundles: Flag.withDefault(Flag.String("bundles"), "bundles"),
 }, effect (config) => {
   const options = { labels: config.label === "" ? [] : [config.label], goal: config.goal, budget: config.budget, firstJob: config.job, limit: config.limit, post: config.post, bundles: config.bundles }
-  const write: void!(CannotPost | Config.ConfigError | NoApp | NoModel | NotASlug | NotInstalled | NotRetained | RateLimited | Unreadable | Unsaved)!(ContractorApi | FileSystem.FileSystem | GitHubAccess | HttpClient.HttpClient | Path.Path | Registry) = effect {
+  const write: void!(CannotPost | Config.ConfigError | NoApp | NoModel | NotASlug | NotInstalled | NotRetained | RateLimited | Unreached | Unreadable | Unsaved)!(ContractorApi | FileSystem.FileSystem | GitHubAccess | HttpClient.HttpClient | Path.Path | Registry) = effect {
     provide ModelFromEnv {
       const report = try writeIssuesReport(config.repository, options)
       try Console.log(config.json ? JSON.stringify(report, null, 2) : markdown(report))
@@ -67,6 +68,7 @@ const writeIssuesCommand = Command.make("write-issues", {
     when NotRetained: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: budget ${error.budget} has no retainer paid` });
     when CannotPost: throw new CliError.UserError({ cause: error, userMessage: `GitHub answered status ${error.status} to ${error.url}: the App's installation cannot write ${error.slug}'s issues, or the repository takes none. Issues posted before it are not posted again on the next run` });
     when Unsaved: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: the bundles could not be saved in ${error.dir}: ${error.reason}` });
+    when Unreached: throw new CliError.UserError({ cause: error, userMessage: `nothing written: ${error.reason}` });
     when Unreadable: throw unreadable(error);
     default: throw error;
   }

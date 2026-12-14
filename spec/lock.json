@@ -650,6 +650,10 @@
         "11ff5dc38755",
         "13d85d129740"
       ],
+      "Story: Post issues / An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once": [
+        "e790b72a6aa9",
+        "93f94235c7c0"
+      ],
       "## Story: Approve an issue": [
         "7406b8f7c45c"
       ],
