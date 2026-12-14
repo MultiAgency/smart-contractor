@@ -35,7 +35,8 @@ import { logError, loggedError } from "./logged.ts";
 import { type ChainEnv, onChain } from "./storage.ts";
 import { SAFE_ID } from "./mcp.ts";
 import { MCP_METADATA, OAUTH_PATHS, authorize, mcp, oauth } from "./oauth.ts";
-import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, collect, credited, heldBefore, hold, refusedOutright, settlementOf } from "./retainer.ts";
+import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, heldBefore, hold } from "./retainer.ts";
+import { type Answer, type Holder, PAYMENTS_TABLE, PaymentDesk, type Retained, type Transfer } from "./payments.ts";
 import {
   type Checked,
   type Closed,
@@ -145,12 +146,6 @@ const llms = (env: SmartContractorEnv): Response => {
   return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", ...securityHeaders } });
 };
 
-interface Answer {
-  readonly status: number;
-  readonly body: unknown;
-  readonly headers: Record<string, string>;
-}
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -226,11 +221,6 @@ const FUND_BODY = 'the body names only the transaction that funded the budget: {
 const STOP_BODY = 'the body names only the transaction that stopped the budget in the client account: { "transaction": "0x<its 64 hex digits>" }';
 const NOT_ITS_STOP = "the transaction stopped no budget its customer funded in the client account that holds this one";
 const NOT_LINKED = "link the funding account to a GitHub login at /link first";
-const UNCONFIRMED: Answer = {
-  status: 503,
-  body: { error: "payment_unconfirmed", message: "The payment may still go through. Retry with the same payment: it is never charged twice." },
-  headers: {},
-};
 const TRANSACTION_UNCONFIRMED = "The chain has not confirmed the transaction yet. Retry with the same transaction: it is never counted twice.";
 
 const accountTransaction = (read: BodyRead): string | undefined => {
@@ -275,11 +265,6 @@ type BudgetEnv = RetainerEnv &
 export interface Alert {
   readonly title: string;
   readonly body: string;
-}
-
-interface Transfer {
-  readonly transaction: string;
-  readonly payer: string;
 }
 
 type Watched = "payout" | "account" | "books" | "check";
@@ -408,7 +393,7 @@ const keyedHash = async (secret: string, text: string): Promise<string> => {
 const BUDGET_TABLES = [
   "CREATE TABLE IF NOT EXISTS budget_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS budget_clock (id INTEGER PRIMARY KEY CHECK (id = 0), origin_ms INTEGER NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS payments (transaction_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, held TEXT NOT NULL, answer TEXT)",
+  PAYMENTS_TABLE,
   "CREATE TABLE IF NOT EXISTS books_written (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS books_signed (seq INTEGER PRIMARY KEY REFERENCES budget_events (seq), transaction_id TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS payouts (job INTEGER PRIMARY KEY, signed TEXT NOT NULL)",
@@ -682,43 +667,6 @@ class BudgetStore implements Logs, Outbox {
     return origin;
   }
 
-  payment({ transaction, fingerprint }: PaymentIdentity): { answer: string | null } | undefined {
-    const [row] = this.storage.sql
-      .exec<{ fingerprint: string; answer: string | null }>("SELECT fingerprint, answer FROM payments WHERE transaction_id = ?", transaction)
-      .toArray();
-    if (row === undefined) return undefined;
-    if (row.fingerprint !== fingerprint) throw new Error(`payment ${transaction} is recorded with other signed bytes`);
-    return { answer: row.answer };
-  }
-
-  hold(held: Held, repository: Retained | undefined): void {
-    this.storage.sql.exec("INSERT INTO payments (transaction_id, fingerprint, held, answer) VALUES (?, ?, ?, NULL)", held.identity.transaction, held.identity.fingerprint, JSON.stringify({ held, repository }));
-  }
-
-  unconfirmed(): readonly { readonly held: Held; readonly repository: Retained | undefined }[] {
-    return this.storage.sql
-      .exec<{ held: string }>("SELECT held FROM payments WHERE answer IS NULL ORDER BY rowid")
-      .toArray()
-      .map((row) => JSON.parse(row.held) as { held: Held; repository: Retained | undefined });
-  }
-
-  settledBy({ transaction }: PaymentIdentity, settlement: string): void {
-    this.storage.sql.exec("UPDATE payments SET held = json_set(held, '$.settlement', ?) WHERE transaction_id = ? AND json_extract(held, '$.settlement') IS NULL", settlement, transaction);
-  }
-
-  settlement({ transaction }: PaymentIdentity): string | undefined {
-    const [row] = this.storage.sql.exec<{ settlement: string | null }>("SELECT json_extract(held, '$.settlement') AS settlement FROM payments WHERE transaction_id = ?", transaction).toArray();
-    return row?.settlement ?? undefined;
-  }
-
-  release({ transaction }: PaymentIdentity): void {
-    this.storage.sql.exec("DELETE FROM payments WHERE transaction_id = ? AND answer IS NULL", transaction);
-  }
-
-  settled({ transaction }: PaymentIdentity, answer: Answer): Answer {
-    this.storage.sql.exec("UPDATE payments SET answer = ? WHERE transaction_id = ?", JSON.stringify(answer), transaction);
-    return answer;
-  }
 }
 
 const OWN = "";
@@ -728,6 +676,7 @@ const REFUND = 0;
 export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private readonly dayMs: number;
   private readonly store: BudgetStore;
+  private readonly desk: PaymentDesk;
   private readonly budgets: ManagedRuntime.ManagedRuntime<Budgets, never>;
   private readonly books: Books | undefined;
   private readonly payer: Payer | undefined;
@@ -759,6 +708,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     this.boards = new Backoff(longest);
     onChain(ctx, env.CHAIN, BUDGET_TABLES);
     this.store = new BudgetStore(ctx.storage, this.dayMs);
+    this.desk = new PaymentDesk(ctx.storage, env);
     this.budgets = ManagedRuntime.make(Layer.effect(Budgets, budgetsIn(this.store)));
     const operator = operatorAddress(env);
     const lane = laneOf(this.env.SENDER, operator);
@@ -843,19 +793,10 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
 
   // spec/index.md, "Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one"
   private async confirmHeld(): Promise<void> {
-    if (this.holds.waiting() || this.store.unconfirmed().length === 0) return;
+    if (this.holds.waiting() || this.desk.unconfirmed().length === 0) return;
     const id = this.name();
     await this.ctx.blockConcurrencyWhile(async () => {
-      for (const earlier of this.store.unconfirmed()) {
-        try {
-          const paid = await this.landed(earlier.held, 1);
-          if (paid) await this.retainHeld(id, `/api/budgets/${id}/retain`, earlier.held, earlier.repository, true);
-          else if (paid === false) this.store.release(earlier.held.identity);
-        } catch (error) {
-          this.failed("retainer", { transaction: earlier.held.identity.transaction, failure: error });
-        }
-      }
-      if (this.store.unconfirmed().length === 0) this.holds.succeeded();
+      if (await this.desk.confirm(this.holder(id, `/api/budgets/${id}/retain`))) this.holds.succeeded();
       else this.holds.failed();
       await this.schedule(await this.current());
     });
@@ -1416,7 +1357,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   private async schedule(budget: Budget): Promise<void> {
-    const holdAt = this.store.unconfirmed().length === 0 ? undefined : this.holds.next();
+    const holdAt = this.desk.unconfirmed().length === 0 ? undefined : this.holds.next();
     const started = this.store.origin(budget.now) !== undefined;
     const refundAt = this.refusedAt();
     if (!started && holdAt === undefined && refundAt === undefined) return;
@@ -1552,64 +1493,29 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   private retaining(id: string, pathname: string, held: Held, repository: Retained | undefined): Promise<Answer> {
-    return this.gated(async () => {
-      const seen = this.store.payment(held.identity);
-      if (seen?.answer) return JSON.parse(seen.answer) as Answer;
-      const refused = seen === undefined ? await notRetainer(this.env, repository, held.payer) : undefined;
-      if (refused !== undefined) return refused;
-      if (seen === undefined) {
-        for (const earlier of this.store.unconfirmed().filter((unconfirmed) => unconfirmed.held.payer === held.payer)) {
-          const paid = await this.landed(earlier.held);
-          if (paid === undefined) return UNCONFIRMED;
-          if (paid) await this.retainHeld(id, pathname, earlier.held, earlier.repository, true);
-          else this.store.release(earlier.held.identity);
-        }
-      }
-      return this.retainHeld(id, pathname, held, repository, seen !== undefined);
-    });
+    return this.gated(() => this.desk.take(held, repository, this.holder(id, pathname)));
   }
 
-  private async retainHeld(id: string, pathname: string, held: Held, repository: Retained | undefined, seen: boolean): Promise<Answer> {
-    const budget = await this.settle();
-    if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) {
-      const error = `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
-      if (seen) {
-        const paid = await this.landed(held);
-        if (paid === undefined) return UNCONFIRMED;
-        if (paid) return this.paidButRefused(id, held, paid, error, {});
-        this.store.release(held.identity);
-      }
-      return { status: 409, body: { ok: false, error, ...(await this.shownTo(payer(held.payer), id)) }, headers: {} };
-    }
-    if (!seen) this.store.hold(held, repository);
-    await this.key();
-    const settlement = await collect(this.env, held).catch((error: unknown) => {
-      this.failed("settle", { transaction: held.identity.transaction, failure: error });
-      return undefined;
-    });
-    const settled = settlementOf(settlement);
-    if (settled !== undefined) this.store.settledBy(held.identity, settled);
-    const refused = !seen && refusedOutright(settlement);
-    const transaction = refused ? false : await this.landed(held);
-    if (transaction === undefined) return UNCONFIRMED;
-    if (!transaction) {
-      if (!refused) this.store.release(held.identity);
-      if (settlement === undefined || settlement.success) return { status: 502, body: { error: "facilitator_unavailable" }, headers: {} };
-      const error = { error: settlement.errorReason, message: settlement.errorMessage ?? "The payment could not be collected." };
-      return { status: settlement.response.status, body: error, headers: settlement.headers };
-    }
-    const headers = settlement?.success ? settlement.headers : {};
-    await this.settle();
-    const outcome = await this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
-    if (outcome.status === 200) {
-      if (repository !== undefined) this.store.locate(repository);
-      await this.env.PAYMENTS.getByName("payments")
-        .credit({ transaction, payer: held.payer })
-        .catch((error: unknown) => this.failed("credit", { transaction, failure: error }));
-      return this.store.settled(held.identity, { status: 200, body: { ok: true, transaction, ...(await this.snapshot(id)) }, headers });
-    }
-    if (outcome.status !== 409) throw new Error(`retain paid but answered ${outcome.status}: ${outcome.error}`);
-    return this.paidButRefused(id, held, transaction, outcome.error, headers);
+  private holder(id: string, pathname: string): Holder {
+    return {
+      vetted: (held, repository) => notRetainer(this.env, repository, held.payer),
+      refusal: async (held) => {
+        const budget = await this.settle();
+        if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) return `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
+        await this.key();
+        return undefined;
+      },
+      record: async (held) => {
+        await this.settle();
+        return this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
+      },
+      taken: async (_held, repository) => {
+        if (repository !== undefined) this.store.locate(repository);
+        return { ...(await this.snapshot(id)) };
+      },
+      shown: async (held) => ({ ...(await this.shownTo(payer(held.payer), id)) }),
+      failed: (what, about) => this.failed(what, about),
+    };
   }
 
   private take(send: Effect.Effect<unknown, Rejected | NotTheCaller, Budgets>): Promise<boolean> {
@@ -1690,19 +1596,6 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       const due = new Date((this.store.origin(budget.now) ?? Date.now()) + (deadline + 1) * this.dayMs).toISOString();
       return { status: 200, body: { ok: true, hired: { job, kind, fee, deadline, due, agent }, ...(await this.snapshot(id)) }, headers: {} };
     });
-  }
-
-  private landed(held: Held, attempts = 6): Promise<string | false | undefined> {
-    return credited(this.env, held, attempts, this.store.settlement(held.identity)).catch((error: unknown) => {
-      this.failed("retainer", { transaction: held.identity.transaction, failure: error });
-      return undefined;
-    });
-  }
-
-  private async paidButRefused(id: string, held: Held, transaction: string, error: string, headers: Record<string, string>): Promise<Answer> {
-    this.failed("retain", { transaction, failure: `paid but refused: ${error}` });
-    const snapshot = await this.shownTo(payer(held.payer), id);
-    return this.store.settled(held.identity, { status: 409, body: { ok: false, error, snapshot, transaction }, headers });
   }
 
   // spec/index.md, "Story: Fund a budget"
@@ -2926,12 +2819,6 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
 };
 
 type RetainerVetting = Pick<SmartContractorEnv, "LINKS" | "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API">;
-
-interface Retained {
-  readonly slug: string;
-  readonly id: number;
-  readonly installation: number;
-}
 
 const retainedRepository = async (env: SmartContractorEnv, id: string): Promise<Retained | undefined> => {
   const now = new Date();
