@@ -21,6 +21,10 @@ function limited(error: RateLimited) {
   return new CliError.UserError({ cause: error, userMessage: `GitHub's rate limit refused ${error.url}${until}${hint}` })
 }
 
+function unreadable(error: Unreadable) {
+  return new CliError.UserError({ cause: error, userMessage: `could not read ${error.url}: ${error.reason}` })
+}
+
 const findWorkCommand = Command.make("find-work", { repository, json, label }, effect (config) => {
   const find = effect {
     const report = try findWorkReport(config.repository, config.label === "" ? [] : [config.label])
@@ -31,6 +35,7 @@ const findWorkCommand = Command.make("find-work", { repository, json, label }, e
   }
   find catch effect (error) => match (error) {
     when RateLimited: throw limited(error);
+    when Unreadable: throw unreadable(error);
     default: throw error;
   }
 })
@@ -62,6 +67,7 @@ const writeIssuesCommand = Command.make("write-issues", {
     when NotRetained: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: budget ${error.budget} has no retainer paid` });
     when CannotPost: throw new CliError.UserError({ cause: error, userMessage: `GitHub answered status ${error.status} to ${error.url}: the App's installation cannot write ${error.slug}'s issues, or the repository takes none. Issues posted before it are not posted again on the next run` });
     when Unsaved: throw new CliError.UserError({ cause: error, userMessage: `nothing posted: the bundles could not be saved in ${error.dir}: ${error.reason}` });
+    when Unreadable: throw unreadable(error);
     default: throw error;
   }
 })
@@ -81,7 +87,7 @@ const verifyIssueCommand = Command.make("verify-issue", {
   verify catch effect (error) => match (error) {
     when NotAnIssue: throw new CliError.UserError({ cause: error, userMessage: `${error.input} is not a link to a GitHub issue: https://github.com/<owner>/<repo>/issues/<number>` });
     when NoBundle: throw new CliError.UserError({ cause: error, userMessage: `${error.file} is not a bundle write-issues saved: ${error.reason}` });
-    when Unreadable: throw new CliError.UserError({ cause: error, userMessage: `could not read ${error.url}: ${error.reason}` });
+    when Unreadable: throw unreadable(error);
     when RateLimited: throw limited(error);
     default: throw error;
   }
