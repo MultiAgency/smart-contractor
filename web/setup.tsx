@@ -48,7 +48,7 @@ function Row({ n, icon, title, hint, state, current, after, action, outcome, chi
   );
 }
 
-function PaySheet({ open, onClose, onPay, busy, repository }: { readonly open: boolean; readonly onClose: () => void; readonly onPay: () => void; readonly busy: boolean; readonly repository: string }) {
+function PaySheet({ open, onClose, onPay, repository }: { readonly open: boolean; readonly onClose: () => void; readonly onPay: () => void; readonly repository: string }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (open && dialogRef.current?.open === false) dialogRef.current.showModal();
@@ -71,7 +71,7 @@ function PaySheet({ open, onClose, onPay, busy, repository }: { readonly open: b
           <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Network fee</dt><dd>paid by the facilitator</dd></div>
         </dl>
         <div className="flex flex-col gap-2">
-          <button type="button" className="action w-full py-3" onClick={onPay} disabled={busy}>{busy ? "Waiting for your wallet…" : `Sign ${config.retainer.usdc}.00 USDC in your wallet`}</button>
+          <button type="button" className="action w-full py-3" onClick={onPay}>{`Sign ${config.retainer.usdc}.00 USDC in your wallet`}</button>
           <button type="button" className="ghost w-full py-3" onClick={onClose}>Cancel</button>
         </div>
       </div>
@@ -232,7 +232,6 @@ export function Setup() {
     } catch (error) {
       setRetaining({ kind: "failed", error: errorText(error), transactions: [] });
     }
-    setPaying(false);
   };
 
   const fund = async () => {
@@ -404,7 +403,7 @@ export function Setup() {
           </div>
         </section>
       )}
-      <PaySheet open={paying} onClose={() => setPaying(false)} onPay={() => void retain()} busy={retaining.kind === "busy"} repository={repository} />
+      <PaySheet open={paying} onClose={() => setPaying(false)} onPay={() => { setPaying(false); void retain(); }} repository={repository} />
     </>
   );
 }
