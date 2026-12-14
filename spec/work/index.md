@@ -235,6 +235,56 @@ pure val budgetValues = Set("B1", "B2")
 pure val postedValues: Set[List[Job]] = Set(List(), List({ budget: "B1", number: 1 }), List({ budget: "B2", number: 3 }, { budget: "B1", number: 4 }))
 ```
 
+### On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies
+
+The Contractor finds, writes and posts a budget's issues on its own once when
+its retainer is paid and once when it is funded, within the limits above. It
+ranks what it finds: open issues the customer labelled `requested` first,
+then dependencies with a security advisory, failing CI runs, outdated GitHub
+Actions, and outdated dependencies. An open issue not labelled `requested` is
+never written on its own. It writes in that order and posts the first
+checkable drafts, as many as the run may post, so a draft is never posted
+while a checkable draft ranked above it is left unposted.
+
+```quint
+type Found = { source: Source, requested: bool, checkable: bool }
+
+pure def foundRank(f: Found): int =
+  val source = f.source
+  match source {
+    | OpenIssue => if (f.requested) 1 else 0
+    | Advisory => 2
+    | FailingRun => 3
+    | OutdatedAction => 4
+    | OutdatedDependency => 5
+  }
+
+pure def postable(f: Found): bool = foundRank(f) > 0 and f.checkable
+
+pure def atRank(candidates: List[Found], level: int): List[Found] = candidates.select(f => postable(f) and foundRank(f) == level)
+
+pure def ranked(candidates: List[Found]): List[Found] =
+  atRank(candidates, 1).concat(atRank(candidates, 2)).concat(atRank(candidates, 3)).concat(atRank(candidates, 4)).concat(atRank(candidates, 5))
+
+pure def unattended(candidates: List[Found], count: int): List[Found] =
+  ranked(candidates).foldl(List(), (acc, f) => if (acc.length() < count) acc.append(f) else acc)
+
+pure def below(drafts: List[Found], bound: int): int = drafts.select(f => postable(f) and foundRank(f) < bound).length()
+
+pure def lawPostsTheHighestRankedCheckableDrafts(candidates: List[Found], count: int): bool =
+  val posted = unattended(candidates, count)
+  val cap = if (count < 0) 0 else count
+  posted.every(f => postable(f))
+    and List(1, 2, 3, 4, 5, 6).foldl(true, (ok, bound) => ok and below(posted, bound) == (if (below(candidates, bound) < cap) below(candidates, bound) else cap))
+
+pure val candidatesValues: Set[List[Found]] = Set(
+  List(),
+  List({ source: OutdatedDependency, requested: false, checkable: true }, { source: Advisory, requested: false, checkable: true }),
+  List({ source: OpenIssue, requested: false, checkable: true }, { source: FailingRun, requested: false, checkable: false }, { source: OutdatedAction, requested: false, checkable: true }),
+  List({ source: OutdatedAction, requested: false, checkable: true }, { source: OpenIssue, requested: true, checkable: true }, { source: Advisory, requested: false, checkable: true }, { source: FailingRun, requested: false, checkable: true })
+)
+```
+
 ## Story: Approve an issue
 
 > As the customer, I want to approve each issue the Contractor writes before
