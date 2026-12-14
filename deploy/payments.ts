@@ -1,4 +1,7 @@
 // spec/index.md, "Story: Pay the retainer"
+import { Effect } from "effect";
+import { type GitHubEnv, installationToken, isAdmin } from "./github.ts";
+import { logError } from "./logged.ts";
 import { type Held, type PaymentIdentity, type RetainerEnv, collect, credited, refusedOutright, settlementOf } from "./retainer.ts";
 
 export interface Answer {
@@ -25,6 +28,8 @@ export const UNCONFIRMED: Answer = {
   body: { error: "payment_unconfirmed", message: "The payment may still go through. Retry with the same payment: it is never charged twice." },
   headers: {},
 };
+
+export type RetainerVetting = Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API"> & { readonly LINKS: { getByName(name: string): { users(account: string): Promise<readonly string[]> } } };
 
 export type PaymentsEnv = RetainerEnv & { readonly PAYMENTS: { getByName(name: string): { credit(transfer: Transfer): Promise<void> } } };
 
@@ -162,3 +167,48 @@ export class PaymentDesk {
     return this.settled(held.identity, { status: 409, body: { ok: false, error, snapshot: await holder.shown(held), transaction }, headers });
   }
 }
+
+export const NOT_RETAINER: Answer = {
+  status: 403,
+  body: {
+    ok: false,
+    error:
+      "only an admin of a repository the App is installed on, paying from an account linked to their GitHub login at /link, retains the Contractor for it. Nothing was charged: an admin may retry the same payment",
+  },
+  headers: {},
+};
+
+export const REFUSAL_FLOOR_MS = 2_000;
+
+// spec/index.md, "Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one"
+export const notRetainer = async (env: RetainerVetting, repository: Retained | undefined, payer: string): Promise<Answer | undefined> => {
+  const users = repository === undefined ? [] : await env.LINKS.getByName("links").users(payer);
+  const admin = await anAdmin(env, repository, users);
+  return admin === "unconfigured" ? GITHUB_NOT_CONFIGURED : admin ? undefined : NOT_RETAINER;
+};
+
+export const GITHUB_NOT_CONFIGURED: Answer = { status: 503, body: { error: "github_not_configured" }, headers: {} };
+
+export const anAdmin = async (env: RetainerVetting, repository: Retained | undefined, users: readonly string[]): Promise<boolean | "unconfigured"> => {
+  if (repository === undefined || users.length === 0) return false;
+  const minted = await installationToken(env, repository.installation);
+  if (minted.kind === "unconfigured") return "unconfigured";
+  if (minted.kind === "refused") return false;
+  for (const user of users) {
+    const admin = await isAdmin(env, minted.token, repository.slug, user).catch((error: unknown) => {
+      logError("github", { repository: repository.slug, failure: error });
+      return false;
+    });
+    if (admin) return true;
+  }
+  return false;
+};
+
+export const notBefore = (floor: number): Promise<void> => Effect.runPromise(Effect.sleep(`${Math.max(0, floor - Date.now())} millis`));
+
+export const floored = async (work: () => Promise<Answer>): Promise<Answer> => {
+  const floor = Date.now() + REFUSAL_FLOOR_MS;
+  const answer = await work();
+  if (answer === NOT_RETAINER) await notBefore(floor);
+  return answer;
+};

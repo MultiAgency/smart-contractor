@@ -25,7 +25,7 @@ export interface RetainerEnv {
 }
 
 export const RETAINER_CENTS = 800;
-const RETAIN_ROUTE = "POST /api/budgets/:id/retain";
+const RETAIN_ROUTES = ["POST /api/budgets/:id/retain", "POST /api/accounts/:id/retain"];
 const PAYMENT_WINDOW_SECONDS = 60;
 const UNITS_PER_CENT = 10_000n;
 const CHAIN_DELAY_MS = 1_500;
@@ -97,25 +97,24 @@ const build = async (env: RetainerEnv): Promise<x402HTTPResourceServer> => {
   const network = env.CHAIN as `${string}:${string}`;
   const resources = new x402ResourceServer(new HTTPFacilitatorClient({ url: env.FACILITATOR_URL }));
   resources.register(network, new ExactEvmScheme());
-  const http = new x402HTTPResourceServer(resources, {
-    [RETAIN_ROUTE]: {
-      description: "Smart Contractor's retainer for one week of work on a repository.",
-      mimeType: "application/json",
-      accepts: [
-        {
-          scheme: "exact",
-          network,
-          payTo: env.CONTRACTOR_ACCOUNT,
-          price: {
-            amount: String(BigInt(RETAINER_CENTS) * UNITS_PER_CENT),
-            asset: env.USDC_ADDRESS,
-            extra: { name: env.USDC_NAME, version: env.USDC_VERSION, assetTransferMethod: "eip3009" },
-          },
-          maxTimeoutSeconds: PAYMENT_WINDOW_SECONDS,
+  const retainer = {
+    description: "Smart Contractor's retainer for one week of work on a repository.",
+    mimeType: "application/json",
+    accepts: [
+      {
+        scheme: "exact",
+        network,
+        payTo: env.CONTRACTOR_ACCOUNT,
+        price: {
+          amount: String(BigInt(RETAINER_CENTS) * UNITS_PER_CENT),
+          asset: env.USDC_ADDRESS,
+          extra: { name: env.USDC_NAME, version: env.USDC_VERSION, assetTransferMethod: "eip3009" },
         },
-      ],
-    },
-  });
+        maxTimeoutSeconds: PAYMENT_WINDOW_SECONDS,
+      },
+    ],
+  };
+  const http = new x402HTTPResourceServer(resources, Object.fromEntries(RETAIN_ROUTES.map((route) => [route, retainer])));
   await http.initialize();
   return http;
 };
@@ -174,7 +173,7 @@ export const hold = async (request: Request, env: RetainerEnv): Promise<Hold> =>
     method: adapter.getMethod(),
     paymentHeader: adapter.getHeader("payment-signature") || adapter.getHeader("x-payment"),
   });
-  if (result.type === "no-payment-required") throw new Error(`${RETAIN_ROUTE} is not a paid route`);
+  if (result.type === "no-payment-required") throw new Error(`${adapter.getPath()} is not a paid route`);
   if (result.type === "payment-error") {
     const { status, headers, body } = result.response;
     return { kind: "answer", response: answer(body, status, headers) };

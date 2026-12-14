@@ -196,12 +196,13 @@ pure def lawANewLimitMovesNoMoneyAndKeepsTheWindow(b: Balance, limit: int, who: 
 
 ## Story: Retain the Contractor for a repository
 
-> As anyone who wants a repository worked on, I want to pay MultiAgency its
-> retainer for the repository's current window, so that the Contractor works
-> on it for those seven days.
+> As an admin of a repository, I want to pay MultiAgency its retainer for the
+> repository's current window, so that the Contractor works on it for those
+> seven days.
 
-The retainer is paid for a repository and a window, by anyone, over x402, and
-is MultiAgency's at once. The first retainer paid for a repository starts its
+The retainer is paid for a repository and a window, over x402, and is
+MultiAgency's at once. Who may pay it is the rule of the
+[account](account.md) that takes it. The first retainer paid for a repository starts its
 first window; every later window follows from that start, seven days each. The
 402 answer names a nonce derived from the balance key and the window's start.
 A payment with that nonce is credited from the chain alone, and cannot be paid
@@ -229,7 +230,7 @@ pure val sValues: Set[Service] = Set(
 )
 ```
 
-### Anyone retains a repository's current window, once, for a positive amount; the balance that serves it stays only if the window before was retained
+### A repository's current window is retained once, for a positive amount; the balance that serves it stays only if the window before was retained
 
 So a wallet no longer used gives up the repository when a window passes with
 no retainer, and can still withdraw.
