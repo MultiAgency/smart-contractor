@@ -7,7 +7,7 @@ import { type HttpClient } from "effect/http"
 import { CannotPost, type GitHubAccess, GitHubFromEnv, NoApp, type NotASlug, NotInstalled, NotAnIssue, NpmRegistry, RateLimited, type Registry, Unreadable } from "../../src/github/github.vibe"
 import { type ContractorApi, ContractorApiFromEnv, NoBearer, NotRetained, sendStep } from "../../src/github/post.vibe"
 import { Nvidia } from "../../src/github/prove.vibe"
-import { ModelFromEnv, NoModel } from "../../src/github/write.vibe"
+import { ModelFromEnv, NoModel } from "../../src/github/model-node.vibe"
 import { GitHubFromApp, NoBundle, Unsaved, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "./commands.vibe"
 import { BadAddress, NoChain, NoDeployerKey, NotDeployed, deployClientAccount } from "./client-account.vibe"
 

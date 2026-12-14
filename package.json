@@ -91,6 +91,9 @@
       "bn.js@>=5 <5.2.3": "5.2.5",
       "tmp@<0.2.6": "0.2.7",
       "tar": "^8.1.4"
+    },
+    "patchedDependencies": {
+      "@nearai/inference-sdk": "patches/@nearai__inference-sdk.patch"
     }
   }
 }
