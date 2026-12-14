@@ -272,11 +272,27 @@ pure def lawTheContractorNeverWithdraws(a: Account, amount: int, who: B::PersonI
 > to a repository's account, so that what I am allowed to send is plain from
 > where I send it, and who I am is taken from how I signed in.
 
-### An account is read at one address
+### An account is read at one address, by anyone if its repository is public, otherwise only by who can read the repository and the Contractor
+
+The address names the repository by GitHub's numeric id, so a rename or a
+transfer keeps it. What an account holds is on the chain for anyone to read,
+filed under its key; what the chain does not say is which repository a key is
+for. So a private repository's account is shown only to a GitHub sign-in that
+can read the repository, and to the Contractor by bearer token. Anyone else
+gets the same answer as for a repository without the App, and so never learns
+whether a private repository exists or which key is its own.
 
 ```quint
 import endpoint.* from "../kinds/endpoint"
 pure val readRoute: Endpoint = { method: Get, path: "/api/accounts/:id", does: "", as: "", machine: reflected }
+
+pure def accountShown(isPrivate: bool, contractor: bool, signedIn: bool, canRead: bool): bool = not(isPrivate) or contractor or (signedIn and canRead)
+
+pure def lawAPrivateRepositorysAccountIsShownToNoStranger(signedIn: bool, canRead: bool): bool =
+  accountShown(true, false, signedIn, canRead) == (signedIn and canRead)
+
+pure def lawAPublicRepositorysAccountAndTheContractorsReadAreNeverRefused(isPrivate: bool, contractor: bool, signedIn: bool, canRead: bool): bool =
+  (not(isPrivate) or contractor) implies accountShown(isPrivate, contractor, signedIn, canRead)
 ```
 
 ### Retaining, depositing, opening, setting the limit, serving, giving up, merging and withdrawing each have a route of their own, sent as the customer

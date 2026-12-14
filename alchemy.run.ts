@@ -21,7 +21,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { AccountLinksDO, AlertsDO, BoardsDO, BudgetLedgerDO, FundingsDO, InstallationsDO, JobPostsDO, MergeWatchDO, PaymentClaimsDO, PreviewsDO, SenderDO } from "./deploy/worker.ts";
+import type { AccountLinksDO, AlertsDO, BoardsDO, BudgetLedgerDO, FundingsDO, InstallationsDO, JobPostsDO, MergeWatchDO, PaymentClaimsDO, PreviewsDO, RepositoryAccountDO, SenderDO } from "./deploy/worker.ts";
 import { CHAINS, DEFAULT_CHAIN } from "./src/chain/chains.ts";
 import { DAILY_AT_NOON_UTC, EVERY_QUARTER_HOUR } from "./deploy/crons.ts";
 
@@ -105,6 +105,9 @@ const SmartContractor = (
       OAUTH_KV: oauthKv,
       BUDGETS: Workers.DurableObject<BudgetLedgerDO>("BudgetLedgerDO", {
         className: "BudgetLedgerDO",
+      }),
+      ACCOUNTS: Workers.DurableObject<RepositoryAccountDO>("RepositoryAccountDO", {
+        className: "RepositoryAccountDO",
       }),
       PAYMENTS: Workers.DurableObject<PaymentClaimsDO>("PaymentClaimsDO", {
         className: "PaymentClaimsDO",
