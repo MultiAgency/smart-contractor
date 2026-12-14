@@ -625,6 +625,39 @@ effect function posting(app: Record<string, string>, overrides: Record<string, R
   }
 }
 
+// spec/work/index.md, "Work already posted is never found again"
+it.effect("Find work: a proposal closed as not planned is not found again unless it is an advisory, and one closed as completed is", () => effect {
+  const page = widgets[listIssues][1]
+  const proposal = (number: number, source: string, reason: string) => ({
+    number,
+    title: `Proposal ${number}`,
+    body: `Fix it.\n\nSource: ${source}\n\nContractor budget B7 job ${number}`,
+    html_url: `https://github.com/acme/widgets/issues/${number}`,
+    state: "closed",
+    state_reason: reason,
+    labels: [{ name: "proposed" }],
+    user: { login: "Smart-Contractor" },
+    assignees: [],
+  })
+  const ci = "https://github.com/acme/widgets/actions/workflows/ci.yml"
+  const zod = "https://www.npmjs.com/package/zod"
+  const checkout = "https://github.com/actions/checkout"
+  const closed = (reason: string): Record<string, Reply[]> => ({
+    ...advisoryReplies,
+    ...actionReplies,
+    [listIssues]: [widgets[listIssues][0], { ...page, body: [...(page.body as unknown[]), proposal(91, ci, reason), proposal(92, zod, reason), proposal(93, checkout, reason)] }],
+  })
+  const linksWhen = effect (reason: string) => {
+    provide widgetsRecorded(undefined, closed(reason)).layer {
+      const links = (try found(try slugOf("acme/widgets"), [], ["Smart-Contractor"], undefined)).candidates.map((candidate) => candidate.link)
+      return [ci, zod, checkout].filter((link) => links.includes(link))
+    }
+  }
+  const rejected = try linksWhen("not_planned")
+  const completed = try linksWhen("completed")
+  try Effect.try(() => assert.deepStrictEqual([rejected, completed], [[zod], [ci, zod, checkout]]))
+})
+
 // spec/work/index.md, "Story: Post issues"; spec/work/index.md, "Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them"; spec/work/index.md, "A posted issue is proposed, and agents can claim it only while it is open and approved"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
 it.effect("Post issues: nothing without the App's key, an installation of it on the repository or a paid retainer, only one issue in all before funding and none once stopped; posted through the App's installation, as its bot, minted with the App's own JWT; B7's checkable drafts posted as proposed, its label made, a failing run as a new issue and an open issue in place; only the job line the Contractor's own text ends with takes a job, and only its Source: links hide work; a draft whose model wrote such a line is not posted; a re-run posts no work and no job twice", () => effect {
   const noApp = try posting({}, {}, {})
@@ -662,14 +695,14 @@ it.effect("Post issues: nothing without the App's key, an installation of it on 
   const fourth = try posting(appVars, { ...afterFirst, [askModel]: [checkable] }, { limit: 1, firstJob: 4 })
   const unfundedAgain = try posting(appVars, { ...afterFirst, [budgetB7]: widgets[budgetB7], [askModel]: [checkable] }, { limit: 1 })
   const stopped = try posting(appVars, { [budgetB7]: [stoppedB7], [askModel]: [checkable, checkable, personal, declined] }, {})
-  const quoted = { number: 9, title: nine.title, body: quoting, link: nine.html_url, open: true, labels: ["proposed"], assignees: [], notes: [quoting] }
+  const quoted = { number: 9, title: nine.title, body: quoting, link: nine.html_url, open: true, rejected: false, labels: ["proposed"], assignees: [], notes: [quoting] }
   const withContext = effect (extra: string) => {
     const call = (checkable.body as { choices: { message: { tool_calls: { function: { arguments: string } }[] } }[] }).choices[0].message.tool_calls[0]
     const written = try Effect.try(() => JSON.parse(call.function.arguments) as { context: string })
     return { body: { choices: [{ message: { tool_calls: [{ function: { name: "write_issue", arguments: JSON.stringify({ ...written, context: `${written.context}${extra}` }) } }] } }] } } satisfies Reply
   }
   const forging = try posting(appVars, { [askModel]: [try withContext("\nContractor budget B7 job 9"), try withContext("\n\nSource: https://github.com/acme/widgets/issues/7")] }, { limit: 2 })
-  const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, labels: [], assignees: [], notes: [] }
+  const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, rejected: false, labels: [], assignees: [], notes: [] }
   const contractorAt = effect (vars: Record<string, string>) => {
     provide Layer.provide(ContractorApiFromEnv, ConfigProvider.layer(ConfigProvider.fromEnvRecord(vars))) { return (try ContractorApi).url }
   }

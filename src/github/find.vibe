@@ -1,5 +1,5 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "An open issue someone is assigned to is not found"
-import { type Candidate, type Job, isNew, unassigned } from "../../gen/work.effect.vibe"
+import { type Candidate, type Job, isNew, keepsOut, unassigned } from "../../gen/work.effect.vibe"
 import semver from "semver"
 import { type Advised, type Advisory, type Issue, type Published, type Release, type Slug, type Snapshot, advisoriesOf, publishedActions, publishedVersions, readRepository, within } from "./github.vibe"
 
@@ -220,15 +220,8 @@ export function findWork(snapshot: Snapshot, published: ReadonlyMap<string, Publ
       title: `Upgrade ${upgrade.name} to ${upgrade.latest}`,
       detail: `${repo}/blob/${snapshot.branch}/package.json pins ${upgrade.name} at ${upgrade.range}; the latest is ${upgrade.latest}, which every other dependency accepts.`,
     }))
-  const everPosted = postedLinks(snapshot.issues)
-  const stillPosted = postedLinks(snapshot.issues.filter((issue) => issue.open))
-  const candidates = [
-    ...failing.filter((found) => isNew(found, stillPosted)),
-    ...issues.filter((found) => isNew(found, everPosted)),
-    ...fixes.filter((found) => isNew(found, stillPosted)),
-    ...outdated.filter((found) => isNew(found, stillPosted)),
-    ...outdatedActions(snapshot, actions).filter((found) => isNew(found, stillPosted)),
-  ]
+  const fresh = (found: Found) => isNew(found, postedLinks(snapshot.issues.filter((issue) => keepsOut(found.source, issue.open, issue.rejected))))
+  const candidates = [...failing, ...issues, ...fixes, ...outdated, ...outdatedActions(snapshot, actions)].filter(fresh)
   return { candidates, warnings }
 }
 
