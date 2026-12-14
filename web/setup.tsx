@@ -3,7 +3,7 @@ import { Check, Coin, Icon, type IconName } from "./alive.tsx";
 import { useAccount } from "./account.ts";
 import { PageTitle } from "./app.tsx";
 import { config, explorer } from "./config.ts";
-import { type Repository, type WorkPreview, appInstalled, budgetId, checkoutSignIn, confirming, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
+import { type Repository, type WorkPreview, appInstalled, budgetId, checkoutSignIn, confirming, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, signOut, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
 import { type Read, openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
@@ -155,8 +155,17 @@ function InstallStep({ repo, state, current, checking, onCheck }: { readonly rep
   );
 }
 
+async function leave(disconnect: () => Promise<void>) {
+  await Promise.all([signOut(), disconnect()]);
+  location.reload();
+}
+
+function AddUsdc() {
+  return <a className="action px-4 py-2" href="https://faucet.circle.com" target="_blank" rel="noreferrer">Add USDC <span aria-hidden="true" className="nudge">→</span></a>;
+}
+
 export function Setup() {
-  const { repository, setRepository, repo, wallet, connecting, connect } = useAccount();
+  const { repository, setRepository, repo, wallet, connecting, connect, disconnect } = useAccount();
   const [budget, setBudget] = useState("100");
   const [goal, setGoal] = useState("");
   const [fundedFor, setFundedFor] = useState<{ readonly repository: string; readonly transaction: string }>();
@@ -182,13 +191,18 @@ export function Setup() {
   const retainerDue = retaining.kind === "done" ? 0 : config.retainer.usdc;
   const fundingDue = funding.kind === "done" ? 0 : amountValid ? amount : 0;
   const short = balance === undefined || balance === null ? undefined : retainerDue + fundingDue > balance ? retainerDue + fundingDue - balance : undefined;
+  const payShort = typeof balance === "number" && retainerDue > balance;
+  const fundShort = typeof balance === "number" && fundedIn === undefined && fundingDue > balance;
 
   useEffect(() => {
     if (wallet === undefined) return;
     let live = true;
-    void usdcBalance(wallet.account).then((usdc) => live && setBalance(usdc ?? null));
+    const read = () => void usdcBalance(wallet.account).then((usdc) => live && setBalance(usdc ?? null));
+    read();
+    window.addEventListener("focus", read);
     return () => {
       live = false;
+      window.removeEventListener("focus", read);
     };
   }, [wallet, retaining.kind, funding.kind]);
 
@@ -326,6 +340,7 @@ export function Setup() {
               <span className="flex flex-wrap items-baseline gap-x-3">
                 <a className="font-mono text-foreground underline underline-offset-4" href={explorer.address(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>
                 {balance !== undefined && <span>{balance === null ? "USDC balance unavailable" : <><Money usdc={balance} /> USDC</>}</span>}
+                <button type="button" className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={() => void leave(disconnect)}>Sign out</button>
               </span>
             )}
           />
@@ -338,7 +353,7 @@ export function Setup() {
             state={retainState}
             current={current === 2}
             after="After step 2"
-            action={<button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={id === undefined || retaining.kind === "busy"}>Pay <span aria-hidden="true" className="nudge">→</span></button>}
+            action={payShort && config.chain.testnet ? <AddUsdc /> : <button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={id === undefined || retaining.kind === "busy" || payShort}>Pay <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={retaining.kind === "done" && retaining.transactions.length === 0 ? `Already paid for this ${config.retainer.per}.` : `Paid for this ${config.retainer.per}.`}
           />
           <Row
@@ -362,7 +377,7 @@ export function Setup() {
             state={fundState}
             current={current === 4}
             after="After step 4"
-            action={<button type="button" className="action px-4 py-2" onClick={() => void fund()} disabled={!amountValid || funding.kind === "busy"}>{fundedIn === undefined ? "Fund" : "Record"}</button>}
+            action={fundShort && config.chain.testnet ? <AddUsdc /> : <button type="button" className="action px-4 py-2" onClick={() => void fund()} disabled={!amountValid || funding.kind === "busy" || fundShort}>{fundedIn === undefined ? "Fund" : "Record"}</button>}
             outcome="Funded and held in a smart contract."
           >
             <label className="flex max-w-56 flex-col gap-1 text-sm font-medium">

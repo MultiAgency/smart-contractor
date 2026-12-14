@@ -1929,6 +1929,8 @@ const linkAgents = (base: string) =>
 
     const em = yield* signIn("em-agent");
     expect((yield* call("/api/github/session", { headers: { cookie: em } })).body).toEqual({ login: "em-agent", account: null });
+    const out = yield* post("/api/github/logout", {}, { cookie: em });
+    expect([out.status, out.headers.getSetCookie()]).toEqual([204, ["sc_session=; Path=/api; HttpOnly; Secure; SameSite=Lax; Max-Age=0"]]);
     const challenge = yield* challengeFor(em, AGENT);
     expect(challenge).toContain(`@em-agent to account ${AGENT}`);
     const signed = yield* Effect.promise(() => sign(AGENT_WALLET, challenge));

@@ -10,6 +10,7 @@ export interface Account {
   readonly wallet: Wallet | undefined;
   readonly connecting: StepState;
   readonly connect: () => void;
+  readonly disconnect: () => Promise<void>;
 }
 
 export const AccountContext = createContext<Account | undefined>(undefined);

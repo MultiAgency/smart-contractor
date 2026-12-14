@@ -20,13 +20,13 @@ import { byUrgency, workOf } from "./work-items.ts";
 
 function AccountProvider({ children }: { readonly children: ReactNode }) {
   const [repository, setRepository] = useState(() => sessionStorage.getItem("checkout.repository") ?? "");
-  const { wallet, connecting, connect } = useWallet();
+  const { wallet, connecting, connect, disconnect } = useWallet();
 
   useEffect(() => {
     sessionStorage.setItem("checkout.repository", repository);
   }, [repository]);
 
-  return <AccountContext value={{ repository, setRepository, repo: parseRepository(repository), wallet, connecting, connect }}>{children}</AccountContext>;
+  return <AccountContext value={{ repository, setRepository, repo: parseRepository(repository), wallet, connecting, connect, disconnect }}>{children}</AccountContext>;
 }
 
 const nav = [

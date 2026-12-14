@@ -418,6 +418,8 @@ const sessionOf = async (env: GitHubEnv, user: GitHubUser, lifetimeMs: number): 
 };
 
 // spec/index.md, "Story: Reach the Contractor over HTTP"
+export const endSession = (): Response => new Response(null, { status: 204, headers: { "set-cookie": setCookie(SESSION, "", 0) } });
+
 export const sessionCookie = async (env: GitHubEnv, user: GitHubUser): Promise<string> => `${SESSION}=${await sessionOf(env, user, 60_000)}`;
 
 export const sessionUser = async (env: GitHubEnv, request: Request): Promise<GitHubUser | undefined> => {
