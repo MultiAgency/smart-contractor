@@ -36,7 +36,7 @@ import { type ChainEnv, onChain } from "./storage.ts";
 import { SAFE_ID } from "./mcp.ts";
 import { MCP_METADATA, OAUTH_PATHS, authorize, mcp, oauth } from "./oauth.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, heldBefore, hold } from "./retainer.ts";
-import { type Answer, type Holder, PAYMENTS_TABLE, PaymentDesk, type Retained, type Transfer } from "./payments.ts";
+import { type Answer, GITHUB_NOT_CONFIGURED, type Holder, PAYMENTS_TABLE, PaymentDesk, REFUSAL_FLOOR_MS, type Retained, type RetainerVetting, type Transfer, anAdmin, floored, notBefore, notRetainer } from "./payments.ts";
 import {
   type Checked,
   type Closed,
@@ -48,7 +48,6 @@ import {
   finishSignIn,
   installUrl,
   installationToken,
-  isAdmin,
   postedJobs,
   publicIssue,
   publicIssues,
@@ -1486,10 +1485,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   async retain(id: string, pathname: string, held: Held, repository: Retained | undefined): Promise<Answer> {
-    const floor = Date.now() + REFUSAL_FLOOR_MS;
-    const answer = await this.retaining(id, pathname, held, repository);
-    if (answer === NOT_RETAINER) await notBefore(floor);
-    return answer;
+    return floored(() => this.retaining(id, pathname, held, repository));
   }
 
   private retaining(id: string, pathname: string, held: Held, repository: Retained | undefined): Promise<Answer> {
@@ -2818,7 +2814,26 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
   return jsonResponse({ ok: true, transaction: sent.transaction, periodEnd, ...goal }, 202, shown.headers);
 };
 
-type RetainerVetting = Pick<SmartContractorEnv, "LINKS" | "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API">;
+
+// spec/index.md, "Story: Pay the retainer"
+const takeRetainer = async (request: Request, env: SmartContractorEnv, id: string, retain: (held: Held) => Promise<Answer>): Promise<Response> => {
+  const known = heldBefore(request);
+  const claimed = known === undefined ? undefined : await env.PAYMENTS.getByName("payments").claimed(known.identity);
+  if (claimed !== undefined && claimed.budget !== id) return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
+  if (known !== undefined && claimed !== undefined) {
+    const { status, body, headers } = await retain(known);
+    return jsonResponse(body, status, headers);
+  }
+  const held = await hold(request, env);
+  if (held.kind === "answer") {
+    const { status, headers } = held.response;
+    return jsonResponse(await held.response.json(), status, Object.fromEntries(headers));
+  }
+  const owner = await env.PAYMENTS.getByName("payments").claim(held.held.identity, id);
+  if (owner !== id) return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
+  const { status, body, headers } = await retain(held.held);
+  return jsonResponse(body, status, headers);
+};
 
 const retainedRepository = async (env: SmartContractorEnv, id: string): Promise<Retained | undefined> => {
   const now = new Date();
@@ -2870,44 +2885,6 @@ const readBudget = async (request: Request, env: SmartContractorEnv, id: string)
   const shown = await shownBudget(request, env, id);
   return shown instanceof Response ? shown : jsonResponse(shown.snapshot, 200, shown.headers);
 };
-
-const NOT_RETAINER: Answer = {
-  status: 403,
-  body: {
-    ok: false,
-    error:
-      "only an admin of a repository the App is installed on, paying from an account linked to their GitHub login at /link, retains the Contractor for it. Nothing was charged: an admin may retry the same payment",
-  },
-  headers: {},
-};
-
-const REFUSAL_FLOOR_MS = 2_000;
-
-// spec/index.md, "Only a customer pays a retainer, a positive amount, and only the budget's customer once there is one"
-const notRetainer = async (env: RetainerVetting, repository: Retained | undefined, payer: string): Promise<Answer | undefined> => {
-  const users = repository === undefined ? [] : await env.LINKS.getByName("links").users(payer);
-  const admin = await anAdmin(env, repository, users);
-  return admin === "unconfigured" ? GITHUB_NOT_CONFIGURED : admin ? undefined : NOT_RETAINER;
-};
-
-const GITHUB_NOT_CONFIGURED: Answer = { status: 503, body: { error: "github_not_configured" }, headers: {} };
-
-const anAdmin = async (env: RetainerVetting, repository: Retained | undefined, users: readonly string[]): Promise<boolean | "unconfigured"> => {
-  if (repository === undefined || users.length === 0) return false;
-  const minted = await installationToken(env, repository.installation);
-  if (minted.kind === "unconfigured") return "unconfigured";
-  if (minted.kind === "refused") return false;
-  for (const user of users) {
-    const admin = await isAdmin(env, minted.token, repository.slug, user).catch((error: unknown) => {
-      logError("github", { repository: repository.slug, failure: error });
-      return false;
-    });
-    if (admin) return true;
-  }
-  return false;
-};
-
-const notBefore = (floor: number): Promise<void> => Effect.runPromise(Effect.sleep(`${Math.max(0, floor - Date.now())} millis`));
 
 const PREVIEW_PATH = /^\/api\/github\/repos\/([^/]+)\/([^/]+)\/preview$/;
 
@@ -3109,6 +3086,11 @@ const worker = {
     if (account.kind === "invalid") return jsonResponse({ ok: false, error: "invalid account id" }, 400);
     if (account.kind === "other method") return jsonResponse({ error: "method not allowed" }, 405);
     if (account.kind === "ok" && account.endpoint.method === "Get") return readAccount(request, env, account.id);
+    if (account.kind === "ok" && account.endpoint.does === "retain") {
+      const stub = env.ACCOUNTS.getByName(account.id);
+      const repository = (await env.INSTALLATIONS.getByName("installations").installed()).find(({ id }) => String(id) === account.id);
+      return takeRetainer(request, env, account.id, (held) => stub.retain(held, repository));
+    }
     const route = parsePath(instances.Endpoint, SAFE_ID, request.method, url.pathname);
     if (route.kind === "invalid") {
       return jsonResponse({ ok: false, error: "invalid budget id" }, 400);
@@ -3125,24 +3107,8 @@ const worker = {
       return readBudget(request, env, id);
     }
     if (endpoint.does === "retain") {
-      const known = heldBefore(request);
-      const claimed = known === undefined ? undefined : await env.PAYMENTS.getByName("payments").claimed(known.identity);
-      if (claimed !== undefined && claimed.budget !== id) return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
-      if (known !== undefined && claimed !== undefined) {
-        const { status, body, headers } = await stub.retain(id, url.pathname, known, await retainedRepository(env, id));
-        return jsonResponse(body, status, headers);
-      }
-      const held = await hold(request, env);
-      if (held.kind === "answer") {
-        const { status, headers } = held.response;
-        return jsonResponse(await held.response.json(), status, Object.fromEntries(headers));
-      }
-      const owner = await env.PAYMENTS.getByName("payments").claim(held.held.identity, id);
-      if (owner !== id) {
-        return jsonResponse({ ok: false, error: "this payment has already been used" }, 409);
-      }
-      const { status, body, headers } = await stub.retain(id, url.pathname, held.held, await retainedRepository(env, id));
-      return jsonResponse(body, status, headers);
+      const repository = await retainedRepository(env, id);
+      return takeRetainer(request, env, id, (held) => stub.retain(id, url.pathname, held, repository));
     }
     const read = await readJsonBounded(request, MAX_BODY_BYTES);
     if (endpoint.does === "fund") {

@@ -780,6 +780,37 @@ const retainAsCustomer = (base: string, budget: string) =>
     expect(paid.body).toMatchObject({ budget: { customer: CUSTOMER } });
   });
 
+// spec/balance/account.md, "Only a linked admin of the repository retains its current window, once, and that retainer is the window's allowance for write and starter jobs"
+const accountRetained = (base: string, requirements: PaymentRequirements, refused: unknown, used: string, collected: () => string[]) =>
+  Effect.gen(function* () {
+    const stamp = Date.now();
+    const kept = stamp * 100 + 77;
+    yield* installRepository(base, `acme/kept-${stamp}`, ["acme-owner"], false, kept);
+    const accountRetain = (headers: Record<string, string> = {}) =>
+    HttpClient.post(`${base}/api/accounts/${kept}/retain`, { body: HttpBody.jsonUnsafe({}), headers }).pipe(
+      Effect.flatMap((answer) => Effect.map(answer.json, (json) => ({ status: answer.status, headers: answer.headers, body: json as Record<string, unknown> }))),
+    );
+    const offered = yield* accountRetain();
+    expect(offered.status).toBe(402);
+    expect(decodePaymentRequiredHeader(offered.headers["payment-required"] ?? "").accepts).toEqual([requirements]);
+    const strangerSent = Date.now();
+    expect(yield* accountRetain({ "payment-signature": yield* Effect.promise(() => pay(requirements, STRANGER_WALLET)) })).toMatchObject({ status: 403, body: refused });
+    expect(Date.now() - strangerSent).toBeGreaterThanOrEqual(2_000);
+    expect(yield* accountRetain({ "payment-signature": used })).toMatchObject({ status: 409, body: { error: "this payment has already been used" } });
+    expect(collected()).toEqual([paymentNonce(used)]);
+    const accountPayment = yield* Effect.promise(() => pay(requirements, CUSTOMER_WALLET));
+    const accountPaid = yield* accountRetain({ "payment-signature": accountPayment });
+    expect(accountPaid).toMatchObject({ status: 200, body: { ok: true, account: { service: { begun: true, through: 0 }, retained: 800, payer: CUSTOMER, allowance: 800, ownSpent: 0 } } });
+    expect(accountPaid.body.transaction).toMatch(TRANSACTION_HASH);
+    expect(collected()).toEqual([paymentNonce(used), paymentNonce(accountPayment)]);
+    expect((yield* accountRetain({ "payment-signature": accountPayment })).body).toEqual(accountPaid.body);
+    const secondRetainer = yield* accountRetain({ "payment-signature": yield* Effect.promise(() => pay(requirements, CUSTOMER_WALLET)) });
+    expect(secondRetainer).toMatchObject({ status: 409, body: { ok: false, account: { retained: 800, payer: CUSTOMER } } });
+    expect(collected()).toEqual([paymentNonce(used), paymentNonce(accountPayment)]);
+    expect(yield* HttpClient.get(`${base}/api/accounts/${kept}`).pipe(Effect.flatMap((answer) => answer.json))).toMatchObject({ account: { retained: 800, payer: CUSTOMER } });
+  });
+
+// spec/balance/account.md, "Story: Keep a repository worked on"
 test(
   'takes the retainer over x402, once, and only from the budget\'s customer, hires its one starter job before any funding, and pays it once it is merged, once, from MultiAgency\'s account through the allowance, to an agent that can hold USDC (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")',
   Effect.gen(function* () {
@@ -885,6 +916,8 @@ test(
     expect(elsewhere.status).toBe(409);
     yield* elsewhere.text;
     expect(collected()).toEqual([paymentNonce(payment)]);
+
+    yield* accountRetained(base, requirements, notAdminAnywhere.body, payment, collected);
 
     const today = (yield* (yield* HttpClient.get(retain.replace(/\/retain$/, ""))).json) as { budget: { now: number } };
     const hire = (job: number) =>
