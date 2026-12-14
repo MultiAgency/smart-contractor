@@ -11,6 +11,7 @@ import { found, isPosted, postedJobs, postedLinks } from "../src/github/find.vib
 import { GitHubAccess, NpmRegistry, RateLimited, slugOf, tokenAccount } from "../src/github/github.vibe"
 import { Model, receiptLink } from "../src/github/write.vibe"
 import { ModelFromEnv, NoModel } from "../src/github/model-node.vibe"
+import { inRankOrder, writeOnItsOwn } from "../src/github/unattended.vibe"
 import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
 import { ed25519, x25519 } from "@noble/curves/ed25519.js"
 import { ContractorApi, ContractorApiFromEnv } from "../src/github/post.vibe"
@@ -821,6 +822,43 @@ it.effect("Read merges and checks: a pull request merged into the default branch
       "Unreadable",
       [true, false, false, false, false, false, false, false, true, false, true, false, true, true, false],
       ["Rejected", true, true],
+    ],
+  ))
+})
+
+// spec/work/index.md, "On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies"
+it.effect("Post issues on its own: requested issues first, then advisories, failing CI, actions and dependencies; unrequested issues never; stops once the run's drafts pass", () => effect {
+  const [checkable, , personal] = widgets[askModel]
+  const page = widgets[listIssues][1]
+  const requestedOne: Record<string, Reply[]> = {
+    ...advisoryReplies,
+    ...actionReplies,
+    [listIssues]: [widgets[listIssues][0], { ...page, body: (page.body as { number: number }[]).map((issue) => issue.number === 1 ? { ...issue, labels: [{ name: "requested" }] } : issue) }],
+  }
+  const onItsOwn = effect (standing: { retainer: number; status: string }, overrides: Record<string, Reply[]>) => {
+    const { layer, asked } = widgetsRecorded(undefined, overrides, appVars)
+    const report = try effect { provide layer { return try writeOnItsOwn(try slugOf("acme/widgets"), "B7", standing, ["Smart-Contractor"]) } }
+    return { report, asks: asked.filter((request) => `${request.method} ${request.url}` === askModel).length }
+  }
+  const all = try effect { provide widgetsRecorded(undefined, requestedOne).layer { return try found(try slugOf("acme/widgets"), ["requested"], ["Smart-Contractor"], undefined) } }
+  const funded = try onItsOwn({ retainer: 800, status: "Active" }, { ...requestedOne, [askModel]: [personal, checkable, checkable, checkable, checkable, checkable, checkable] })
+  const unfunded = try onItsOwn({ retainer: 800, status: "Unfunded" }, { ...requestedOne, [askModel]: [checkable] })
+  const unpaid = try onItsOwn({ retainer: 0, status: "Unfunded" }, requestedOne)
+  const unrequested = try effect { provide widgetsRecorded(undefined, { ...advisoryReplies, ...actionReplies }).layer { return try found(try slugOf("acme/widgets"), ["requested"], ["Smart-Contractor"], undefined) } }
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      inRankOrder(all.candidates).map((candidate) => candidate.link),
+      unrequested.candidates.some((candidate) => candidate.source === "OpenIssue"),
+      [funded.asks, funded.report.posted.map((posted) => posted.source), funded.report.reported.map((reported) => reported.candidate.link)],
+      [unfunded.asks, unfunded.report.posted.map((posted) => posted.source)],
+      [unpaid.asks, unpaid.report.posted],
+    ],
+    [
+      ["https://github.com/acme/widgets/issues/1", "https://www.npmjs.com/package/left-pad", "https://www.npmjs.com/package/zod", "https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/actions/checkout"],
+      false,
+      [5, ["https://www.npmjs.com/package/left-pad", "https://www.npmjs.com/package/zod", "https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/actions/checkout"], ["https://github.com/acme/widgets/issues/1"]],
+      [1, ["https://github.com/acme/widgets/issues/1"]],
+      [0, []],
     ],
   ))
 })
