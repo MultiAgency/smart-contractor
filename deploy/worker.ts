@@ -46,6 +46,7 @@ import {
   MAX_WEBHOOK_BYTES,
   canRead,
   deliveryOf,
+  endSession,
   finishSignIn,
   installUrl,
   installationToken,
@@ -2667,6 +2668,7 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
     if (!signInConfigured(env)) return jsonResponse({ error: "github_sign_in_not_configured" }, 503);
     return secured(route === "GET /api/github/login" ? startSignIn(env, url) : await finishSignIn(env, request, url));
   }
+  if (route === "POST /api/github/logout") return secured(endSession());
   if (route === "GET /api/github/session") {
     const user = await sessionUser(env, request);
     return user === undefined ? signInFirst() : jsonResponse({ login: user.login, account: (await links().account(user.id)) ?? null });

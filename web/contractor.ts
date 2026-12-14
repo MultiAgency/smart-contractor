@@ -167,6 +167,10 @@ export async function githubLink(): Promise<{ readonly login: string; readonly a
   return typeof body?.login === "string" ? { login: body.login, account: typeof body.account === "string" ? body.account : undefined } : undefined;
 }
 
+export async function signOut(): Promise<void> {
+  await fetch("/api/github/logout", { method: "POST", credentials: "same-origin" }).catch(() => undefined);
+}
+
 export async function linkAccount(wallet: Wallet): Promise<void> {
   const { signMessage } = await import("./wallet.ts");
   const asked = await postJson("/api/link/challenge", { account: wallet.account });

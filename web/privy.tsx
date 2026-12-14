@@ -24,7 +24,7 @@ const signInFailed = (error: string): StepState =>
   error === "exited_auth_flow" ? { kind: "ready" } : { kind: "failed", error: `The wallet sign-in failed: ${error}`, transactions: [] };
 
 function Connected({ children }: { readonly children: ReactNode }) {
-  const { ready, authenticated, user } = usePrivy();
+  const { ready, authenticated, user, logout } = usePrivy();
   const { wallets } = useWallets();
   const [connecting, setConnecting] = useState<StepState>({ kind: "ready" });
   const { login } = useLogin({ onError: (error) => setConnecting(signInFailed(error)) });
@@ -38,7 +38,7 @@ function Connected({ children }: { readonly children: ReactNode }) {
     else login();
   };
   const state: StepState = wallet !== undefined ? { kind: "done", transactions: [] } : ready ? connecting : { kind: "busy", doing: "Loading your wallet" };
-  return <WalletContext value={{ wallet, connecting: state, connect }}>{children}</WalletContext>;
+  return <WalletContext value={{ wallet, connecting: state, connect, disconnect: logout }}>{children}</WalletContext>;
 }
 
 // spec/index.md, "Story: Pay the retainer"

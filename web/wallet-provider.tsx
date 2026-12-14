@@ -8,7 +8,7 @@ const PrivyWallets = lazy(() => import("./privy.tsx"));
 function NoWallets({ children }: { readonly children: ReactNode }) {
   const [connecting, setConnecting] = useState<StepState>({ kind: "ready" });
   const connect = () => setConnecting({ kind: "failed", error: "This site was built without a Privy app to connect wallets with (VITE_PRIVY_APP_ID)", transactions: [] });
-  return <WalletContext value={{ wallet: undefined, connecting, connect }}>{children}</WalletContext>;
+  return <WalletContext value={{ wallet: undefined, connecting, connect, disconnect: async () => {} }}>{children}</WalletContext>;
 }
 
 // spec/index.md, "Story: Pay the retainer"

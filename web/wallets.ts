@@ -7,6 +7,7 @@ export interface Wallets {
   readonly wallet: Wallet | undefined;
   readonly connecting: StepState;
   readonly connect: () => void;
+  readonly disconnect: () => Promise<void>;
 }
 
 export const WalletContext = createContext<Wallets | undefined>(undefined);
