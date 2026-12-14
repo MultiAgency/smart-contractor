@@ -29,7 +29,7 @@ jobs:
           cache: pnpm
 
       - name: Restore Dafny, Z3, Quint evaluator and Chromium
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cache/vibestack/dafny
@@ -43,7 +43,7 @@ jobs:
       - run: pnpm exec vibestack doctor --install
 
       - name: Restore check results
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: |
             .spec-cache
