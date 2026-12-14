@@ -65,7 +65,7 @@ jobs:
       VITE_MULTIAGENCY_ACCOUNT: ${{ vars.CONTRACTOR_ACCOUNT }}
       VITE_PRIVY_APP_ID: ${{ vars.PRIVY_APP_ID }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
 
