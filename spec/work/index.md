@@ -119,9 +119,13 @@ and a link only on a line that starts with `Source: `, which names the work the
 issue was written from; a link or a job line anywhere else, such as one the
 model quoted from the work, counts for nothing. An open issue counts as posted once
 any posted issue links it, open or closed. A failing workflow, an outdated
-package, a package with an advisory or an outdated action counts only while an
+package, a package with an advisory or an outdated action counts while an
 open posted issue links it, since each can fail, fall behind or be found
-vulnerable again once that issue is closed. A candidate's link names the work,
+vulnerable again once that issue is closed. A customer rejects a proposal by
+closing it as not planned, so a failing workflow, an outdated package or an
+outdated action that a posted issue closed as not planned links is not found
+again either; a package with an advisory still is, so a rejected upgrade never
+silences a security fix. A candidate's link names the work,
 not one occurrence of it: the workflow that fails, not its run, the package to
 upgrade, not its version or advisory, and the action to upgrade, not its tag
 or the steps that use it, so a new failing run, a new release or a new
@@ -132,6 +136,18 @@ pure def isNew(c: Candidate, postedLinks: Set[str]): bool = not(postedLinks.cont
 
 pure def lawPostedWorkIsNotNew(c: Candidate, postedLinks: Set[str]): bool =
   postedLinks.contains(c.link) implies not(isNew(c, postedLinks))
+
+pure def keepsOut(source: Source, open: bool, rejected: bool): bool =
+  match source {
+    | OpenIssue => true
+    | Advisory => open
+    | FailingRun => open or rejected
+    | OutdatedDependency => open or rejected
+    | OutdatedAction => open or rejected
+  }
+
+pure def lawARejectionSticksButNeverSilencesAnAdvisory(source: Source, open: bool, rejected: bool): bool =
+  (rejected implies (keepsOut(source, open, rejected) or source == Advisory)) and (open implies keepsOut(source, open, rejected))
 
 pure val cValues = Set({ source: FailingRun, link: "a" }, { source: OpenIssue, link: "b" }, { source: OutdatedDependency, link: "c" }, { source: Advisory, link: "c" }, { source: OutdatedAction, link: "c" })
 pure val postedLinksValues = Set(Set(), Set("a"), Set("b", "c"), Set("a", "b", "c"))

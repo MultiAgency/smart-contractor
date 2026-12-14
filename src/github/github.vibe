@@ -34,6 +34,7 @@ schema IssueReply {
   body: string | null
   html_url: string
   state: string
+  state_reason?: string | null
   labels: LabelReply[]
   user: UserReply | null
   assignees?: UserReply[]
@@ -61,6 +62,7 @@ export interface Issue {
   readonly body: string
   readonly link: string
   readonly open: boolean
+  readonly rejected: boolean
   readonly labels: readonly string[]
   readonly assignees: readonly string[]
   readonly notes: readonly string[]
@@ -273,6 +275,7 @@ export effect function readRepository(slug: Slug, contractors: readonly string[]
       body: issue.body ?? "",
       link: issue.html_url,
       open: issue.state === "open",
+      rejected: issue.state === "closed" && issue.state_reason === "not_planned",
       labels: issue.labels.map((label) => label.name),
       assignees: (issue.assignees ?? []).map((assignee) => assignee.login),
       notes: [...(ours.includes((issue.user?.login ?? "").toLowerCase()) ? [issue.body ?? ""] : []), ...(comments.notes.get(issue.number) ?? [])],
