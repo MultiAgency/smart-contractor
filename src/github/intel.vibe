@@ -1,5 +1,5 @@
 // spec/work/index.md, "Story: Prove an issue"; spec/work/index.md, "An issue is proved only when its bundle passes every check, and a failed proof names the first check that failed"
-import type { TdxQuoteVerificationResult } from "@nearai/inference-sdk/node"
+import type { TdxQuoteVerificationResult } from "@nearai/inference-sdk"
 import { getCollateralFromPcs, verify } from "@phala/dcap-qvl"
 import { hexToBytes } from "@noble/hashes/utils.js"
 

@@ -1,0 +1,19 @@
+// spec/work/index.md, "Story: Write an issue"
+import { InferenceClient, createPinnedTlsFetch } from "@nearai/inference-sdk/node"
+import { Model, Unwritten, failedAt, modelOf } from "./write.vibe"
+
+export error NoModel { missing: string[] }
+
+export const ModelFromEnv = Layer.effect(Model, effect {
+  const read = effect (name: string) => Option.getOrElse(try Config.option(Config.String(name)), () => "").trim()
+  const name = try read("CONTRACTOR_MODEL")
+  const key = try read("NEARAI_API_KEY")
+  const missing = [name === "" ? "CONTRACTOR_MODEL" : "", key === "" ? "NEARAI_API_KEY" : ""].filter((variable) => variable !== "")
+  if (missing.length > 0) throw new NoModel({ missing })
+  const client = try Effect.orDie(Effect.try(() => new InferenceClient({ apiKey: key })))
+  return modelOf(name, key, client, effect (gateway) => {
+    const binding = gateway.tlsBinding
+    if (binding.kind !== "attested") throw new Unwritten({ reason: "NEAR AI Cloud's gateway is not bound to its TLS key" })
+    return try Effect.try({ try: () => createPinnedTlsFetch(binding.spkiFingerprint), catch: failedAt("could not pin its gateway") })
+  })
+})

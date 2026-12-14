@@ -1,5 +1,5 @@
 // spec/work/index.md, "Story: Write an issue"; spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
-import { AttestationClient, DEFAULT_NEAR_AI_CLOUD_BASE_URL, InferenceClient, type ModelAttestation, createPinnedTlsFetch, verifyGatewayResponse, verifyModelResponse } from "@nearai/inference-sdk/node"
+import { AttestationClient, DEFAULT_NEAR_AI_CLOUD_BASE_URL, type InferenceClient, type ModelAttestation, verifyGatewayResponse, verifyModelResponse } from "@nearai/inference-sdk"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { type Draft, type Problem, type Repository, type Section, problems } from "../../gen/work.effect.vibe"
 import { type Found, ciScripts, forgesALine, postedJobs, scripts } from "./find.vibe"
@@ -36,25 +36,18 @@ export service Model {
   complete(request: Asked): Completed!Unwritten
 }
 
-export error NoModel { missing: string[] }
+export type Attested = Awaited<ReturnType<InferenceClient["verify"]>>
 
-export const ModelFromEnv = Layer.effect(Model, effect {
-  const read = effect (name: string) => Option.getOrElse(try Config.option(Config.String(name)), () => "").trim()
-  const name = try read("CONTRACTOR_MODEL")
-  const key = try read("NEARAI_API_KEY")
-  const missing = [name === "" ? "CONTRACTOR_MODEL" : "", key === "" ? "NEARAI_API_KEY" : ""].filter((variable) => variable !== "")
-  if (missing.length > 0) throw new NoModel({ missing })
-  const client = try Effect.orDie(Effect.try(() => new InferenceClient({ apiKey: key })))
-  const failed = (step: string) => (error: unknown) => new Unwritten({ reason: `NEAR AI Cloud ${step}: ${causes(error).map((said) => said.replace(/\.$/, "")).join(": ").slice(0, 300)}` })
+export const failedAt = (step: string) => (error: unknown) => new Unwritten({ reason: `NEAR AI Cloud ${step}: ${causes(error).map((said) => said.replace(/\.$/, "")).join(": ").slice(0, 300)}` })
+
+export function modelOf(name: string, key: string, client: Pick<InferenceClient, "verify">, connect: (gateway: Attested["gateway"]) => Effect.Effect<typeof fetch, Unwritten>) {
   return {
     name,
-    effect complete(request) {
-      const attested = try tryPromise({ try: () => client.verify(name), catch: failed("did not attest the model") })
+    effect complete(request: Asked) {
+      const attested = try tryPromise({ try: () => client.verify(name), catch: failedAt("did not attest the model") })
       const report = attested.models.find((candidate) => candidate.signer.signingAlgo === "ed25519" && candidate.signingPublicKey !== undefined)
       if (report?.signingPublicKey === undefined) throw new Unwritten({ reason: `NEAR AI Cloud attested no encryption key for ${name}` })
-      const binding = attested.gateway.tlsBinding
-      if (binding.kind !== "attested") throw new Unwritten({ reason: "NEAR AI Cloud's gateway is not bound to its TLS key" })
-      const pinned = try Effect.try({ try: () => createPinnedTlsFetch(binding.spkiFingerprint), catch: failed("could not pin its gateway") })
+      const sending = try connect(attested.gateway)
       const now = try Clock.currentTimeMillis
       const verifiedAt = Math.floor(now / 1000)
       const collateral = try Effect.mapError(keptFor(report.report), (error) => new Unwritten({ reason: `Intel's PCS gave no collateral for the model's quote: ${error.reason}` }))
@@ -70,9 +63,9 @@ export const ModelFromEnv = Layer.effect(Model, effect {
         "x-no-aliasing": "true",
       })
       const answer = try effect {
-        provide FetchHttpClient.layer, FetchHttpClient.Fetch = pinned {
-          const response = try Effect.mapError(HttpClient.execute(sent), failed("did not answer"))
-          const text = try Effect.mapError(response.text, failed("did not answer"))
+        provide FetchHttpClient.layer, FetchHttpClient.Fetch = sending {
+          const response = try Effect.mapError(HttpClient.execute(sent), failedAt("did not answer"))
+          const text = try Effect.mapError(response.text, failedAt("did not answer"))
           if (response.status !== 200) throw new Unwritten({ reason: `NEAR AI Cloud answered status ${response.status}: ${text.slice(0, 300)}` })
           return text
         }
@@ -80,12 +73,12 @@ export const ModelFromEnv = Layer.effect(Model, effect {
       const opened = try Effect.mapError(open(answer, sealed.opening), (error) => new Unwritten({ reason: `could not ${error.step}` }))
       const reply = try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(opened.answer), (error) => new Unwritten({ reason: error.message }))
       const { id } = try Effect.mapError(Schema.decodeUnknownEffect(Answered)(reply), (error) => new Unwritten({ reason: error.message }))
-      const signatures = try Effect.orDie(Effect.try(() => new AttestationClient({ apiKey: key, fetch: pinned })))
-      const signature = try tryPromise({ try: () => signatures.fetchCompletionSignature({ completionId: id, signingAlgo: "ed25519" }), catch: failed("gave no signature") })
+      const signatures = try Effect.orDie(Effect.try(() => new AttestationClient({ apiKey: key, fetch: sending })))
+      const signature = try tryPromise({ try: () => signatures.fetchCompletionSignature({ completionId: id, signingAlgo: "ed25519" }), catch: failedAt("gave no signature") })
       const signed = { requestBody: new TextEncoder().encode(sealed.body), responseBody: new TextEncoder().encode(answer), signature }
       try Effect.try({
         try: () => signature.kind === "provider_tee" ? verifyModelResponse({ ...signed, attestation: report }) : verifyGatewayResponse({ ...signed, attestation: attested.gateway }),
-        catch: failed("did not verify the answer"),
+        catch: failedAt("did not verify the answer"),
       })
       const { signer, signedText } = signature
       return {
@@ -102,7 +95,7 @@ export const ModelFromEnv = Layer.effect(Model, effect {
       }
     },
   }
-})
+}
 
 schema Answered { id: string }
 

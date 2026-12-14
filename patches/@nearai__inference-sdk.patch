@@ -1,0 +1,80 @@
+diff --git a/dist/index.js b/dist/index.js
+index 5f17b7b31ed22db0d3cabb4c8210e761762ffdb6..30cf5b4fc744c76f20b60b24e648963ea335323e 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1259,7 +1259,7 @@ var CloudApiClient = class {
+ function createEvidenceRequest(url, options) {
+   return new Request(url, {
+     headers: mergeCloudApiRequestHeaders(options),
+-    redirect: "error"
++    redirect: "manual"
+   });
+ }
+ function invalidHeaderInput(field, cause) {
+@@ -5378,7 +5378,7 @@ function createOhttpFetch({
+           body,
+           signal: request.signal,
+           credentials: request.credentials,
+-          redirect: "error"
++          redirect: "manual"
+         })
+       );
+     } catch (cause) {
+@@ -7103,7 +7103,7 @@ async function fetchImageProvenance({
+     visited.add(url);
+     let response;
+     try {
+-      response = await fetch(url, { headers, redirect: "error" });
++      response = await fetch(url, { headers, redirect: "manual" });
+     } catch (cause) {
+       throw new ApiError(
+         {
+@@ -7665,7 +7665,7 @@ async function fetchComposeFile({
+     headers.Authorization = `Bearer ${githubToken}`;
+   let response;
+   try {
+-    response = await fetch(url, { headers, redirect: "error" });
++    response = await fetch(url, { headers, redirect: "manual" });
+   } catch (cause) {
+     throw new VerificationError(
+       {
+diff --git a/dist/node.js b/dist/node.js
+index 8c1eb725e03c52b8133ce3615fe0088602d6d725..f2d3aba93da7eda9d069257306f7f9227cf71147 100644
+--- a/dist/node.js
++++ b/dist/node.js
+@@ -1259,7 +1259,7 @@ var CloudApiClient = class {
+ function createEvidenceRequest(url, options) {
+   return new Request(url, {
+     headers: mergeCloudApiRequestHeaders(options),
+-    redirect: "error"
++    redirect: "manual"
+   });
+ }
+ function invalidHeaderInput(field, cause) {
+@@ -5367,7 +5367,7 @@ function createOhttpFetch({
+           body,
+           signal: request2.signal,
+           credentials: request2.credentials,
+-          redirect: "error"
++          redirect: "manual"
+         })
+       );
+     } catch (cause) {
+@@ -7043,7 +7043,7 @@ async function fetchImageProvenance({
+     visited.add(url);
+     let response;
+     try {
+-      response = await fetch(url, { headers, redirect: "error" });
++      response = await fetch(url, { headers, redirect: "manual" });
+     } catch (cause) {
+       throw new ApiError(
+         {
+@@ -7605,7 +7605,7 @@ async function fetchComposeFile({
+     headers.Authorization = `Bearer ${githubToken}`;
+   let response;
+   try {
+-    response = await fetch(url, { headers, redirect: "error" });
++    response = await fetch(url, { headers, redirect: "manual" });
+   } catch (cause) {
+     throw new VerificationError(
+       {
