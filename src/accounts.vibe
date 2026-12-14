@@ -1,9 +1,11 @@
 // spec/balance/account.md, "Story: Keep a repository worked on"; spec/balance/account.md, "Story: Hire, check, merge and pay"; spec/balance/account.md, "Story: Take back what no job holds"; spec/balance/account.md, "Story: Trust the account"
 import type { Proven } from "../gen/_machine.ts"
-import { type Account, type Event, type admits, type NotAnEvent, type Rejected, apply, decodeEvent, decodeSender, initial, step } from "../gen/balance__account.effect.vibe"
+import { type Account, type Event, type admits, type NotAnEvent, type Rejected, apply, commitRoute, decodeEvent, decodeSender, initial, passCheckRoute, step } from "../gen/balance__account.effect.vibe"
 import { type Kept, NotTheCaller, sentBy } from "./app.vibe"
 import type { Role } from "../gen/balance__account.ts"
 import type { Caller } from "./sign-in.auth.vibe"
+import { idOn, route } from "./kinds/endpoint.vibe"
+import { NoRoute } from "./routes.vibe"
 
 export service Accounts {
   get(id: string): Account!!
@@ -55,3 +57,17 @@ export const AccountsMemory = Layer.effect(Accounts, effect {
     effect append(id, kept) { try Ref.update(histories, (all) => HashMap.set(all, id, [...history(all, id), kept])) },
   })
 })
+
+effect function sendTo<E extends Event>(id: string, event: E, caller: Caller<(typeof admits)[E["type"]][number]>) {
+  return try (try Accounts).send(id, event, caller)
+}
+
+export const accountRoutes = [route(commitRoute, decodeEvent, sendTo), route(passCheckRoute, decodeEvent, sendTo)]
+
+export effect function postedToAccount<Unread, Reads>(pathname: string, body: unknown!Unread!Reads, caller: Caller) {
+  for (const { endpoint, answer } of accountRoutes) {
+    const id = idOn(endpoint, pathname)
+    if (id !== undefined) return try answer(id, body, caller)
+  }
+  throw new NoRoute({ path: pathname })
+}
