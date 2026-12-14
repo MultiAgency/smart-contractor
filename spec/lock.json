@@ -183,9 +183,9 @@
       "## Story: Reach a repository's account over HTTP": [
         "b94a39e09124"
       ],
-      "Story: Reach a repository's account over HTTP / An account is read at one address": [
-        "e3b0c44298fc",
-        "ace505ceeecc",
+      "Story: Reach a repository's account over HTTP / An account is read at one address, by anyone if its repository is public, otherwise only by who can read the repository and the Contractor": [
+        "3764421ec684",
+        "6b2f0348a8f9",
         "e5a159acca1d"
       ],
       "Story: Reach a repository's account over HTTP / Retaining, depositing, opening, setting the limit, serving, giving up, merging and withdrawing each have a route of their own, sent as the customer": [

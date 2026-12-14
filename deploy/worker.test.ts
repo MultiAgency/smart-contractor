@@ -1909,7 +1909,6 @@ const mergePullOnGitHub = (
 };
 
 // spec/index.md, "Story: Pay what is owed"
-// spec/work/index.md, "Story: Approve an issue"
 const writtenIssueOpened = (repository: string, pull: number) => {
   gitHubReads.set(`/repos/${repository}/pulls/${pull}/files?per_page=100`, [{ filename: "README.md", status: "modified" }, { filename: "issues/materials.md", status: "added" }]);
   gitHubReads.set(`/repos/${repository}/labels/proposed`, { name: "proposed" });
@@ -2022,6 +2021,12 @@ const keptPrivateBoard = (base: string, em: string) =>
     yield* Effect.sleep("3 seconds");
     expect(gitHubBoards.goneAsked).toEqual(["I_77"]);
     expect(customers.items.has("I_77")).toBe(false);
+    const account = (repository: number, session = "") => call(`/api/accounts/${repository}`, session === "" ? {} : { headers: { cookie: session } });
+    const open = yield* account(keptRepository);
+    expect(open).toMatchObject({ status: 200, body: { account: { now: 0, owners: [], numbers: [], service: { begun: false } } } });
+    expect(open.headers.get("cache-control")).toBe("no-store");
+    expect((yield* call(`/api/accounts/${keptRepository}`, { method: "DELETE" })).status).toBe(405);
+    expect((yield* account(0)).status).toBe(400);
     gitHubBoards.hidden.add(kept);
     expect(yield* webhook("repository", { action: "privatized", installation: { id: keptRepository }, repository: { id: keptRepository, full_name: kept, private: true } })).toMatchObject({ status: 200 });
     expect(customers.public).toBe(false);
@@ -2031,12 +2036,20 @@ const keptPrivateBoard = (base: string, em: string) =>
     expect((yield* page("acme/never-installed")).status).toBe(401);
     expect((yield* page(kept, em)).status).toBe(404);
     expect((yield* page("acme/never-installed", em)).status).toBe(404);
+    const unseen = yield* account(keptRepository);
+    expect(unseen).toMatchObject({ status: 401, body: { ok: false } });
+    expect(unseen.headers.get("cache-control")).toBe("private, no-store");
+    expect((yield* account(keptRepository + 1)).body).toEqual(unseen.body);
+    expect(yield* account(keptRepository, em)).toMatchObject({ status: 404, body: (yield* account(keptRepository + 1, em)).body });
     repositoryReaders.set(kept, ["em-agent", "acme-owner"]);
+    expect(yield* account(keptRepository, em)).toMatchObject({ status: 200, body: { account: { now: 0, owners: [] } } });
     expect(yield* page(kept, em)).toMatchObject({ status: 200, body: { ok: true, repository: kept, private: true, jobs: [{ budget: keptId, job: 1, kind: "Build", column: "Proposed", issue: `https://github.com/${kept}/issues/77`, agent: null, paid: null }] } });
     yield* linkCustomer(base);
     expect(yield* page(kept, yield* signIn("acme-owner"))).toMatchObject({ status: 200, body: { jobs: [{ budget: keptId, job: 1, agent: "", paid: null }] } });
   });
 
+// spec/work/index.md, "Story: Approve an issue"
+// spec/balance/account.md, "Story: Reach a repository's account over HTTP"
 test(
   `links a GitHub login to an account only with a GitHub sign-in or a new claim comment GitHub delivers, and the account's own signature, never from an older comment, then hires the linked account on the first claim of a job the Contractor recorded posting on the claimed issue, whatever its text says now, answering every claim a person comments with what to do next or, once per reason, why nobody was hired, at the terms of its kind, offers anyone the client account's settle of a job it no longer holds open, and pays it once merged, with each job the Contractor posts a card on its repository's board, in its job's column, and listed on the repository's page, a private one's only for a signed-in login that can read it (spec/index.md, "Story: See where each job stands"; spec/index.md, "A private repository's jobs are shown only to a signed-in GitHub login that can read the repository"; spec/index.md, "A budget has a board only once its retainer is paid"; spec/index.md, "A job's card is in one column by the job's status: proposed until hired, hired until merged, merged until paid, then paid or expired"; spec/work/index.md, "Story: Link an agent's accounts"; spec/work/index.md, "A link is stored only when both GitHub's word for the login and the account's signature check out, and changes only with a newer one of each"; spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget"; spec/index.md, "Nobody has to ask for what is not spent")`,
   Effect.gen(function* () {

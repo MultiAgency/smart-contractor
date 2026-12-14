@@ -3,6 +3,7 @@ import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
+import { accountShown, instances as accountRoutes } from "../gen/balance__account.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
 import { CHALLENGE_MS, challengeText, signedBy, statementText } from "../src/chain/link.ts";
@@ -59,6 +60,7 @@ import {
 
 export { InstallationsDO } from "./installations.ts";
 export { SenderDO } from "./sender.ts";
+export { RepositoryAccountDO } from "./accounts.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
@@ -2551,28 +2553,42 @@ const installation = async (match: RegExpExecArray, env: SmartContractorEnv): Pr
   return jsonResponse({ repository: slug, installed, install: installUrl(env) });
 };
 
+const reads = async (env: SmartContractorEnv, installation: number, slug: string, user: string): Promise<boolean | Response> => {
+  const minted = await installationToken(env, installation);
+  if (minted.kind !== "token") return jsonResponse({ ok: false, error: "github_unavailable" }, 502);
+  try {
+    return await canRead(env, minted.token, slug, user);
+  } catch (error) {
+    logError("github", { repository: slug, failure: error });
+    return jsonResponse({ ok: false, error: "github_unavailable" }, 502);
+  }
+};
+
+// spec/balance/account.md, "An account is read at one address, by anyone if its repository is public, otherwise only by who can read the repository and the Contractor"
+const readAccount = async (request: Request, env: SmartContractorEnv, id: string): Promise<Response> => {
+  const installed = (await env.INSTALLATIONS.getByName("installations").installed()).find((repository) => String(repository.id) === id);
+  const user = installed?.private === false ? undefined : await sessionUser(env, request);
+  const { contractor } = await callerOf(request, env, user);
+  const readable = installed?.private === true && user !== undefined && !contractor ? await reads(env, installed.installation, installed.slug, user.id) : false;
+  if (readable instanceof Response) return readable;
+  if (installed === undefined || !accountShown(installed.private, contractor, user !== undefined, readable)) {
+    return user === undefined ? jsonResponse({ ok: false, error: "sign in with GitHub to see a private repository's account" }, 401, UNSHARED) : jsonResponse({ ok: false, error: "not found" }, 404, UNSHARED);
+  }
+  return jsonResponse({ account: await env.ACCOUNTS.getByName(id).read() }, 200, installed.private ? UNSHARED : {});
+};
+
 // spec/index.md, "Story: See where each job stands"; spec/index.md, "A private repository's jobs are shown only to a signed-in GitHub login that can read the repository"
 const repositoryJobs = async (match: RegExpExecArray, request: Request, env: SmartContractorEnv): Promise<Response> => {
   const slug = slugOf(match[1] ?? "", match[2] ?? "");
   if (slug === undefined) return jsonResponse({ ok: false, error: "not a repository: /api/github/repos/<owner>/<name>/jobs" }, 400);
   const installed = await env.INSTALLATIONS.getByName("installations").installation(slug);
   const user = installed?.private === false ? undefined : await sessionUser(env, request);
-  let readable = false;
-  if (installed?.private === true && user !== undefined) {
-    const minted = await installationToken(env, installed.installation);
-    if (minted.kind !== "token") return jsonResponse({ ok: false, error: "github_unavailable" }, 502);
-    const asked = await canRead(env, minted.token, slug, user.id).catch((error: unknown) => {
-      logError("github", { repository: slug, failure: error });
-      return null;
-    });
-    if (asked === null) return jsonResponse({ ok: false, error: "github_unavailable" }, 502);
-    readable = asked;
-  }
-  const hidden = { "cache-control": "private, no-store" };
+  const readable = installed?.private === true && user !== undefined ? await reads(env, installed.installation, slug, user.id) : false;
+  if (readable instanceof Response) return readable;
   if (installed === undefined || !jobsShown(installed.private, user !== undefined, readable)) {
     return user === undefined
-      ? jsonResponse({ ok: false, error: "sign in with GitHub to see a private repository's jobs", signIn: `/api/github/login?return=${encodeURIComponent(`/r/${slug}`)}` }, 401, hidden)
-      : jsonResponse({ ok: false, error: "not found" }, 404, hidden);
+      ? jsonResponse({ ok: false, error: "sign in with GitHub to see a private repository's jobs", signIn: `/api/github/login?return=${encodeURIComponent(`/r/${slug}`)}` }, 401, UNSHARED)
+      : jsonResponse({ ok: false, error: "not found" }, 404, UNSHARED);
   }
   const { contractor, speaksFor } = await callerOf(request, env, user);
   const posts = await env.POSTS.getByName("posts").ofRepository(installed.id);
@@ -2587,7 +2603,7 @@ const repositoryJobs = async (match: RegExpExecArray, request: Request, env: Sma
     ),
   );
   const jobs = posts.map(({ budget, job, issue, kind }) => ({ ...standings.get(budget)?.get(job), budget, job, kind: standings.get(budget)?.get(job)?.kind ?? kind, issue: `https://github.com/${slug}/issues/${issue}` }));
-  return jsonResponse({ ok: true, repository: slug, private: installed.private, jobs }, 200, installed.private ? hidden : {});
+  return jsonResponse({ ok: true, repository: slug, private: installed.private, jobs }, 200, installed.private ? UNSHARED : {});
 };
 
 // spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
@@ -2724,16 +2740,19 @@ const usdc = (cents: number): string => (cents / 100).toFixed(2);
 const LINK_BODY = 'the body is { "account": "0x<its 40 hex digits>", "challenge": "<the challenge>", "signature": "0x<the 65-byte signature, in hex>" }';
 
 type Endpoint = (typeof instances.Endpoint)[number];
+type AccountEndpoint = (typeof accountRoutes.Endpoint)[number];
 
-type BudgetRoute =
-  | { readonly kind: "ok"; readonly id: string; readonly endpoint: Endpoint }
+type Route<E> =
+  | { readonly kind: "ok"; readonly id: string; readonly endpoint: E }
   | { readonly kind: "invalid" }
   | { readonly kind: "other method" }
   | { readonly kind: "none" };
 
-const parseBudgetPath = (method: string, pathname: string): BudgetRoute => {
-  let found: BudgetRoute = { kind: "none" };
-  for (const endpoint of instances.Endpoint) {
+const ACCOUNT_ID = /^[1-9][0-9]{0,15}$/;
+
+const parsePath = <E extends Endpoint | AccountEndpoint>(endpoints: readonly E[], safe: RegExp, method: string, pathname: string): Route<E> => {
+  let found: Route<E> = { kind: "none" };
+  for (const endpoint of endpoints) {
     const raw = idOn(endpoint, pathname);
     if (raw === undefined) continue;
     let id: string;
@@ -2742,7 +2761,7 @@ const parseBudgetPath = (method: string, pathname: string): BudgetRoute => {
     } catch {
       return { kind: "invalid" };
     }
-    if (!SAFE_ID.test(id)) return { kind: "invalid" };
+    if (!safe.test(id)) return { kind: "invalid" };
     if (endpoint.method.toUpperCase() === method) return { kind: "ok", id, endpoint };
     found = { kind: "other method" };
   }
@@ -3199,7 +3218,11 @@ const worker = {
       for (const [name, value] of Object.entries(securityHeaders)) headers.set(name, value);
       return new Response(answered.body, { status: answered.status, headers });
     }
-    const route = parseBudgetPath(request.method, url.pathname);
+    const account = parsePath(accountRoutes.Endpoint, ACCOUNT_ID, request.method, url.pathname);
+    if (account.kind === "invalid") return jsonResponse({ ok: false, error: "invalid account id" }, 400);
+    if (account.kind === "other method") return jsonResponse({ error: "method not allowed" }, 405);
+    if (account.kind === "ok" && account.endpoint.method === "Get") return readAccount(request, env, account.id);
+    const route = parsePath(instances.Endpoint, SAFE_ID, request.method, url.pathname);
     if (route.kind === "invalid") {
       return jsonResponse({ ok: false, error: "invalid budget id" }, 400);
     }
