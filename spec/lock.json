@@ -645,6 +645,11 @@
         "9470f1293e6e",
         "f5ae508043fb"
       ],
+      "Story: Post issues / On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies": [
+        "ecfdd11f728c",
+        "11ff5dc38755",
+        "13d85d129740"
+      ],
       "## Story: Approve an issue": [
         "7406b8f7c45c"
       ],
