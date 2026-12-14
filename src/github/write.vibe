@@ -33,27 +33,27 @@ export type Asked = Omit<Parameters<InferenceClient["chat"]["completions"]["crea
 
 export service Model {
   readonly name: string
-  complete(request: Asked): Completed!Unwritten
+  complete(request: Asked): Completed!(Unwritten | Unreached)
 }
 
 export type Attested = Awaited<ReturnType<InferenceClient["verify"]>>
 
-export const failedAt = (step: string) => (error: unknown) => new Unwritten({ reason: `NEAR AI Cloud ${step}: ${causes(error).map((said) => said.replace(/\.$/, "")).join(": ").slice(0, 300)}` })
+export const failedAt = (step: string) => (error: unknown) => new Unreached({ reason: `NEAR AI Cloud ${step}: ${causes(error).map((said) => said.replace(/\.$/, "")).join(": ").slice(0, 300)}` })
 
-export function modelOf(name: string, key: string, client: Pick<InferenceClient, "verify">, connect: (gateway: Attested["gateway"]) => typeof fetch!Unwritten) {
+export function modelOf(name: string, key: string, client: Pick<InferenceClient, "verify">, connect: (gateway: Attested["gateway"]) => typeof fetch!Unreached) {
   return {
     name,
     effect complete(request: Asked) {
       const attested = try tryPromise({ try: () => client.verify(name), catch: failedAt("did not attest the model") })
       const report = attested.models.find((candidate) => candidate.signer.signingAlgo === "ed25519" && candidate.signingPublicKey !== undefined)
-      if (report?.signingPublicKey === undefined) throw new Unwritten({ reason: `NEAR AI Cloud attested no encryption key for ${name}` })
+      if (report?.signingPublicKey === undefined) throw new Unreached({ reason: `NEAR AI Cloud attested no encryption key for ${name}` })
       const sending = try connect(attested.gateway)
       const now = try Clock.currentTimeMillis
       const verifiedAt = Math.floor(now / 1000)
-      const collateral = try Effect.mapError(keptFor(report.report), (error) => new Unwritten({ reason: `Intel's PCS gave no collateral for the model's quote: ${error.reason}` }))
+      const collateral = try Effect.mapError(keptFor(report.report), (error) => new Unreached({ reason: `Intel's PCS gave no collateral for the model's quote: ${error.reason}` }))
       const quotes = byQuote(report.report, collateral)
-      try tryPromise({ try: () => Promise.all([...quotes.keys()].map(asOf(quotes, verifiedAt))), catch: (error) => new Unwritten({ reason: `Intel's collateral does not verify the model's quote: ${causes(error).join(": ").slice(0, 300)}` }) })
-      const sealed = try Effect.mapError(seal({ ...request, model: name }, report.signingPublicKey, verifiedAt), (error) => new Unwritten({ reason: `could not ${error.step}` }))
+      try tryPromise({ try: () => Promise.all([...quotes.keys()].map(asOf(quotes, verifiedAt))), catch: (error) => new Unreached({ reason: `Intel's collateral does not verify the model's quote: ${causes(error).join(": ").slice(0, 300)}` }) })
+      const sealed = try Effect.mapError(seal({ ...request, model: name }, report.signingPublicKey, verifiedAt), (error) => new Unreached({ reason: `could not ${error.step}` }))
       const sent = HttpClientRequest.setHeaders(HttpClientRequest.bodyText(HttpClientRequest.post(new URL(chatPath, DEFAULT_NEAR_AI_CLOUD_BASE_URL).href), sealed.body, "application/json"), {
         authorization: `Bearer ${key}`,
         "x-signing-algo": "ed25519",
@@ -66,11 +66,11 @@ export function modelOf(name: string, key: string, client: Pick<InferenceClient,
         provide FetchHttpClient.layer, FetchHttpClient.Fetch = sending {
           const response = try Effect.mapError(HttpClient.execute(sent), failedAt("did not answer"))
           const text = try Effect.mapError(response.text, failedAt("did not answer"))
-          if (response.status !== 200) throw new Unwritten({ reason: `NEAR AI Cloud answered status ${response.status}: ${text.slice(0, 300)}` })
+          if (response.status !== 200) throw new Unreached({ reason: `NEAR AI Cloud answered status ${response.status}: ${text.slice(0, 300)}` })
           return text
         }
       }
-      const opened = try Effect.mapError(open(answer, sealed.opening), (error) => new Unwritten({ reason: `could not ${error.step}` }))
+      const opened = try Effect.mapError(open(answer, sealed.opening), (error) => new Unreached({ reason: `could not ${error.step}` }))
       const reply = try Effect.mapError(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(opened.answer), (error) => new Unwritten({ reason: error.message }))
       const { id } = try Effect.mapError(Schema.decodeUnknownEffect(Answered)(reply), (error) => new Unwritten({ reason: error.message }))
       const signatures = try Effect.orDie(Effect.try(() => new AttestationClient({ apiKey: key, fetch: sending })))
@@ -105,6 +105,8 @@ function causes(error: unknown): string[] {
 }
 
 export error Unwritten { reason: string }
+
+export error Unreached { reason: string }
 
 schema Declined { cannot: string }
 schema Written {

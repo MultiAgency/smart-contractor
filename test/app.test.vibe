@@ -9,7 +9,7 @@ import { checkPassed, issuesMerged } from "../src/github/merges.vibe"
 import { GitHubFromApp, type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
 import { found, isPosted, postedJobs, postedLinks } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited, slugOf, tokenAccount } from "../src/github/github.vibe"
-import { Model, receiptLink } from "../src/github/write.vibe"
+import { Model, Unreached, receiptLink } from "../src/github/write.vibe"
 import { ModelFromEnv, NoModel } from "../src/github/model-node.vibe"
 import { inRankOrder, writeOnItsOwn } from "../src/github/unattended.vibe"
 import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
@@ -172,6 +172,7 @@ function recordedModel() {
       name: "test-model",
       effect complete(request) {
         const response = try Effect.orDie(http.execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("https://api.model.test/v1/chat/completions"), { ...request, model: "test-model" })))
+        if (response.status !== 200) throw new Unreached({ reason: `NEAR AI Cloud answered status ${response.status}` })
         const reply = try Effect.orDie(response.json)
         return { reply, receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: response.headers["x-signature-kind"] ?? "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" }, evidence: recordedEvidence }
       },
@@ -827,7 +828,8 @@ it.effect("Read merges and checks: a pull request merged into the default branch
 })
 
 // spec/work/index.md, "On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies"
-it.effect("Post issues on its own: requested issues first, then advisories, failing CI, actions and dependencies; unrequested issues never; stops once the run's drafts pass", () => effect {
+// spec/work/index.md, "An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once"
+it.effect("Post issues on its own: requested issues first, then advisories, failing CI, actions and dependencies; unrequested issues never; stops once the run's drafts pass, writes at most twice what it may post, and fails when the model cannot be reached", () => effect {
   const [checkable, , personal] = widgets[askModel]
   const page = widgets[listIssues][1]
   const requestedOne: Record<string, Reply[]> = {
@@ -844,6 +846,8 @@ it.effect("Post issues on its own: requested issues first, then advisories, fail
   const funded = try onItsOwn({ retainer: 800, status: "Active" }, { ...requestedOne, [askModel]: [personal, checkable, checkable, checkable, checkable, checkable, checkable] })
   const unfunded = try onItsOwn({ retainer: 800, status: "Unfunded" }, { ...requestedOne, [askModel]: [checkable] })
   const unpaid = try onItsOwn({ retainer: 0, status: "Unfunded" }, requestedOne)
+  const refused = try onItsOwn({ retainer: 800, status: "Unfunded" }, { ...requestedOne, [askModel]: [personal, personal, checkable] })
+  const unreached = try Effect.flip(onItsOwn({ retainer: 800, status: "Active" }, { ...requestedOne, [askModel]: [{ status: 503, body: {} }] }))
   const unrequested = try effect { provide widgetsRecorded(undefined, { ...advisoryReplies, ...actionReplies }).layer { return try found(try slugOf("acme/widgets"), ["requested"], ["Smart-Contractor"], undefined) } }
   try Effect.try(() => assert.deepStrictEqual(
     [
@@ -852,6 +856,8 @@ it.effect("Post issues on its own: requested issues first, then advisories, fail
       [funded.asks, funded.report.posted.map((posted) => posted.source), funded.report.reported.map((reported) => reported.candidate.link)],
       [unfunded.asks, unfunded.report.posted.map((posted) => posted.source)],
       [unpaid.asks, unpaid.report.posted],
+      [refused.asks, refused.report.may, refused.report.posted, refused.report.reported.length],
+      unreached._tag,
     ],
     [
       ["https://github.com/acme/widgets/issues/1", "https://www.npmjs.com/package/left-pad", "https://www.npmjs.com/package/zod", "https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/actions/checkout"],
@@ -859,6 +865,8 @@ it.effect("Post issues on its own: requested issues first, then advisories, fail
       [5, ["https://www.npmjs.com/package/left-pad", "https://www.npmjs.com/package/zod", "https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/actions/checkout"], ["https://github.com/acme/widgets/issues/1"]],
       [1, ["https://github.com/acme/widgets/issues/1"]],
       [0, []],
+      [2, 1, [], 2],
+      "Unreached",
     ],
   ))
 })

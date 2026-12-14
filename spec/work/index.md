@@ -285,6 +285,34 @@ pure val candidatesValues: Set[List[Found]] = Set(
 )
 ```
 
+### An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once
+
+A run writes at most twice as many drafts as it may post, so a few drafts
+refused near the top of the order do not block the work below them, and a
+run asks the model a bounded number of times. A run that posts nothing
+because it could not read the repository, or could not reach or verify the
+model, is tried again, up to six tries in all, and then told to MultiAgency.
+A run that reached both, may post issues, and posts none because the checks
+refused every draft it wrote, or the model answered with no usable draft, is
+told at once and not tried again, since asking again would most likely fail
+the same way. A run that posts, or may post nothing, is done.
+
+```quint
+pure val runTries = 6
+
+pure def draftCap(may: int): int = if (may < 1) 0 else 2 * may
+
+pure def tryAgain(reached: bool, tries: int, made: int): bool = made == 0 and not(reached) and tries < runTries
+
+pure def runTold(reached: bool, tries: int, may: int, made: int): bool =
+  made == 0 and ((not(reached) and tries >= runTries) or (reached and may > 0))
+
+pure def lawARunThatPostsNothingItMayIsTriedAgainOrToldNeverBoth(reached: bool, tries: int, may: int, made: int): bool =
+  not(tryAgain(reached, tries, made) and runTold(reached, tries, may, made))
+    and ((made == 0 and (not(reached) or may > 0)) implies (tryAgain(reached, tries, made) or runTold(reached, tries, may, made)))
+    and (made > 0 implies not(tryAgain(reached, tries, made) or runTold(reached, tries, may, made)))
+```
+
 ## Story: Approve an issue
 
 > As the customer, I want to approve each issue the Contractor writes before
