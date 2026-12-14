@@ -1,0 +1,33 @@
+// spec/work/index.md, "Story: Post issues"; spec/work/index.md, "On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies"
+import { foundRank, postCount } from "../../gen/work.effect.vibe"
+import { type Found, found, postedJobs } from "./find.vibe"
+import { type Slug } from "./github.vibe"
+import { postIssues } from "./post.vibe"
+import { writeIssues } from "./write.vibe"
+
+export const requested = "requested"
+
+export const RUN_LIMIT = 5
+
+export interface Standing { readonly retainer: number; readonly status: string }
+
+function rankOf(candidate: Found): number {
+  return foundRank({ source: candidate.source, requested: candidate.source === "OpenIssue", checkable: true })
+}
+
+export function inRankOrder(candidates: readonly Found[]): Found[] {
+  return candidates.map((candidate, index) => ({ candidate, index, rank: rankOf(candidate) }))
+    .filter(({ rank }) => rank > 0)
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ candidate }) => candidate)
+}
+
+export effect function writeOnItsOwn(slug: Slug, budget: string, standing: Standing, contractors: readonly string[]) {
+  const { snapshot, candidates, warnings } = try found(slug, [requested], contractors, undefined)
+  const ordered = inRankOrder(candidates)
+  const count = postCount(standing.retainer, standing.status, budget, postedJobs(snapshot.issues), RUN_LIMIT, ordered.length)
+  if (count < 1) return { posted: [], reported: [], warnings }
+  const written = try writeIssues(ordered, snapshot, "", { budget, first: 1 }, count)
+  const posted = try postIssues(slug, written.issues)
+  return { posted, reported: written.reported, warnings }
+}

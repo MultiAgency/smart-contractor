@@ -40,7 +40,7 @@ export type Attested = Awaited<ReturnType<InferenceClient["verify"]>>
 
 export const failedAt = (step: string) => (error: unknown) => new Unwritten({ reason: `NEAR AI Cloud ${step}: ${causes(error).map((said) => said.replace(/\.$/, "")).join(": ").slice(0, 300)}` })
 
-export function modelOf(name: string, key: string, client: Pick<InferenceClient, "verify">, connect: (gateway: Attested["gateway"]) => Effect.Effect<typeof fetch, Unwritten>) {
+export function modelOf(name: string, key: string, client: Pick<InferenceClient, "verify">, connect: (gateway: Attested["gateway"]) => typeof fetch!Unwritten) {
   return {
     name,
     effect complete(request: Asked) {
@@ -313,11 +313,12 @@ export effect function writeOne(candidate: Found, snapshot: Snapshot, goal: stri
   return { kind: "issue" as const, issue: { candidate, title: written.title, labels: [proposed.name], body, bundle } satisfies Issue }
 }
 
-export effect function writeIssues(candidates: readonly Found[], snapshot: Snapshot, goal: string, jobs: Jobs) {
+export effect function writeIssues(candidates: readonly Found[], snapshot: Snapshot, goal: string, jobs: Jobs, enough = Infinity) {
   const issues: Issue[] = []
   const reported: Reported[] = []
   const first = Math.max(jobs.first, ...postedJobs(snapshot.issues).filter((job) => job.budget === jobs.budget).map((job) => job.number + 1))
   for (const candidate of candidates) {
+    if (issues.length >= enough) break
     const next = { budget: jobs.budget, first: first + issues.length }
     const result = writeOne(candidate, snapshot, goal, next) catch effect (error) => match (error) {
       when Unwritten: ({ kind: "reported" as const, report: { candidate, problems: [], reason: error.reason } satisfies Reported });
