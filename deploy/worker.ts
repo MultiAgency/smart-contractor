@@ -45,6 +45,7 @@ import {
   type GitHubEnv,
   MAX_WEBHOOK_BYTES,
   canRead,
+  contractors,
   deliveryOf,
   endSession,
   finishSignIn,
@@ -63,6 +64,7 @@ import {
 export { InstallationsDO } from "./installations.ts";
 export { SenderDO } from "./sender.ts";
 export { RepositoryAccountDO } from "./accounts.ts";
+export { WritersDO } from "./writers.ts";
 
 interface BudgetSnapshot {
   readonly id: string;
@@ -244,6 +246,7 @@ type BudgetEnv = RetainerEnv &
     readonly BUDGET_KEY_SECRET: string;
     readonly BOARDS: { getByName(name: string): { arrange(slug: string, repository: number, installation: number, wanted: readonly Wanted[]): Promise<Arranged> } };
     readonly POSTS: { getByName(name: string): { ofBudget(budget: string): Promise<readonly Posted[]> } };
+    readonly WRITERS: { getByName(name: string): { due(budget: string, place: Retained): Promise<void> } };
     readonly PAYMENTS: { getByName(name: string): { credit(transfer: Transfer): Promise<void> } };
   };
 
@@ -1478,6 +1481,15 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return this.gated(() => this.desk.take(held, repository, this.holder(id, pathname)));
   }
 
+  // spec/work/index.md, "On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies"
+  private async writeOnItsOwn(id: string): Promise<void> {
+    const place = this.store.place();
+    if (place === undefined) return;
+    await this.env.WRITERS.getByName(id)
+      .due(id, { slug: place.slug, id: place.repository, installation: place.installation })
+      .catch((error: unknown) => this.failed("writers", { budget: id, failure: error }));
+  }
+
   private holder(id: string, pathname: string): Holder {
     return {
       vetted: (held, repository) => notRetainer(this.env, repository, held.payer),
@@ -1493,6 +1505,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       },
       taken: async (_held, repository) => {
         if (repository !== undefined) this.store.locate(repository);
+        await this.writeOnItsOwn(id);
         return { ...(await this.snapshot(id)) };
       },
       shown: async (held) => ({ ...(await this.shownTo(payer(held.payer), id)) }),
@@ -1599,6 +1612,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       if (outcome.status !== 200) throw new Error(`fund answered ${outcome.status}: ${outcome.error}`);
       if (origin === undefined) this.store.began(accepted);
       this.store.fundedUntil(funding.periodEnd, funding.funder, funding.account);
+      await this.writeOnItsOwn(id);
       const body = { ok: true, transaction: funding.transaction, ...(await this.shownTo(funder(funding.funder), id)) };
       return this.store.answer("fundings", funding.transaction, { status: 200, body, headers: {} });
     });
@@ -1839,8 +1853,6 @@ const readGitHub = async <A, E>(env: GitHubReader, installation: number, read: E
   logError("github", { installation, failure: exit.cause });
   return { ok: false, answer: GITHUB_UNAVAILABLE };
 };
-
-const contractors = (env: SmartContractorEnv): string[] => [...new Set([`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])])];
 
 // spec/work/index.md, "Story: Approve an issue"
 const openWritten = async (env: GitHubReader, installation: number, repository: string, merged: MergeEvidence): Promise<void> => {
