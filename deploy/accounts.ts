@@ -2,9 +2,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { type Account, type Event, enabled } from "../gen/balance__account.ts";
-import { Accounts, type Histories, accountsIn } from "../src/accounts.vibe";
+import { Accounts, type Histories, accountsIn, postedToAccount } from "../src/accounts.vibe";
 import type { Kept } from "../src/app.vibe";
-import { type Caller, clock, payer } from "../src/sign-in.auth.vibe";
+import { type Caller, bearer, clock, payer } from "../src/sign-in.auth.vibe";
+import { type BodyRead, carried, isRecord } from "./bodies.ts";
 import { logError } from "./logged.ts";
 import { type Answer, type Holder, PAYMENTS_TABLE, PaymentDesk, type PaymentsEnv, type Retained, type RetainerVetting, floored, notRetainer } from "./payments.ts";
 import { type Held, RETAINER_CENTS } from "./retainer.ts";
@@ -18,7 +19,7 @@ const ACCOUNT_TABLES = [
   PAYMENTS_TABLE,
 ];
 
-export type AccountEnv = PaymentsEnv & RetainerVetting & { readonly DAY_LENGTH_MS: string };
+export type AccountEnv = PaymentsEnv & RetainerVetting & { readonly DAY_LENGTH_MS: string; readonly BEARER_TOKENS: string };
 
 class AccountStore implements Histories {
   constructor(private readonly storage: DurableObjectStorage) {}
@@ -97,6 +98,31 @@ export class RepositoryAccountDO extends DurableObject<AccountEnv> {
   // spec/balance/account.md, "Only a linked admin of the repository retains its current window, once, and that retainer is the window's allowance for write and starter jobs"
   async retain(held: Held, repository: Retained | undefined): Promise<Answer> {
     return floored(() => this.ctx.blockConcurrencyWhile(() => this.desk.take(held, repository, this.holder())));
+  }
+
+  // spec/balance/account.md, "Hiring and passing a check each have a route of their own, sent as the Contractor"
+  async post(pathname: string, authorization: string | null, read: BodyRead): Promise<Answer> {
+    const caller = await Effect.runPromise(bearer(this.env.BEARER_TOKENS, authorization));
+    if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
+    if (read.ok && isRecord(read.data) && read.data.kind === "Build") return { status: 503, body: { error: "balance_account_not_configured" }, headers: {} };
+    return this.ctx.blockConcurrencyWhile(async () => {
+      await this.settle();
+      const outcome = await this.accounts.runPromise(
+        postedToAccount(pathname, carried(read), caller).pipe(
+          Effect.as({ status: 200 as const, error: "" }),
+          Effect.catchTags({
+            Unreadable: ({ status, error }) => Effect.succeed({ status, error }),
+            NotThisSender: ({ path, as }) => Effect.succeed({ status: 403 as const, error: `${path} is sent as ${as}` }),
+            NotAnEvent: () => Effect.succeed({ status: 400 as const, error: "not what the step carries" }),
+            Rejected: ({ event }) => Effect.succeed({ status: 409 as const, error: `${event.type} is not allowed for this account now` }),
+            NoRoute: () => Effect.succeed({ status: 404 as const, error: "not found" }),
+          }),
+        ),
+      );
+      if (outcome.status === 200) return { status: 200, body: { ok: true, ...(await this.shown()) }, headers: {} };
+      if (outcome.status === 409) return { status: 409, body: { ok: false, error: outcome.error, ...(await this.shown()) }, headers: {} };
+      return { status: outcome.status, body: { ok: false, error: outcome.error }, headers: {} };
+    });
   }
 
   private holder(): Holder {

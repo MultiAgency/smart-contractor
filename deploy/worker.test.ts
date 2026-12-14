@@ -808,8 +808,40 @@ const accountRetained = (base: string, requirements: PaymentRequirements, refuse
     expect(secondRetainer).toMatchObject({ status: 409, body: { ok: false, account: { retained: 800, payer: CUSTOMER } } });
     expect(collected()).toEqual([paymentNonce(used), paymentNonce(accountPayment)]);
     expect(yield* HttpClient.get(`${base}/api/accounts/${kept}`).pipe(Effect.flatMap((answer) => answer.json))).toMatchObject({ account: { retained: 800, payer: CUSTOMER } });
+    yield* accountHires(base, kept);
   });
 
+// spec/balance/account.md, "Hiring and passing a check each have a route of their own, sent as the Contractor"
+const accountHires = (base: string, kept: number) =>
+  Effect.gen(function* () {
+    const { bearerTokens } = yield* stack;
+    const as = (role: "Contractor" | "Customer") => ({ authorization: `Bearer ${Redacted.value(bearerTokens[role])}` });
+    const send = (step: string, body: Record<string, unknown>, headers: Record<string, string> = as("Contractor")) =>
+      HttpClient.post(`${base}/api/accounts/${kept}/${step}`, { body: HttpBody.jsonUnsafe(body), headers }).pipe(
+        Effect.flatMap((answer) => Effect.map(answer.json, (json) => ({ status: answer.status, body: json as Record<string, unknown> }))),
+      );
+    const starter = { job: 1, kind: "Starter", fee: 100, agent: AGENT, deadline: 7 };
+    expect(yield* send("commit", starter, {})).toMatchObject({ status: 401 });
+    expect(yield* send("commit", starter, as("Customer"))).toMatchObject({ status: 403, body: { ok: false, error: "/api/accounts/:id/commit is sent as Contractor" } });
+    expect(yield* send("commit", { ...starter, kind: "Build" })).toEqual({ status: 503, body: { error: "balance_account_not_configured" } });
+    expect(yield* send("commit", { ...starter, fee: 101 })).toMatchObject({ status: 409, body: { ok: false, account: { numbers: [] } } });
+    expect(yield* send("commit", starter)).toMatchObject({
+      status: 200,
+      body: { ok: true, account: { numbers: [1], kinds: { 1: "Starter" }, holders: { 1: CUSTOMER }, agents: { 1: AGENT }, own: { 1: { fee: 100, deadline: 7, status: "Open", passed: false, merged: false } }, ownSpent: 100, starter: true } },
+    });
+    expect(yield* send("commit", { ...starter, job: 2 })).toMatchObject({ status: 409, body: { account: { numbers: [1] } } });
+    expect(yield* send("commit", { ...starter, job: 1, kind: "Write", fee: 600 })).toMatchObject({ status: 409, body: { account: { numbers: [1] } } });
+    expect(yield* send("commit", { ...starter, job: 2, kind: "Write", fee: 701 })).toMatchObject({ status: 409, body: { account: { ownSpent: 100 } } });
+    expect(yield* send("commit", { ...starter, job: 2, kind: "Write", fee: 700 })).toMatchObject({ status: 200, body: { account: { numbers: [1, 2], ownSpent: 800, own: { 2: { status: "Open" } } } } });
+    expect(yield* send("passCheck", { job: 2 }, as("Customer"))).toMatchObject({ status: 403 });
+    expect(yield* send("passCheck", { job: 2 })).toMatchObject({ status: 200, body: { account: { own: { 2: { passed: true }, 1: { passed: false } } } } });
+    expect(yield* send("passCheck", { job: 2 })).toMatchObject({ status: 409, body: { ok: false } });
+    expect(yield* send("passCheck", { job: 3 })).toMatchObject({ status: 409 });
+    expect(yield* send("pay", { job: 2, tx: "0x1" })).toMatchObject({ status: 404 });
+    expect(yield* HttpClient.get(`${base}/api/accounts/${kept}`).pipe(Effect.flatMap((answer) => answer.json))).toMatchObject({ account: { numbers: [1, 2], ownSpent: 800, own: { 2: { passed: true } } } });
+  });
+
+// spec/balance/account.md, "Story: Hire, check, merge and pay"
 // spec/balance/account.md, "Story: Keep a repository worked on"
 test(
   'takes the retainer over x402, once, and only from the budget\'s customer, hires its one starter job before any funding, and pays it once it is merged, once, from MultiAgency\'s account through the allowance, to an agent that can hold USDC (spec/index.md, "Story: Pay the retainer"; spec/index.md, "A budget has at most one starter job"; spec/index.md, "Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget")',

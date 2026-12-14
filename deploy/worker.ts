@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { Cause, Data, Effect, Exit, Layer, ManagedRuntime } from "effect";
+import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
 import { linkAfter } from "../gen/work.ts";
@@ -36,6 +36,7 @@ import { type ChainEnv, onChain } from "./storage.ts";
 import { SAFE_ID } from "./mcp.ts";
 import { MCP_METADATA, OAUTH_PATHS, authorize, mcp, oauth } from "./oauth.ts";
 import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, heldBefore, hold } from "./retainer.ts";
+import { type BodyRead, type Unreadable, carried, isRecord } from "./bodies.ts";
 import { type Answer, GITHUB_NOT_CONFIGURED, type Holder, PAYMENTS_TABLE, PaymentDesk, REFUSAL_FLOOR_MS, type Retained, type RetainerVetting, type Transfer, anAdmin, floored, notBefore, notRetainer } from "./payments.ts";
 import {
   type Checked,
@@ -145,13 +146,6 @@ const llms = (env: SmartContractorEnv): Response => {
   return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", ...securityHeaders } });
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-type BodyRead =
-  | { readonly ok: true; readonly data: unknown }
-  | { readonly ok: false; readonly status: 400 | 413; readonly error: string };
-
 type BytesRead =
   | { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> }
   | { readonly ok: false; readonly status: 400 | 413; readonly error: string };
@@ -205,15 +199,6 @@ const readJsonBounded = async (request: Request, maxBytes: number): Promise<Body
   const read = await readBounded(request, maxBytes);
   if (!read.ok) return read.status === 413 ? read : { ok: false, status: 400, error: "invalid JSON body" };
   return parseJson(read.bytes) ?? { ok: false, status: 400, error: "invalid JSON body" };
-};
-
-class Unreadable extends Data.TaggedError("Unreadable")<{ readonly status: 400 | 413; readonly error: string }> {}
-
-const carried = (read: BodyRead): Effect.Effect<Record<string, unknown>, Unreadable> => {
-  if (!read.ok) return Effect.fail(new Unreadable({ status: read.status, error: read.error }));
-  if (!isRecord(read.data)) return Effect.fail(new Unreadable({ status: 400, error: "body must be a JSON object with what the step carries" }));
-  if ("by" in read.data || "who" in read.data) return Effect.fail(new Unreadable({ status: 400, error: "the sender comes from sign-in, not from the body" }));
-  return Effect.succeed(read.data);
 };
 
 const FUND_BODY = 'the body names only the transaction that funded the budget: { "transaction": "0x<its 64 hex digits>" }';
@@ -3090,6 +3075,10 @@ const worker = {
       const stub = env.ACCOUNTS.getByName(account.id);
       const repository = (await env.INSTALLATIONS.getByName("installations").installed()).find(({ id }) => String(id) === account.id);
       return takeRetainer(request, env, account.id, (held) => stub.retain(held, repository));
+    }
+    if (account.kind === "ok") {
+      const { status, body } = await env.ACCOUNTS.getByName(account.id).post(url.pathname, request.headers.get("authorization"), await readJsonBounded(request, MAX_BODY_BYTES));
+      return jsonResponse(body, status);
     }
     const route = parsePath(instances.Endpoint, SAFE_ID, request.method, url.pathname);
     if (route.kind === "invalid") {
