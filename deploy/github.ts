@@ -15,6 +15,8 @@ export interface GitHubEnv {
   readonly CONTRACTOR_LOGIN?: string;
 }
 
+export const contractors = (env: Pick<GitHubEnv, "GITHUB_APP_SLUG" | "CONTRACTOR_LOGIN">): string[] => [...new Set([`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])])];
+
 const WEB = "https://github.com";
 const API = "https://api.github.com";
 

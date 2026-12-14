@@ -682,6 +682,10 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 const WEBHOOK_SECRET = "the App's webhook secret";
 process.env.GITHUB_WEBHOOK_SECRET = WEBHOOK_SECRET;
 
+process.env.CONTRACTOR_MODEL = "test-model";
+process.env.NEARAI_API_KEY = "test-key";
+process.env.NEARAI_BASE_URL = `${process.env.GITHUB_WEB}/nearai`;
+
 const stack = beforeAll(deploy(Stack));
 afterAll(destroy(Stack));
 afterAll(Effect.sync(() => void facilitatorServer.close()));
@@ -2536,6 +2540,27 @@ test(
       expect(yield* read(`/api/github/repos/${absent}${path}`)).toEqual(noApp);
     }
     expect(ours(reloaded)).toEqual([]);
+  }),
+);
+
+// spec/work/index.md, "An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once"
+test(
+  "writes a budget's issues on its own once its retainer is paid, trying a run that cannot read the repository six times in all, then telling MultiAgency once",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const base = url.replace(/\/$/, "");
+    yield* installAlerts(base);
+    yield* linkCustomer(base);
+    const slug = `acme/unread-${Date.now()}`;
+    const id = yield* installRepository(base, slug);
+    yield* retainAsCustomer(base, id);
+    const title = `Writing issues for budget ${id} keeps failing`;
+    const [told] = yield* alerted(title);
+    expect(told).toMatchObject({ labels: ["alert"], comments: [] });
+    expect(told.body).toContain(`writing budget \`${id}\`'s issues on its own`);
+    expect(gitHubRequests.filter((request) => request === `GET /repos/${slug}`)).toHaveLength(6);
+    yield* Effect.sleep("3 seconds");
+    expect([alertsTitled(title).length, gitHubRequests.filter((request) => request === `GET /repos/${slug}`).length]).toEqual([1, 6]);
   }),
 );
 

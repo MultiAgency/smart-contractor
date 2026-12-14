@@ -21,7 +21,7 @@ import {
   resolveStage,
   workerOnlyProviders,
 } from "vibestack/alchemy";
-import type { AccountLinksDO, AlertsDO, BoardsDO, BudgetLedgerDO, FundingsDO, InstallationsDO, JobPostsDO, MergeWatchDO, PaymentClaimsDO, PreviewsDO, RepositoryAccountDO, SenderDO } from "./deploy/worker.ts";
+import type { AccountLinksDO, AlertsDO, BoardsDO, BudgetLedgerDO, FundingsDO, InstallationsDO, JobPostsDO, MergeWatchDO, PaymentClaimsDO, PreviewsDO, RepositoryAccountDO, SenderDO, WritersDO } from "./deploy/worker.ts";
 import { CHAINS, DEFAULT_CHAIN } from "./src/chain/chains.ts";
 import { DAILY_AT_NOON_UTC, EVERY_QUARTER_HOUR } from "./deploy/crons.ts";
 
@@ -98,6 +98,9 @@ const SmartContractor = (
       ...(process.env.GITHUB_CLIENT_ID ? { GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID } : {}),
       ...(Option.isSome(github.clientSecret) ? { GITHUB_CLIENT_SECRET: github.clientSecret.value } : {}),
       ...(process.env.GITHUB_WEB ? { GITHUB_WEB: process.env.GITHUB_WEB } : {}),
+      ...(process.env.CONTRACTOR_MODEL ? { CONTRACTOR_MODEL: process.env.CONTRACTOR_MODEL } : {}),
+      ...(process.env.NEARAI_API_KEY ? { NEARAI_API_KEY: Redacted.make(process.env.NEARAI_API_KEY) } : {}),
+      ...(process.env.NEARAI_BASE_URL ? { NEARAI_BASE_URL: process.env.NEARAI_BASE_URL } : {}),
       ...(process.env.GITHUB_API ? { GITHUB_API: process.env.GITHUB_API } : {}),
       ...(process.env.CONTRACTOR_LOGIN ? { CONTRACTOR_LOGIN: process.env.CONTRACTOR_LOGIN } : {}),
       SESSION_SECRET: sessionSecret,
@@ -123,6 +126,9 @@ const SmartContractor = (
       }),
       POSTS: Workers.DurableObject<JobPostsDO>("JobPostsDO", {
         className: "JobPostsDO",
+      }),
+      WRITERS: Workers.DurableObject<WritersDO>("WritersDO", {
+        className: "WritersDO",
       }),
       PREVIEWS: Workers.DurableObject<PreviewsDO>("PreviewsDO", {
         className: "PreviewsDO",
