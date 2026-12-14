@@ -44,14 +44,14 @@
         "6f00c44d6a7e"
       ],
       "## Story: Retain the Contractor for a repository": [
-        "e5ca3350a5d2"
+        "9d0360f8e4aa"
       ],
       "Story: Retain the Contractor for a repository / A repository's service has its first window's start, the last window retained, and the owner whose balance serves it": [
         "e3b0c44298fc",
         "649994a8ad24",
         "6f00c44d6a7e"
       ],
-      "Story: Retain the Contractor for a repository / Anyone retains a repository's current window, once, for a positive amount; the balance that serves it stays only if the window before was retained": [
+      "Story: Retain the Contractor for a repository / A repository's current window is retained once, for a positive amount; the balance that serves it stays only if the window before was retained": [
         "9fa9702889ea",
         "5a54a4a6cc1b",
         "2d04903613fb"
@@ -124,10 +124,10 @@
       "## Story: Keep a repository worked on": [
         "460274d45801"
       ],
-      "Story: Keep a repository worked on / Anyone named retains the repository's current window, once, and that retainer is the window's allowance for write and starter jobs": [
-        "e3b0c44298fc",
+      "Story: Keep a repository worked on / Only a linked admin of the repository retains its current window, once, and that retainer is the window's allowance for write and starter jobs": [
+        "61dbe9a63afa",
         "e8f724423c2a",
-        "630a7c2bace0"
+        "8eabe6b2a833"
       ],
       "Story: Keep a repository worked on / An owner deposits into their own balance, which the first deposit makes": [
         "e3b0c44298fc",

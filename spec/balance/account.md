@@ -107,7 +107,14 @@ pure def tick(a: Account, days: int): Account = { ...a, now: a.now + days }
 > for it and set my limit, so that it keeps hiring from my balance for as
 > long as I keep both up.
 
-### Anyone named retains the repository's current window, once, and that retainer is the window's allowance for write and starter jobs
+### Only a linked admin of the repository retains its current window, once, and that retainer is the window's allowance for write and starter jobs
+
+A payment retains as the customer only for a repository the Contractor's App
+is installed on, and only from an account linked to a GitHub login with admin
+rights on it, checked before the payment is taken: whoever retains a window is
+whose merge counts for its write and starter jobs. Anyone else is answered
+alike, whatever the reason, no sooner than a fixed floor, and nothing is
+charged, so a refusal never tells whether the App is on a private repository.
 
 ```quint
 pure def canRetain(a: Account, amount: int, who: B::PersonId, by: Role): bool =
