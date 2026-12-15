@@ -1910,7 +1910,7 @@ const sessionsAt = (base: string) => {
       expect(reloaded.headers.get("location")).toBe("/app/setup");
       expect(reloaded.headers.getSetCookie()).toEqual([]);
       expect((yield* call(callback, { headers: { cookie: `${oauth}; ${session}` } })).headers.get("location")).toBe("/app/setup");
-      expect((yield* call(callback, { headers: { cookie: oauth } })).body).toEqual({ ok: false, error: "GitHub did not sign you in" });
+      expect((yield* call(callback, { headers: { cookie: oauth } })).body).toEqual({ ok: false, error: "GitHub did not sign you in: the code exchange answered bad_verification_code" });
       const replayed = yield* call(`/api/github/callback?code=used&state=${state}`, { headers: { cookie: `${oauth}; ${session}` } });
       expect([replayed.status, replayed.headers.get("location")]).toEqual([302, "/app/setup"]);
       return session;
