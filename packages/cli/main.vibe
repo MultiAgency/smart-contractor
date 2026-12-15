@@ -11,6 +11,7 @@ import { ModelFromEnv, NoModel } from "../../src/github/model-node.vibe"
 import { Unreached } from "../../src/github/write.vibe"
 import { GitHubFromApp, NoBundle, Unsaved, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "./commands.vibe"
 import { BadAddress, NoChain, NoDeployerKey, NotDeployed, deployClientAccount } from "./client-account.vibe"
+import { json as asJson } from "../../src/defects.vibe"
 
 const repository = Argument.String("repository")
 const json = Flag.withDefault(Flag.Boolean("json"), false)
@@ -30,7 +31,7 @@ const findWorkCommand = Command.make("find-work", { repository, json, label }, e
   const find = effect {
     const report = try findWorkReport(config.repository, config.label === "" ? [] : [config.label])
     const text = config.json
-      ? JSON.stringify(report, null, 2)
+      ? try asJson(report, 2)
       : [...report.candidates.map((candidate) => `${candidate.source}\t${candidate.link}\t${candidate.title}`), ...report.warnings.map((warning) => `warning: ${warning}`)].join("\n")
     try Console.log(text)
   }
@@ -56,7 +57,7 @@ const writeIssuesCommand = Command.make("write-issues", {
   const write: void!(CannotPost | Config.ConfigError | NoApp | NoModel | NotASlug | NotInstalled | NotRetained | RateLimited | Unreached | Unreadable | Unsaved)!(ContractorApi | FileSystem.FileSystem | GitHubAccess | HttpClient.HttpClient | Path.Path | Registry) = effect {
     provide ModelFromEnv {
       const report = try writeIssuesReport(config.repository, options)
-      try Console.log(config.json ? JSON.stringify(report, null, 2) : markdown(report))
+      try Console.log(config.json ? try asJson(report, 2) : markdown(report))
     }
   }
   const posting = config.post ? Effect.provide(write, GitHubFromApp(config.repository)) : write
@@ -82,7 +83,7 @@ const verifyIssueCommand = Command.make("verify-issue", {
   const verify = effect {
     provide Nvidia {
       const report = try verifyIssueReport(config.issue, config.bundle)
-      try Console.log(config.json ? JSON.stringify(report, null, 2) : report.proved ? `proved: ${config.issue} is what the attested model answered` : `not proved: the ${report.failed} check failed`)
+      try Console.log(config.json ? try asJson(report, 2) : report.proved ? `proved: ${config.issue} is what the attested model answered` : `not proved: the ${report.failed} check failed`)
       if (!report.proved) throw new CliError.UserError({ cause: report, userMessage: `${config.issue} is not proved by ${config.bundle}: the ${report.failed} check failed` })
     }
   }
@@ -108,7 +109,7 @@ const sendCommand = Command.make("send", {
   })
   const send = effect {
     const { status, reply } = try sendStep(config.budget, config.step, body, config.as)
-    try Console.log(JSON.stringify(config.json ? { status, reply } : reply, null, 2))
+    try Console.log(try asJson(config.json ? { status, reply } : reply, 2))
     if (status !== 200) throw new CliError.UserError({ cause: reply, userMessage: `the Worker answered ${status} to ${config.step} on ${config.budget}` })
   }
   send catch effect (error) => match (error) {
@@ -119,7 +120,7 @@ const sendCommand = Command.make("send", {
 
 const deployClientAccountCommand = Command.make("deploy-client-account", { contractor: Flag.String("contractor"), owner: Flag.String("owner"), books: Flag.withDefault(Flag.String("books"), "") }, effect (config) => {
   const deploy = effect {
-    try Console.log(JSON.stringify(try deployClientAccount(config.contractor, config.owner, config.books), null, 2))
+    try Console.log(try asJson(try deployClientAccount(config.contractor, config.owner, config.books), 2))
   }
   deploy catch effect (error) => match (error) {
     when NoDeployerKey: throw new CliError.UserError({ cause: error, userMessage: "deploy-client-account needs CLIENT_ACCOUNT_DEPLOYER_KEY in .env: the private key of a funded account on the chain, which pays for the deployment" });

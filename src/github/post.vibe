@@ -3,6 +3,7 @@ import { HttpClient, HttpClientRequest } from "effect/http"
 import { retained } from "../../gen/work.effect.vibe"
 import { type Slug, Unreadable, addLabels, commentOn, ensureLabel, openIssue, proposed } from "./github.vibe"
 import { type Issue } from "./write.vibe"
+import { encoded, revealed } from "../defects.vibe"
 
 export service ContractorApi { readonly url: string }
 
@@ -18,10 +19,10 @@ schema BudgetReply { budget: StandingReply }
 
 export effect function standingOf(budget: string) {
   const api = try ContractorApi
-  const url = `${api.url}/api/budgets/${encodeURIComponent(budget)}`
+  const url = `${api.url}/api/budgets/${try encoded(budget)}`
   const { token } = try bearerOf("Contractor")
   const read = HttpClientRequest.get(url)
-  const request = token === undefined ? read : HttpClientRequest.setHeaders(read, { authorization: `Bearer ${Redacted.value(token)}` })
+  const request = token === undefined ? read : HttpClientRequest.setHeaders(read, { authorization: `Bearer ${try revealed(token)}` })
   const response = try Effect.mapError(HttpClient.execute(request), (error) => new Unreadable({ url, reason: error.message }))
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
   const body = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))
@@ -41,9 +42,9 @@ export effect function sendStep(budget: string, step: string, body: unknown, as:
   const api = try ContractorApi
   const { variable, token } = try bearerOf(as)
   if (token === undefined) throw new NoBearer({ variable })
-  const url = `${api.url}/api/budgets/${encodeURIComponent(budget)}/${encodeURIComponent(step)}`
-  const request = HttpClientRequest.setHeaders(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), body), {
-    authorization: `Bearer ${Redacted.value(token)}`,
+  const url = `${api.url}/api/budgets/${try encoded(budget)}/${try encoded(step)}`
+  const request = HttpClientRequest.setHeaders(try Effect.orDie(HttpClientRequest.bodyJson(HttpClientRequest.post(url), body)), {
+    authorization: `Bearer ${try revealed(token)}`,
   })
   const response = try Effect.mapError(HttpClient.execute(request), (error) => new Unreadable({ url, reason: error.message }))
   const reply = try Effect.mapError(response.json, (error) => new Unreadable({ url, reason: error.message }))

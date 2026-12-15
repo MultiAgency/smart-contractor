@@ -1,0 +1,7 @@
+export const encoded = (part: string) => Effect.orDie(Effect.try(() => encodeURIComponent(part)))
+
+export const json = (value: unknown, space?: number) => Effect.orDie(Effect.try(() => JSON.stringify(value, null, space)))
+
+export const revealed = <A>(secret: Redacted.Redacted<A>) => Effect.orDie(Effect.try(() => Redacted.value(secret)))
+
+export const encodedPath = (path: string) => Effect.orDie(Effect.try(() => path.split("/").map(encodeURIComponent).join("/")))
