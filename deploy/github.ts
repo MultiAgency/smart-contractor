@@ -382,11 +382,11 @@ export interface GitHubUser {
   readonly id: string;
 }
 
-const userFor = async (env: GitHubEnv, token: string): Promise<GitHubUser | undefined> => {
+const userFor = async (env: GitHubEnv, token: string): Promise<GitHubUser | string> => {
   const answer = await api(env, "/user", token);
-  if (!answer.ok) return undefined;
+  if (!answer.ok) return `reading the login answered status ${answer.status}`;
   const { login, id } = (await answer.json()) as { login?: unknown; id?: unknown };
-  return typeof login === "string" && LOGIN.test(login) && Number.isSafeInteger(id) && Number(id) > 0 ? { login, id: String(id) } : undefined;
+  return typeof login === "string" && LOGIN.test(login) && Number.isSafeInteger(id) && Number(id) > 0 ? { login, id: String(id) } : "the login it answered is not one we accept";
 };
 
 export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): Promise<Response> => {
@@ -405,9 +405,9 @@ export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): 
     headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code }),
   });
-  const { access_token: token } = (exchanged.ok ? await exchanged.json() : {}) as { access_token?: unknown };
-  const user = typeof token === "string" ? await userFor(env, token) : undefined;
-  if (user === undefined) return refused("GitHub did not sign you in");
+  const { access_token: token, error } = (exchanged.ok ? await exchanged.json() : {}) as { access_token?: unknown; error?: unknown };
+  const user = typeof token === "string" ? await userFor(env, token) : exchanged.ok ? `the code exchange answered ${typeof error === "string" ? error : "no token"}` : `the code exchange answered status ${exchanged.status}`;
+  if (typeof user === "string") return refused(`GitHub did not sign you in: ${user}`);
   const headers = new Headers({ location: returnPath(decoded(back)) });
   headers.append("set-cookie", setCookie(SESSION, await sessionOf(env, user, SESSION_MS), SESSION_MS / 1000));
   headers.append("set-cookie", setCookie(STATE, `.${back}`, STATE_SECONDS));
