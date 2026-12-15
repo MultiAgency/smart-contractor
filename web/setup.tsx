@@ -305,13 +305,13 @@ export function Setup() {
   };
 
   const linked = wallet !== undefined && github?.account === wallet.account;
-  const retainState = retaining.kind !== "done" && wallet === undefined ? waiting : retaining;
-  const linkState: StepState = retaining.kind !== "done" || wallet === undefined ? waiting : linked ? { kind: "done", transactions: [] } : linking.kind === "done" ? ready : linking;
+  const linkState: StepState = wallet === undefined ? waiting : linked ? { kind: "done", transactions: [] } : linking.kind === "done" ? ready : linking;
+  const retainState = retaining.kind !== "done" && !linked ? waiting : retaining;
   const fundState = retaining.kind === "done" && linked ? funding : waiting;
   const reviewState: StepState = funding.kind !== "done" ? waiting : approved !== undefined && approved > 0 ? { kind: "done", transactions: [] } : ready;
   const finished = retaining.kind === "done" && funding.kind === "done" && repo !== undefined;
   const installState: StepState = install.installed || retaining.kind === "done" ? { kind: "done", transactions: [] } : ready;
-  const steps = [installState, connecting, retainState, linkState, fundState, reviewState];
+  const steps = [installState, connecting, linkState, retainState, fundState, reviewState];
   const done = steps.filter((step) => step.kind === "done").length;
   const current = steps.findIndex((step) => step.kind !== "done");
 
@@ -372,28 +372,28 @@ export function Setup() {
           {repo !== undefined && github !== undefined && retaining.kind !== "done" && (github === null ? <li className="px-5 py-4 text-sm text-muted-foreground"><a className="underline underline-offset-4" href={checkoutSignIn}>Sign in with GitHub</a> as an admin of {repo.owner}/{repo.name} to see the work the Contractor would propose before you pay.</li> : <Preview repo={repo} read={previewRead} />)}
           <Row
             n={3}
-            icon="coin"
-            title="Pay retainer"
-            hint={id === undefined ? "Enter the repository first." : `${config.retainer.usdc}.00 USDC for this ${config.retainer.per}, over x402.`}
-            state={retainState}
-            current={current === 2}
-            after="After step 2"
-            action={payShort && config.chain.testnet ? <AddUsdc /> : <button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={id === undefined || retaining.kind === "busy" || payShort}>Pay <span aria-hidden="true" className="nudge">→</span></button>}
-            outcome={retaining.kind === "done" && retaining.transactions.length === 0 ? `Already paid for this ${config.retainer.per}.` : `Paid for this ${config.retainer.per}.`}
-          />
-          <Row
-            n={4}
             icon="globe"
             title="Link GitHub repo"
-            hint="Funds can only come from a wallet a GitHub login has signed for, so refunds and the books name a real person."
+            hint="The retainer and the budget can only come from a wallet an admin's GitHub login has signed for, so refunds and the books name a real person."
             state={linkState}
-            current={current === 3}
-            after={retaining.kind === "done" ? "After step 2" : "After step 3"}
+            current={current === 2}
+            after="After step 2"
             action={github === null || github === undefined ? <a className="action px-4 py-2" href={checkoutSignIn}>Link <span aria-hidden="true" className="nudge">→</span></a> : <button type="button" className="action px-4 py-2" onClick={() => void link()} disabled={linking.kind === "busy"}>Link <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={github && `@${github.login} funds from ${github.account}`}
           >
             {github !== null && github !== undefined && <p className="text-sm text-muted-foreground">Signs a message linking @{github.login} to {wallet?.account}.</p>}
           </Row>
+          <Row
+            n={4}
+            icon="coin"
+            title="Pay retainer"
+            hint={id === undefined ? "Enter the repository first." : `${config.retainer.usdc}.00 USDC for this ${config.retainer.per}, over x402.`}
+            state={retainState}
+            current={current === 3}
+            after="After step 3"
+            action={payShort && config.chain.testnet ? <AddUsdc /> : <button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={id === undefined || retaining.kind === "busy" || payShort}>Pay <span aria-hidden="true" className="nudge">→</span></button>}
+            outcome={retaining.kind === "done" && retaining.transactions.length === 0 ? `Already paid for this ${config.retainer.per}.` : `Paid for this ${config.retainer.per}.`}
+          />
           <Row
             n={5}
             icon="budget"
