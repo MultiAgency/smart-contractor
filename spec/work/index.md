@@ -329,6 +329,22 @@ pure def lawARunThatPostsNothingItMayIsTriedAgainOrToldNeverBoth(reached: bool, 
     and (made > 0 implies not(tryAgain(reached, tries, made) or runTold(reached, tries, may, made)))
 ```
 
+### A budget's issues are shown delayed from when an unattended run's trouble is told until a run posts or may post nothing
+
+The customer is told what MultiAgency is told: once a run's trouble is told,
+the budget says its issues are delayed, and the setup page says so, until a
+later run posts or may post nothing. A run that is still being tried changes
+nothing.
+
+```quint
+pure def delayedNow(was: bool, told: bool, done: bool): bool = if (told) true else if (done) false else was
+
+pure def lawDelayedOnlyFromToldUntilDone(was: bool, told: bool, done: bool): bool =
+  (told implies delayedNow(was, told, done))
+    and ((done and not(told)) implies not(delayedNow(was, told, done)))
+    and ((not(told) and not(done)) implies delayedNow(was, told, done) == was)
+```
+
 ## Story: Approve an issue
 
 > As the customer, I want to approve each issue the Contractor writes before

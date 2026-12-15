@@ -2544,8 +2544,9 @@ test(
 );
 
 // spec/work/index.md, "An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once"
+// spec/work/index.md, "A budget's issues are shown delayed from when an unattended run's trouble is told until a run posts or may post nothing"
 test(
-  "writes a budget's issues on its own once its retainer is paid, trying a run that cannot read the repository six times in all, then telling MultiAgency once",
+  "writes a budget's issues on its own once its retainer is paid, trying a run that cannot read the repository six times in all, then telling MultiAgency once and the customer that its issues are delayed",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -2553,14 +2554,19 @@ test(
     yield* linkCustomer(base);
     const slug = `acme/unread-${Date.now()}`;
     const id = yield* installRepository(base, slug);
+    const delayed = HttpClient.get(`${base}/api/budgets/${id}`).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.map((json) => (json as unknown as { delayed: boolean }).delayed),
+    );
     yield* retainAsCustomer(base, id);
+    expect(yield* delayed).toBe(false);
     const title = `Writing issues for budget ${id} keeps failing`;
     const [told] = yield* alerted(title);
     expect(told).toMatchObject({ labels: ["alert"], comments: [] });
     expect(told.body).toContain(`writing budget \`${id}\`'s issues on its own`);
     expect(gitHubRequests.filter((request) => request === `GET /repos/${slug}`)).toHaveLength(6);
     yield* Effect.sleep("3 seconds");
-    expect([alertsTitled(title).length, gitHubRequests.filter((request) => request === `GET /repos/${slug}`).length]).toEqual([1, 6]);
+    expect([alertsTitled(title).length, gitHubRequests.filter((request) => request === `GET /repos/${slug}`).length, yield* delayed]).toEqual([1, 6, true]);
   }),
 );
 

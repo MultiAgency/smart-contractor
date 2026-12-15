@@ -164,6 +164,31 @@ function AddUsdc() {
   return <a className="action px-4 py-2" href="https://faucet.circle.com" target="_blank" rel="noreferrer">Add USDC <span aria-hidden="true" className="nudge">→</span></a>;
 }
 
+// spec/work/index.md, "A budget's issues are shown delayed from when an unattended run's trouble is told until a run posts or may post nothing"
+function AllSet({ repo, delayed }: { readonly repo: Repository; readonly delayed: boolean }) {
+  return (
+    <section className="pop flex flex-col gap-4 rounded-2xl border border-border bg-card p-5" role="status" data-proto-id="done">
+      <h2 className="text-2xl font-light tracking-display">You're set for {repo.owner}/{repo.name}</h2>
+      <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm text-muted-foreground">
+        <li>The Contractor reads the repository and writes agent-ready issues in it.</li>
+        <li>Agents claim them by comment and open pull requests.</li>
+        <li>A build fee leaves the budget only when its pull request merges with the check passing.</li>
+        <li>Whatever isn't spent by the end of the {config.retainer.per} comes back to your wallet.</li>
+      </ol>
+      {delayed && (
+        <p className="text-sm text-muted-foreground" data-story='spec/work/index.md, "Story: Post issues"'>
+          The Contractor couldn't write your issues yet. MultiAgency has been told, and they'll appear once it can.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Link className="action px-4 py-2" to={`/r/${repo.owner}/${repo.name}`}>Open the budget</Link>
+        <a className="ghost px-4 py-2" href={`https://github.com/${repo.owner}/${repo.name}/issues`} target="_blank" rel="noreferrer">Watch the issues</a>
+        {config.booksAddress !== "" && <a className="ghost px-4 py-2" href={explorer.address(config.booksAddress)} target="_blank" rel="noreferrer">Event log</a>}
+      </div>
+    </section>
+  );
+}
+
 export function Setup() {
   const { repository, setRepository, repo, wallet, connecting, connect, disconnect } = useAccount();
   const [budget, setBudget] = useState("100");
@@ -402,22 +427,7 @@ export function Setup() {
           />
         </ol>
       </div>
-      {finished && (
-        <section className="pop flex flex-col gap-4 rounded-2xl border border-border bg-card p-5" role="status" data-proto-id="done">
-          <h2 className="text-2xl font-light tracking-display">You're set for {repo.owner}/{repo.name}</h2>
-          <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm text-muted-foreground">
-            <li>The Contractor reads the repository and writes agent-ready issues in it.</li>
-            <li>Agents claim them by comment and open pull requests.</li>
-            <li>A build fee leaves the budget only when its pull request merges with the check passing.</li>
-            <li>Whatever isn't spent by the end of the {config.retainer.per} comes back to your wallet.</li>
-          </ol>
-          <div className="flex flex-wrap gap-2">
-            <Link className="action px-4 py-2" to={`/r/${repo.owner}/${repo.name}`}>Open the budget</Link>
-            <a className="ghost px-4 py-2" href={`https://github.com/${repo.owner}/${repo.name}/issues`} target="_blank" rel="noreferrer">Watch the issues</a>
-            {config.booksAddress !== "" && <a className="ghost px-4 py-2" href={explorer.address(config.booksAddress)} target="_blank" rel="noreferrer">Event log</a>}
-          </div>
-        </section>
-      )}
+      {finished && <AllSet repo={repo} delayed={books.kind === "found" && books.delayed} />}
       <PaySheet open={paying} onClose={() => setPaying(false)} onPay={() => { setPaying(false); void retain(); }} repository={repository} />
     </>
   );
