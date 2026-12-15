@@ -141,8 +141,8 @@ importers:
         specifier: ^0.5.8
         version: 0.5.8(eslint@10.16.0(jiti@2.7.0))
       solc:
-        specifier: 0.8.28
-        version: 0.8.28
+        specifier: 0.9.0
+        version: 0.9.0
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
@@ -4859,9 +4859,9 @@ packages:
     resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
     engines: {node: '>= 18'}
 
-  solc@0.8.28:
-    resolution: {integrity: sha512-AFCiJ+b4RosyyNhnfdVH4ZR1+TxiL91iluPjw0EJslIu4LXGM9NYqi2z5y8TqochC4tcH9QsHfwWhOIC9jPDKA==}
-    engines: {node: '>=10.0.0'}
+  solc@0.9.0:
+    resolution: {integrity: sha512-4rpj1xL4sORxnQcnuf5A73niG/BNGXRbsDlDi/2EV2hgVVJUMFoHBFHwLppn1NHdPSZSFWgR4tPd4SmuKODjTA==}
+    engines: {node: '>=16.0.0'}
     hasBin: true
 
   sonic-boom@3.8.1:
@@ -5006,8 +5006,8 @@ packages:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
 
-  tmp@0.2.7:
-    resolution: {integrity: sha512-e0votIpp4Uo2AJYSzVHV6xCcawuiez3DzqDAbrTc3YxBkplN6e+dM13ZeIcZnDg/QpSuU2zfZ3rzwY8ukEnaXw==}
+  tmp@0.2.6:
+    resolution: {integrity: sha512-5sJPdPjfI5Kx+qbrDesxkglRBxW//g7hCsqspEjwkewGvBMGIKMOTKzLt1hFVJzyadba3lDUN20O9qhvbQUSTA==}
     engines: {node: '>=14.14'}
 
   to-regex-range@5.0.1:
@@ -11716,7 +11716,7 @@ snapshots:
 
   smol-toml@1.9.1: {}
 
-  solc@0.8.28:
+  solc@0.9.0:
     dependencies:
       command-exists: 1.2.9
       commander: 8.3.0
@@ -11724,7 +11724,7 @@ snapshots:
       js-sha3: 0.8.0
       memorystream: 0.3.1
       semver: 5.7.3
-      tmp: 0.2.7
+      tmp: 0.2.6
     transitivePeerDependencies:
       - debug
 
@@ -11857,7 +11857,7 @@ snapshots:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
 
-  tmp@0.2.7: {}
+  tmp@0.2.6: {}
 
   to-regex-range@5.0.1:
     dependencies:

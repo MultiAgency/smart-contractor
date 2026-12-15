@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.28;
+pragma solidity 0.9.0;
 
 contract Books {
     event Logged(bytes32 indexed budgetKey, uint64 indexed seq, bytes message);

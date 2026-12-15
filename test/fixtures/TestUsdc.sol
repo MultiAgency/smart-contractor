@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.28;
+pragma solidity 0.9.0;
 
 contract TestUsdc {
     string public constant name = "USDC";
