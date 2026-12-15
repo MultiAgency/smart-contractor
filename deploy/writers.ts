@@ -22,7 +22,9 @@ export type WritersEnv = Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_K
   readonly NEARAI_BASE_URL?: string;
   readonly CONTRACTOR_MODEL?: string;
   readonly DAY_LENGTH_MS: string;
-  readonly BUDGETS: { getByName(name: string): { read(id: string): Promise<{ readonly budget: { readonly retainer: number; readonly status: string } }> } };
+  readonly BUDGETS: {
+    getByName(name: string): { read(id: string): Promise<{ readonly budget: { readonly retainer: number; readonly status: string } }>; issuesWritten(told: boolean, done: boolean): Promise<void> };
+  };
   readonly ALERTS: { getByName(name: string): { told(alert: Alert): Promise<boolean>; cleared(title: string): Promise<void> } };
 };
 
@@ -78,11 +80,13 @@ export class WritersDO extends DurableObject<WritersEnv> {
     }
     await this.ctx.storage.delete("run");
     const alerts = this.env.ALERTS.getByName("alerts");
+    const budget = this.env.BUDGETS.getByName(run.budget);
     if (runTold(reached, tries, may, made)) {
       await alerts.told(reached ? refusedAlert(run.budget, outcome.refused) : unreachedAlert(run.budget, outcome.reason));
+      await budget.issuesWritten(true, false);
       return;
     }
-    await Promise.all([alerts.cleared(unreachedAlert(run.budget).title), alerts.cleared(refusedAlert(run.budget).title)]);
+    await Promise.all([alerts.cleared(unreachedAlert(run.budget).title), alerts.cleared(refusedAlert(run.budget).title), budget.issuesWritten(false, true)]);
   }
 
   private async write(run: Run): Promise<Outcome> {

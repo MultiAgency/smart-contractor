@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
-import { linkAfter } from "../gen/work.ts";
+import { delayedNow, linkAfter } from "../gen/work.ts";
 import { accountShown, instances as accountRoutes } from "../gen/balance__account.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
@@ -73,6 +73,7 @@ interface BudgetSnapshot {
   readonly log: readonly Sent[];
   readonly board: string | null;
   readonly written: readonly string[];
+  readonly delayed: boolean;
 }
 
 interface Place {
@@ -397,6 +398,7 @@ const BUDGET_TABLES = [
   "CREATE TABLE IF NOT EXISTS key_filed (id INTEGER PRIMARY KEY CHECK (id = 0))",
   "CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), slug TEXT NOT NULL, repository INTEGER NOT NULL, installation INTEGER NOT NULL, url TEXT, retry_ms INTEGER)",
   "CREATE TABLE IF NOT EXISTS board_cards (job INTEGER PRIMARY KEY, placed TEXT)",
+  "CREATE TABLE IF NOT EXISTS writing (id INTEGER PRIMARY KEY CHECK (id = 0), delayed INTEGER NOT NULL)",
 ];
 
 class BudgetStore implements Logs, Outbox {
@@ -405,6 +407,14 @@ class BudgetStore implements Logs, Outbox {
     private readonly dayMs: number,
   ) {}
 
+
+  delayed(): boolean {
+    return this.storage.sql.exec<{ delayed: number }>("SELECT delayed FROM writing WHERE id = 0").toArray()[0]?.delayed === 1;
+  }
+
+  delay(delayed: boolean): void {
+    this.storage.sql.exec("INSERT INTO writing (id, delayed) VALUES (0, ?) ON CONFLICT (id) DO UPDATE SET delayed = excluded.delayed", delayed ? 1 : 0);
+  }
 
   place(): Place | undefined {
     const [row] = this.storage.sql
@@ -1340,7 +1350,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private async snapshot(id: string): Promise<BudgetSnapshot> {
     const { budget, log } = await this.run(Budgets.use((budgets) => Effect.all({ budget: budgets.get(OWN), log: budgets.log(OWN) })));
     const board = this.store.place()?.board ?? null;
-    const answered: BudgetSnapshot = JSON.parse(JSON.stringify({ id, key: await this.key(), budget, log, board, written: this.store.writtenIn() }));
+    const answered: BudgetSnapshot = JSON.parse(JSON.stringify({ id, key: await this.key(), budget, log, board, written: this.store.writtenIn(), delayed: this.store.delayed() }));
     return answered;
   }
 
@@ -1427,6 +1437,11 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       return undefined;
     }
     return { account: at.address, active: found.value.held?.status === ACCOUNT_ACTIVE, calls: found.value.calls };
+  }
+
+  // spec/work/index.md, "A budget's issues are shown delayed from when an unattended run's trouble is told until a run posts or may post nothing"
+  issuesWritten(told: boolean, done: boolean): void {
+    this.store.delay(delayedNow(this.store.delayed(), told, done));
   }
 
   async read(id: string): Promise<BudgetSnapshot> {

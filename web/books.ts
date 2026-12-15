@@ -41,7 +41,7 @@ export interface Sent {
 export type Books =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly id: string; readonly key: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly board: string | null; readonly written: readonly string[]; readonly updating: boolean }
+  | { readonly kind: "found"; readonly id: string; readonly key: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly board: string | null; readonly written: readonly string[]; readonly delayed: boolean; readonly updating: boolean }
   | Hidden
   | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
 
@@ -85,6 +85,7 @@ interface Page {
   readonly log: readonly Sent[];
   readonly board: string | null;
   readonly written: readonly string[];
+  readonly delayed: boolean;
 }
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
@@ -109,7 +110,7 @@ async function readPage(id: string): Promise<Page | Hidden> {
   }
   if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
   const body = (await answer.json()) as Page;
-  return { key: body.key, budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick"), board: typeof body.board === "string" && body.board.startsWith("https://github.com/") ? body.board : null, written: writtenIn(body) };
+  return { key: body.key, budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick"), board: typeof body.board === "string" && body.board.startsWith("https://github.com/") ? body.board : null, written: writtenIn(body), delayed: body.delayed === true };
 }
 
 type Found = Extract<Books, { kind: "found" }>;
@@ -126,7 +127,7 @@ function lookUp(key: string, source: { readonly repository?: Repository; readonl
   if (known !== undefined) return known;
   const id = source.id ?? budgetId(present(source.repository, "the budget's repository"), new Date());
   const asked = readPage(id)
-    .then((page): Found | Hidden => ("kind" in page ? page : { kind: "found", id, key: page.key, budget: page.budget, log: page.log, board: page.board, written: page.written, updating: false }))
+    .then((page): Found | Hidden => ("kind" in page ? page : { kind: "found", id, key: page.key, budget: page.budget, log: page.log, board: page.board, written: page.written, delayed: page.delayed, updating: false }))
     .finally(() => asking.delete(key));
   asking.set(key, asked);
   asked.then((read) => read.kind === "found" && keep(`books:${key}`, read)).catch(() => undefined);
