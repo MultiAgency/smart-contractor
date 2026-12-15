@@ -20,6 +20,7 @@ import { type Reply, appSigned, recorded, testApp } from "./recorded.ts"
 import widgets from "./recorded/acme-widgets.json" with { type: "json" }
 import vectors from "./fixtures/e2ee-v4.json" with { type: "json" }
 import proved from "./fixtures/proved-issue.json" with { type: "json" }
+import { json } from "../src/defects.vibe"
 
 effect function send(id: string, input: unknown, by: Role, who: PersonId) { return try (try Budgets).dispatch(id, input, signedIn(by, who)) }
 effect function refusal(id: string, input: unknown, by: Role, who: PersonId) {
@@ -171,7 +172,7 @@ function recordedModel() {
     return {
       name: "test-model",
       effect complete(request) {
-        const response = try Effect.orDie(http.execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("https://api.model.test/v1/chat/completions"), { ...request, model: "test-model" })))
+        const response = try Effect.orDie(http.execute(try Effect.orDie(HttpClientRequest.bodyJson(HttpClientRequest.post("https://api.model.test/v1/chat/completions"), { ...request, model: "test-model" }))))
         if (response.status !== 200) throw new Unreached({ reason: `NEAR AI Cloud answered status ${response.status}` })
         const reply = try Effect.orDie(response.json)
         return { reply, receipt: { completionId: "chatcmpl-test", model: "test-model", signatureKind: response.headers["x-signature-kind"] ?? "provider_tee", signingAlgo: "ed25519", signingAddress: "test", signedText: "test-model:request:answer", signature: "test-signature" }, evidence: recordedEvidence }
@@ -350,7 +351,8 @@ it.effect("Find work: one candidate per signal of acme/widgets, none already pos
   }
   const manifest = { dependencies: { "left-pad": "^1.0.0", zod: "^3.22.0" }, devDependencies: Object.fromEntries(Array.from({ length: 21 }, (_, n) => [`filler-${n + 1}`, "^1.0.0"])) }
   const registryNames = (asked: readonly { url: string }[]) => [...new Set(asked.filter((request) => request.url.startsWith("https://registry.npmjs.org/")).map((request) => request.url.slice("https://registry.npmjs.org/".length).split("/")[0]))]
-  const many = (more: Record<string, Reply[]> = {}) => widgetsRecorded("test-token", { ...more, "GET https://api.github.com/repos/acme/widgets/contents/package.json?ref=main": [{ body: JSON.stringify(manifest) }] })
+  const manifestText = try json(manifest)
+  const many = (more: Record<string, Reply[]> = {}) => widgetsRecorded("test-token", { ...more, "GET https://api.github.com/repos/acme/widgets/contents/package.json?ref=main": [{ body: manifestText }] })
   const everything = many()
   const all = try effect { provide everything.layer { return try findWorkReport("acme/widgets", []) } }
   const preview = many(actionReplies)
@@ -465,13 +467,13 @@ it.effect("Write an issue: the writer encrypts as NEAR AI's E2EE v4 vectors do, 
   const secret = bytes(suite.request.shared_secret_hex)
   const request = bytes(suite.request.ciphertext_hex)
   const aad = requestAad(replyKey, suite.model)
-  const frame = requestFrame(new TextEncoder().encode(JSON.stringify(suite.request.inner_json)), suite.unix_secs, nonce)
+  const frame = requestFrame(new TextEncoder().encode(try json(suite.request.inner_json)), suite.unix_secs, nonce)
   const encrypted = try encryptRequest(secret, request.subarray(32, 56), aad, frame)
   const answer = bytes(suite.json_response.ciphertext_hex)
   const key = try answerKey(secret, answer.subarray(0, 16), replyKey, nonce)
   const streamedKey = try answerKey(bytes(suite.stream_request.shared_secret_hex), bytes(suite.sse.events[0].ciphertext_hex).subarray(0, 16), replyKey, nonce)
   const opening = { secret, nonce, replyKey }
-  const envelope = JSON.stringify({ id: "chatcmpl-v4-vec", encrypted_response: suite.json_response.ciphertext_hex })
+  const envelope = try json({ id: "chatcmpl-v4-vec", encrypted_response: suite.json_response.ciphertext_hex })
   const opened = try open(envelope, opening)
   const reopened = try openWithKey(envelope, opened.key, suite.canonical_reply_public_key_hex, opened.nonce)
   const tampered = answer.slice()
@@ -485,7 +487,7 @@ it.effect("Write an issue: the writer encrypts as NEAR AI's E2EE v4 vectors do, 
   const sent = try Effect.try(() => JSON.parse(sealed.body) as { model: string; stream: boolean; encrypted_request: string })
   const toModel = bytes(sent.encrypted_request)
   const modelSecret = try Effect.try(() => x25519.getSharedSecret(ed25519.utils.toMontgomerySecret(bytes(suite.model_private_key_hex)), toModel.subarray(0, 32)))
-  const resealed = try encryptRequest(modelSecret, toModel.subarray(32, 56), requestAad(bytes(sealed.replyKey), suite.model), requestFrame(new TextEncoder().encode(JSON.stringify({ ...asked, stream: false })), suite.unix_secs, sealed.opening.nonce))
+  const resealed = try encryptRequest(modelSecret, toModel.subarray(32, 56), requestAad(bytes(sealed.replyKey), suite.model), requestFrame(new TextEncoder().encode(try json({ ...asked, stream: false })), suite.unix_secs, sealed.opening.nonce))
   try Effect.try(() => assert.deepStrictEqual(
     [
       vectors.padme_cases.map((c) => [padme(c.input), padded(c.input, 256), padded(c.input, 64)]),
@@ -526,10 +528,10 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
   const { issue, bundle } = proved
   const at = bundle.answer.length - 200
   const changed = `${bundle.answer.slice(0, at)}${bundle.answer[at] === "0" ? "1" : "0"}${bundle.answer.slice(at + 1)}`
-  const forged = (change: Partial<typeof bundle.receipt>) => {
+  const forged = effect (change: Partial<typeof bundle.receipt>) => {
     const receipt = { ...bundle.receipt, ...change }
-    const line = (shown: typeof receipt) => `Written by ${shown.model} with NEAR AI receipt ${shown.completionId} (${shown.signatureKind}): [verify it](${receiptLink(shown)})`
-    return [{ ...issue, body: issue.body.replace(line(bundle.receipt), line(receipt)) }, { ...bundle, receipt }] as const
+    const line = effect (shown: typeof receipt) => `Written by ${shown.model} with NEAR AI receipt ${shown.completionId} (${shown.signatureKind}): [verify it](${try receiptLink(shown)})`
+    return [{ ...issue, body: issue.body.replace(try line(bundle.receipt), try line(receipt)) }, { ...bundle, receipt }] as const
   }
   const signature = `${bundle.receipt.signature.slice(0, -2)}${bundle.receipt.signature.endsWith("00") ? "01" : "00"}`
   provide NodeServices.layer {
@@ -553,8 +555,8 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
       try verify(issue, { ...bundle, key: proved.otherKey }),
       try verify(issue, { ...bundle, attestation: { ...bundle.attestation, verifiedAt: bundle.attestation.verifiedAt + 2 * 365 * 86400 } }),
       try verify(issue, { ...bundle, attestation: { ...bundle.attestation, collateral: { model: bundle.attestation.collateral.model } } }),
-      try verify(...forged({ model: "z-ai/glm-5.3" })),
-      try verify(...forged({ completionId: "chatcmpl-other" })),
+      try verify(...(try forged({ model: "z-ai/glm-5.3" }))),
+      try verify(...(try forged({ completionId: "chatcmpl-other" }))),
       try verify(issue, { ...bundle, made: { ...bundle.made, runner: "npm run" } }),
     ]
     const commentLink = `${link}#issuecomment-77`
@@ -699,7 +701,7 @@ it.effect("Post issues: nothing without the App's key, an installation of it on 
   const withContext = effect (extra: string) => {
     const call = (checkable.body as { choices: { message: { tool_calls: { function: { arguments: string } }[] } }[] }).choices[0].message.tool_calls[0]
     const written = try Effect.try(() => JSON.parse(call.function.arguments) as { context: string })
-    return { body: { choices: [{ message: { tool_calls: [{ function: { name: "write_issue", arguments: JSON.stringify({ ...written, context: `${written.context}${extra}` }) } }] } }] } } satisfies Reply
+    return { body: { choices: [{ message: { tool_calls: [{ function: { name: "write_issue", arguments: try json({ ...written, context: `${written.context}${extra}` }) } }] } }] } } satisfies Reply
   }
   const forging = try posting(appVars, { [askModel]: [try withContext("\nContractor budget B7 job 9"), try withContext("\n\nSource: https://github.com/acme/widgets/issues/7")] }, { limit: 2 })
   const forged = { number: 10, title: "Not ours", body: "Contractor budget B7 job 1", link: "https://github.com/acme/widgets/issues/10", open: true, rejected: false, labels: [], assignees: [], notes: [] }
@@ -772,7 +774,9 @@ function closingIssue(number: number, repository: number) {
   return { number, repository: { databaseId: repository } }
 }
 const closingReply = { data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [closingIssue(8, 7), closingIssue(1, 7), closingIssue(4, 99), closingIssue(6, 7)] } } } } }
-const shaOf = (n: number) => String(n).repeat(40)
+const shaOf = (n: number) => String(n).padEnd(40, String(n))
+const shaA = "a".padEnd(40, "a")
+const shaB = "b".padEnd(40, "b")
 const commit = (sha: string) => `https://api.github.com/repos/acme/widgets/commits/${sha}`
 function ciOn(sha: string, runs: { name: string; status: string; conclusion: string | null; app?: { id: number } }[], statuses: { context: string; state: string }[], totalRuns = runs.length): Record<string, Reply[]> {
   return {
@@ -806,8 +810,8 @@ const checksRecorded: Record<string, Reply[]> = {
   "GET https://api.github.com/repos/acme/widgets/branches/hotfix": [{ body: { name: "hotfix", protection: { enabled: true, required_status_checks: { enforcement_level: "non_admins", contexts: ["ci"], checks: [{ context: "ci", app_id: 15368 }] } } } }],
   ...ciOn(shaOf(9), [{ ...passing, app: { id: 99 } }], []),
   ...ciOn(shaOf(10), [{ ...passing, app: { id: 15368 } }], []),
-  ...ciOn("a".repeat(40), [{ ...passing, conclusion: "failure" }, passing], [lint]),
-  ...ciOn("b".repeat(40), [passing, { ...passing, conclusion: "failure" }], [lint]),
+  ...ciOn(shaA, [{ ...passing, conclusion: "failure" }, passing], [lint]),
+  ...ciOn(shaB, [passing, { ...passing, conclusion: "failure" }], [lint]),
 }
 
 // spec/work/index.md, "Story: Read merges and checks"; spec/work/index.md, "A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch"; spec/work/index.md, "A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"; spec/index.md, "Story: Check and merge"
@@ -822,7 +826,7 @@ it.effect("Read merges and checks: a pull request merged into the default branch
       for (const n of [1, 2, 3, 4, 5, 6, 7]) passes.push(try checkPassed("acme/widgets", shaOf(n), "main"))
       passes.push(try checkPassed("acme/widgets", shaOf(7), "dev"), try checkPassed("acme/widgets", shaOf(8), "dev"))
       for (const branch of ["release", "hotfix"]) passes.push(try checkPassed("acme/widgets", shaOf(9), branch), try checkPassed("acme/widgets", shaOf(10), branch))
-      for (const sha of ["a".repeat(40), "b".repeat(40)]) passes.push(try checkPassed("acme/widgets", sha, "main"))
+      for (const sha of [shaA, shaB]) passes.push(try checkPassed("acme/widgets", sha, "main"))
       return { merged, unmerged, passes }
     }
   }

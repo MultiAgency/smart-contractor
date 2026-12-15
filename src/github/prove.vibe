@@ -77,7 +77,7 @@ export effect function prove(issue: { readonly title: string; readonly body: str
     const reply = try Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(opened.value)
     const { id } = try Schema.decodeUnknownEffect(Completion)(reply)
     const answer = try answered(reply)
-    return id === receipt.completionId && answer.kind === "written" && answer.written.title === issue.title && render(answer.written, receipt, bundle.made) === issue.body
+    return id === receipt.completionId && answer.kind === "written" && answer.written.title === issue.title && (try render(answer.written, receipt, bundle.made)) === issue.body
   })
   if (matches) passed.push("Matches")
   return verdict()

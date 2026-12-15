@@ -106,7 +106,8 @@ export effect function seal(inner: { readonly model: string }, modelKey: string,
   })
   const json = try Effect.try({ try: () => utf8(JSON.stringify({ ...inner, stream: false })), catch: () => new Unsealed({ step: "write the request" }) })
   const sealed = try encryptRequest(keys.secret, keys.boxNonce, requestAad(keys.replyKey, inner.model), requestFrame(json, unixSecs, keys.nonce))
-  const body = JSON.stringify({ model: inner.model, stream: false, encrypted_request: try hex(joined([keys.ephemeral, keys.boxNonce, sealed])) })
+  const encrypted = try hex(joined([keys.ephemeral, keys.boxNonce, sealed]))
+  const body = try Effect.try({ try: () => JSON.stringify({ model: inner.model, stream: false, encrypted_request: encrypted }), catch: () => new Unsealed({ step: "write the request" }) })
   return { body, replyKey: try hex(keys.replyKey), opening: { secret: keys.secret, nonce: keys.nonce, replyKey: keys.replyKey } } satisfies Sealed
 }
 

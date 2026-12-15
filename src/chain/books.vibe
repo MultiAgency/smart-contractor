@@ -2,6 +2,7 @@
 import type { Kept } from "../app.vibe"
 import type { Lane, Outcome } from "./lane.ts"
 import { booksLogData, BOOKS_GAS } from "./calls.ts"
+import { json } from "../defects.vibe"
 
 export interface Message {
   readonly v: 1
@@ -67,7 +68,7 @@ export effect function publish(budget: string, outbox: Outbox, books: Books): vo
   const pending: { seq: number, transaction: string }[] = []
   for (const { seq, event, by, signed } of unwritten) {
     const message: Message = { v: 1, budget, seq, event, by }
-    const transaction = signed ?? try books.sign(budget, seq, JSON.stringify(message))
+    const transaction = signed ?? try books.sign(budget, seq, try json(message))
     if (signed === undefined) try outbox.signed(seq, transaction)
     const landing = try books.send(seq, transaction)
     if (landing === "pending") pending.push({ seq, transaction })

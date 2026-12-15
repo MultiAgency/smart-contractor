@@ -30,7 +30,7 @@ effect function verifiedAsOf(quote: string, kept: Collateral | undefined, at: nu
   if (kept === undefined) throw new Unverified({ reason: "no collateral was kept for this quote" })
   const collateral = { ...kept, root_ca_crl: owned(kept.root_ca_crl), pck_crl: owned(kept.pck_crl), tcb_info_signature: owned(kept.tcb_info_signature), qe_identity_signature: owned(kept.qe_identity_signature) }
   const verified = try Effect.try({ try: () => verify(hexToBytes(quote), collateral, at), catch: (error) => new Unverified({ reason: error instanceof Error ? error.message : String(error) }) })
-  const td10 = verified.report.asTd10()
+  const td10 = try Effect.try({ try: () => verified.report.asTd10(), catch: (error) => new Unverified({ reason: error instanceof Error ? error.message : String(error) }) })
   if (td10 === null) throw new Unverified({ reason: "the quote is not a TDX 1.0 report" })
   return {
     tcbStatus: verified.status,
