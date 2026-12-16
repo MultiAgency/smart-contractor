@@ -421,7 +421,7 @@ const github = createServer((request, response) => {
       const { client_id, client_secret, code } = JSON.parse(raw) as { client_id: string; client_secret: string; code: string };
       if (code.includes("~") && !limitedCodes.has(code)) {
         limitedCodes.add(code);
-        return response.writeHead(429, { "content-type": "application/json", "retry-after": "0" }).end("{}");
+        return response.writeHead(429, { "content-type": "text/plain", "retry-after": "300" }).end("Access to this site has been restricted.");
       }
       const known = client_id === "Iv1.test" && client_secret === "github-client-secret" && code.startsWith("code-") && !exchangedCodes.has(code);
       exchangedCodes.add(code);

@@ -333,8 +333,8 @@ const STATE = "sc_oauth";
 const SESSION_MS = 3_600_000;
 const STATE_SECONDS = 600;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-const EXCHANGE_TRIES = 3;
-const EXCHANGE_WAIT_SECONDS = 5;
+const EXCHANGE_TRIES = 5;
+const EXCHANGE_PAUSE_MS = 300;
 
 const hmac = async (secret: string, text: string): Promise<string> =>
   base64url(new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), encoder.encode(text))));
@@ -410,9 +410,7 @@ export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): 
     });
   let exchanged = await exchange();
   for (let tries = 1; exchanged.status === 429 && tries < EXCHANGE_TRIES; tries++) {
-    const asked = Number(exchanged.headers.get("retry-after") ?? Number.NaN);
-    const wait = Math.min(Number.isNaN(asked) ? 1 : asked, EXCHANGE_WAIT_SECONDS);
-    await new Promise((resolve) => setTimeout(resolve, wait * 1000));
+    await new Promise((resolve) => setTimeout(resolve, EXCHANGE_PAUSE_MS));
     exchanged = await exchange();
   }
   const { access_token: token, error } = (exchanged.ok ? await exchanged.json() : {}) as { access_token?: unknown; error?: unknown };
