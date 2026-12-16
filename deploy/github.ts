@@ -333,6 +333,8 @@ const STATE = "sc_oauth";
 const SESSION_MS = 3_600_000;
 const STATE_SECONDS = 600;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const EXCHANGE_TRIES = 5;
+const EXCHANGE_PAUSE_MS = 300;
 
 const hmac = async (secret: string, text: string): Promise<string> =>
   base64url(new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), encoder.encode(text))));
@@ -400,11 +402,17 @@ export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): 
       ? new Response(JSON.stringify({ ok: false, error }), { status: 401, headers: { "content-type": "application/json" } })
       : new Response(null, { status: 302, headers: { location: returnPath(decoded(back)) } });
   if (!state || !code || !sameText(state, url.searchParams.get("state") ?? "")) return refused("sign-in was not started from this browser");
-  const exchanged = await fetch(new URL("/login/oauth/access_token", env.GITHUB_WEB ?? WEB), {
-    method: "POST",
-    headers: { accept: "application/json", "content-type": "application/json" },
-    body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code }),
-  });
+  const exchange = () =>
+    fetch(new URL("/login/oauth/access_token", env.GITHUB_WEB ?? WEB), {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json", "user-agent": "smart-contractor" },
+      body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code }),
+    });
+  let exchanged = await exchange();
+  for (let tries = 1; exchanged.status === 429 && tries < EXCHANGE_TRIES; tries++) {
+    await new Promise((resolve) => setTimeout(resolve, EXCHANGE_PAUSE_MS));
+    exchanged = await exchange();
+  }
   const { access_token: token, error } = (exchanged.ok ? await exchanged.json() : {}) as { access_token?: unknown; error?: unknown };
   const user = typeof token === "string" ? await userFor(env, token) : exchanged.ok ? `the code exchange answered ${typeof error === "string" ? error : "no token"}` : `the code exchange answered status ${exchanged.status}`;
   if (typeof user === "string") return refused(`GitHub did not sign you in: ${user}`);
