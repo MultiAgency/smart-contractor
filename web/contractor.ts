@@ -160,6 +160,10 @@ export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/lin
 
 export const checkoutSignIn = `/api/github/login?return=${encodeURIComponent("/app/setup")}`;
 
+export const LINK_ON_RETURN = "link";
+
+export const setupLinkSignIn = `/api/github/login?return=${encodeURIComponent(`/app/setup?${LINK_ON_RETURN}=1`)}`;
+
 export async function githubLink(): Promise<{ readonly login: string; readonly account: string | undefined } | undefined> {
   const answer = await fetch("/api/github/session", { credentials: "same-origin" }).catch(() => undefined);
   if (answer === undefined || !answer.ok) return undefined;
