@@ -7,7 +7,7 @@ import { posted } from "../src/routes.vibe"
 import { checker, merger, signedIn } from "../src/sign-in.auth.vibe"
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe"
 import { GitHubFromApp, type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
-import { found, isPosted, postedJobs, postedLinks } from "../src/github/find.vibe"
+import { ciScripts, found, isPosted, postedJobs, postedLinks, verifyCommand } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited, slugOf, tokenAccount } from "../src/github/github.vibe"
 import { Model, Unreached, receiptLink } from "../src/github/write.vibe"
 import { ModelFromEnv, NoModel } from "../src/github/model-node.vibe"
@@ -626,6 +626,23 @@ effect function posting(app: Record<string, string>, overrides: Record<string, R
     authorizations: [...new Set(asked.filter((request) => request.url.startsWith("https://api.github.com/")).map((request) => [`${request.method} ${request.url}`, request.authorization.replace(/^Bearer /, "")]).map(([request, token]) => request === findInstallation || request === mintToken ? `${request} as the App: ${appSigned(token)}` : token))],
   }
 }
+
+// spec/work/index.md, "A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for"
+it.effect("Write an issue: a verify script is a package script or a script file the repository's CI runs, and is shown as the command to run", () => effect {
+  const snapshot = {
+    slug: try slugOf("acme/tools"),
+    branch: "main",
+    runs: [],
+    issues: [],
+    paths: ["check.sh", "scripts/lint.sh", "package.json"],
+    truncated: false,
+    manifest: { path: "package.json", text: '{"scripts": {"test": "vitest", "build": "tsc"}}' },
+    workflows: [{ path: ".github/workflows/ci.yml", text: "steps:\n  - run: pnpm test\n  - run: sh check.sh\n  - run: ./scripts/lint.sh\n  - run: bash missing.sh\n  - run: echo done.sh" }],
+    warnings: [],
+  }
+  const listed = ciScripts(snapshot)
+  try Effect.try(() => assert.deepStrictEqual([listed, listed.map((script) => verifyCommand("pnpm", script))], [["test", "sh check.sh", "./scripts/lint.sh"], ["pnpm test", "sh check.sh", "./scripts/lint.sh"]]))
+})
 
 // spec/work/index.md, "Work already posted is never found again"
 it.effect("Find work: a proposal closed as not planned is not found again unless it is an advisory, and one closed as completed is", () => effect {

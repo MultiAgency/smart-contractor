@@ -2,7 +2,7 @@
 import { AttestationClient, type InferenceClient, type ModelAttestation, verifyGatewayResponse, verifyModelResponse } from "@nearai/inference-sdk"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { type Draft, type Problem, type Repository, type Section, problems } from "../../gen/work.effect.vibe"
-import { type Found, ciScripts, forgesALine, postedJobs, scripts } from "./find.vibe"
+import { type Found, ciScripts, forgesALine, postedJobs, scripts, verifyCommand } from "./find.vibe"
 import { type Snapshot, Unreadable, existingPaths, proposed } from "./github.vibe"
 import { chatPath, open, seal } from "./e2ee.vibe"
 import { Kept, asOf, byQuote, keptFor } from "./intel.vibe"
@@ -180,7 +180,7 @@ const tool = {
       files: { type: "array", items: { type: "string" }, description: "Paths to change; each must exist in the repository or be listed in newFiles too." },
       newFiles: { type: "array", items: { type: "string" }, description: "Paths among files that do not exist yet." },
       acceptanceCriteria: { type: "array", items: { type: "string" } },
-      verifyScript: { type: "string", description: "The name of one script from ciScripts that proves the work, such as check." },
+      verifyScript: { type: "string", description: "One entry of ciScripts, exactly as listed, that proves the work, such as check or sh check.sh." },
       verifyHow: { type: "string", description: "What that script's run must show beyond passing, such as the test to add. The issue prints it after \"<script> passes;\", so start in lowercase and do not name the script again." },
       outOfScope: { type: "string" },
     },
@@ -255,7 +255,7 @@ export effect function render(written: Written, receipt: Receipt, made: Made) {
     `**Context:** ${written.context}\n\nSource: ${made.link}`,
     `**Files:** ${files}`,
     `**Acceptance criteria**\n${written.acceptanceCriteria.map((line) => `- ${line}`).join("\n")}`,
-    `**Verify:** \`${made.runner} ${written.verifyScript}\` passes; ${written.verifyHow}`,
+    `**Verify:** \`${verifyCommand(made.runner, written.verifyScript)}\` passes; ${written.verifyHow}`,
     `**Out of scope:** ${written.outOfScope}`,
     try receiptLine(receipt),
     jobLine(made.jobs),
