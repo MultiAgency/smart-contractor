@@ -410,6 +410,7 @@ const graphqlRequest = (raw: string) => {
   return `POST /graphql ${/^\s*(\w+)/.exec(query)?.[1]}${named}`;
 };
 const exchangedCodes = new Set<string>();
+const limitedCodes = new Set<string>();
 const github = createServer((request, response) => {
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
@@ -418,6 +419,10 @@ const github = createServer((request, response) => {
     gitHubRequests.push(request.url === "/graphql" ? graphqlRequest(raw) : `${request.method} ${request.url}`);
     if (request.method === "POST" && request.url === "/login/oauth/access_token") {
       const { client_id, client_secret, code } = JSON.parse(raw) as { client_id: string; client_secret: string; code: string };
+      if (code.includes("~") && !limitedCodes.has(code)) {
+        limitedCodes.add(code);
+        return response.writeHead(429, { "content-type": "application/json", "retry-after": "0" }).end("{}");
+      }
       const known = client_id === "Iv1.test" && client_secret === "github-client-secret" && code.startsWith("code-") && !exchangedCodes.has(code);
       exchangedCodes.add(code);
       return reply(200, known ? { access_token: `token-${code.slice(5).split("~")[0]}` } : { error: "bad_verification_code" });
@@ -1903,6 +1908,7 @@ const sessionsAt = (base: string) => {
       const callback = `/api/github/callback?code=code-${login}~${state}&state=${state}`;
       const done = yield* call(callback, { headers: { cookie: oauth } });
       expect(done.status).toBe(302);
+      expect(limitedCodes.has(`code-${login}~${state}`)).toBe(true);
       expect(done.headers.get("location")).toBe("/app/setup");
       const session = cookieOf(done.headers, "sc_session");
       const reloaded = yield* call(callback, { headers: { cookie: `${cookieOf(done.headers, "sc_oauth")}; ${session}` } });
