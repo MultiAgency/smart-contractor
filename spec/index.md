@@ -1012,7 +1012,10 @@ asks GitHub nothing. Anyone may ask, so a repository's issues are shown as its
 budget is to a stranger: only for a public repository the App is installed
 on. A private repository is answered exactly as one without the App, before
 GitHub is asked anything, so neither the answer nor its time tells that it
-exists. The jobs board lists only the jobs of such repositories.
+exists. The jobs board lists only the jobs of such repositories, and of
+those only the jobs a claim would hire now: the job the Contractor posted on
+the issue is not hired, and its budget would take a claim of it as it stands,
+so an agent is never shown a job that a claim would be refused.
 
 ```quint
 pure val jobsRoute: Endpoint = { method: Get, path: "/api/github/jobs", does: "", as: "", machine: reflected }
@@ -1024,6 +1027,14 @@ pure def lawAPrivateRepositoryShowsNoIssues(installed: bool): bool = not(issuesS
 pure def lawARepositoryWithoutTheAppShowsNoIssues(privateRepository: bool): bool = not(issuesShown(false, privateRepository))
 
 pure def lawAPublicRepositoryWithTheAppShowsItsIssues(installed: bool): bool = installed implies issuesShown(installed, false)
+
+pure def claimable(b: Budget, job: int, asked: JobKind): bool = claimed(b, job, asked, "an agent", "the Contractor").status == Committed
+
+pure def lawAHiredJobIsNotClaimable(b: Budget, job: int, asked: JobKind): bool =
+  b.hired.includes(job) implies not(claimable(b, job, asked))
+
+pure def lawNoJobOfABudgetNoLongerHiringIsClaimable(b: Budget, job: int, asked: JobKind): bool =
+  (b.status == Stopped or b.status == Closed or b.status == Ended) implies not(claimable(b, job, asked))
 ```
 
 ### Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer

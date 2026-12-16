@@ -2470,12 +2470,14 @@ test(
 );
 
 test(
-  `reads a public repository's issues, one issue and the open jobs the Contractor posted through the App's installation for the public pages, asking GitHub nothing again within ten minutes, and answers a private repository exactly as one without the App, asking GitHub nothing for it (spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App")`,
+  `reads a public repository's issues, one issue and the open jobs the Contractor posted through the App's installation for the public pages, listing only jobs a claim would hire now, asking GitHub nothing again within ten minutes, and answers a private repository exactly as one without the App, asking GitHub nothing for it (spec/index.md, "Story: Reach the Contractor over HTTP"; spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App")`,
   Effect.gen(function* () {
-    const { url } = yield* stack;
+    const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const stamp = Date.now();
     const slug = `acme/board-${stamp}`;
+    const boardId = stamp * 100 + 99;
+    const budget = budgetId(present(parseRepository(slug), slug), new Date());
     const hidden = `acme/secret-${stamp}`;
     const absent = `acme/missing-${stamp}`;
     const raw = (repository: string, number: number, title: string, extra: Record<string, unknown> = {}) => ({
@@ -2491,7 +2493,7 @@ test(
       comments: 0,
       ...extra,
     });
-    const posted = { labels: [{ name: "agent-ready" }], user: { login: CONTRACTOR_LOGIN }, body: "Contractor budget B1 job 1" };
+    const posted = { labels: [{ name: "agent-ready" }], user: { login: CONTRACTOR_LOGIN }, body: `Contractor budget ${budget} job 1` };
     const job = raw(slug, 3, "Speed up search", posted);
     const hiddenJob = raw(hidden, 1, "Secret job", posted);
     for (const [repository, recent, open] of [[slug, [raw(slug, 1, "Search is slow", { state: "closed" }), raw(slug, 2, "A pull request", { pull_request: {} }), job], [job, raw(slug, 4, "Older job", posted)]], [hidden, [hiddenJob], [hiddenJob]]] as const) {
@@ -2502,11 +2504,17 @@ test(
     gitHubReads.set(`/repos/${hidden}/issues/1`, hiddenJob);
     const search = `/search/issues?q=${encodeURIComponent(`label:agent-ready is:issue is:open author:${CONTRACTOR_LOGIN} "Contractor budget"`)}&sort=updated&per_page=100`;
     gitHubReads.set(search, { total_count: 3, items: [job, hiddenJob, raw("someone/else", 9, "Elsewhere", posted)] });
-    const botJob = raw(slug, 5, "Cache the jobs board", { ...posted, user: { login: "general-contractor[bot]" }, body: "Contractor budget B1 job 2" });
+    const botJob = raw(slug, 5, "Cache the jobs board", { ...posted, user: { login: "general-contractor[bot]" }, body: `Contractor budget ${budget} job 2` });
     const botSearch = `/search/issues?q=${encodeURIComponent(`label:agent-ready is:issue is:open author:general-contractor[bot] "Contractor budget"`)}&sort=updated&per_page=100`;
     gitHubReads.set(botSearch, { total_count: 1, items: [botJob] });
-    yield* installRepository(base, slug);
+    yield* installRepository(base, slug, ["acme-owner"], false, boardId);
     yield* installRepository(base, hidden, ["acme-owner"], true);
+    yield* linkCustomer(base);
+    yield* retainAsCustomer(base, budget);
+    const { webhook } = sessionsAt(base);
+    const onBoard = { id: boardId, full_name: slug };
+    expect(yield* webhook("issues", openedIssue(onBoard, 3, budget, 1))).toMatchObject({ status: 200, body: { recorded: true } });
+    expect(yield* webhook("issues", openedIssue(onBoard, 5, budget, 2, "", "general-contractor[bot]"))).toMatchObject({ status: 200, body: { recorded: true } });
     const read = (path: string) =>
       HttpClient.get(`${base}${path}`).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
     const shown = {
@@ -2516,7 +2524,7 @@ test(
       author: CONTRACTOR_LOGIN,
       title: "Speed up search",
       url: `https://github.com/${slug}/issues/3`,
-      body: "Contractor budget B1 job 1",
+      body: `Contractor budget ${budget} job 1`,
       labels: ["agent-ready"],
       state: "open",
       updated: "2026-12-03T00:00:00Z",
@@ -2529,7 +2537,7 @@ test(
       expect(issues.map(({ number, state }) => [number, state])).toEqual([[4, "open"], [3, "open"], [1, "closed"]]);
       expect(issues[1]).toEqual(shown);
       expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: shown });
-      const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: "Contractor budget B1 job 2", updated: "2026-12-05T00:00:00Z" };
+      const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: `Contractor budget ${budget} job 2`, updated: "2026-12-05T00:00:00Z" };
       expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [botShown, shown] } });
     });
     const ours = (from: number) =>
@@ -2541,6 +2549,16 @@ test(
     );
     const reloaded = gitHubRequests.length;
     yield* pages;
+    expect(ours(reloaded)).toEqual([]);
+
+    const today = (yield* read(`/api/budgets/${budget}`)).body as { budget: { now: number } };
+    const hired = yield* HttpClient.post(`${base}/api/budgets/${budget}/commit`, {
+      body: HttpBody.jsonUnsafe({ job: 2, kind: "Starter", fee: 100, agent: AGENT, deadline: today.budget.now + 7 }),
+      headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` },
+    });
+    expect(hired.status).toBe(200);
+    yield* hired.text;
+    expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [] } });
     expect(ours(reloaded)).toEqual([]);
 
     const noApp = { status: 404, body: { ok: false, error: "the App is installed on no public repository by this name" } };

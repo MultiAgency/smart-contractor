@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, claimable, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
 import { delayedNow, linkAfter } from "../gen/work.ts";
 import { accountShown, instances as accountRoutes } from "../gen/balance__account.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
@@ -1459,6 +1459,14 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Story: See where each job stands"
+  // spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App"
+  async claimable(posts: readonly { readonly job: number; readonly kind: JobKind }[]): Promise<number[]> {
+    return this.gated(async () => {
+      const budget = await this.settle();
+      return posts.filter(({ job, kind }) => claimable(budget, job, kind)).map(({ job }) => job);
+    });
+  }
+
   async stands(jobs: readonly number[]): Promise<{ readonly customer: string; readonly standings: Standing[] }> {
     return this.gated(async () => {
       const budget = await this.settle();
@@ -3044,8 +3052,23 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
   if (first === undefined) return { status: 200, body: { jobs: [] } };
   const read = await keptIssues(env, first.installation, env.PREVIEWS.getByName("jobs"), "jobs", (token) => postedJobs(env, token, contractors(env)));
   if (!read.ok) return read.answer;
-  const slugs = new Set(open.map(({ slug }) => slug));
-  return { status: 200, body: { jobs: read.value.filter((issue) => isOpenJob(issue) && slugs.has(`${issue.owner}/${issue.repo}`.toLowerCase())) } };
+  const ids = new Map(open.map(({ slug, id }) => [slug, id]));
+  const idOf = (issue: Issue) => ids.get(`${issue.owner}/${issue.repo}`.toLowerCase());
+  const listed = read.value.filter((issue) => isOpenJob(issue) && idOf(issue) !== undefined);
+  const repositories = [...new Set(listed.map(idOf).filter((id) => id !== undefined))];
+  const posted = new Map(await Promise.all(repositories.map(async (id) => [id, await env.POSTS.getByName("posts").ofRepository(id)] as const)));
+  const posts = [...posted.values()].flat();
+  const hiring = new Set(
+    (
+      await Promise.all(
+        [...new Set(posts.map(({ budget }) => budget))].map(async (budget) =>
+          (await env.BUDGETS.getByName(budget).claimable(posts.filter((post) => post.budget === budget))).map((job) => `${budget} ${job}`),
+        ),
+      )
+    ).flat(),
+  );
+  const claimableOn = (issue: Issue) => (posted.get(idOf(issue) ?? 0) ?? []).some((post) => post.issue === issue.number && hiring.has(`${post.budget} ${post.job}`));
+  return { status: 200, body: { jobs: listed.filter(claimableOn) } };
 };
 
 const worker = {
