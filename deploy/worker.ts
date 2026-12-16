@@ -11,7 +11,7 @@ import { Backoff, FIRST_RETRY_MS, LAST_RETRY_MS } from "../src/backoff.ts";
 import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
-import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type Funding, type SignedCall, type Stopping, chainClientAccounts, chainAccountWriter } from "../src/chain/client-account.vibe";
+import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type CallOutcome, type Funding, type SignedCall, type Stopping, chainClientAccounts, chainAccountWriter } from "../src/chain/client-account.vibe";
 import { type AccountAt, FUNDED, TRANSFER, clientAccountsIn, fundingOf, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, submissionSigner, submitTyped, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, FUND_GAS, VALID_FROM_SECONDS, type FundingAuthorization, fundData, fundingSigner, fundingTyped, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
 import { present } from "../src/present.ts";
 import { CHAINS } from "../src/chain/chains.ts";
@@ -938,11 +938,13 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Story: Fund a budget"
+  private async fundCall(): Promise<AccountCall | undefined> {
+    const signed = this.store.signedFunding();
+    return signed === undefined ? undefined : { label: "Smart Contractor fund the budget", to: signed.funding.account, data: fundData(signed.funding, signed.signature), gas: FUND_GAS };
+  }
+
   private fundInAccount(writer: AccountWriter): Promise<SignedCall | "parked" | undefined> {
-    return this.callAccount(writer, FUNDING_JOB, "fund", async () => {
-      const signed = this.store.signedFunding();
-      return signed === undefined ? undefined : { label: "Smart Contractor fund the budget", to: signed.funding.account, data: fundData(signed.funding, signed.signature), gas: FUND_GAS };
-    });
+    return this.callAccount(writer, FUNDING_JOB, "fund", () => this.fundCall());
   }
 
   private toCommit(budget: Budget): number[] {
@@ -1072,9 +1074,14 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   private async callAccount(writer: AccountWriter, job: number, step: AccountStep, make: () => Promise<AccountCall | undefined>): Promise<SignedCall | "parked" | undefined> {
+    const sent = await this.sendAccount(writer, job, step, make);
+    return sent?.outcome === "done" ? sent.signed : sent?.outcome === "reverted" ? "parked" : undefined;
+  }
+
+  private async sendAccount(writer: AccountWriter, job: number, step: AccountStep, make: () => Promise<AccountCall | undefined>): Promise<{ readonly signed: SignedCall; readonly outcome: CallOutcome } | undefined> {
     const kept = this.store.accountCall(job, step);
     const retried = kept?.state === "reverted";
-    if (kept?.state === "done") return kept.signed;
+    if (kept?.state === "done") return { signed: kept.signed, outcome: "done" };
     if (kept?.state === "reverted") this.store.dropAccountCall(job, step);
     let signed = kept?.state === "sent" ? kept.signed : undefined;
     if (signed === undefined) {
@@ -1100,7 +1107,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     if (sent.value === "done" || sent.value === "reverted") this.store.settleAccountCall(job, step, sent.value);
     if (sent.value === "done") this.worked.add("account");
     if (sent.value === "done" && retried) await this.unreverted();
-    return sent.value === "done" ? signed : sent.value === "reverted" ? "parked" : undefined;
+    return { signed, outcome: sent.value };
   }
 
   private async commitInAccount(writer: AccountWriter, budget: Budget, job: number): Promise<boolean | "parked"> {
@@ -1677,9 +1684,9 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     const sent = await this.gated(async () => {
       const kept = this.store.accountCall(FUNDING_JOB, "fund");
       if (kept?.state !== "sent" && kept?.state !== "done") this.store.signFunding(funding, signature);
-      return this.fundInAccount(writer);
+      return this.sendAccount(writer, FUNDING_JOB, "fund", () => this.fundCall());
     });
-    return sent === undefined || sent === "parked" ? { error: "the funding could not be sent now: try again" } : { transaction: sent.transaction };
+    return sent?.outcome === "done" || sent?.outcome === "pending" ? { transaction: sent.signed.transaction } : { error: "the funding could not be sent now: try again" };
   }
 
   // spec/index.md, "Story: Pay what is owed"

@@ -2260,7 +2260,7 @@ test(
     expect(yield* funding(asking)).toMatchObject({ status: 200, body: { goal: "Ship the importer", periodEnd, sign: { domain: fundingTyped(authorized.authorization).domain, message: { ...fundingTyped(authorized.authorization).message, validAfter: expect.any(String) } } } });
     expect(yield* funding({ ...asking, validAfter: stranger.authorization.validAfter, signature: stranger.signature })).toMatchObject({ status: 409, body: { error: `the signature is not ${CUSTOMER}'s authorization of this funding` } });
     const customerSent = yield* Effect.promise(() => chain.getTransactionCount(CUSTOMER_WALLET.address));
-    const relayed = yield* funding({ ...asking, validAfter: authorized.authorization.validAfter, signature: authorized.signature });
+    const relayed = yield* Effect.acquireUseRelease(holdSafe(), () => funding({ ...asking, validAfter: authorized.authorization.validAfter, signature: authorized.signature }), (release) => release);
     expect(relayed).toMatchObject({ status: 202, body: { ok: true, transaction: expect.stringMatching(/^0x[0-9a-f]{64}$/) } });
     const funded = yield* fund(base, id, { transaction: String(relayed.body?.transaction) });
     expect([funded.status, (yield* Effect.promise(() => chain.getTransaction(String(relayed.body?.transaction))))?.from, yield* Effect.promise(() => chain.getTransactionCount(CUSTOMER_WALLET.address))]).toEqual([200, OPERATOR.address, customerSent]);
