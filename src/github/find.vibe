@@ -68,15 +68,25 @@ export function scripts(snapshot: Snapshot): string[] {
   return entries(manifestOf(snapshot).scripts).map(([name]) => name)
 }
 
+const scriptFileRun = /(?<![\w./-])(?:(sh|bash) +(?:\.\/)?|\.\/)([\w-]+(?:\/[\w-]+)*\.sh)\b/g
+
 export function ciScripts(snapshot: Snapshot): string[] {
   const defined = new Set(scripts(snapshot))
+  const files = new Set(snapshot.paths)
   const ran = new Set<string>()
   for (const workflow of snapshot.workflows) {
     for (const match of workflow.text.matchAll(/\b(?:pnpm|npm|yarn)\s+(?:-s\s+|--silent\s+)?(?:run\s+)?([A-Za-z0-9:_-]+)/g)) {
       if (defined.has(match[1])) ran.add(match[1])
     }
+    for (const match of workflow.text.matchAll(scriptFileRun)) {
+      if (files.has(match[2])) ran.add(match[1] === undefined ? `./${match[2]}` : `${match[1]} ${match[2]}`)
+    }
   }
   return [...ran]
+}
+
+export function verifyCommand(runner: string, script: string): string {
+  return /\s|^\.\//.test(script) ? script : `${runner} ${script}`
 }
 
 function versionOf(text: string): [number, number] | undefined {
