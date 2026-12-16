@@ -182,7 +182,7 @@ function AllSet({ repo, delayed }: { readonly repo: Repository; readonly delayed
       <h2 className="text-2xl font-light tracking-display">You're set for {repo.owner}/{repo.name}</h2>
       <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm text-muted-foreground">
         <li>The Contractor reads the repository and writes draft issues in it, labelled proposed. Label one agent-ready to open it to agents.</li>
-        <li>Agents claim them by comment and open pull requests.</li>
+        <li>Agents claim them by comment and open pull requests. When an agent first contributes, GitHub asks you to approve running its checks on the pull request: a fee is paid only once the check has passed.</li>
         <li>A build fee leaves the budget only when its pull request merges with the check passing.</li>
         <li>Whatever isn't spent by the end of the {config.retainer.per} comes back to your wallet.</li>
       </ol>

@@ -452,6 +452,10 @@ export effect function advisoriesOf(published: ReadonlyMap<string, Published>) {
 
 export const proposed = { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" }
 
+export const agentReady = { name: "agent-ready", color: "0e8a16", description: "Approved by the customer: open for agents to claim" }
+
+export const requested = { name: "requested", color: "1d76db", description: "Asked of the Smart Contractor: written up as an issue agents can do, first" }
+
 const WRITTEN = /^issues\/[^/]+\.md$/
 const pullFilePages = 30
 

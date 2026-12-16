@@ -685,10 +685,10 @@ it.effect("Post issues: nothing without the App's key, an installation of it on 
   const [checkable, , personal, declined] = widgets[askModel]
   const first = try posting(appVars, { [askModel]: [checkable, checkable, personal, declined] }, {})
   const unfunded = try posting(appVars, { [budgetB7]: widgets[budgetB7], [askModel]: [checkable, checkable, personal, declined] }, {})
-  const label: unknown = try Effect.try(() => JSON.parse(first.bodies[0] ?? ""))
-  const opened = try Effect.try(() => JSON.parse(first.bodies[1] ?? "") as { title: string; body: string; labels: string[] })
-  const commented = try Effect.try(() => JSON.parse(first.bodies[2] ?? "") as { body: string })
-  const labelled: unknown = try Effect.try(() => JSON.parse(first.bodies[3] ?? ""))
+  const label: unknown = try Effect.try(() => first.bodies.slice(0, 3).map((body) => JSON.parse(body)))
+  const opened = try Effect.try(() => JSON.parse(first.bodies[3] ?? "") as { title: string; body: string; labels: string[] })
+  const commented = try Effect.try(() => JSON.parse(first.bodies[4] ?? "") as { body: string })
+  const labelled: unknown = try Effect.try(() => JSON.parse(first.bodies[5] ?? ""))
   const inPlace = first.report?.issues[1]
   const page: Reply = widgets[listIssues][1]
   const rewritten = (page.body as { number: number; body: string }[]).map((issue) => issue.number !== 1 ? issue : {
@@ -708,6 +708,8 @@ it.effect("Post issues: nothing without the App's key, an installation of it on 
       { body: "Contractor budget B7 job 3", issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "cy" } },
     ] }],
     "GET https://api.github.com/repos/acme/widgets/labels/proposed": [{ body: { name: "proposed" } }],
+    "GET https://api.github.com/repos/acme/widgets/labels/agent-ready": [{ body: { name: "agent-ready" } }],
+    "GET https://api.github.com/repos/acme/widgets/labels/requested": [{ body: { name: "requested" } }],
   }
   const rerun = try posting(appVars, { ...afterFirst, [askModel]: [personal, declined] }, {})
   const resumed = try posting(appVars, { ...afterFirst, [askModel]: [checkable] }, { limit: 1 })
@@ -764,8 +766,8 @@ it.effect("Post issues: nothing without the App's key, an installation of it on 
         { number: 1, link: "https://github.com/acme/widgets/issues/1#issuecomment-101", title: "Fix the failing CI workflow on main", source: "https://github.com/acme/widgets/issues/1" },
       ],
       ["https://github.com/acme/widgets/issues/5", "https://www.npmjs.com/package/zod"],
-      ["POST https://api.github.com/repos/acme/widgets/labels", postIssue, "POST https://api.github.com/repos/acme/widgets/issues/1/comments", "POST https://api.github.com/repos/acme/widgets/issues/1/labels"],
-      { name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" },
+      ["POST https://api.github.com/repos/acme/widgets/labels", "POST https://api.github.com/repos/acme/widgets/labels", "POST https://api.github.com/repos/acme/widgets/labels", postIssue, "POST https://api.github.com/repos/acme/widgets/issues/1/comments", "POST https://api.github.com/repos/acme/widgets/issues/1/labels"],
+      [{ name: "proposed", color: "fbca04", description: "Written by the Smart Contractor: add agent-ready to approve, or close to decline" }, { name: "agent-ready", color: "0e8a16", description: "Approved by the customer: open for agents to claim" }, { name: "requested", color: "1d76db", description: "Asked of the Smart Contractor: written up as an issue agents can do, first" }],
       [["proposed"], ["Contractor budget B7 job 1"], false],
       [true, ["Contractor budget B7 job 2"], { labels: ["proposed"] }],
       ["# Posted", "- #8 https://github.com/acme/widgets/issues/8 Fix the failing CI workflow on main\n- #1 https://github.com/acme/widgets/issues/1#issuecomment-101 Fix the failing CI workflow on main"],
