@@ -1886,7 +1886,8 @@ const sessionsAt = (base: string) => {
     Effect.promise(async () => {
       const response = await fetch(`${base}${path}`, { redirect: "manual", ...init });
       const text = await response.text();
-      return { status: response.status, headers: response.headers, body: (text === "" ? undefined : JSON.parse(text)) as Record<string, unknown> | undefined };
+      const html = response.headers.get("content-type")?.startsWith("text/html") === true;
+      return { status: response.status, headers: response.headers, text, body: (text === "" || html ? undefined : JSON.parse(text)) as Record<string, unknown> | undefined };
     });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
     call(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers } });
@@ -1902,7 +1903,7 @@ const sessionsAt = (base: string) => {
       const state = to.searchParams.get("state") ?? "";
       const oauth = cookieOf(started.headers, "sc_oauth");
       const elsewhere = yield* call(`/api/github/callback?code=code-${login}&state=${state}`);
-      expect(elsewhere.status).toBe(401);
+      expect(elsewhere).toMatchObject({ status: 401, text: expect.stringContaining("<p>Sign-in was not started from this browser.</p>") });
       const forgedState = yield* call(`/api/github/callback?code=code-${login}&state=guessed`, { headers: { cookie: oauth } });
       expect(forgedState.status).toBe(401);
       const callback = `/api/github/callback?code=code-${login}~${state}&state=${state}`;
@@ -1916,7 +1917,7 @@ const sessionsAt = (base: string) => {
       expect(reloaded.headers.get("location")).toBe("/app/setup");
       expect(reloaded.headers.getSetCookie()).toEqual([]);
       expect((yield* call(callback, { headers: { cookie: `${oauth}; ${session}` } })).headers.get("location")).toBe("/app/setup");
-      expect((yield* call(callback, { headers: { cookie: oauth } })).body).toEqual({ ok: false, error: "GitHub did not sign you in: the code exchange answered bad_verification_code" });
+      expect(yield* call(callback, { headers: { cookie: oauth } })).toMatchObject({ status: 401, text: expect.stringContaining(`<p>GitHub did not sign you in: the code exchange answered bad_verification_code.</p>\n<p><a href="/api/github/login?return=%2Fapp%2Fsetup">Try again</a>`) });
       const replayed = yield* call(`/api/github/callback?code=used&state=${state}`, { headers: { cookie: `${oauth}; ${session}` } });
       expect([replayed.status, replayed.headers.get("location")]).toEqual([302, "/app/setup"]);
       return session;

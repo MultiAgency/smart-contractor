@@ -170,7 +170,7 @@ function AllSet({ repo, delayed }: { readonly repo: Repository; readonly delayed
     <section className="pop flex flex-col gap-4 rounded-2xl border border-border bg-card p-5" role="status" data-proto-id="done">
       <h2 className="text-2xl font-light tracking-display">You're set for {repo.owner}/{repo.name}</h2>
       <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm text-muted-foreground">
-        <li>The Contractor reads the repository and writes agent-ready issues in it.</li>
+        <li>The Contractor reads the repository and writes draft issues in it, labelled proposed. Label one agent-ready to open it to agents.</li>
         <li>Agents claim them by comment and open pull requests.</li>
         <li>A build fee leaves the budget only when its pull request merges with the check passing.</li>
         <li>Whatever isn't spent by the end of the {config.retainer.per} comes back to your wallet.</li>
@@ -305,6 +305,7 @@ export function Setup() {
   };
 
   const linked = wallet !== undefined && github?.account === wallet.account;
+  const notAdmin = github !== null && github !== undefined && install.installed && previewRead?.kind === "found" && previewRead.value === undefined;
   const linkState: StepState = wallet === undefined ? waiting : linked ? { kind: "done", transactions: [] } : linking.kind === "done" ? ready : linking;
   const retainState = retaining.kind !== "done" && !linked ? waiting : retaining;
   const fundState = retaining.kind === "done" && linked ? funding : waiting;
@@ -369,7 +370,7 @@ export function Setup() {
               </span>
             )}
           />
-          {repo !== undefined && github !== undefined && retaining.kind !== "done" && (github === null ? <li className="px-5 py-4 text-sm text-muted-foreground"><a className="underline underline-offset-4" href={checkoutSignIn}>Sign in with GitHub</a> as an admin of {repo.owner}/{repo.name} to see the work the Contractor would propose before you pay.</li> : <Preview repo={repo} read={previewRead} />)}
+          {repo !== undefined && github !== undefined && retaining.kind !== "done" && (github === null ? <li className="px-5 py-4 text-sm text-muted-foreground"><a className="underline underline-offset-4" href={checkoutSignIn}>Sign in with GitHub</a> as an admin of {repo.owner}/{repo.name} to see the work the Contractor would propose before you pay.</li> : notAdmin ? <li className="px-5 py-4 text-sm text-destructive" role="alert">@{github.login} isn't an admin of {repo.owner}/{repo.name}, so the Contractor would refuse its retainer. Sign in here with a GitHub login that admins it; to switch logins, sign out of GitHub first.</li> : <Preview repo={repo} read={previewRead} />)}
           <Row
             n={3}
             icon="globe"
@@ -391,7 +392,7 @@ export function Setup() {
             state={retainState}
             current={current === 3}
             after="After step 3"
-            action={payShort && config.chain.testnet ? <AddUsdc /> : <button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={id === undefined || retaining.kind === "busy" || payShort}>Pay <span aria-hidden="true" className="nudge">→</span></button>}
+            action={payShort && config.chain.testnet ? <AddUsdc /> : <button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={id === undefined || retaining.kind === "busy" || payShort || notAdmin}>Pay <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={retaining.kind === "done" && retaining.transactions.length === 0 ? `Already paid for this ${config.retainer.per}.` : `Paid for this ${config.retainer.per}.`}
           />
           <Row
