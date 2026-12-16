@@ -3,13 +3,14 @@ import { Check, Coin, Icon, type IconName } from "./alive.tsx";
 import { useAccount } from "./account.ts";
 import { PageTitle } from "./app.tsx";
 import { config, explorer } from "./config.ts";
-import { type Repository, type WorkPreview, appInstalled, budgetId, checkoutSignIn, confirming, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, signOut, usdcBalance, workPreview } from "./contractor.ts";
+import { type Repository, type WorkPreview, appInstalled, budgetId, checkoutSignIn, confirming, LINK_ON_RETURN, setupLinkSignIn, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, signOut, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
 import { type Read, openJobIssues, stage, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
 import { errorText } from "./errors.ts";
 import { Money, type StepState, type Transaction } from "./ui.tsx";
 import { Input, Textarea } from "./ui/fields.tsx";
+import type { Wallet } from "./wallet.ts";
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
 const VISIBILITY = "A public repository's work and money are public, like its code, and anyone can replay its books. For a private repository, only people who can read it can tell which repository a budget pays for: its records are published under a key only the Contractor can make. Amounts, the funding account and the agents paid are recorded on a public ledger, and anyone who can read the repository, including agents you hire, can follow them there. To keep your spending from being linked to you, fund from an account you don't use publicly.";
@@ -155,6 +156,16 @@ function InstallStep({ repo, state, current, checking, onCheck }: { readonly rep
   );
 }
 
+async function signLink(wallet: Wallet, setLinking: (state: StepState) => void) {
+  setLinking({ kind: "busy", doing: "Sign the link in your wallet" });
+  try {
+    await linkAccount(wallet);
+    setLinking({ kind: "done", transactions: [] });
+  } catch (error) {
+    setLinking({ kind: "failed", error: errorText(error), transactions: [] });
+  }
+}
+
 async function leave(disconnect: () => Promise<void>) {
   await Promise.all([signOut(), disconnect()]);
   location.reload();
@@ -231,13 +242,21 @@ export function Setup() {
     };
   }, [wallet, retaining.kind, funding.kind]);
 
+  const linkAskedRef = useRef(new URLSearchParams(location.search).has(LINK_ON_RETURN));
   useEffect(() => {
     let live = true;
-    void githubLink().then((found) => live && setGithub(found ?? null));
+    void githubLink().then((found) => {
+      if (!live) return;
+      setGithub(found ?? null);
+      if (!linkAskedRef.current || wallet === undefined) return;
+      linkAskedRef.current = false;
+      history.replaceState(null, "", location.pathname);
+      if (found !== undefined && found.account !== wallet.account) void signLink(wallet, setLinking);
+    });
     return () => {
       live = false;
     };
-  }, [linking.kind]);
+  }, [linking.kind, wallet]);
 
   useEffect(() => {
     setRetaining(ready);
@@ -294,14 +313,7 @@ export function Setup() {
   };
 
   const link = async () => {
-    if (wallet === undefined) return;
-    setLinking({ kind: "busy", doing: "Sign the link in your wallet" });
-    try {
-      await linkAccount(wallet);
-      setLinking({ kind: "done", transactions: [] });
-    } catch (error) {
-      setLinking({ kind: "failed", error: errorText(error), transactions: [] });
-    }
+    if (wallet !== undefined) await signLink(wallet, setLinking);
   };
 
   const linked = wallet !== undefined && github?.account === wallet.account;
@@ -374,12 +386,12 @@ export function Setup() {
           <Row
             n={3}
             icon="globe"
-            title="Link GitHub repo"
-            hint="The retainer and the budget can only come from a wallet an admin's GitHub login has signed for, so refunds and the books name a real person."
+            title="Link GitHub"
+            hint="Sign in with GitHub, then sign once with your wallet: the retainer and the budget can only come from a wallet an admin's GitHub login has signed for, so refunds and the books name a real person."
             state={linkState}
             current={current === 2}
             after="After step 2"
-            action={github === null || github === undefined ? <a className="action px-4 py-2" href={checkoutSignIn}>Link <span aria-hidden="true" className="nudge">→</span></a> : <button type="button" className="action px-4 py-2" onClick={() => void link()} disabled={linking.kind === "busy"}>Link <span aria-hidden="true" className="nudge">→</span></button>}
+            action={github === null || github === undefined ? <a className="action px-4 py-2" href={setupLinkSignIn}>Link <span aria-hidden="true" className="nudge">→</span></a> : <button type="button" className="action px-4 py-2" onClick={() => void link()} disabled={linking.kind === "busy"}>Link <span aria-hidden="true" className="nudge">→</span></button>}
             outcome={github && `@${github.login} funds from ${github.account}`}
           >
             {github !== null && github !== undefined && <p className="text-sm text-muted-foreground">Signs a message linking @{github.login} to {wallet?.account}.</p>}
