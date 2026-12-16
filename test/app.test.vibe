@@ -9,7 +9,7 @@ import { checkPassed, issuesMerged } from "../src/github/merges.vibe"
 import { GitHubFromApp, type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
 import { ciScripts, found, isPosted, postedJobs, postedLinks, verifyCommand } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited, slugOf, tokenAccount } from "../src/github/github.vibe"
-import { Model, Unreached, receiptLink } from "../src/github/write.vibe"
+import { Model, Unreached, receiptLink, verifyLine } from "../src/github/write.vibe"
 import { ModelFromEnv, NoModel } from "../src/github/model-node.vibe"
 import { inRankOrder, writeOnItsOwn } from "../src/github/unattended.vibe"
 import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
@@ -642,6 +642,10 @@ it.effect("Write an issue: a verify script is a package script or a script file 
   }
   const listed = ciScripts(snapshot)
   try Effect.try(() => assert.deepStrictEqual([listed, listed.map((script) => verifyCommand("pnpm", script))], [["test", "sh check.sh", "./scripts/lint.sh"], ["pnpm test", "sh check.sh", "./scripts/lint.sh"]]))
+  try Effect.try(() => assert.deepStrictEqual(
+    ["with a test that loads an empty config", "passes; the run shows v7", "Passes: the run shows v7", " passes; passes; the run shows v7"].map((how) => verifyLine("sh check.sh", how)),
+    ["**Verify:** `sh check.sh` passes; with a test that loads an empty config", ...Array(3).fill("**Verify:** `sh check.sh` passes; the run shows v7")],
+  ))
 })
 
 // spec/work/index.md, "Work already posted is never found again"
