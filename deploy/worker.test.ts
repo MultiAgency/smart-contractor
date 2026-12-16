@@ -1990,6 +1990,8 @@ const mergePullOnGitHub = (
 const writtenIssueOpened = (repository: string, pull: number) => {
   gitHubReads.set(`/repos/${repository}/pulls/${pull}/files?per_page=100`, [{ filename: "README.md", status: "modified" }, { filename: "issues/materials.md", status: "added" }]);
   gitHubReads.set(`/repos/${repository}/labels/proposed`, { name: "proposed" });
+  gitHubReads.set(`/repos/${repository}/labels/agent-ready`, { name: "agent-ready" });
+  gitHubReads.set(`/repos/${repository}/labels/requested`, { name: "requested" });
   gitHubReads.set(`/repos/${repository}/contents/issues/materials.md?ref=${String(pull).repeat(40)}`, "# List three materials\n\nAdd `notes/materials.txt` naming three materials.\n");
   return Effect.sync(() => gitHubOpened.filter(({ path }) => path === `/repos/${repository}/issues`).map(({ title, body, labels }) => ({ title, body, labels }))).pipe(
     Effect.filterOrFail((opened) => opened.length > 0, () => new Error("the written issue is not opened yet")),
