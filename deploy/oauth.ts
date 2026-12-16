@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { bearer } from "../src/sign-in.auth.vibe";
 import { type GitHubEnv, type GitHubUser, sessionCookie, sessionUser, signInConfigured } from "./github.ts";
 import { answer } from "./mcp.ts";
+import { escape, page } from "./page.ts";
 
 export interface OAuthEnv extends GitHubEnv {
   readonly OAUTH_KV: KVNamespace;
@@ -51,11 +52,6 @@ export const oauth = (request: Request, env: OAuthEnv, ctx: ExecutionContext): P
 
 export const mcp = (request: Request, env: OAuthEnv, ctx: ExecutionContext, serve: (request: Request) => Promise<Response>): Promise<Response> =>
   resourceServer(new URL(request.url).origin, serve).fetch(request, env, ctx);
-
-const escape = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-
-const page = (title: string, body: string) =>
-  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><body style="font-family:system-ui;max-width:34rem;margin:3rem auto;padding:0 1rem;line-height:1.5">${body}</body>`;
 
 const consentPage = (details: ConsentDescription, handle: string, user: GitHubUser) =>
   page(

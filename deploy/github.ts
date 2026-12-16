@@ -1,6 +1,7 @@
 import { type MergeEvidence, parseEvidence } from "../src/chain/calls.ts";
 import { type Issue, issueOf } from "../src/github/issues.ts";
 import { appJwt } from "../src/github/app-jwt.ts";
+import { escape, page } from "./page.ts";
 
 export interface GitHubEnv {
   readonly GITHUB_APP_ID: string;
@@ -399,7 +400,15 @@ export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): 
   const code = url.searchParams.get("code");
   const refused = async (error: string) =>
     (await sessionUser(env, request)) === undefined
-      ? new Response(JSON.stringify({ ok: false, error }), { status: 401, headers: { "content-type": "application/json" } })
+      ? new Response(
+          page(
+            "Not signed in",
+            `<h1>You are not signed in</h1>
+<p>${escape(`${error.charAt(0).toUpperCase()}${error.slice(1)}`)}.</p>
+<p><a href="/api/github/login?return=${encodeURIComponent(returnPath(decoded(back)))}">Try again</a> · <a href="/">Home</a></p>`,
+          ),
+          { status: 401, headers: { "content-type": "text/html; charset=utf-8" } },
+        )
       : new Response(null, { status: 302, headers: { location: returnPath(decoded(back)) } });
   if (!state || !code || !sameText(state, url.searchParams.get("state") ?? "")) return refused("sign-in was not started from this browser");
   const exchange = () =>
