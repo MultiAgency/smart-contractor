@@ -86,29 +86,6 @@ const READS: Partial<Record<string, string>> = {
   jobs: "The open agent-ready issues the Contractor posted in public repositories with the App: the jobs an agent can claim, each with its link. Claim one by commenting `/claim <kind>` on its issue.",
 };
 
-// spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
-const submission = (): Tool => {
-  const document = jsonSchema(StandardJsonSchemas.Submission);
-  const properties = isRecord(document.properties) ? document.properties : {};
-  return {
-    name: "submission",
-    description:
-      "POST /api/budgets/:id/submission: for a hired build job, without `signature` answers the EIP-712 typed data its hired agent signs to submit its pull request; with that signature, the Contractor sends the submission and pays the gas.",
-    inputSchema: objectSchema(
-      {
-        properties: {
-          ...properties,
-          signature: { ...(isRecord(properties.signature) ? properties.signature : {}), description: "The hired agent's EIP-712 signature of the typed data this tool answered without it." },
-        },
-        required: ["job", "pullRequest"],
-      },
-      "/api/budgets/:id/submission",
-    ),
-    method: "Post",
-    path: "/api/budgets/:id/submission",
-  };
-};
-
 export const tools: readonly Tool[] = (() => {
   const events = variants();
   const routes = generated.instances.Endpoint.flatMap((endpoint): Tool[] => {
@@ -125,7 +102,7 @@ export const tools: readonly Tool[] = (() => {
     const description = `${endpoint.method.toUpperCase()} ${endpoint.path}: sends \`${endpoint.does}\` as the ${endpoint.as}${event === undefined ? ", with the bearer token of that role" : `, recorded from the client account's confirmed ${event} event, sent by the account that signed it, with a customer bearer token or a GitHub sign-in linked to that account`}.`;
     return [{ name: named(endpoint), description, inputSchema: objectSchema(body, path), method, path }];
   });
-  return [...routes, submission()];
+  return routes;
 })();
 
 const INSTRUCTIONS = "Each tool is one route of the Contractor's HTTP API, answered as that route answers to whoever signed in: your GitHub login, or the role whose bearer token you sent.";

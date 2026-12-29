@@ -1,8 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimDeadline, claimFee, claimable, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
-import { delayedNow, linkAfter } from "../gen/work.ts";
+import { type Budget, type Column, type JobKind, type JobPost, accountHires, boarded, budgetShown, claimDeadline, claimFee, claimable, jobLinksShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
+import { delayedNow, linkAfter, mergeHeld } from "../gen/work.ts";
 import { accountShown, instances as accountRoutes } from "../gen/balance__account.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
@@ -12,7 +12,7 @@ import type { Sent } from "../src/ledger.ts";
 import type { Rejected } from "../gen/index.effect.vibe";
 import { Budgets, type Kept, type Logs, budgetsIn, type NotTheCaller, reason } from "../src/app.vibe";
 import { type ClientAccounts, type AccountCall, type ClientAccountConfig, type AccountWriter, type CallOutcome, type Funding, type SignedCall, type Stopping, chainClientAccounts, chainAccountWriter } from "../src/chain/client-account.vibe";
-import { type AccountAt, FUNDED, TRANSFER, clientAccountsIn, fundingOf, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, SUBMIT_GAS, submissionSigner, submitTyped, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, FUND_GAS, VALID_FROM_SECONDS, type FundingAuthorization, fundData, fundingSigner, fundingTyped, parseEvidence, refundUncommittedData, settleData, submitData, weekEnd } from "../src/chain/calls.ts";
+import { type AccountAt, FUNDED, TRANSFER, clientAccountsIn, fundingOf, addressTopic, COMMIT_GAS, COMPLETE_GAS, type ContractCall, ACCOUNT_ACTIVE, EXPIRY_MARGIN_MS, KERNEL, type MergeEvidence, REFUND_GAS, SETTLE_GAS, commitData, completable, completeData, dueRefunds, evidenceOf, isAddress, allowanceData, FUND_GAS, VALID_FROM_SECONDS, type FundingAuthorization, fundData, fundingSigner, fundingTyped, parseEvidence, refundUncommittedData, settleData, weekEnd } from "../src/chain/calls.ts";
 import { present } from "../src/present.ts";
 import { CHAINS } from "../src/chain/chains.ts";
 import guide from "../web/llms.txt?raw";
@@ -312,6 +312,13 @@ const revertAlert = (key: string, job: number, step: AccountStep, transaction: s
   body: `The client account reverted the ${step} call${job > 0 ? ` for job ${job}` : ""} of budget \`${key}\`, transaction \`${transaction}\`. It is tried anew the next UTC day. Look the transaction up on the chain's explorer: the day's hire cap, the job's expiry, or a Contractor address replaced on the client account can each refuse it.`,
 });
 
+const heldTitle = (key: string, job: number): string => `Job ${job} of budget ${key} was merged from a pull request its hired login did not open`;
+
+const heldAlert = (key: string, job: number, expires: number): Alert => ({
+  title: heldTitle(key, job),
+  body: `The customer merged a pull request for job ${job} of budget \`${key}\` that somebody other than the GitHub login hired for it opened, so its fee is held. The Worker's logs name the budget and the pull request under \`merge\`. Settle with the customer whether to pay the hired agent. To pay, send the merge as the Contractor to \`POST /api/budgets/:id/merged\`: the check is then read and the fee paid as for any merge. Otherwise do nothing: the job expires at ${new Date(expires).toISOString()} and pays nobody.`,
+});
+
 const operatorAlert = (operator: string, balance: bigint, costliest: bigint): Alert => ({
   title: `The operator ${operator} is low on gas`,
   body: `The operator \`${operator}\` holds ${balance} wei of the chain's coin, which pays for fewer than 50 of its costliest calls at ${costliest} wei each. It pays the gas of every transaction the Worker sends: payouts, client account calls and books writes stop once it runs out. Send it the chain's coin.`,
@@ -357,7 +364,7 @@ const owedBuild = (budget: Budget, who: string): number[] =>
 
 const UNITS_PER_CENT = 10_000n;
 
-const ACCOUNT_STEPS = ["fund", "commit", "submit", "release", "settle", "refund"] as const;
+const ACCOUNT_STEPS = ["fund", "commit", "release", "settle", "refund"] as const;
 const FUNDING_JOB = 0;
 type AccountStep = (typeof ACCOUNT_STEPS)[number];
 
@@ -400,7 +407,8 @@ const BUDGET_TABLES = [
   "CREATE TABLE IF NOT EXISTS refused_fundings (seq INTEGER PRIMARY KEY AUTOINCREMENT, funder TEXT NOT NULL, account TEXT NOT NULL, period_end INTEGER NOT NULL, UNIQUE (funder, account))",
   "CREATE TABLE IF NOT EXISTS escrow_calls (job INTEGER NOT NULL, step TEXT NOT NULL, signed TEXT NOT NULL, done INTEGER NOT NULL, settled_ms INTEGER, PRIMARY KEY (job, step))",
   "CREATE TABLE IF NOT EXISTS merges (job INTEGER PRIMARY KEY, evidence TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS submissions (job INTEGER PRIMARY KEY, deliverable TEXT NOT NULL, signature TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS claimants (job INTEGER PRIMARY KEY, user INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS held_merges (job INTEGER PRIMARY KEY, merge TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS signed_funding (id INTEGER PRIMARY KEY CHECK (id = 0), funding TEXT NOT NULL, signature TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS budget_key (id INTEGER PRIMARY KEY CHECK (id = 0), key TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS key_filed (id INTEGER PRIMARY KEY CHECK (id = 0))",
@@ -522,17 +530,26 @@ class BudgetStore implements Logs, Outbox {
     return this.storage.sql.exec("SELECT 1 FROM escrow_calls WHERE done = ? LIMIT 1", ACCOUNT_CALL_STATES.indexOf("reverted")).toArray().length > 0;
   }
 
-  signedSubmission(job: number): { readonly deliverable: string; readonly signature: string } | undefined {
-    const [row] = this.storage.sql.exec<{ deliverable: string; signature: string }>("SELECT deliverable, signature FROM submissions WHERE job = ?", job).toArray();
-    return row;
+  claimant(job: number): number | undefined {
+    const [row] = this.storage.sql.exec<{ user: number }>("SELECT user FROM claimants WHERE job = ?", job).toArray();
+    return row?.user;
   }
 
-  dropSubmission(job: number): void {
-    this.storage.sql.exec("DELETE FROM submissions WHERE job = ?", job);
+  claimedBy(job: number, user: number): void {
+    this.storage.sql.exec("INSERT INTO claimants (job, user) VALUES (?, ?) ON CONFLICT (job) DO NOTHING", job, user);
   }
 
-  signSubmission(job: number, deliverable: string, signature: string): void {
-    this.storage.sql.exec("INSERT INTO submissions (job, deliverable, signature) VALUES (?, ?, ?) ON CONFLICT (job) DO UPDATE SET deliverable = excluded.deliverable, signature = excluded.signature", job, deliverable, signature);
+  heldMerge(job: number): Merge | undefined {
+    const [row] = this.storage.sql.exec<{ merge: string }>("SELECT merge FROM held_merges WHERE job = ?", job).toArray();
+    return row === undefined ? undefined : (JSON.parse(row.merge) as Merge);
+  }
+
+  holdMerge(merge: Merge): void {
+    this.storage.sql.exec("INSERT INTO held_merges (job, merge) VALUES (?, ?) ON CONFLICT (job) DO NOTHING", merge.job, JSON.stringify(merge));
+  }
+
+  dropHeldMerge(job: number): void {
+    this.storage.sql.exec("DELETE FROM held_merges WHERE job = ?", job);
   }
 
   signedFunding(): { readonly funding: FundingAuthorization; readonly signature: string } | undefined {
@@ -841,9 +858,6 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       for (const job of this.toCommit(budget)) {
         if ((await this.commitInAccount(writer, budget, job)) === false) unpaid += 1;
       }
-      for (const job of this.toSubmit(budget)) {
-        if ((await this.submitInKernel(writer, job)) === false) unpaid += 1;
-      }
       for (const job of this.toRelease(budget, operator)) {
         if ((await this.releaseFromAccount(writer, operator, job)) === false) unpaid += 1;
       }
@@ -968,10 +982,6 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private toCommit(budget: Budget): number[] {
     if (this.store.accountPeriodEnd() === undefined) return [];
     return buildJobs(budget).filter((job) => this.accountDue(job, "commit"));
-  }
-
-  private toSubmit(budget: Budget): number[] {
-    return buildJobs(budget).filter((job) => jobAt(budget, job).status === "Committed" && this.store.accountCall(job, "commit")?.state === "done" && this.store.signedSubmission(job) !== undefined && this.accountDue(job, "submit"));
   }
 
   private toRelease(budget: Budget, operator: string): number[] {
@@ -1147,32 +1157,6 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return committed === "parked" ? committed : committed !== undefined;
   }
 
-  private async submitInKernel(writer: AccountWriter, job: number): Promise<boolean | "parked"> {
-    let already = false;
-    const submitted = await this.callAccount(writer, job, "submit", async () => {
-      const signed = this.store.signedSubmission(job);
-      const at = this.account();
-      const jobId = await this.accountJob(job);
-      if (signed === undefined || at === undefined || jobId === undefined || this.reader === undefined) return undefined;
-      const kernel = await Effect.runPromiseExit(this.reader.kernelJob(at, jobId));
-      if (Exit.isFailure(kernel)) {
-        this.trouble("account", { account: at.address, job, step: "status", failure: kernel.cause });
-        return undefined;
-      }
-      if (kernel.value.status !== KERNEL.funded) {
-        already = true;
-        return undefined;
-      }
-      return { label: `Smart Contractor submit job ${job}`, to: at.commerce, data: submitData(jobId, signed.deliverable, signed.signature), gas: SUBMIT_GAS };
-    });
-    if (already) {
-      this.store.dropSubmission(job);
-      return true;
-    }
-    if (submitted === "parked") await this.refused(job, "submit");
-    return submitted === "parked" ? submitted : submitted !== undefined;
-  }
-
   private async releaseFromAccount(writer: AccountWriter, operator: string, job: number): Promise<boolean | "parked"> {
     const released = await this.callAccount(writer, job, "release", async () => {
       const merge = this.store.merge(job);
@@ -1190,8 +1174,12 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
         this.trouble("account", { account: at.address, job, step: "status", failure: kernel.cause });
         return undefined;
       }
-      if (kernel.value.status !== KERNEL.submitted) return undefined;
-      return { label: `Smart Contractor release job ${job}`, to: at.address, data: completeData(customer, await this.key(), job, await evidenceOf(merge)), gas: COMPLETE_GAS };
+      if (kernel.value.status !== KERNEL.funded && kernel.value.status !== KERNEL.submitted) {
+        this.trouble("account", { account: at.address, job, step: "release", status: kernel.value.status, failure: "the ERC-8183 job is neither funded nor submitted, so it cannot be completed" });
+        return undefined;
+      }
+      const data = completeData(customer, await this.key(), job, await evidenceOf(merge));
+      return { label: `Smart Contractor release job ${job}`, to: at.address, data, gas: COMPLETE_GAS };
     });
     if (released === "parked") {
       await this.refused(job, "release");
@@ -1236,27 +1224,6 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       return undefined;
     }
     return found.value === 0n ? undefined : found.value;
-  }
-
-  // spec/index.md, "Story: Pay what is owed"
-  async submission(job: number, pullRequest: string, signature?: string): Promise<{ readonly jobId: string; readonly chain: string; readonly sign: ReturnType<typeof submitTyped>; readonly call: AccountCall } | { readonly relayed: true } | { readonly error: string }> {
-    const jobId = await this.accountJob(job);
-    const at = this.account();
-    const chainId = Number(/^eip155:(\d+)$/.exec(this.env.CHAIN)?.[1]);
-    if (jobId === undefined || at === undefined) return { error: `job ${job} has no ERC-8183 job in the client account yet` };
-    const deliverable = await keyedHash(await this.key(), pullRequest);
-    const sign = submitTyped(chainId, at.commerce, jobId, deliverable);
-    if (signature === undefined) return { jobId: String(jobId), chain: this.env.CHAIN, sign, call: { label: `Submit job ${job}`, to: at.commerce, data: submitData(jobId, deliverable), gas: SUBMIT_GAS } };
-    return this.gated(async () => {
-      const { status, agent } = jobAt(await this.settle(), job);
-      if (status !== "Committed") return { error: `job ${job} is not a hired job awaiting its fee` };
-      if (submissionSigner(sign, signature) !== agent.toLowerCase()) return { error: `the signature is not job ${job}'s hired agent's, over this job and pull request` };
-      const taken = await rpc(this.env.CHAIN_RPC).call(at.commerce, submitData(jobId, deliverable, signature)).then(() => true, () => false);
-      if (!taken) return { error: `the ERC-8183 job ${jobId} does not take this signed submission now: send the call yourself` };
-      this.store.signSubmission(job, deliverable, signature);
-      this.payouts.succeeded();
-      return { relayed: true } as const;
-    });
   }
 
   private write(): Promise<void> {
@@ -1348,7 +1315,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   private payAt(budget: Budget): number | undefined {
     if (this.operator === undefined) return undefined;
     const own = this.payer !== undefined && owed(budget, this.operator).length > 0;
-    const build = this.writer !== undefined && (this.toFund(budget) || this.toCommit(budget).length > 0 || this.toSubmit(budget).length > 0 || this.toRelease(budget, this.operator).length > 0 || this.toSettle(budget).length > 0 || this.toRefund(budget));
+    const build = this.writer !== undefined && (this.toFund(budget) || this.toCommit(budget).length > 0 || this.toRelease(budget, this.operator).length > 0 || this.toSettle(budget).length > 0 || this.toRefund(budget));
     const tomorrow = this.writer !== undefined && this.parked(budget) ? (Math.floor(Date.now() / DAY_MS) + 1) * DAY_MS : undefined;
     const expiry = this.writer === undefined ? undefined : this.nextExpiry(budget);
     const retry = own || build ? this.payouts.next() : undefined;
@@ -1485,7 +1452,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       if (available.length === 0 || (await this.inactiveInAccount())) return [];
       return available.flatMap(({ job, kind: asked }) => {
         const kind = claimedKind(budget, asked);
-        if (this.periodOver(kind)) return [];
+        if (this.unhirable(kind) !== undefined) return [];
         return [{ job, offer: { kind, fee: claimFee(kind), due: this.due(budget, claimDeadline(budget, kind)) } }];
       });
     });
@@ -1597,8 +1564,25 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   // spec/index.md, "Only the budget's customer merges a hired job's pull request, by the job's deadline"; spec/work/index.md, "A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch"
-  async merge(job: number, account: string): Promise<boolean> {
-    return this.take(Budgets.use((budgets) => budgets.send(OWN, { type: "merge", job, who: account }, merger(account))));
+  async merge(job: number, account: string, held?: Merge): Promise<boolean> {
+    return this.gated(async () => {
+      const taken = await this.taking(Budgets.use((budgets) => budgets.send(OWN, { type: "merge", job, who: account }, merger(account))));
+      if (taken && held !== undefined) this.store.holdMerge(held);
+      return taken;
+    });
+  }
+
+  // spec/work/index.md, "A merge pays on its own only when the login hired for the job opened the pull request; any other waits for MultiAgency"
+  async claimant(job: number): Promise<number | undefined> {
+    return this.store.claimant(job);
+  }
+
+  async heldMerge(job: number): Promise<Merge | undefined> {
+    return this.store.heldMerge(job);
+  }
+
+  async unheld(job: number): Promise<void> {
+    this.store.dropHeldMerge(job);
   }
 
   async expiresAt(job: number): Promise<number | undefined> {
@@ -1654,16 +1638,20 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return this.hire(id, relayer(app), hire);
   }
 
-  private periodOver(kind: JobKind): boolean {
-    const accountEnd = this.store.accountPeriodEnd();
-    return kind === "Build" && accountEnd !== undefined && Date.now() / 1000 >= accountEnd;
+  // spec/index.md, "A build job is hired only from a budget held in the current client account, before its period ends there"
+  private unhirable(kind: JobKind): string | undefined {
+    const [held, end] = [this.store.accountContract(), this.store.accountPeriodEnd()];
+    const current = held === undefined || held === this.env.CLIENT_ACCOUNT_ADDRESS?.toLowerCase();
+    const over = end !== undefined && Date.now() / 1000 >= end;
+    if (accountHires(kind, current, over)) return undefined;
+    return current ? "the client account's period for this budget has ended, so it cannot hire a build job now" : "this budget is held in an earlier client account, so it cannot hire a build job: what is not spent goes back to its customer";
   }
 
   private due(budget: Budget, deadline: number): string {
     return new Date((this.store.origin(budget.now) ?? Date.now()) + (deadline + 1) * this.dayMs).toISOString();
   }
 
-  private async hire(id: string, caller: Caller<"Contractor">, { job, asked, agent }: Hire): Promise<Answer> {
+  private async hire(id: string, caller: Caller<"Contractor">, { job, asked, agent, claimant }: Hire): Promise<Answer> {
     if (await this.inactiveInAccount()) return this.notHiring(id);
     return this.gated(async () => {
       const budget = await this.settle();
@@ -1674,11 +1662,11 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
         return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
       }
       const { kind, fee, deadline } = terms;
-      if (this.periodOver(kind)) {
-        return { status: 409, body: { ok: false, error: `the client account's period for budget ${id} has ended, so it cannot hire a build job now`, ...(await this.snapshot(id)) }, headers: {} };
-      }
+      const refusal = this.unhirable(kind);
+      if (refusal !== undefined) return { status: 409, body: { ok: false, error: refusal, ...(await this.snapshot(id)) }, headers: {} };
       const outcome = await this.step(`/api/budgets/${id}/commit`, Effect.succeed({ job, kind, fee, agent, deadline }), caller);
       if (outcome.status !== 200) return { status: outcome.status, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
+      this.store.claimedBy(job, claimant);
       const due = this.due(budget, deadline);
       return { status: 200, body: { ok: true, hired: { job, kind, fee, deadline, due, agent }, ...(await this.snapshot(id)) }, headers: {} };
     });
@@ -1993,6 +1981,26 @@ const checkCommit = async (env: SmartContractorEnv, { installation, repository, 
   return readPasses(env, { installation, slug: repository.fullName, sha }, await merges.awaiting(repository.id, sha), (budget, job) => merges.settled(budget, job));
 };
 
+// spec/work/index.md, "A merge pays on its own only when the login hired for the job opened the pull request; any other waits for MultiAgency"
+const tellHeld = async (env: SmartContractorEnv, { budget, job, installation, slug, expires }: Merge, pull: Closed): Promise<void> => {
+  const alert = heldAlert(await env.BUDGETS.getByName(budget).key(), job, expires);
+  logError("merge", { budget, job, pullRequest: pull.evidence?.pullRequest, author: pull.author, failure: "the login hired for the job did not open the pull request" });
+  await env.ALERTS.getByName("alerts").tellUntilTold(alert).catch((error: unknown) => logError("alert", { alert: alert.title, failure: error }));
+  const comment = `Job ${job} is not paid yet: the GitHub account hired for it did not open this pull request. MultiAgency will settle with the customer whether to pay the hired agent. If that is not settled by ${new Date(expires).toISOString()}, the job expires and pays nobody.`;
+  await readGitHub(env, installation, Effect.flatMap(repositorySlug(slug), (repository) => commentOn(repository, pull.number, comment)));
+};
+
+const payHeld = async (env: SmartContractorEnv, id: string, job: number): Promise<void> => {
+  const budget = env.BUDGETS.getByName(id);
+  const held = await budget.heldMerge(job);
+  if (held === undefined) return;
+  const merges = env.MERGES.getByName("merges");
+  await merges.merged(held);
+  await merges.took(held);
+  await budget.unheld(job);
+  await env.ALERTS.getByName("alerts").cleared(heldTitle(await budget.key(), job));
+};
+
 // spec/index.md, "Story: Pay what is owed"
 const closedPull = async (env: SmartContractorEnv, pull: Closed): Promise<Handled> => {
   if (!pull.merged || pull.mergedBy === undefined || pull.evidence === undefined) return { status: 202, body: { ok: true, ignored: "pull_request.closed without a merge" } };
@@ -2008,14 +2016,16 @@ const closedPull = async (env: SmartContractorEnv, pull: Closed): Promise<Handle
     const taken = env.BUDGETS.getByName(budget);
     const expires = (await taken.expiresAt(job)) ?? Date.now();
     const merge = { budget, job, installation: pull.installation, repository: pull.repository.id, slug: pull.repository.fullName, sha: pull.head, base: pull.base, expires };
-    const waiting = await merges.merged(merge);
-    if (!(await taken.merge(job, account))) {
+    const held = mergeHeld((await taken.claimant(job)) ?? 0, pull.author ?? 0);
+    const waiting = !held && (await merges.merged(merge));
+    if (!(await taken.merge(job, account, held ? merge : undefined))) {
       if (waiting) await merges.settled(budget, job);
       continue;
     }
-    await merges.took(merge);
     await taken.mergedAs(job, pull.evidence);
     merged.push({ budget, job });
+    if (held) await tellHeld(env, merge, pull);
+    else await merges.took(merge);
   }
   if (merged.length === 0) return { status: 200, body: { ok: true, merged, passed: [] } };
   const passed = await checkCommit(env, { installation: pull.installation, repository: pull.repository, sha: pull.head });
@@ -2162,6 +2172,7 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS alerts (title TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL, reverted INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0)",
     );
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS untold (title TEXT PRIMARY KEY, body TEXT NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS revenue (chain TEXT PRIMARY KEY, scanned INTEGER NOT NULL)");
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS strays (chain TEXT NOT NULL, transaction_id TEXT NOT NULL, payer TEXT NOT NULL, value TEXT NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (chain, transaction_id, payer))",
@@ -2188,6 +2199,19 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
 
   async cleared(title: string): Promise<void> {
     this.ctx.storage.sql.exec("DELETE FROM alerts WHERE title = ?", title);
+    this.ctx.storage.sql.exec("DELETE FROM untold WHERE title = ?", title);
+  }
+
+  // spec/work/index.md, "A merge pays on its own only when the login hired for the job opened the pull request; any other waits for MultiAgency"
+  async tellUntilTold(alert: Alert): Promise<void> {
+    this.ctx.storage.sql.exec("INSERT INTO untold (title, body) VALUES (?, ?) ON CONFLICT (title) DO UPDATE SET body = excluded.body", alert.title, alert.body);
+    await this.retell();
+  }
+
+  async retell(): Promise<void> {
+    for (const alert of this.ctx.storage.sql.exec<{ title: string; body: string }>("SELECT title, body FROM untold ORDER BY title").toArray()) {
+      if (await this.told(alert)) this.ctx.storage.sql.exec("DELETE FROM untold WHERE title = ?", alert.title);
+    }
   }
 
   // spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared"
@@ -2333,10 +2357,9 @@ const refused = async (env: SmartContractorEnv, from: Claimant, status: number, 
   return { status, body: { ...body, recorded: false, reply: `@${from.login}: ${reason}.` }, answered: { from, reason } };
 };
 
-const hiredReply = (origin: string, claim: Claim, id: string, { job, kind, fee, due, agent }: { job: number; kind: JobKind; fee: number; due: string; agent: string }): string => {
-  const submit = kind === "Build" ? ` Once it is open, POST ${origin}/api/budgets/${id}/submission with {"job": ${job}, "pullRequest": "<its link>"} for what ${agent} signs to submit it to its ERC-8183 job; post the signature back and the Contractor sends it and pays the gas.` : "";
+const hiredReply = (claim: Claim, id: string, { job, kind, fee, due, agent }: { job: number; kind: JobKind; fee: number; due: string; agent: string }): string => {
   const written = kind === "Write" ? " The pull request adds the issue you write as issues/<short-name>.md: its title on the first line, then the work, what done means and how to verify it." : "";
-  return `@${claim.login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. Open a pull request whose description says "Closes #${claim.issue}".${written} The fee is paid to ${agent} once the customer merges it after a passing check.${submit}`;
+  return `@${claim.login} is hired for ${kind.toLowerCase()} job ${job} of budget ${id}: ${usdc(fee)} USDC, merged by ${due}. Open a pull request from this GitHub account whose description says "Closes #${claim.issue}".${written} The fee is paid to ${agent} once the customer merges it after a passing check.`;
 };
 
 type BoardsEnv = GitHubReader & { readonly DAY_LENGTH_MS: string };
@@ -2473,11 +2496,11 @@ const hireClaimant = async (
     const statement = statementText(found.login, "<your address>");
     return refused(env, found, 409, { ok: false, error: "the login is linked to no account" }, `no account is linked to your login: sign "${statement}" with your account's key (personal_sign) and comment /claim ${found.asked.toLowerCase()} <your address> <signature>, or link one at ${origin}/link`);
   }
-  const { status, body } = await claim(env.BUDGETS.getByName(post.budget), post.budget, { job: post.job, asked: found.asked, agent });
+  const { status, body } = await claim(env.BUDGETS.getByName(post.budget), post.budget, { job: post.job, asked: found.asked, agent, claimant: Number(found.user) });
   if (!isRecord(body)) return { status, body };
   const reason = (error: string) => (agent === before ? error : `your login is now linked to ${agent}, but ${error}`);
   if (status !== 200 || !isRecord(body.hired)) return typeof body.error === "string" ? refused(env, found, status, body, reason(body.error)) : { status, body };
-  return { status, body: { ...body, reply: hiredReply(origin, found, post.budget, body.hired as { job: number; kind: JobKind; fee: number; due: string; agent: string }) } };
+  return { status, body: { ...body, reply: hiredReply(found, post.budget, body.hired as { job: number; kind: JobKind; fee: number; due: string; agent: string }) } };
 };
 
 // spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
@@ -2715,6 +2738,7 @@ interface Hire {
   readonly job: number;
   readonly asked: JobKind;
   readonly agent: string;
+  readonly claimant: number;
 }
 
 const usdc = (cents: number): string => (cents / 100).toFixed(2);
@@ -2837,10 +2861,8 @@ const fundingBody = (read: BodyRead) => {
 };
 
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
-const SUBMISSION_BODY = 'send { "job": <job number>, "pullRequest": "https://github.com/<owner>/<repo>/pull/<n>" }, with "signature": the hired agent\'s EIP-712 signature of what it answers to sign, for the Contractor to send it';
-
 const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv): Promise<Response | undefined> => {
-  const match = /^\/api\/budgets\/([^/]+)\/(funding|merged|submission|refunds)$/.exec(url.pathname);
+  const match = /^\/api\/budgets\/([^/]+)\/(funding|merged|refunds)$/.exec(url.pathname);
   if (match === null || request.method !== (match[2] === "refunds" ? "GET" : "POST")) return undefined;
   const id = match[1];
   if (!SAFE_ID.test(id)) return jsonResponse({ ok: false, error: "invalid budget id" }, 400);
@@ -2860,22 +2882,11 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
     const evidence = read.ok ? parseEvidence(read.data) : undefined;
     if (job === undefined || evidence === undefined) return jsonResponse({ ok: false, error: MERGED_BODY }, 400);
     const recorded = await budget.mergedAs(job, evidence);
-    return "error" in recorded ? jsonResponse({ ok: false, error: recorded.error }, 409) : jsonResponse({ ok: true, job, evidence: recorded.evidence });
+    if ("error" in recorded) return jsonResponse({ ok: false, error: recorded.error }, 409);
+    await payHeld(env, id, job);
+    return jsonResponse({ ok: true, job, evidence: recorded.evidence });
   }
   if (!env.CLIENT_ACCOUNT_ADDRESS || !env.COMMERCE_ADDRESS) return jsonResponse({ error: "client_account_not_configured" }, 503);
-  if (match[2] === "submission") {
-    const job = read.ok && isRecord(read.data) && Number.isSafeInteger(read.data.job) && Number(read.data.job) >= 1 ? Number(read.data.job) : undefined;
-    const pullRequest = read.ok && isRecord(read.data) && typeof read.data.pullRequest === "string" ? read.data.pullRequest : undefined;
-    const signature = read.ok && isRecord(read.data) && typeof read.data.signature === "string" ? read.data.signature : read.ok && isRecord(read.data) && read.data.signature !== undefined ? null : undefined;
-    if (job === undefined || pullRequest === undefined || signature === null || parseEvidence({ pullRequest, mergeCommit: "0".repeat(40), mergedAt: "1970-01-01T00:00:00Z" }) === undefined) {
-      return jsonResponse({ ok: false, error: SUBMISSION_BODY }, 400);
-    }
-    const shown = await shownBudget(request, env, id, job);
-    if (shown instanceof Response) return shown;
-    const found = await budget.submission(job, pullRequest, signature);
-    if ("error" in found) return jsonResponse({ ok: false, error: found.error }, 409, shown.headers);
-    return jsonResponse({ ok: true, ...found }, "relayed" in found ? 202 : 200, shown.headers);
-  }
   const body = fundingBody(read);
   if (body === undefined) return jsonResponse({ ok: false, error: FUNDING_BODY }, 400);
   const expected = budgetId(body.repository, new Date());
@@ -2938,7 +2949,7 @@ const retainedRepository = async (env: SmartContractorEnv, id: string): Promise<
 };
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
-const shownBudget = async (request: Request, env: SmartContractorEnv, id: string, job?: number): Promise<{ readonly snapshot: BudgetSnapshot; readonly headers: Record<string, string> } | Response> => {
+const shownBudget = async (request: Request, env: SmartContractorEnv, id: string): Promise<{ readonly snapshot: BudgetSnapshot; readonly headers: Record<string, string> } | Response> => {
   const repository = (await env.INSTALLATIONS.getByName("installations").installed()).find(({ slug }) => {
     const named = parseRepository(slug);
     return named !== undefined && isBudgetOf(named, id);
@@ -2948,8 +2959,7 @@ const shownBudget = async (request: Request, env: SmartContractorEnv, id: string
   const { contractor, speaksFor } = await callerOf(request, env, user);
   const open = repository !== undefined && !repository.private;
   const customer = speaksFor("Customer", snapshot.budget.customer);
-  const shown = job === undefined ? budgetShown(open, contractor, customer) : submissionShown(open, contractor, customer, speaksFor("Agent", jobAt(snapshot.budget, job).agent));
-  if (shown) return { snapshot, headers: open ? {} : UNSHARED };
+  if (budgetShown(open, contractor, customer)) return { snapshot, headers: open ? {} : UNSHARED };
   if (user === undefined) return jsonResponse({ ok: false, error: "sign in with GitHub", signIn: `/api/github/login?return=${encodeURIComponent(`/r?id=${id}`)}` }, 401, UNSHARED);
   return jsonResponse({ error: "not found" }, 404, UNSHARED);
 };
@@ -2961,7 +2971,7 @@ const callerOf = async (request: Request, env: SmartContractorEnv, user: { reado
   const linked = user === undefined ? undefined : await env.LINKS.getByName("links").account(user.id);
   return {
     contractor: caller?.by === "Contractor",
-    speaksFor: (role: "Customer" | "Agent", account: string) => account !== "" && ((caller?.by === role && caller.who === account) || linked === account),
+    speaksFor: (role: "Customer", account: string) => account !== "" && ((caller?.by === role && caller.who === account) || linked === account),
   };
 };
 
@@ -3164,6 +3174,7 @@ const worker = {
   scheduled(controller: ScheduledController, env: SmartContractorEnv, ctx: ExecutionContext): void {
     const alerts = env.ALERTS.getByName("alerts");
     ctx.waitUntil(controller.cron === EVERY_QUARTER_HOUR ? alerts.watchRevenue().then(() => env.FUNDINGS.getByName("fundings").read()) : alerts.watch());
+    if (controller.cron === EVERY_QUARTER_HOUR) ctx.waitUntil(alerts.retell());
   },
   async fetch(request: Request, env: SmartContractorEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
