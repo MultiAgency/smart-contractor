@@ -80,12 +80,12 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
         ["Rejected", "Rejected", "accepted", "Rejected", "Rejected", "Rejected", "accepted"], "Rejected", true, "Rejected", "Paid", ["Rejected", "Rejected", "accepted"],
         {
           balances: [
-            { retainer: 500, funded: 10000, refunded: 0, owed: 0, paid: 0 },
-            { retainer: 0, funded: 0, refunded: 0, owed: 400, paid: 400 },
-            { retainer: 0, funded: 0, refunded: 0, owed: 6000, paid: 6000 },
-            { retainer: 0, funded: 0, refunded: 0, owed: 100, paid: 100 },
+            { retainer: 500n, funded: 10000n, refunded: 0n, owed: 0n, paid: 0n },
+            { retainer: 0n, funded: 0n, refunded: 0n, owed: 400n, paid: 400n },
+            { retainer: 0n, funded: 0n, refunded: 0n, owed: 6000n, paid: 6000n },
+            { retainer: 0n, funded: 0n, refunded: 0n, owed: 100n, paid: 100n },
           ],
-          totals: { retainer: 500, funded: 10000, buildPaid: 6000, refunded: 0, buildCommitted: 0, uncommitted: 4000, ownPaid: 500, ownCommitted: 0 },
+          totals: { retainer: 500n, funded: 10000n, buildPaid: 6000n, refunded: 0n, buildCommitted: 0n, uncommitted: 4000n, ownPaid: 500n, ownCommitted: 0n },
         },
       ],
     ))
@@ -121,11 +121,11 @@ layer(BudgetsMemory, { buildPerTest: true })((it) => {
         ["Rejected", "Rejected"], ["Stopped", 2000], "Rejected", ["Rejected", "Rejected"], ["Expired", 4000], ["Ended", 700],
         {
           balances: [
-            { retainer: 700, funded: 5700, refunded: 4700, owed: 0, paid: 0 },
-            { retainer: 0, funded: 0, refunded: 0, owed: 0, paid: 0 },
-            { retainer: 0, funded: 0, refunded: 0, owed: 1000, paid: 1000 },
+            { retainer: 700n, funded: 5700n, refunded: 4700n, owed: 0n, paid: 0n },
+            { retainer: 0n, funded: 0n, refunded: 0n, owed: 0n, paid: 0n },
+            { retainer: 0n, funded: 0n, refunded: 0n, owed: 1000n, paid: 1000n },
           ],
-          totals: { retainer: 700, funded: 5700, buildPaid: 1000, refunded: 4700, buildCommitted: 0, uncommitted: 0, ownPaid: 0, ownCommitted: 0 },
+          totals: { retainer: 700n, funded: 5700n, buildPaid: 1000n, refunded: 4700n, buildCommitted: 0n, uncommitted: 0n, ownPaid: 0n, ownCommitted: 0n },
         },
       ],
     ))

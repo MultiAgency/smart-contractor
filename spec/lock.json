@@ -693,7 +693,7 @@
     }
   },
   "contracts": {
-    "src/ledger.ts": "f8d4e273761f"
+    "src/ledger.ts": "c9fd0a1f601f"
   },
   "unproved": {}
 }
