@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { logRange, maxScanBlocks, maxScanRequests } from "../gen/index.ts";
 import { rpc } from "../src/chain/rpc.ts";
 import { compile } from "../src/chain/solidity.ts";
-import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, STOP_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, expiredAtOf, fundData, fundingSigner, fundingTyped, fundingNonce, type FundingAuthorization, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, stopCall, submitData, weekEnd } from "../src/chain/calls.ts";
+import { EXPIRY_MARGIN_MS, REFUND_GAS, SETTLE_GAS, STOP_GAS, budgetsData, commitData, completable, completeData, dueRefunds, accountBudgetOf, accountSettledOf, evidenceOf, expiredAtOf, fundData, fundingSigner, fundingTyped, fundingNonce, type FundingAuthorization, getJobData, jobStatusOf, jobsData, parseEvidence, refundRefusal, refundUncommittedData, settleData, stopCall, weekEnd } from "../src/chain/calls.ts";
 import { LOGGED, budgetPage, replayed, repositoryOfBudget } from "../web/books.ts";
 import { type Sent, replay } from "../src/ledger.ts";
 import { Backoff } from "../src/backoff.ts";
@@ -232,30 +232,6 @@ describe('The job kernel follows ERC-8183 (spec/index.md, "Story: Trust the mone
     expect(await w.onChain(1n)).toMatchObject({ id: 1n, status: Acp.Completed, budget: usdc(50), description: issue });
   });
 
-  it("takes a submission anyone relays only with the provider's EIP-712 signature of that job and deliverable, once", async () => {
-    const w = await world();
-    const agent = new Wallet(`0x${"22".repeat(32)}`);
-    const signed = (signer: Wallet, jobId: bigint, what: string) =>
-      signer.signTypedData({ name: "AgenticCommerce", version: "1", chainId: 1, verifyingContract: w.commerce }, { Submit: [{ name: "jobId", type: "uint256" }, { name: "deliverable", type: "bytes32" }] }, { jobId, deliverable: what });
-    await w.acp("ana", "createJob", agent.address, people.contractor, w.now + day, issue, zero);
-    await w.acp("ana", "setBudget", 1n, usdc(10), "0x");
-    await w.usdc("ana", "mint", people.ana, usdc(10));
-    await w.usdc("ana", "approve", w.commerce, usdc(10));
-    await w.acp("ana", "fund", 1n, usdc(10), "0x");
-    const good = await signed(agent, 1n, deliverable);
-    const n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-    const high = `0x${good.slice(2, 66)}${(n - BigInt(`0x${good.slice(66, 130)}`)).toString(16).padStart(64, "0")}${good.endsWith("1b") ? "1c" : "1b"}`;
-    expect(await w.acp("eve", "submit", 1n, deliverable, "0x")).toEqual(refused("Unauthorized"));
-    expect(await w.acp("eve", "submit", 1n, deliverable, await signed(new Wallet(`0x${"33".repeat(32)}`), 1n, deliverable))).toEqual(refused("Unauthorized"));
-    expect(await w.acp("eve", "submit", 1n, evidence, good)).toEqual(refused("Unauthorized"));
-    expect(await w.acp("eve", "submit", 1n, deliverable, await signed(agent, 2n, deliverable))).toEqual(refused("Unauthorized"));
-    expect(await w.acp("eve", "submit", 1n, deliverable, good.slice(0, -2))).toEqual(refused("BadSignature"));
-    expect(await w.acp("eve", "submit", 1n, deliverable, high)).toEqual(refused("BadSignature"));
-    expect(await w.acp("eve", "submit", 1n, deliverable, good)).toMatchObject({ ok: true, events: [{ name: "JobSubmitted", args: { jobId: 1n, provider: agent.address, deliverable } }] });
-    expect(await w.acp("eve", "submit", 1n, deliverable, good)).toEqual(refused("WrongStatus"));
-    expect(await w.onChain(1n)).toMatchObject({ status: Acp.Submitted, provider: agent.address });
-  });
-
   it("creates a job only with an evaluator, an expiry in the future and no hook, and numbers jobs from one", async () => {
     const w = await world();
     expect(await w.acp("ana", "createJob", people.ben, zero, w.now + day, issue, zero)).toEqual(refused("NoEvaluator"));
@@ -451,10 +427,32 @@ describe('The Contractor hires agents from the budget (spec/index.md, "Story: Hi
 });
 
 describe('The Contractor pays what is owed (spec/index.md, "Story: Pay what is owed")', () => {
-  it("pays the agent once they submit and the Contractor completes through the client account with the merge as its reason, booking it released in the same call, never past the job's expiry", async () => {
+  it("pays the agent for merged work they never submitted, submitting it with the merge in the call that completes it, and lets nobody else submit for them", async () => {
     const { w, periodEnd } = await funded();
     await w.commit("ana", id, 1, "ben", usdc(40), periodEnd);
-    expect(await w.complete("ana", id, 1)).toEqual(refused("WrongStatus"));
+    for (const stranger of ["contractor", "ana", "eve"] as const) expect(await w.acp(stranger, "submit", 1n, evidence, "0x")).toEqual(refused("Unauthorized"));
+    expect(await w.complete("ana", id, 1, "eve")).toEqual(refused("NotContractor"));
+    expect(await w.complete("ana", id, 1)).toMatchObject({
+      ok: true,
+      events: [
+        { contract: "commerce", name: "JobSubmitted", args: { jobId: 1n, provider: getAddress(people.ben), deliverable: evidence } },
+        { contract: "commerce", name: "JobCompleted", args: { evaluator: w.account, reason: evidence } },
+        { contract: "commerce", name: "PaymentReleased", args: { provider: getAddress(people.ben), amount: usdc(40) } },
+        { contract: "account", name: "Released", args: { customer: getAddress(people.ana), job: 1n, jobId: 1n, fee: usdc(40) } },
+      ],
+    });
+    expect(await w.balance("ben")).toBe(usdc(40));
+
+    await w.commit("ana", id, 2, "ben", usdc(10), periodEnd);
+    w.advance(periodEnd + GRACE_SECONDS - w.now);
+    expect(await w.complete("ana", id, 2)).toEqual(refused("PastExpiry"));
+    expect(await w.onChain(2n)).toMatchObject({ status: Acp.Funded });
+    await conserved(w, [["ana", id]]);
+  });
+
+  it("pays the agent who submitted before the merge when the Contractor completes through the client account with the merge as its reason, booking it released in the same call, never past the job's expiry", async () => {
+    const { w, periodEnd } = await funded();
+    await w.commit("ana", id, 1, "ben", usdc(40), periodEnd);
     expect(await w.submit("ana", id, 1, "cat")).toEqual(refused("Unauthorized"));
     expect(await w.submit("ana", id, 1)).toMatchObject({ ok: true });
     expect(await w.settle("ana", id, 1)).toEqual(refused("NotDue"));
@@ -753,7 +751,6 @@ describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a bud
       expect(commitData(customer, BUDGET_KEY, 3, agent, 2_000_000n, NOW, description)).toBe(accountAbi.encodeFunctionData("commit", [customer, `0x${BUDGET_KEY}`, 3, agent, 2_000_000n, NOW, description]));
     }
     expect(completeData(customer, BUDGET_KEY, 2 ** 32 - 1, "cd".repeat(32))).toBe(accountAbi.encodeFunctionData("complete", [customer, `0x${BUDGET_KEY}`, 2 ** 32 - 1, `0x${"cd".repeat(32)}`]));
-    expect(submitData(7n, "ef".repeat(32))).toBe(accountAbi.encodeFunctionData("submit", [7n, `0x${"ef".repeat(32)}`, "0x"]));
     expect(settleData(customer, BUDGET_KEY, 3)).toBe(accountAbi.encodeFunctionData("settle", [customer, `0x${BUDGET_KEY}`, 3]));
     expect(jobsData(customer, BUDGET_KEY, 3)).toBe(accountAbi.encodeFunctionData("jobs", [customer, `0x${BUDGET_KEY}`, 3]));
     expect(getJobData(7n)).toBe(accountAbi.encodeFunctionData("getJob", [7n]));

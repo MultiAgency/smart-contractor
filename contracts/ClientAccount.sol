@@ -153,6 +153,7 @@ contract ClientAccount is IClientAccount {
 
     function complete(address customer, bytes32 budgetKey, uint32 job, bytes32 reason) external onlyContractor {
         Job storage j = _committed(customer, budgetKey, job);
+        if (commerce.getJob(j.jobId).status == IAgenticCommerce.JobStatus.Funded) commerce.submit(j.jobId, reason, "");
         commerce.complete(j.jobId, reason, "");
         _released(customer, budgetKey, job, j);
     }

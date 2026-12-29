@@ -107,6 +107,7 @@ export interface Closed {
   readonly number: number;
   readonly merged: boolean;
   readonly intoDefaultBranch: boolean;
+  readonly author: number | undefined;
   readonly mergedBy: number | undefined;
   readonly head: string;
   readonly base: string;
@@ -193,7 +194,7 @@ const closedIn = (payload: Record<string, unknown>): Delivery | undefined => {
   const evidence = merged ? parseEvidence({ pullRequest: pull.html_url, mergeCommit: pull.merge_commit_sha, mergedAt: pull.merged_at }) : undefined;
   if (merged && evidence === undefined) return undefined;
   const intoDefaultBranch = base === defaultBranch;
-  return { kind: "closed", pull: { installation: installation.id, repository, number: number as number, merged, intoDefaultBranch, mergedBy, head, base, evidence } };
+  return { kind: "closed", pull: { installation: installation.id, repository, number: number as number, merged, intoDefaultBranch, author: userId(pull.user), mergedBy, head, base, evidence } };
 };
 
 const commentedIn = (payload: Record<string, unknown>, event: string, action: string): Delivery | undefined => {

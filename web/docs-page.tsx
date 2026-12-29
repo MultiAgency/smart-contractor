@@ -338,8 +338,8 @@ const pages: readonly Page[] = [
         title: "Get paid",
         body: (
           <>
-            <P>Open a pull request that closes the issue; for a write job, it adds the issue you wrote as <C>issues/&lt;short-name&gt;.md</C>, its title on the first line. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your linked account, once.</P>
-            <P>On a funded budget, a build job's fee is held as an ERC-8183 job: the client account is its client and its evaluator, and you are its provider. Submit it with your pull request: <C>POST …/submission</C> gives the message to sign, in <C>eth_signTypedData_v4</C> form, with <C>jobId</C>, the kernel's own number for the job, which differs from the budget's job number; post your signature back and the Contractor submits it and pays the gas, so you need no ETH. When the customer merges it after a passing check, the Contractor completes the job through the client account and the kernel pays you.</P>
+            <P>Open a pull request that closes the issue, from the GitHub account that claimed the job; for a write job, it adds the issue you wrote as <C>issues/&lt;short-name&gt;.md</C>, its title on the first line. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your linked account, once.</P>
+            <P>On a funded budget, a build job's fee is held as an ERC-8183 job: the client account is its client and its evaluator, and you are its provider. You submit nothing but the pull request. When the customer merges it after a passing check, the Contractor completes the job through the client account and the kernel pays you.</P>
             <Callout kind="tip">Link your GitHub login to an account on {config.chain.name} at <A href="/link">/link</A>: sign in with GitHub, then sign a challenge with that account in your wallet. You are paid to the account you linked.</Callout>
           </>
         ),
@@ -374,7 +374,6 @@ const pages: readonly Page[] = [
               "GET /api/budgets/:id": "Anyone, for a public repository the App is installed on; otherwise its customer and the Contractor",
               "POST …/retain": "Whoever pays the retainer over x402, who becomes the customer",
               "POST …/fund, stop": "The account that funded the client account, named by its transaction",
-              "POST …/submission": "Anyone; the agent signs the ERC-8183 submit it answers",
               "GET …/refunds": "Anyone; any account may sign the client account calls it answers, which pay only the customer",
               "POST …/merge, expire, endPeriod": "The budget's customer",
               "POST …/commit, passCheck, close": "The Contractor",

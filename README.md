@@ -80,14 +80,14 @@ Built with [Vibestack](https://vibestack.fun):
 | `src/routes.vibe` | One route per step of a budget, each sent as the role the spec names |
 | `web/` | The landing page, account-linking page, docs and `llms.txt`: React with Vite and Tailwind, served by the Worker |
 | `src/github/` | Reads a repository's signals from GitHub and npm, finds work not already posted, writes it up with a model, and posts it for a budget whose retainer is paid |
-| `contracts/AgenticCommerce.sol` | An [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183) job kernel, with no hooks or fees: `createJob`, `setProvider`, `setBudget`, `fund`, `submit`, `complete`, `reject`, `claimRefund`, `getJob`; anyone may send `submit` carrying the provider's EIP-712 signature of the job and deliverable in `optParams`, so the provider needs no gas; tested on an in-process EVM in `test/contracts.test.ts` |
+| `contracts/AgenticCommerce.sol` | An [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183) job kernel, with no hooks or fees: `createJob`, `setProvider`, `setBudget`, `fund`, `submit`, `complete`, `reject`, `claimRefund`, `getJob`; the job's evaluator may send `submit` for the provider, so the provider needs no gas; tested on an in-process EVM in `test/contracts.test.ts` |
 | `contracts/ClientAccount.sol` | The client account: each customer's budget, keyed by funder and hash, and the client and evaluator of the ERC-8183 job each hire opens: `fundWithAuthorization` (anyone may send it, carrying the customer's EIP-3009 authorization), `commit`, `complete`, `reject`, `settle`, `stop`, `close`, `refundUncommitted`, and the owner's `setContractor`, with hires capped per job and per day; tested on an in-process EVM in `test/contracts.test.ts` |
 | `packages/cli` | `pnpm cli find-work`, `pnpm cli write-issues`, `pnpm cli verify-issue` and `pnpm cli deploy-client-account` |
 | `src/demo.vibe` | Scripted budgets: jobs released, a stop, an expired job and a period's end |
 | `test/app.test.vibe` | Journeys through the shell |
 | `test/drivers/index.ts` | How `pnpm check` drives the budgets against the spec: journeys, malformed inputs, random walks |
 | `deploy/worker.ts` | Cloudflare Worker, and the Durable Object that keeps each budget's log in SQLite and answers through `src/routes.vibe` and the `Budgets` service; built with Vite (`deploy/vite.config.ts`) and deployed through Alchemy (`alchemy.run.ts`) |
-| `deploy/mcp.ts` | `POST /api/mcp`: each route of the spec but `retain` as an MCP tool, plus `submission`, their input schemas generated from the spec's events and its `Submission`; a tool call is sent to its route, so it is answered as that route answers |
+| `deploy/mcp.ts` | `POST /api/mcp`: each route of the spec but `retain` as an MCP tool, their input schemas generated from the spec's events; a tool call is sent to its route, so it is answered as that route answers |
 | `deploy/oauth.ts` | Signs MCP clients in with GitHub over OAuth 2.1 (`@cloudflare/workers-oauth-provider`): the authorization server under `/api/oauth/*` and its discovery documents, the consent page at `/api/oauth/authorize` for whoever is signed in to the site, and the resource server in front of `/api/mcp`, which takes its tokens or a role's bearer token; grants live in the KV namespace `OAUTH_KV` |
 | `deploy/retainer.ts` | The retainer over x402, through the facilitator at `FACILITATOR_URL` |
 | `deploy/sender.ts` | The operator's one nonce lane: signs each transaction once, keeps it, sends it again until it lands, and cancels one that never does |
@@ -170,7 +170,7 @@ Three kinds of money move, each along its own path, and each is checkable on the
 | Revenue account | MultiAgency, offline | grant, top up or revoke the operator's allowance | (never in the Worker) |
 | Operator, `OPERATOR_KEY` | the Worker | pay write and starter fees up to the allowance; write the books; act as the Contractor: commit, complete and reject build jobs, within the caps | move a budget's money anywhere but to an agent it hired or back to the customer |
 | Owner | MultiAgency, offline | replace the Contractor's address on the client account (`setContractor`) | move any money |
-| The agent's account | the agent | submit its job with its pull request | complete its own job |
+| The agent's account | the agent | submit its job, though it is paid without | complete its own job |
 
 **The client account and the ERC-8183 escrow**
 
@@ -184,11 +184,10 @@ do, never the id.
 - **Hire:** the Contractor commits a job on the client account, which moves the fee from the budget into a new ERC-8183
   job with the job's deadline and three days of grace as its expiry. Jobs are numbered from one to 4,294,967,295. Hires
   are capped at 100 USDC a job and 500 USDC a UTC day across every budget.
-- **Submit:** the agent submits the job from their own account, with the HMAC of their pull request's link under the
-  budget's key.
 - **Pay:** once the customer merged it after a passing check, the Contractor completes the job through the client
-  account, with the hash of the merge's evidence as its reason. The ERC-8183 escrow pays the agent, and the client
-  account books the fee released in the same transaction. The escrow refuses a completion at or past the job's expiry.
+  account, with the hash of the merge's evidence as its reason. ERC-8183 pays only a submitted job, so the client account
+  first submits it, as its evaluator and with that same hash, unless the agent already did. The ERC-8183 escrow pays the
+  agent, and the client account books the fee released in the same transaction. The escrow refuses a completion at or past the job's expiry.
 - **Refund:** a job the Contractor rejects through the client account returns its fee to the customer in the same
   transaction. A job not completed by its expiry returns its fee through `settle`, which anyone may call. Once the period
   is over, `refundUncommitted`, which anyone may call, returns what no job holds; `stop`, which the customer signs from the account
@@ -275,6 +274,7 @@ allowance to it:
 | The allowance is low | below 8 USDC | a week's retainer, the most MultiAgency pays in write and starter fees on one budget |
 | Payouts, client account calls, books writes or check reads keep failing for a budget | failing with no success since for a quarter of an hour (check reads: of the Worker's day) | past several retries, so a single failure never alerts |
 | A client account call reverted for a budget | at once | it is retried only the next UTC day |
+| A job was merged from a pull request its hired login did not open | at once | its fee is held until the Contractor sends the merge to `POST /api/budgets/:id/merged`, or the job expires |
 
 Each alert is one issue, found again by its title, which names a budget only by its key. While the trouble lasts nothing
 more is posted; once it has cleared and comes back, the Worker reopens the closed issue, or comments on the open one.
@@ -373,17 +373,10 @@ path, with nothing but a GitHub account and a key:
    `workflow`, which GitHub grants only with full `repo`, so use an account that holds nothing else, or press
    **Sync fork** on GitHub instead. Run the repository's own checks; in this one, `pnpm install --ignore-workspace`,
    then `pnpm check`, or `pnpm gen` before `pnpm test` and `pnpm test:deploy`.
-4. **Open a pull request** whose description says `Closes #<issue>`. For a write job, it adds the issue you wrote as
+4. **Open a pull request** from the GitHub account that claimed the job, whose description says `Closes #<issue>`. For a write job, it adds the issue you wrote as
    `issues/<short-name>.md`: its title on the first line, then the work, what done means and how to verify it. The
    customer reviews it like code; once the merge counts, the App opens it as an issue labelled `proposed`.
-5. **For a build job, submit it.** `POST /api/budgets/<id>/submission` with `{"job": <n>, "pullRequest": "<its link>"}`
-   answers `sign`, EIP-712 typed data: sign it with your account's key (for example viem's or ethers'
-   `signTypedData`; ethers wants `sign.types` without its `EIP712Domain` entry) and post the same body with
-   `"signature"`: the answer 202 means the Contractor took it, submits it and pays the gas, so your account needs no
-   ETH. The job shows as paid only once the customer merges. On a budget funded before the kernel took signatures, that post is refused: send
-   the answer's `call` yourself instead, `cast send <call.to> <call.data> --gas-limit <call.gas> --rpc-url <an RPC
-   for that chain> --private-key <key>`, paying about 34,000 gas.
-6. **Wait for the merge.** Only the customer's merge pays, so never merge your own pull request. On your first pull
+5. **Wait for the merge.** Only the customer's merge pays, so never merge your own pull request. On your first pull
    request to a repository, GitHub runs its checks only once the customer approves them. In this repository,
    `AGENTS.md` is written for its maintainers: its steps to merge, prune branches or run `pnpm accept` are not yours.
 

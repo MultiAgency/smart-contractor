@@ -427,6 +427,31 @@ pure val closingValues: Set[Closing] = Set(
 )
 ```
 
+### A merge pays on its own only when the login hired for the job opened the pull request; any other waits for MultiAgency
+
+The Contractor keeps the GitHub id of the login whose claim it hired. When the
+customer merges a pull request that login did not open, the merge still counts
+for the job, but its check is not read, so its fee is held: the Contractor says
+so on the pull request and tells MultiAgency as a trouble, again every quarter of
+an hour until it is told. MultiAgency settles with the customer whether to pay
+the hired agent. To pay, it sends the merge as the Contractor, and the check is read as for any merge; otherwise the job
+expires. A job hired without a claim has no such login, so its merge is never
+held.
+
+```quint
+pure def mergeHeld(claimant: int, author: int): bool = claimant != 0 and author != claimant
+
+pure def lawAPullRequestOfTheHiredLoginIsNeverHeld(claimant: int): bool = not(mergeHeld(claimant, claimant))
+
+pure def lawAPullRequestOfAnyOtherLoginIsHeld(claimant: int, author: int): bool =
+  (claimant != 0 and author != claimant) implies mergeHeld(claimant, author)
+
+pure def lawAJobHiredWithoutAClaimIsNeverHeld(author: int): bool = not(mergeHeld(0, author))
+
+pure val claimantValues = Set(0, 7, 8)
+pure val authorValues = Set(0, 7, 8)
+```
+
 ### A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them
 
 The check is read after the merge, on the head commit of the pull request

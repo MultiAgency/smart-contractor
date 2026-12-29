@@ -403,6 +403,11 @@
         "68da6c3ffb8e",
         "1355f85c55cb"
       ],
+      "Story: Claim a job / A build job is hired only from a budget held in the current client account, before its period ends there": [
+        "15ee719d993b",
+        "d084f97330c8",
+        "1744a37e7957"
+      ],
       "## Story: Check and merge": [
         "426e404e8454"
       ],
@@ -425,7 +430,7 @@
         "becec3fbfd66"
       ],
       "Story: Pay what is owed / Only the Contractor releases the fee of a job whose check passed and which the customer merged, once, before it expires, under a transaction id not used before on the budget": [
-        "1882e39b79b3",
+        "a9e4d93a53a4",
         "c38111cab982",
         "d1bdd083c2b0"
       ],
@@ -541,7 +546,7 @@
       "Story: See where each job stands / A private repository's jobs are shown only to a signed-in GitHub login that can read the repository": [
         "683148a5b6ce",
         "62c1cd8e3e87",
-        "f724553f26d2"
+        "dabed4c32531"
       ],
       "Story: See where each job stands / A budget has a board only once its retainer is paid": [
         "17ba61fe87c6",
@@ -557,14 +562,14 @@
         "8f7f6a76a4f7"
       ],
       "Story: Reach the Contractor over HTTP / A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it": [
-        "610d742ace8d",
-        "1fa360b630f0",
+        "b45e35225336",
+        "6584476694e1",
         "8c9100350027"
       ],
       "Story: Reach the Contractor over HTTP / The public pages read a repository's issues through the Contractor, only for a public repository with the App": [
         "08b38ec1a03a",
         "d5a1ce618231",
-        "402ca0311d55"
+        "d765992ff4d1"
       ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
         "97d4c278046b",
@@ -671,6 +676,10 @@
       "Story: Read merges and checks / A merge counts only for the Contractor's issues in the pull request's own repository that it closes, and only when it merged into the default branch": [
         "2d5dc55e08e5",
         "b5cc40e55db4"
+      ],
+      "Story: Read merges and checks / A merge pays on its own only when the login hired for the job opened the pull request; any other waits for MultiAgency": [
+        "4971b0143518",
+        "55a12b976c79"
       ],
       "Story: Read merges and checks / A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them": [
         "b514b3b6087e",

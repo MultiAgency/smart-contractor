@@ -546,6 +546,20 @@ pure def lawAClaimIsHiredOnlyAsTheContractorMayHire(budget: Budget, job: int, as
   )
 ```
 
+### A build job is hired only from a budget held in the current client account, before its period ends there
+
+A client account replaced by a later one takes no more hires: it pays the jobs
+it holds and returns the rest to its customer.
+
+```quint
+pure def accountHires(kind: JobKind, heldNow: bool, periodOver: bool): bool = kind != Build or (heldNow and not(periodOver))
+
+pure def lawAnEarlierClientAccountHiresNoBuildJob(periodOver: bool): bool = not(accountHires(Build, false, periodOver))
+
+pure def lawAWriteOrStarterJobNeedsNoClientAccount(heldNow: bool, periodOver: bool): bool =
+  accountHires(Write, heldNow, periodOver) and accountHires(Starter, heldNow, periodOver)
+```
+
 ## Story: Check and merge
 
 > As the Contractor, I want to record that my check of a job's pull request
@@ -594,7 +608,10 @@ pure def stepAcceptedOnlyByTheDeadline(before: Budget, after: Budget): bool =
 
 A build job is paid from the budget, a write or starter job from
 MultiAgency's own account. Its fee moves from the fees committed for its kind,
-which hold it, to the fees paid.
+which hold it, to the fees paid. The agent gives nothing but the pull request:
+where the escrow asks for a job to be submitted before it is paid, the client
+account submits the merged pull request in the call that pays the agent. A call
+the client account refuses is told as a trouble, never passed over.
 
 ```quint
 pure def txUsed(b: Budget, tx: TxId): bool = b.hired.some(job => jobAt(b, job).tx == tx)
@@ -956,22 +973,15 @@ guessing a repository's name confirms nothing. Anyone may read a public
 repository's budget and key, and replay its books from the chain. A private
 repository's budget shows money its GitHub readers don't see, so only its
 customer (by bearer token, or a GitHub sign-in linked to their account) and the
-Contractor (by bearer token) read it. A job's hired agent, signed in the same
-ways, also gets what to sign so the Contractor submits its pull request and
-pays the gas, sent once and only with that agent's signature of that job and
-pull request; or the call to send from its own account, and the chain it is
-sent on. Anyone else gets the
+Contractor (by bearer token) read it. Anyone else gets the
 same answer as for a repository without the App, so it never learns whether a
 private repository exists. So for a private repository, a reader who is none of
-them is shown nothing: not the budget, a job's links, its issues or a
-submission; for a public repository with the App, every reader is shown all of
+them is shown nothing: not the budget, a job's links or its issues; for a public repository with the App, every reader is shown all of
 them.
 
 ```quint
 import endpoint.* from "./kinds/endpoint"
 pure val readRoute: Endpoint = { method: Get, path: "/api/budgets/:id", does: "", as: "", machine: reflected }
-
-type Submission = { job: int, pullRequest: str, signature: str }
 
 pure def budgetShown(openRepository: bool, contractor: bool, customer: bool): bool = openRepository or contractor or customer
 
@@ -981,31 +991,22 @@ pure def lawOnlyAPublicInstalledRepositoryShowsItsBudgetToAStranger(openReposito
 pure def lawTheCustomerAndTheContractorAlwaysReadTheBudget(openRepository: bool, contractor: bool, customer: bool): bool =
   (contractor or customer) implies budgetShown(openRepository, contractor, customer)
 
-pure def submissionShown(openRepository: bool, contractor: bool, customer: bool, hiredAgent: bool): bool =
-  budgetShown(openRepository, contractor, customer) or hiredAgent
-
-pure def lawAStrangerGetsASubmissionOnlyForAPublicInstalledRepository(openRepository: bool): bool =
-  submissionShown(openRepository, false, false, false) == openRepository
-
-type Reader = ReaderContractor | ReaderCustomer | ReaderHiredAgent | ReaderNone
+type Reader = ReaderContractor | ReaderCustomer | ReaderNone
 
 pure def lawEachReaderIsShownOnlyWhatItsRepositoryAndRoleAllow(reader: Reader, installed: bool, privateRepository: bool): bool =
   val contractor = reader == ReaderContractor
   val customer = reader == ReaderCustomer
-  val hiredAgent = reader == ReaderHiredAgent
   val openRepository = installed and not(privateRepository)
   val budget = budgetShown(openRepository, contractor, customer)
   val links = jobLinksShown(privateRepository, contractor, customer)
-  val submission = submissionShown(openRepository, contractor, customer, hiredAgent)
   (issuesShown(installed, privateRepository) == openRepository)
-    and (openRepository implies (budget and links and submission))
+    and (openRepository implies (budget and links))
     and (privateRepository implies (
-      (reader == ReaderNone implies not(budget or links or submission))
-        and (hiredAgent implies (submission and not(budget or links)))
-        and ((contractor or customer) implies (budget and links and submission))
+      (reader == ReaderNone implies not(budget or links))
+        and ((contractor or customer) implies (budget and links))
     ))
 
-pure val readerValues = Set(ReaderContractor, ReaderCustomer, ReaderHiredAgent, ReaderNone)
+pure val readerValues = Set(ReaderContractor, ReaderCustomer, ReaderNone)
 ```
 
 ### The public pages read a repository's issues through the Contractor, only for a public repository with the App

@@ -26,7 +26,6 @@ export const SELECTORS = {
   fundWithAuthorization: selector("fundWithAuthorization(address,bytes32,uint64,uint64,uint256,uint256,bytes)"),
   commit: selector("commit(address,bytes32,uint32,address,uint64,uint64,string)"),
   complete: selector("complete(address,bytes32,uint32,bytes32)"),
-  submit: selector("submit(uint256,bytes32,bytes)"),
   settle: selector("settle(address,bytes32,uint32)"),
   refundUncommitted: selector("refundUncommitted(address,bytes32)"),
   stop: selector("stop(bytes32)"),
@@ -45,7 +44,6 @@ export const FUND_GAS = 300_000;
 export const VALID_FROM_SECONDS = 600;
 export const COMMIT_GAS = 600_000;
 export const COMPLETE_GAS = 150_000;
-export const SUBMIT_GAS = 60_000;
 export const SETTLE_GAS = 200_000;
 export const REFUND_GAS = 200_000;
 export const STOP_GAS = 200_000;
@@ -167,27 +165,7 @@ const bytesOf = (data: string) => {
   return `${word(BigInt(body.length / 2))}${body.padEnd(Math.ceil(body.length / 64) * 64, "0")}`;
 };
 
-export const submitData = (jobId: bigint, deliverable: string, signature = "0x"): string => `0x${SELECTORS.submit}${word(jobId)}${deliverable}${word(3n * 32n)}${bytesOf(signature)}`;
-
-const SUBMIT_TYPES = { Submit: [{ name: "jobId", type: "uint256" }, { name: "deliverable", type: "bytes32" }] };
-
-export const submitTyped = (chainId: number, kernel: string, jobId: bigint, deliverable: string) => ({
-  types: { EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }, { name: "chainId", type: "uint256" }, { name: "verifyingContract", type: "address" }], ...SUBMIT_TYPES },
-  primaryType: "Submit",
-  domain: { name: "AgenticCommerce", version: "1", chainId, verifyingContract: kernel },
-  message: { jobId: String(jobId), deliverable: `0x${deliverable}` },
-});
-
 const SIGNATURE = /^0x[0-9a-f]{130}$/i;
-
-export const submissionSigner = (typed: ReturnType<typeof submitTyped>, signature: string): string | undefined => {
-  if (!SIGNATURE.test(signature)) return undefined;
-  try {
-    return verifyTypedData(typed.domain, SUBMIT_TYPES, typed.message, signature).toLowerCase();
-  } catch {
-    return undefined;
-  }
-};
 
 export const fundingSigner = (typed: ReturnType<typeof fundingTyped>, signature: string): string | undefined => {
   if (!SIGNATURE.test(signature)) return undefined;
