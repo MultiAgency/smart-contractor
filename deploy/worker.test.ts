@@ -2530,7 +2530,7 @@ test(
       state: "open",
       updated: "2026-12-03T00:00:00Z",
       comments: 0,
-      jobs: [{ budget, job: 1, kind: "Build" }],
+      jobs: [{ budget, job: 1, kind: "Build", claimable: true }],
     };
     const pages = Effect.gen(function* () {
       const all = yield* read(`/api/github/repos/${slug}/issues`);
@@ -2539,7 +2539,7 @@ test(
       expect(issues.map(({ number, state, jobs }) => [number, state, jobs.length])).toEqual([[4, "open", 0], [3, "open", 1], [1, "closed", 0]]);
       expect(issues[1]).toEqual(shown);
       expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: shown });
-      const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: `Contractor budget ${budget} job 2`, updated: "2026-12-05T00:00:00Z", jobs: [{ budget, job: 2, kind: "Build" }] };
+      const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: `Contractor budget ${budget} job 2`, updated: "2026-12-05T00:00:00Z", jobs: [{ budget, job: 2, kind: "Build", claimable: true }] };
       expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [botShown, shown] } });
     });
     const ours = (from: number) =>
@@ -2561,6 +2561,7 @@ test(
     expect(hired.status).toBe(200);
     yield* hired.text;
     expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [] } });
+    expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toMatchObject({ status: 200, body: { jobs: [{ budget, job: 1, kind: "Build", claimable: false }] } });
     expect(ours(reloaded)).toEqual([]);
 
     const noApp = { status: 404, body: { ok: false, error: "the App is installed on no public repository by this name" } };

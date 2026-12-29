@@ -88,7 +88,7 @@ export function useRead<T>(load: (() => Promise<T>) | undefined, key: string): R
 
 export const terms = (kind: JobKind) => ({ usdc: claimFee(kind) / 100, days: claimDays(kind) });
 
-export const jobOf = (issue: Issue, budget?: string) => issue.jobs.find((job) => job.budget === budget) ?? issue.jobs[0];
+export const jobOf = (issue: Issue, budget?: string) => issue.jobs.find((job) => job.budget === budget) ?? issue.jobs.find(({ claimable }) => claimable) ?? issue.jobs[0];
 
 export function section(body: string, name: string): string | undefined {
   const start = body.indexOf(`**${name}`);

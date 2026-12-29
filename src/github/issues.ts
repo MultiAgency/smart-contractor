@@ -1,4 +1,5 @@
 // spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App"
+import type { JobPost } from "../../gen/index.ts";
 
 export interface Issue {
   readonly owner: string;
@@ -15,7 +16,7 @@ export interface Issue {
 }
 
 export interface PostedIssue extends Issue {
-  readonly jobs: readonly { readonly budget: string; readonly job: number; readonly kind: "Write" | "Build" }[];
+  readonly jobs: readonly (Omit<JobPost, "issue"> & { readonly claimable: boolean })[];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

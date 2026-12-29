@@ -190,11 +190,11 @@ export function Copy({ text, dark = true }: { readonly text: string; readonly da
 }
 
 export function WorkActions({ work }: { readonly work: Work }) {
-  const { issue, status, kind } = work;
+  const { issue, status, kind, claimable } = work;
   const github = (label: string, primary: boolean) => <a className={`${primary ? "action" : "ghost"} px-4 py-2`} href={issue.url} target="_blank" rel="noreferrer">{label}<Icon name="external" className="size-3.5" /></a>;
   const page = <Link className="ghost px-4 py-2" to={`/jobs/${issue.owner}/${issue.repo}/${issue.number}`}>Public job page</Link>;
   if (status === "Draft") return <>{github("Approve on GitHub", true)}{github("Drop on GitHub", false)}</>;
-  if (status === "Open") return <>{github("Open on GitHub", true)}{kind !== undefined && <Copy text={claimCommand(issue, kind)} dark={false} />}{kind !== undefined && page}</>;
+  if (status === "Open") return <>{github("Open on GitHub", true)}{kind !== undefined && claimable && <Copy text={claimCommand(issue, kind)} dark={false} />}{kind !== undefined && page}</>;
   return <>{github("Open on GitHub", true)}{kind !== undefined && page}</>;
 }
 

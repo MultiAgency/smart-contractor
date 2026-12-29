@@ -13,6 +13,7 @@ export interface Work {
   readonly job: Job | undefined;
   readonly reward: number | undefined;
   readonly status: Status;
+  readonly claimable: boolean;
 }
 
 export function workOf(issue: Issue, books?: { readonly id: string; readonly jobs: Readonly<Record<string, Job>> }): Work {
@@ -25,7 +26,7 @@ export function workOf(issue: Issue, books?: { readonly id: string; readonly job
     : issue.labels.includes("agent-ready") ? "Open"
     : "Draft";
   const reward = job !== undefined && job.fee > 0 ? cents(job.fee) : line === undefined ? undefined : terms(line.kind).usdc;
-  return { issue, kind: line?.kind, number: line?.job, job, reward, status };
+  return { issue, kind: line?.kind, number: line?.job, job, reward, status, claimable: line?.claimable === true };
 }
 
 export const byUrgency = (a: Work, b: Work) => statuses.indexOf(a.status) - statuses.indexOf(b.status) || b.issue.updated.localeCompare(a.issue.updated);
