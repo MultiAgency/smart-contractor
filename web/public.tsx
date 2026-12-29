@@ -260,7 +260,7 @@ export function JobsPage() {
           <WorkTable rows={shown} columns={[kindColumn, rewardColumn, updatedColumn]} picked={detail?.issue.url} onPick={(work) => setPicked(work.issue.url)} repository />
           {detail !== undefined && (
             <Drawer work={detail} onClose={() => setPicked(undefined)}>
-              <WorkDetail work={detail} log={[]} extra={detail.kind !== undefined && <ClaimCard issue={detail.issue} kind={detail.kind} />} />
+              <WorkDetail work={detail} log={[]} extra={detail.kind !== undefined && detail.claimable && <ClaimCard issue={detail.issue} kind={detail.kind} />} />
             </Drawer>
           )}
         </div>
@@ -371,11 +371,12 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
                     <span className="float-a"><Coin className="size-14" spin /></span>
                   </div>
                   <p className="text-sm text-muted-foreground">{job.kind} job · due within {terms(job.kind).days} days of the claim · paid on merge</p>
+                  {!job.claimable && <p className="text-sm">Not open to claims right now: the job is already hired, or its budget can't take a claim as it stands.</p>}
                   <div className="mt-3 border-t border-border pt-4"><Timeline /></div>
                 </>
               )}
             </section>
-            {job !== undefined && issue.state === "open" && issue.labels.includes("agent-ready") && <ClaimCard issue={issue} kind={job.kind} />}
+            {job?.claimable === true && <ClaimCard issue={issue} kind={job.kind} />}
           </div>
         </div>
       )}

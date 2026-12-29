@@ -3074,10 +3074,27 @@ const keptIssues = async (
 };
 
 // spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
-const withJobs = (issue: Issue, posts: readonly JobPost[]): PostedIssue => ({
+const withJobs = (issue: Issue, posts: readonly JobPost[], hiring: ReadonlySet<string>): PostedIssue => ({
   ...issue,
-  jobs: posts.filter((post) => post.issue === issue.number).map(({ budget, job, kind }) => ({ budget, job, kind: kind === "Write" ? "Write" : "Build" })),
+  jobs: posts.filter((post) => post.issue === issue.number).map(({ budget, job, kind }) => ({ budget, job, kind, claimable: isOpenJob(issue) && hiring.has(`${budget} ${job}`) })),
 });
+
+const hiringNow = async (env: SmartContractorEnv, posts: readonly JobPost[]): Promise<Set<string>> =>
+  new Set(
+    (
+      await Promise.all(
+        [...new Set(posts.map(({ budget }) => budget))].map(async (budget) =>
+          (await env.BUDGETS.getByName(budget).claimable(posts.filter((post) => post.budget === budget))).map((job) => `${budget} ${job}`),
+        ),
+      )
+    ).flat(),
+  );
+
+const jobsOf = async (env: SmartContractorEnv, issues: readonly Issue[], posts: readonly JobPost[]): Promise<PostedIssue[]> => {
+  const open = new Set(issues.filter(isOpenJob).map(({ number }) => number));
+  const hiring = await hiringNow(env, posts.filter((post) => open.has(post.issue)));
+  return issues.map((issue) => withJobs(issue, posts, hiring));
+};
 
 const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv): Promise<Handled> => {
   const slug = slugOf(match[1] ?? "", match[2] ?? "");
@@ -3088,7 +3105,7 @@ const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv)
   const posts = await env.POSTS.getByName("posts").ofRepository(found.id);
   if (match[3] === undefined) {
     const read = await keptIssues(env, found.installation, kept, "all", (token) => publicIssues(env, token, slug));
-    return read.ok ? { status: 200, body: { issues: read.value.map((issue) => withJobs(issue, posts)) } } : read.answer;
+    return read.ok ? { status: 200, body: { issues: await jobsOf(env, read.value, posts) } } : read.answer;
   }
   const number = Number(match[3]);
   const read = await keptIssues(env, found.installation, kept, String(number), async (token) => {
@@ -3096,8 +3113,8 @@ const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv)
     return issue === "missing" ? [] : issue && [issue];
   });
   if (!read.ok) return read.answer;
-  const [issue] = read.value;
-  return issue === undefined ? { status: 404, body: { ok: false, error: "no such issue" } } : { status: 200, body: withJobs(issue, posts) };
+  const [issue] = await jobsOf(env, read.value, posts);
+  return issue === undefined ? { status: 404, body: { ok: false, error: "no such issue" } } : { status: 200, body: issue };
 };
 
 const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
@@ -3111,18 +3128,9 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
   const listed = read.value.filter((issue) => isOpenJob(issue) && idOf(issue) !== undefined);
   const repositories = [...new Set(listed.map(idOf).filter((id) => id !== undefined))];
   const recorded = new Map(await Promise.all(repositories.map(async (id) => [id, await env.POSTS.getByName("posts").ofRepository(id)] as const)));
-  const posts = [...recorded.values()].flat();
-  const hiring = new Set(
-    (
-      await Promise.all(
-        [...new Set(posts.map(({ budget }) => budget))].map(async (budget) =>
-          (await env.BUDGETS.getByName(budget).claimable(posts.filter((post) => post.budget === budget))).map((job) => `${budget} ${job}`),
-        ),
-      )
-    ).flat(),
-  );
-  const claimable = listed.map((issue) => withJobs(issue, (recorded.get(idOf(issue) ?? 0) ?? []).filter((post) => hiring.has(`${post.budget} ${post.job}`))));
-  return { status: 200, body: { jobs: claimable.filter(({ jobs }) => jobs.length > 0) } };
+  const hiring = await hiringNow(env, [...recorded.values()].flat());
+  const shown = listed.map((issue) => withJobs(issue, recorded.get(idOf(issue) ?? 0) ?? [], hiring));
+  return { status: 200, body: { jobs: shown.filter(({ jobs }) => jobs.some(({ claimable }) => claimable)) } };
 };
 
 const worker = {
