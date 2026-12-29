@@ -27,6 +27,8 @@ effect function replayed(kept: Kept[]) {
 export effect function accountsIn(histories: Histories): Accounts.Shape!! {
   const one = try Semaphore.make(1)
   effect function get(id: string) { return try replayed(try histories.read(id)) }
+  // spec/balance/index.md, "Story: Deposit into a balance"; spec/balance/index.md, "Story: Set the limit"; spec/balance/index.md, "Story: Retain the Contractor for a repository"
+  // spec/balance/index.md, "Story: Hire from a balance"; spec/balance/index.md, "Story: Check, merge and pay a job"; spec/balance/index.md, "Story: Get a fee back"; spec/balance/index.md, "Story: Withdraw what no job holds"
   effect function send<E extends Event>(id: string, event: E, caller: Caller<(typeof admits)[E["type"]][number]>): Proven<Account, "balance__account", E>!(NotTheCaller | Rejected) {
     if ("who" in event && event.who !== caller.who) throw new NotTheCaller({ who: event.who })
     const by = caller.by

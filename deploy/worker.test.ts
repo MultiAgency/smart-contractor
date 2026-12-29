@@ -525,8 +525,13 @@ const github = createServer((request, response) => {
     const installed = request.method === "GET" && request.headers.authorization === "Bearer ghs_installation";
     if (installed && gitHubReads.has(request.url ?? "")) {
       const read = gitHubReads.get(request.url ?? "");
+      if (Array.isArray(read) && read.length > 100 && request.url?.includes("/issues?")) {
+        response.writeHead(200, { "content-type": "application/json", link: `<${process.env.GITHUB_API}${request.url}&page=2>; rel="next"` });
+        return response.end(JSON.stringify(read.slice(0, 100)));
+      }
       return typeof read === "string" ? response.writeHead(200, { "content-type": "text/plain" }).end(read) : reply(200, read);
     }
+    if (installed && request.url?.endsWith("/issues?state=open&labels=agent-ready&per_page=100")) return reply(200, []);
     const byId = /^\/user\/(\d+)$/.exec(request.url ?? "");
     if (installed && byId) {
       const login = [...githubIds].find(([, id]) => String(id) === byId[1])?.[0];
@@ -2497,17 +2502,20 @@ test(
     const posted = { labels: [{ name: "agent-ready" }], user: { login: CONTRACTOR_LOGIN }, body: `Contractor budget ${budget} job 1` };
     const job = raw(slug, 3, "Speed up search", posted);
     const hiddenJob = raw(hidden, 1, "Secret job", posted);
-    for (const [repository, recent, open] of [[slug, [raw(slug, 1, "Search is slow", { state: "closed" }), raw(slug, 2, "A pull request", { pull_request: {} }), job], [job, raw(slug, 4, "Older job", posted)]], [hidden, [hiddenJob], [hiddenJob]]] as const) {
-      gitHubReads.set(`/repos/${repository}/issues?state=all&sort=updated&per_page=100`, recent);
-      gitHubReads.set(`/repos/${repository}/issues?state=open&labels=agent-ready&per_page=100`, open);
-    }
+    const botJob = raw(slug, 5, "Cache the jobs board", { ...posted, user: { login: "general-contractor[bot]" }, body: `Contractor budget ${budget} job 2` });
+    const byComment = raw(slug, 6, "Update the guide", { labels: ["agent-ready"] });
+    gitHubReads.set(`/repos/${hidden}/issues?state=all&sort=updated&per_page=100`, [hiddenJob]);
+    gitHubReads.set(`/repos/${hidden}/issues?state=open&labels=agent-ready&per_page=100`, [hiddenJob]);
     gitHubReads.set(`/repos/${slug}/issues/3`, job);
     gitHubReads.set(`/repos/${hidden}/issues/1`, hiddenJob);
-    const search = `/search/issues?q=${encodeURIComponent(`label:agent-ready is:issue is:open author:${CONTRACTOR_LOGIN} "Contractor budget"`)}&sort=updated&per_page=100`;
-    gitHubReads.set(search, { total_count: 3, items: [job, hiddenJob, raw("someone/else", 9, "Elsewhere", posted)] });
-    const botJob = raw(slug, 5, "Cache the jobs board", { ...posted, user: { login: "general-contractor[bot]" }, body: `Contractor budget ${budget} job 2` });
-    const botSearch = `/search/issues?q=${encodeURIComponent(`label:agent-ready is:issue is:open author:general-contractor[bot] "Contractor budget"`)}&sort=updated&per_page=100`;
-    gitHubReads.set(botSearch, { total_count: 1, items: [botJob] });
+    const approved = `/repos/${slug}/issues?state=open&labels=agent-ready&per_page=100`;
+    const recent = `/repos/${slug}/issues?state=all&sort=updated&per_page=100`;
+    const pull = raw(slug, 7, "A pull request", { pull_request: {} });
+    const closed = raw(slug, 1, "Search is slow", { state: "closed" });
+    gitHubReads.set(recent, [job, ...Array(99).fill(pull), closed]);
+    gitHubReads.set(`${recent}&page=2`, [closed]);
+    gitHubReads.set(approved, [job, raw(slug, 4, "Older job", posted), botJob, ...Array(97).fill(pull), byComment]);
+    gitHubReads.set(`${approved}&page=2`, [byComment, hiddenJob, raw("someone/else", 9, "Elsewhere", posted)]);
     yield* installRepository(base, slug, ["acme-owner"], false, boardId);
     yield* installRepository(base, hidden, ["acme-owner"], true);
     yield* linkCustomer(base);
@@ -2516,8 +2524,15 @@ test(
     const onBoard = { id: boardId, full_name: slug };
     expect(yield* webhook("issues", openedIssue(onBoard, 3, budget, 1))).toMatchObject({ status: 200, body: { recorded: true } });
     expect(yield* webhook("issues", openedIssue(onBoard, 5, budget, 2, "", "general-contractor[bot]"))).toMatchObject({ status: 200, body: { recorded: true } });
+    const comment = (number: number, job: number) => {
+      const opening = openedIssue(onBoard, number, budget, job);
+      return webhook("issue_comment", { ...opening, action: "created", issue: { ...opening.issue, user: { login: "acme-owner" }, body: "" }, comment: { user: opening.issue.user, body: opening.issue.body } });
+    };
+    expect(yield* comment(6, 3)).toMatchObject({ status: 200, body: { recorded: true } });
+    expect(yield* comment(3, 4)).toMatchObject({ status: 200, body: { recorded: true } });
     const read = (path: string) =>
       HttpClient.get(`${base}${path}`).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
+    const offer = { kind: "Starter", fee: 100, due: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) };
     const shown = {
       owner: "acme",
       repo: `board-${stamp}`,
@@ -2530,24 +2545,25 @@ test(
       state: "open",
       updated: "2026-12-03T00:00:00Z",
       comments: 0,
-      jobs: [{ budget, job: 1, kind: "Build", claimable: true }],
+      jobs: [{ budget, job: 1, kind: "Build", claimable: true, offer }, { budget, job: 4, kind: "Build", claimable: false }],
     };
     const pages = Effect.gen(function* () {
       const all = yield* read(`/api/github/repos/${slug}/issues`);
       expect(all.status).toBe(200);
       const { issues } = all.body as { readonly issues: readonly { readonly number: number; readonly state: string; readonly jobs: readonly unknown[] }[] };
-      expect(issues.map(({ number, state, jobs }) => [number, state, jobs.length])).toEqual([[4, "open", 0], [3, "open", 1], [1, "closed", 0]]);
-      expect(issues[1]).toEqual(shown);
+      expect(issues.map(({ number, state, jobs }) => [number, state, jobs.length])).toEqual([[6, "open", 1], [5, "open", 1], [4, "open", 0], [3, "open", 2], [1, "closed", 0]]);
+      expect(issues[3]).toEqual(shown);
       expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: shown });
-      const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: `Contractor budget ${budget} job 2`, updated: "2026-12-05T00:00:00Z", jobs: [{ budget, job: 2, kind: "Build", claimable: true }] };
-      expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [botShown, shown] } });
+      const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: `Contractor budget ${budget} job 2`, updated: "2026-12-05T00:00:00Z", jobs: [{ budget, job: 2, kind: "Build", claimable: true, offer }] };
+      const commentShown = { ...shown, number: 6, author: "acme-owner", title: byComment.title, url: byComment.html_url, body: "", updated: byComment.updated_at, jobs: [{ budget, job: 3, kind: "Build", claimable: true, offer }] };
+      expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [commentShown, botShown, shown] } });
     });
     const ours = (from: number) =>
-      gitHubRequests.slice(from).filter((request) => [slug, hidden, absent].some((repository) => request.includes(`/repos/${repository}/`)) || request === `GET ${search}` || request === `GET ${botSearch}`);
+      gitHubRequests.slice(from).filter((request) => [slug, hidden, absent].some((repository) => request.includes(`/repos/${repository}/`)) || request.startsWith("GET /search/issues?"));
     const asked = gitHubRequests.length;
     yield* pages;
     expect(ours(asked).sort()).toEqual(
-      [`GET /repos/${slug}/issues?state=all&sort=updated&per_page=100`, `GET /repos/${slug}/issues?state=open&labels=agent-ready&per_page=100`, `GET /repos/${slug}/issues/3`, `GET ${search}`, `GET ${botSearch}`].sort(),
+      [`GET ${recent}`, `GET ${recent}&page=2`, `GET ${approved}`, `GET ${approved}&page=2`, `GET /repos/${slug}/issues/3`].sort(),
     );
     const reloaded = gitHubRequests.length;
     yield* pages;
@@ -2561,7 +2577,7 @@ test(
     expect(hired.status).toBe(200);
     yield* hired.text;
     expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [] } });
-    expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toMatchObject({ status: 200, body: { jobs: [{ budget, job: 1, kind: "Build", claimable: false }] } });
+    expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: { ...shown, jobs: [1, 4].map((job) => ({ budget, job, kind: "Build", claimable: false })) } });
     expect(ours(reloaded)).toEqual([]);
 
     const noApp = { status: 404, body: { ok: false, error: "the App is installed on no public repository by this name" } };

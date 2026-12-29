@@ -54,17 +54,30 @@ const api = (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, me
 
 const NEXT = /<([^>]+)>;\s*rel="next"/;
 
-const listing = async (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, key?: string): Promise<unknown[] | undefined> => {
+async function* pages(env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, key?: string) {
   const root = env.GITHUB_API ?? API;
-  const entries: unknown[] = [];
   for (let next: string | undefined = `${root}${path}`; next !== undefined; ) {
     const response = await request(next, token);
     const body: unknown = await response.json().catch(() => undefined);
     const page = key === undefined ? body : isRecord(body) ? body[key] : undefined;
-    if (!response.ok || !Array.isArray(page)) return undefined;
-    entries.push(...page);
+    if (!response.ok || !Array.isArray(page)) {
+      yield undefined;
+      return;
+    }
+    yield page as unknown[];
     next = NEXT.exec(response.headers.get("link") ?? "")?.[1];
-    if (next !== undefined && !next.startsWith(`${root}/`)) return undefined;
+    if (next !== undefined && !next.startsWith(`${root}/`)) {
+      yield undefined;
+      return;
+    }
+  }
+}
+
+const listing = async (env: Pick<GitHubEnv, "GITHUB_API">, path: string, token: string, key?: string): Promise<unknown[] | undefined> => {
+  const entries: unknown[] = [];
+  for await (const page of pages(env, path, token, key)) {
+    if (page === undefined) return undefined;
+    entries.push(...page);
   }
   return entries;
 };
@@ -273,34 +286,35 @@ const readJson = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, path:
   return answer.ok ? answer.json().catch(() => undefined) : undefined;
 };
 
-const issuesIn = (raws: readonly unknown[]): Issue[] => raws.flatMap((raw) => issueOf(raw) ?? []);
-
-const ISSUE_LISTS = ["state=all&sort=updated&per_page=100", "state=open&labels=agent-ready&per_page=100"];
-
-export const publicIssues = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string): Promise<Issue[] | undefined> => {
-  const lists = await Promise.all(ISSUE_LISTS.map((query) => readJson(env, token, `/repos/${slug}/issues?${query}`)));
-  if (!lists.every(Array.isArray)) return undefined;
-  const byNumber = new Map(issuesIn(lists.flat()).map((issue) => [issue.number, issue]));
-  return [...byNumber.values()].sort((a, b) => b.updated.localeCompare(a.updated));
+const issueIn = (slug: string, raw: unknown): Issue | undefined => {
+  const issue = issueOf(raw);
+  return issue && `${issue.owner}/${issue.repo}`.toLowerCase() === slug ? issue : undefined;
 };
+
+const issueList = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, query: string, limit?: number): Promise<Issue[] | undefined> => {
+  const issues = new Map<number, Issue>();
+  for await (const page of pages(env, `/repos/${slug}/issues?${query}&per_page=100`, token)) {
+    if (page === undefined) return undefined;
+    for (const row of page) {
+      const issue = issueIn(slug, row);
+      if (issue !== undefined) issues.set(issue.number, issue);
+      if (issues.size === limit) return [...issues.values()];
+    }
+  }
+  return [...issues.values()];
+};
+
+export const approvedIssues = (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string) => issueList(env, token, slug, "state=open&labels=agent-ready");
+
+export const recentIssues = (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string) => issueList(env, token, slug, "state=all&sort=updated", 100);
 
 export const publicIssue = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, number: number): Promise<Issue | "missing" | undefined> => {
   const raw = await readJson(env, token, `/repos/${slug}/issues/${number}`);
-  return raw === undefined ? undefined : raw === "missing" ? raw : (issueOf(raw) ?? "missing");
+  if (raw === undefined || raw === "missing") return raw;
+  const issue = issueIn(slug, raw);
+  return issue?.number === number ? issue : "missing";
 };
 
-const postedBy = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, login: string): Promise<Issue[] | undefined> => {
-  const query = encodeURIComponent(`label:agent-ready is:issue is:open author:${login} "Contractor budget"`);
-  const found = await readJson(env, token, `/search/issues?q=${query}&sort=updated&per_page=100`);
-  return isRecord(found) && Array.isArray(found.items) ? issuesIn(found.items) : undefined;
-};
-
-export const postedJobs = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, logins: readonly string[]): Promise<Issue[] | undefined> => {
-  const found = await Promise.all(logins.map((login) => postedBy(env, token, login)));
-  if (found.some((issues) => issues === undefined)) return undefined;
-  const byUrl = new Map(found.flatMap((issues) => issues ?? []).map((issue) => [issue.url, issue]));
-  return [...byUrl.values()].sort((a, b) => b.updated.localeCompare(a.updated));
-};
 export const isAdmin = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<boolean> =>
   (await permissionOf(env, token, slug, user)) === "admin";
 

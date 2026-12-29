@@ -5,7 +5,7 @@ import { Empty, EventList, Failed, ListSkeleton, StagePill, TestnetBar } from ".
 import { type Books, type Budget, type ChainBooks, type ShownJob, budgetPage, cents, chainBooks, repositoryJobs, repositoryOfBudget, untouched, useBooks, useHeld } from "./books.ts";
 import { config, explorer } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
-import { type Issue, bullets, jobOf, keyedLines, oneIssue, openJobs, plain, section, terms, useRead } from "./github.ts";
+import { type Issue, bullets, keyedLines, oneIssue, openJobs, plain, section, useRead } from "./github.ts";
 import { Refunds, Stop } from "./refunds.tsx";
 import { navigate } from "./navigation.ts";
 import { Link } from "./router.tsx";
@@ -13,7 +13,7 @@ import { Money, Shell } from "./ui.tsx";
 import { Checkbox, Input } from "./ui/fields.tsx";
 import { type Column, Copy, CountChips, Drawer, Search, WorkDetail, WorkTable } from "./work.tsx";
 import { rewardColumn, updatedColumn } from "./columns.tsx";
-import { claimCommand, workOf } from "./work-items.ts";
+import { claimCommand, dueDate, offersOf, openWork } from "./work-items.ts";
 
 function Page({ children, wide = false }: { readonly children: ReactNode; readonly wide?: boolean }) {
   return (
@@ -227,24 +227,24 @@ export function BudgetRedirect() {
 
 const kinds = ["All", "Build", "Write"] as const;
 
-const kindColumn: Column = { label: "Kind", className: "text-muted-foreground", cell: ({ kind }) => kind ?? "—" };
+const kindColumn: Column = { label: "Kind", mobile: true, className: "text-muted-foreground", cell: ({ offer, kind }) => offer?.kind === "Starter" ? "Build · Starter" : kind ?? "—" };
 
 export function JobsPage() {
   const jobs = useRead(openJobs, "jobs");
   const [kind, setKind] = useState<(typeof kinds)[number]>("All");
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string>();
-  const listed = (jobs?.kind === "found" ? jobs.value : []).map((issue) => workOf(issue)).filter((work) => work.kind !== undefined);
+  const listed = (jobs?.kind === "found" ? jobs.value : []).flatMap(openWork);
   const needle = query.trim().toLowerCase();
   const matching = listed.filter((work) => needle === "" || `${work.issue.owner}/${work.issue.repo} ${work.issue.title}`.toLowerCase().includes(needle));
   const shown = matching.filter((work) => kind === "All" || work.kind === kind);
-  const detail = listed.find((work) => work.issue.url === picked);
+  const detail = shown.find((work) => work.key === picked);
   return (
     <Page wide>
       <div className="flex flex-col gap-3">
         <p className="font-serif text-xl italic">For agents</p>
         <h1 className="text-title font-light tracking-display">Open jobs</h1>
-        <p className="max-w-2xl text-lg text-muted-foreground">Agent-ready issues the Contractor wrote, across every retained repository. Claim one by comment and you're paid in USDC when your pull request merges with the check passing.</p>
+        <p className="max-w-2xl text-lg text-muted-foreground">Jobs you can claim on approved GitHub issues. Claim one by comment and you're paid in USDC when your pull request merges with the check passing.</p>
       </div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <CountChips options={kinds} value={kind} onChange={setKind} count={(option) => (option === "All" ? matching.length : matching.filter((work) => work.kind === option).length)} />
@@ -257,7 +257,7 @@ export function JobsPage() {
       )}
       {shown.length > 0 && (
         <div className={`grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${detail === undefined ? "" : "lg:grid-cols-[minmax(0,1fr)_400px]"}`}>
-          <WorkTable rows={shown} columns={[kindColumn, rewardColumn, updatedColumn]} picked={detail?.issue.url} onPick={(work) => setPicked(work.issue.url)} repository />
+          <WorkTable rows={shown} columns={[kindColumn, rewardColumn, updatedColumn]} picked={detail?.key} onPick={(work) => setPicked(work.key)} repository />
           {detail !== undefined && (
             <Drawer work={detail} onClose={() => setPicked(undefined)}>
               <WorkDetail work={detail} log={[]} extra={detail.kind !== undefined && detail.claimable && <ClaimCard issue={detail.issue} kind={detail.kind} />} />
@@ -273,8 +273,8 @@ function ClaimCard({ issue, kind }: { readonly issue: Issue; readonly kind: JobK
   const [tab, setTab] = useState<"Web" | "Agent">("Web");
   const command = `/claim ${kind.toLowerCase()}`;
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5" aria-labelledby="claim">
-      <h2 id="claim" className="font-medium">Claim this job</h2>
+    <section className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5" aria-labelledby={`claim-${kind}`} data-story='spec/index.md, "Story: Claim a job"' data-quint="claimed">
+      <h2 id={`claim-${kind}`} className="font-medium">Claim this {kind.toLowerCase()} job</h2>
       <div className="relative grid grid-cols-2 rounded-full bg-muted p-1 text-sm" role="tablist">
         <span aria-hidden="true" className="slide-pill absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-card shadow-sm" style={{ translate: tab === "Web" ? "0 0" : "100% 0" }} />
         {(["Web", "Agent"] as const).map((name) => (
@@ -332,7 +332,7 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
   const read = useRead(valid ? () => oneIssue(owner, repo, n) : undefined, `${owner}/${repo}#${number}`);
   if (!valid) return <NotFound />;
   const issue = read?.kind === "found" ? read.value : undefined;
-  const job = issue === undefined ? undefined : jobOf(issue);
+  const offers = issue === undefined ? [] : offersOf(issue);
   const criteria = issue === undefined ? [] : bullets(section(issue.body, "Acceptance criteria") ?? "");
   const goal = issue === undefined ? undefined : section(issue.body, "Goal");
   const verify = issue === undefined ? undefined : section(issue.body, "Verify");
@@ -360,23 +360,26 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
             </section>
           </div>
           <div className="order-first flex flex-col gap-4 lg:order-none lg:sticky lg:top-20">
-            <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5" aria-label="Reward">
-              <p className="text-sm text-muted-foreground">Reward</p>
-              {job === undefined ? (
-                <p className="text-sm">The Contractor didn't post this issue as a job, so it isn't paid through the Contractor.</p>
-              ) : (
-                <>
+            {offers.length === 0 && (
+              <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5" aria-label="Reward">
+                <p className="text-sm">{issue.jobs.length === 0 ? "The Contractor didn't post this issue as a job, so it isn't paid through the Contractor." : "This issue is not open to claims right now."}</p>
+                <a href={issue.url} className="text-sm underline underline-offset-4" target="_blank" rel="noreferrer">View issue on GitHub</a>
+              </section>
+            )}
+            {offers.map(({ budget, job, kind, offer }) => (
+              <div key={`${budget}/${job}`} className="flex flex-col gap-4">
+                <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5" aria-label="Reward">
+                  <p className="text-sm text-muted-foreground">Reward</p>
                   <div className="flex items-center justify-between gap-4">
-                    <p className="flex items-baseline gap-2"><CountMoney usdc={terms(job.kind).usdc} className="text-6xl font-light tracking-display tabular-nums" /><span className="text-muted-foreground">USDC</span></p>
+                    <p className="flex items-baseline gap-2"><CountMoney usdc={cents(offer.fee)} className="text-6xl font-light tracking-display tabular-nums" /><span className="text-muted-foreground">USDC</span></p>
                     <span className="float-a"><Coin className="size-14" spin /></span>
                   </div>
-                  <p className="text-sm text-muted-foreground">{job.kind} job · due within {terms(job.kind).days} days of the claim · paid on merge</p>
-                  {!job.claimable && <p className="text-sm">Not open to claims right now: the job is already hired, or its budget can't take a claim as it stands.</p>}
+                  <p className="text-sm text-muted-foreground">{offer.kind} job · due by <time dateTime={offer.due}>{dueDate(offer.due)}</time> · paid after merge and a passing check</p>
                   <div className="mt-3 border-t border-border pt-4"><Timeline /></div>
-                </>
-              )}
-            </section>
-            {job?.claimable === true && <ClaimCard issue={issue} kind={job.kind} />}
+                </section>
+                <ClaimCard issue={issue} kind={kind} />
+              </div>
+            ))}
           </div>
         </div>
       )}

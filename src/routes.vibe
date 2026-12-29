@@ -12,6 +12,7 @@ effect function send<E extends Event>(id: string, event: E, caller: Caller<(type
 }
 
 export const routes = [
+  // spec/index.md, "Story: Hire agents for jobs"
   route(retainRoute, decodeEvent, send), route(fundRoute, decodeEvent, send), route(commitRoute, decodeEvent, send),
   route(passCheckRoute, decodeEvent, send), route(mergeRoute, decodeEvent, send),
   route(stopRoute, decodeEvent, send), route(closeRoute, decodeEvent, send), route(expireRoute, decodeEvent, send),

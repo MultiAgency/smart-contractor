@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { type Sent as Entry, replay } from "../src/ledger.ts";
@@ -6,7 +5,7 @@ import { type Log, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { present } from "../src/present.ts";
 import { config } from "./config.ts";
 import { type Held, type Repository, budgetId, heldFor, parseRepository } from "./contractor.ts";
-import { type Read, keep, stored, useRead } from "./github.ts";
+import { type Read, useRead } from "./github.ts";
 
 export interface Job {
   readonly kind: string;
@@ -41,7 +40,7 @@ export interface Sent {
 export type Books =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly id: string; readonly key: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly board: string | null; readonly written: readonly string[]; readonly delayed: boolean; readonly updating: boolean }
+  | { readonly kind: "found"; readonly id: string; readonly key: string; readonly budget: Budget; readonly log: readonly Sent[]; readonly board: string | null; readonly written: readonly string[]; readonly delayed: boolean }
   | Hidden
   | { readonly kind: "failed"; readonly error: string; readonly retry: () => void };
 
@@ -117,20 +116,14 @@ type Found = Extract<Books, { kind: "found" }>;
 
 const asking = new Map<string, Promise<Found | Hidden>>();
 
-const remembered = (key: string): Found | undefined => {
-  const saved = stored(`books:${key}`);
-  return saved === undefined ? undefined : { ...(saved as Found), written: writtenIn(saved), updating: true };
-};
-
 function lookUp(key: string, source: { readonly repository?: Repository; readonly id?: string }): Promise<Found | Hidden> {
   const known = asking.get(key);
   if (known !== undefined) return known;
   const id = source.id ?? budgetId(present(source.repository, "the budget's repository"), new Date());
   const asked = readPage(id)
-    .then((page): Found | Hidden => ("kind" in page ? page : { kind: "found", id, key: page.key, budget: page.budget, log: page.log, board: page.board, written: page.written, delayed: page.delayed, updating: false }))
+    .then((page): Found | Hidden => ("kind" in page ? page : { kind: "found", id, ...page }))
     .finally(() => asking.delete(key));
   asking.set(key, asked);
-  asked.then((read) => read.kind === "found" && keep(`books:${key}`, read)).catch(() => undefined);
   return asked;
 }
 
@@ -138,29 +131,13 @@ const keyOf = (source: { readonly repository?: Repository; readonly id?: string 
 
 export const prefetchBooks = (repository: Repository | undefined) => {
   const key = keyOf({ repository });
-  if (key !== undefined && remembered(key) === undefined) lookUp(key, { repository }).catch(() => undefined);
+  if (key !== undefined) lookUp(key, { repository }).catch(() => undefined);
 };
 
-export function useBooks(source: { readonly repository?: Repository; readonly id?: string }, refresh: unknown = undefined): Books {
+export function useBooks(source: { readonly repository?: Repository; readonly id?: string }): Books {
   const key = keyOf(source);
-  const [attempt, setAttempt] = useState(0);
-  const first = (): Books => (key === undefined ? { kind: "none" } : remembered(key) ?? { kind: "loading" });
-  const [held, setHeld] = useState(() => ({ key, books: first() }));
-  useEffect(() => {
-    if (key === undefined) {
-      setHeld({ key, books: { kind: "none" } });
-      return;
-    }
-    let live = true;
-    setHeld({ key, books: remembered(key) ?? { kind: "loading" } });
-    lookUp(key, source)
-      .then((found) => live && setHeld({ key, books: found }))
-      .catch((error: unknown) => live && setHeld(({ books: shown }) => ({ key, books: shown.kind === "found" ? { ...shown, updating: false } : { kind: "failed", error: error instanceof Error ? error.message : String(error), retry: () => setAttempt((n) => n + 1) } })));
-    return () => {
-      live = false;
-    };
-  }, [key, refresh, attempt]);
-  return held.key === key ? held.books : first();
+  const read = useRead(key === undefined ? undefined : () => lookUp(key, source), `budget:${key ?? ""}`);
+  return read?.kind === "found" ? read.value : read ?? { kind: "none" };
 }
 
 export function repositoryOfBudget(id: string): Repository | undefined {

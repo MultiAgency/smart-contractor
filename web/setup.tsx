@@ -5,7 +5,7 @@ import { PageTitle } from "./app.tsx";
 import { config, explorer } from "./config.ts";
 import { type Repository, type WorkPreview, appInstalled, budgetId, checkoutSignIn, confirming, LINK_ON_RETURN, setupLinkSignIn, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, signOut, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
-import { type Read, openJobIssues, stage, useRead } from "./github.ts";
+import { type Read, approvedJobIssues, useRead } from "./github.ts";
 import { Link } from "./router.tsx";
 import { errorText } from "./errors.ts";
 import { Money, type StepState, type Transaction } from "./ui.tsx";
@@ -211,7 +211,6 @@ export function Setup() {
   const [github, setGithub] = useState<{ readonly login: string; readonly account: string | undefined } | null>();
   const [linking, setLinking] = useState<StepState>(ready);
   const [paying, setPaying] = useState(false);
-  const [approved, setApproved] = useState<number>();
   const books = useBooks({ repository: repo });
   const resolved = books.kind === "found" ? books.id : undefined;
   const retainerTx = books.kind === "found" ? books.log.find((sent) => sent.event.type === "retain")?.event.tx : undefined;
@@ -270,16 +269,8 @@ export function Setup() {
     setFunding(follow(books.budget.funded > 0));
   }, [books]);
 
-  useEffect(() => {
-    if (owner === undefined || name === undefined || funding.kind !== "done") return;
-    let live = true;
-    openJobIssues(owner, name)
-      .then((issues) => live && setApproved(issues.filter((issue) => stage(issue) === "Open").length))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [owner, name, funding.kind]);
+  const approvals = useRead(owner === undefined || name === undefined || funding.kind !== "done" ? undefined : () => approvedJobIssues(owner, name), `approved:${owner}/${name}:${funding.kind}`);
+  const approved = approvals?.kind === "found" ? approvals.value.length : undefined;
 
   const retain = async () => {
     if (wallet === undefined || repo === undefined) return;
@@ -436,7 +427,7 @@ export function Setup() {
             current={current === 5}
             after="After step 5"
             action={<Link to="/app/issues" className="action px-4 py-2">Review <span aria-hidden="true" className="nudge">→</span></Link>}
-            outcome={`${approved} open to agents.`}
+            outcome={`${approved} approved.`}
           />
         </ol>
       </div>

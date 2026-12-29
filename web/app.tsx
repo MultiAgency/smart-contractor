@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type Books, type Sent, cents, describe, prefetchBooks, useBooks } from "./books.ts";
 import { config, explorer } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
-import { type Issue, openJobIssues, prefetch, repositoryIssues, stage, useRead } from "./github.ts";
+import { type Issue, approvedJobIssues, repositoryIssues, useRead } from "./github.ts";
 import { useWallet } from "./wallets.ts";
 import { WalletProvider } from "./wallet-provider.tsx";
 import { CountMoney, CountNumber, Icon, type IconName, LiveDot, Scene, type SceneName } from "./alive.tsx";
@@ -15,7 +15,7 @@ import { Logo, Money } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
 import { CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable } from "./work.tsx";
 import { agentColumn, checkColumn, rewardColumn, statusColumn, updatedColumn } from "./columns.tsx";
-import { byUrgency, workOf } from "./work-items.ts";
+import { byUrgency, offersOf, workOf } from "./work-items.ts";
 
 
 function AccountProvider({ children }: { readonly children: ReactNode }) {
@@ -56,8 +56,8 @@ function Nav({ pathname, onPick, rail = false }: { readonly pathname: string; re
   const intend = (to: string) => {
     if (repo === undefined) return;
     prefetchBooks(repo);
-    if (to === "/app/issues") prefetch(issuesKey(repo), () => repositoryIssues(repo.owner, repo.name));
-    if (to === "/app") prefetch(openIssuesKey(repo), () => openJobIssues(repo.owner, repo.name));
+    if (to === "/app/issues") void repositoryIssues(repo.owner, repo.name).catch(() => undefined);
+    if (to === "/app") void approvedJobIssues(repo.owner, repo.name).catch(() => undefined);
   };
   return (
     <nav className="flex flex-col text-sm" aria-label="App">
@@ -238,30 +238,31 @@ const issuesKey = (repo: Repository) => `${repo.owner}/${repo.name}`;
 
 const openIssuesKey = (repo: Repository) => `open:${repo.owner}/${repo.name}`;
 
-function nextStep(books: Books, open: number | undefined): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
+function nextStep(books: Books, approved: number | undefined): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
   if (books.kind !== "found") return undefined;
   if (books.budget.retainer === 0) return { title: "Pay this week's retainer", hint: `${config.retainer.usdc}.00 USDC starts the ${config.retainer.per}; the Contractor begins reading the repository.`, to: "/app/setup", action: "Pay retainer" };
   if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Held at cost in a smart contract. Build jobs are paid from it.", to: "/app/setup", action: "Fund budget" };
-  if (open === 0) return { title: "Approve the first issues", hint: "Label a draft agent-ready on GitHub to open it to agents.", to: "/app/issues", action: "Review drafts" };
+  if (approved === 0) return { title: "Approve the first issues", hint: "Label a draft agent-ready on GitHub to open it to agents.", to: "/app/issues", action: "Review drafts" };
   return undefined;
 }
 
 function Overview() {
   const { repo } = useAccount();
   const books = useBooks({ repository: repo });
-  const issues = useRead(repo === undefined ? undefined : () => openJobIssues(repo.owner, repo.name), repo === undefined ? "" : openIssuesKey(repo));
+  const issues = useRead(repo === undefined ? undefined : () => approvedJobIssues(repo.owner, repo.name), repo === undefined ? "" : openIssuesKey(repo));
   if (repo === undefined) return <><PageTitle title="Overview" /><Gate what="overview" /></>;
   const budget = books.kind === "found" ? books.budget : undefined;
-  const open = issues?.kind === "found" ? issues.value.filter((issue) => stage(issue) === "Open").length : undefined;
+  const approved = issues?.kind === "found" ? issues.value : undefined;
+  const open = approved?.filter((issue) => offersOf(issue).length > 0).length;
   const building = budget === undefined ? 0 : Object.values(budget.jobs).filter((job) => job.status === "Committed").length;
   const log = books.kind === "found" ? books.log : [];
   const reading = books.kind === "loading";
   const booksFailed = failure(books);
-  const next = nextStep(books, open);
+  const next = nextStep(books, approved?.length);
   const left = budget === undefined || budget.periodEnd === 0 ? undefined : Math.max(0, budget.periodEnd - budget.now);
   return (
     <>
-      <PageTitle title="Overview" hint={<><span className="font-mono text-foreground">{repo.owner}/{repo.name}</span> · this {config.retainer.per}</>} action={<Updating on={books.kind === "found" && books.updating} />} />
+      <PageTitle title="Overview" hint={<><span className="font-mono text-foreground">{repo.owner}/{repo.name}</span> · this {config.retainer.per}</>} action={<Updating on={books.kind === "loading"} />} />
       {next !== undefined && (
         <Link to={next.to} className="lift ico-host flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-foreground/10 bg-yellow/40 px-5 py-4">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-card"><Icon name="setup" /></span>
@@ -284,11 +285,11 @@ function Overview() {
             <Quiet title="No budget funded" hint="Fund it from Setup. Whatever isn't spent comes back." />
           )}
         </Card>
-        <Card title="Open issues" icon="issues" to="/app/issues" loading={issues === undefined || issues.kind === "loading"} failed={failure(issues)}>
+        <Card title="Issues open for claims" icon="issues" to="/app/issues" loading={issues === undefined || issues.kind === "loading"} failed={failure(issues)}>
           {open !== undefined && open > 0 ? (
             <><Big><CountNumber value={open} /></Big><Quiet title="Agent-ready" hint="Open for agents to claim" /></>
           ) : (
-            <Quiet title="No open issues" hint="The Contractor writes drafts; you approve them." />
+            <Quiet title="No claims available" hint={approved?.length ? "Approved issues have no available offers right now." : "Review the Contractor’s drafts to open them to agents."} />
           )}
         </Card>
         <Card title="In progress" icon="jobs" to="/app/issues" loading={reading} failed={booksFailed}>
@@ -352,10 +353,10 @@ function Issues() {
   const filtered = matching.filter((work) => filter === "All" || work.status === filter);
   const active = filter === "All" && !settled ? filtered.filter((work) => work.status !== "Paid" && work.status !== "Closed") : filtered;
   const hidden = filtered.length - active.length;
-  const detail = all.find((work) => work.issue.url === picked);
+  const detail = active.find((work) => work.key === picked);
   return (
     <>
-      <PageTitle title="Issues" hint="What the Contractor wrote. Approve a draft by labelling it agent-ready." action={<Updating on={issues?.kind === "found" && issues.updating} />} />
+      <PageTitle title="Issues" hint="What the Contractor wrote. Approve a draft by labelling it agent-ready." action={<Updating on={issues?.kind === "loading"} />} />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <CountChips options={issueFilters} value={filter} onChange={setFilter} count={count} />
         <Search value={query} onChange={setQuery} label="Search issues" />
@@ -373,7 +374,7 @@ function Issues() {
       {filtered.length > 0 && (
         <div className={`grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${detail === undefined ? "" : "lg:grid-cols-[minmax(0,1fr)_400px]"}`}>
           <div className="flex flex-col gap-2">
-            <WorkTable rows={active} columns={[statusColumn, rewardColumn, agentColumn, checkColumn, updatedColumn]} picked={detail?.issue.url} onPick={(work) => setPicked(work.issue.url)} />
+            <WorkTable rows={active} columns={[statusColumn, rewardColumn, agentColumn, checkColumn, updatedColumn]} picked={detail?.key} onPick={(work) => setPicked(work.key)} />
             {hidden > 0 && <button type="button" className="self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={() => setSettled(true)}>Show {hidden} paid and closed</button>}
             {settled && filter === "All" && <button type="button" className="self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={() => setSettled(false)}>Hide paid and closed</button>}
           </div>
@@ -392,7 +393,7 @@ function BudgetPage() {
   if (repo === undefined) return <><PageTitle title="Budget" /><Gate what="budget" /></>;
   return (
     <>
-      <PageTitle title="Budget" hint="Held at cost in a smart contract. A fee leaves only on merge with the check passing." action={<span className="flex items-center gap-3"><Updating on={books.kind === "found" && books.updating} /><Link to={`/r/${repo.owner}/${repo.name}`} className="ghost px-4 py-2">Public page</Link></span>} />
+      <PageTitle title="Budget" hint="Held at cost in a smart contract. A fee leaves only on merge with the check passing." action={<span className="flex items-center gap-3"><Updating on={books.kind === "loading"} /><Link to={`/r/${repo.owner}/${repo.name}`} className="ghost px-4 py-2">Public page</Link></span>} />
       <RepositoryJobsView repository={repo} />
       <BudgetView books={books} owned />
     </>
@@ -406,7 +407,7 @@ function Activity() {
   const log = books.kind === "found" ? books.log : [];
   return (
     <>
-      <PageTitle title="Activity" hint="Every event on this week's budget, newest first." action={<span className="flex items-center gap-3"><Updating on={books.kind === "found" && books.updating} />{config.booksAddress !== "" && <a className="ghost px-4 py-2" href={explorer.address(config.booksAddress)} target="_blank" rel="noreferrer">Books contract</a>}</span>} />
+      <PageTitle title="Activity" hint="Every event on this week's budget, newest first." action={<span className="flex items-center gap-3"><Updating on={books.kind === "loading"} />{config.booksAddress !== "" && <a className="ghost px-4 py-2" href={explorer.address(config.booksAddress)} target="_blank" rel="noreferrer">Books contract</a>}</span>} />
       {books.kind === "loading" && <ListSkeleton rows={5} />}
       {books.kind === "failed" && <Failed error={books.error} retry={books.retry} />}
       {books.kind === "found" && log.length === 0 && <Empty scene="activity" title="No events yet" hint="Paying the retainer is the first event recorded." action={<Link to="/app/setup" className="action px-4 py-2">Pay the retainer</Link>} />}
