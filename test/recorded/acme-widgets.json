@@ -2,7 +2,8 @@
   "GET https://api.github.com/user": [
     {
       "body": {
-        "login": "smart-contractor"
+        "login": "smart-contractor",
+        "id": 9001
       }
     }
   ],
@@ -108,7 +109,8 @@
           "body": "Loading an empty config throws. Reported by ana@example.com, cc @ana-smith.",
           "html_url": "https://github.com/acme/widgets/issues/1",
           "user": {
-            "login": "ana"
+            "login": "ana",
+            "id": 1
           },
           "state": "open",
           "labels": []
@@ -119,7 +121,8 @@
           "body": "**Goal:** ...",
           "html_url": "https://github.com/acme/widgets/issues/2",
           "user": {
-            "login": "cy"
+            "login": "cy",
+            "id": 3
           },
           "state": "open",
           "labels": [
@@ -134,7 +137,8 @@
           "body": "Source: https://github.com/acme/widgets/actions/workflows/release.yml and https://www.npmjs.com/package/vitest\n\nContractor budget B0 job 1\nContractor budget B0 job 2",
           "html_url": "https://github.com/acme/widgets/issues/3",
           "user": {
-            "login": "smart-contractor"
+            "login": "smart-contractor",
+            "id": 9001
           },
           "state": "open",
           "labels": [
@@ -514,7 +518,8 @@
           "body": "",
           "html_url": "https://github.com/acme/widgets/issues/4",
           "user": {
-            "login": "dependabot[bot]"
+            "login": "dependabot[bot]",
+            "id": 4
           },
           "state": "open",
           "labels": [],
@@ -528,7 +533,8 @@
           "body": "The README does not say which keys the config takes.",
           "html_url": "https://github.com/acme/widgets/issues/5",
           "user": {
-            "login": "ana"
+            "login": "ana",
+            "id": 1
           },
           "state": "open",
           "labels": [
@@ -543,7 +549,8 @@
           "body": "Source: https://github.com/acme/widgets/actions/workflows/ci.yml and https://github.com/acme/widgets/issues/7\n\nContractor budget B0 job 3\nContractor budget B0 job 4",
           "html_url": "https://github.com/acme/widgets/issues/6",
           "user": {
-            "login": "smart-contractor"
+            "login": "smart-contractor",
+            "id": 9001
           },
           "state": "closed",
           "labels": [
@@ -558,7 +565,8 @@
           "body": "Saving fails once in a while.",
           "html_url": "https://github.com/acme/widgets/issues/7",
           "user": {
-            "login": "cy"
+            "login": "cy",
+            "id": 3
           },
           "state": "open",
           "labels": []
@@ -569,7 +577,8 @@
           "body": "A walkthrough of the new config loader.",
           "html_url": "https://github.com/acme/widgets/issues/8",
           "user": {
-            "login": "ben"
+            "login": "ben",
+            "id": 2
           },
           "state": "open",
           "labels": [],
@@ -589,14 +598,16 @@
           "body": "Taking this one.\n\nContractor budget B7 job 1",
           "issue_url": "https://api.github.com/repos/acme/widgets/issues/3",
           "user": {
-            "login": "cy"
+            "login": "cy",
+            "id": 3
           }
         },
         {
           "body": "Approved, thanks.",
           "issue_url": "https://api.github.com/repos/acme/widgets/issues/2",
           "user": {
-            "login": "ana"
+            "login": "ana",
+            "id": 1
           }
         }
       ]

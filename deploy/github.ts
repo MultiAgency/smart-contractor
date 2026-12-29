@@ -1,4 +1,5 @@
 import { type MergeEvidence, parseEvidence } from "../src/chain/calls.ts";
+import type { Contractor } from "../src/github/claim.ts";
 import { type Issue, issueOf } from "../src/github/issues.ts";
 import { appJwt } from "../src/github/app-jwt.ts";
 import { escape, page } from "./page.ts";
@@ -6,6 +7,7 @@ import { escape, page } from "./page.ts";
 export interface GitHubEnv {
   readonly GITHUB_APP_ID: string;
   readonly GITHUB_APP_SLUG: string;
+  readonly GITHUB_APP_USER_ID: string;
   readonly GITHUB_WEBHOOK_SECRET?: string;
   readonly GITHUB_APP_PRIVATE_KEY?: string;
   readonly GITHUB_CLIENT_ID?: string;
@@ -14,9 +16,14 @@ export interface GitHubEnv {
   readonly GITHUB_WEB?: string;
   readonly GITHUB_API?: string;
   readonly CONTRACTOR_LOGIN?: string;
+  readonly CONTRACTOR_ID?: string;
 }
 
-export const contractors = (env: Pick<GitHubEnv, "GITHUB_APP_SLUG" | "CONTRACTOR_LOGIN">): string[] => [...new Set([`${env.GITHUB_APP_SLUG}[bot]`, ...(env.CONTRACTOR_LOGIN ? [env.CONTRACTOR_LOGIN] : [])])];
+export const contractors = (env: Pick<GitHubEnv, "GITHUB_APP_SLUG" | "GITHUB_APP_USER_ID" | "CONTRACTOR_LOGIN" | "CONTRACTOR_ID">): Contractor[] =>
+  [
+    { id: Number(env.GITHUB_APP_USER_ID), login: `${env.GITHUB_APP_SLUG}[bot]` },
+    ...(env.CONTRACTOR_LOGIN && env.CONTRACTOR_ID ? [{ id: Number(env.CONTRACTOR_ID), login: env.CONTRACTOR_LOGIN }] : []),
+  ].filter(({ id }, at, all) => Number.isSafeInteger(id) && id > 0 && all.findIndex((other) => other.id === id) === at);
 
 const WEB = "https://github.com";
 const API = "https://api.github.com";

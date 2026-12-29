@@ -307,6 +307,7 @@ const word = (value: bigint) => value.toString(16).padStart(64, "0");
 
 const CONTRACTOR_LOGIN = "acme-contractor";
 process.env.CONTRACTOR_LOGIN = CONTRACTOR_LOGIN;
+process.env.CONTRACTOR_ID = "110";
 process.env.GITHUB_CLIENT_ID = "Iv1.test";
 process.env.GITHUB_CLIENT_SECRET = "github-client-secret";
 const githubApp = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -317,7 +318,7 @@ const gitHubFailing = new Set<string>();
 const minted: { installation: string; iss: unknown; lifetime: number }[] = [];
 const gitHubComments: { path: string; body: string; token: string | undefined }[] = [];
 const gitHubOpened: { path: string; title: string; body: string; labels: string[] }[] = [];
-const githubIds = new Map([["em-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107], ["lu-agent", 108], ["jo-agent", 109]]);
+const githubIds = new Map([["em-agent", 101], ["cy-agent", 102], ["eve-agent", 103], ["acme-owner", 104], ["acme-admin-4001", 105], ["acme-admin-4002", 106], ["acme-admin-4003", 107], ["lu-agent", 108], ["jo-agent", 109], [CONTRACTOR_LOGIN, 110], ["general-contractor[bot]", 364949984]]);
 const repositoryAdmins = new Map<string, readonly string[]>();
 const gitHubReads = new Map<string, unknown>();
 const gitHubRequests: string[] = [];
@@ -1504,11 +1505,11 @@ const deliverAt = (base: string, event: string, payload: unknown) =>
     headers: { "x-github-event": event, "x-hub-signature-256": hmac(WEBHOOK_SECRET, JSON.stringify(payload)) },
   }).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body: body as Record<string, unknown> }))));
 
-const openedIssue = (repository: { id: number; full_name: string }, issue: number, budget: string, job: number, kind: "" | "write " = "", author = CONTRACTOR_LOGIN) => ({
+const openedIssue = (repository: { id: number; full_name: string }, issue: number, budget: string, job: number, kind: "" | "write " = "", author = CONTRACTOR_LOGIN, authorId = githubIds.get(author)) => ({
   action: "opened",
   installation: { id: 4243 },
   repository: { ...repository, private: false, default_branch: "main" },
-  issue: { number: issue, node_id: `I_${issue}`, state: "open", labels: [], user: { login: author }, body: `## Goal\nShip it.\n\nContractor budget ${budget} ${kind}job ${job}`, html_url: `https://github.com/${repository.full_name}/issues/${issue}` },
+  issue: { number: issue, node_id: `I_${issue}`, state: "open", labels: [], user: { login: author, id: authorId }, body: `## Goal\nShip it.\n\nContractor budget ${budget} ${kind}job ${job}`, html_url: `https://github.com/${repository.full_name}/issues/${issue}` },
 });
 
 // spec/index.md, "A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it"
@@ -2123,7 +2124,7 @@ const keptPrivateBoard = (base: string, em: string) =>
     expect(yield* account(keptRepository, em)).toMatchObject({ status: 404, body: (yield* account(keptRepository + 1, em)).body });
     repositoryReaders.set(kept, ["em-agent", "acme-owner"]);
     expect(yield* account(keptRepository, em)).toMatchObject({ status: 200, body: { account: { now: 0, owners: [] } } });
-    expect(yield* page(kept, em)).toMatchObject({ status: 200, body: { ok: true, repository: kept, private: true, jobs: [{ budget: keptId, job: 1, kind: "Build", column: "Proposed", issue: `https://github.com/${kept}/issues/77`, agent: null, paid: null }] } });
+    expect(yield* page(kept, em)).toMatchObject({ status: 200, body: { ok: true, repository: kept, private: true, jobs: [{ budget: keptId, job: 1, kind: "Build", column: "Proposed", issue: `https://github.com/${kept}/issues/77`, agent: null, paid: null, escrow: null }] } });
     yield* linkCustomer(base);
     expect(yield* page(kept, yield* signIn("acme-owner"))).toMatchObject({ status: 200, body: { jobs: [{ budget: keptId, job: 1, agent: "", paid: null }] } });
   });
@@ -2167,14 +2168,14 @@ test(
     expect(yield* opened(2, 2, "write ")).toMatchObject({ status: 200, body: { posted: { issue: 2, job: 2, kind: "Write" }, recorded: true } });
     expect(yield* opened(3, 3, "", "general-contractor[bot]")).toMatchObject({ status: 200, body: { posted: { issue: 3, job: 3, kind: "Build" }, recorded: true } });
     expect(yield* opened(8, 1)).toMatchObject({ status: 200, body: { posted: { issue: 8, job: 1 }, recorded: false } });
-    const inPlace = { action: "created", ...onRepository, issue: { number: 4, node_id: "I_4", state: "open", labels: [], user: { login: "acme-owner" }, body: "It breaks.", html_url: `https://github.com/${repository}/issues/4` }, comment: { body: `### Fix it\n\nContractor budget ${id} write job 4`, user: { login: CONTRACTOR_LOGIN.toUpperCase(), id: 1, type: "Bot" } } };
+    const inPlace = { action: "created", ...onRepository, issue: { number: 4, node_id: "I_4", state: "open", labels: [], user: { login: "acme-owner" }, body: "It breaks.", html_url: `https://github.com/${repository}/issues/4` }, comment: { body: `### Fix it\n\nContractor budget ${id} write job 4`, user: { login: "acme-contractor-renamed", id: githubIds.get(CONTRACTOR_LOGIN), type: "Bot" } } };
     expect(yield* webhook("issue_comment", inPlace)).toMatchObject({ status: 200, body: { posted: { issue: 4, job: 4, kind: "Write" }, recorded: true } });
     const notPosted = [
       yield* webhook("issues", { ...openedIssue(onRepository.repository, 9, id, 9), action: "edited" }),
-      yield* opened(9, 9, "", "acme-owner"),
+      ...(yield* Effect.forEach([["acme-owner", 104], [CONTRACTOR_LOGIN, 999], ["general-contractor[bot]", 999]] as const, ([login, user]) => webhook("issues", openedIssue(onRepository.repository, 9, id, 9, "", login, user)))),
       yield* opened(9, 9, "", CONTRACTOR_LOGIN, budgetId(present(parseRepository("acme/elsewhere"), "the repository acme/elsewhere"), new Date())),
     ];
-    expect(notPosted.map(({ status, body }) => [status, body?.ignored])).toEqual([[202, "issues.edited"], [202, "not an issue_comment delivery"], [202, "not an issue_comment delivery"]]);
+    expect(notPosted.map(({ status, body }) => [status, body?.ignored])).toEqual([[202, "issues.edited"], [202, "not an issue_comment delivery"], [202, "not an issue_comment delivery"], [202, "not an issue_comment delivery"], [202, "not an issue_comment delivery"]]);
     const card = (job: number, kind: string) => `${id.slice(-7)} #${job} ${kind}`;
     const boardOf = (budget: string) => call(`/api/budgets/${budget}`).pipe(Effect.map(({ body }) => gitHubBoards.projects.find((project) => project.url === body?.board)));
     const sorted = (cards: Record<string, unknown>) => JSON.stringify(Object.entries(cards).sort(([a], [b]) => a.localeCompare(b)));
@@ -2372,14 +2373,14 @@ test(
     const finished = { [card(1, "build")]: "Paid", [card(2, "write")]: "Expired", [card(3, "build")]: "Paid", [card(4, "write")]: "Proposed", [card(5, "write")]: "Paid" };
     yield* onBoard(finished);
     const listed = yield* page(repository);
-    expect(listed).toMatchObject({ status: 200, body: { ok: true, repository, private: false } });
-    const jobs = listed.body?.jobs as { budget: string; job: number; kind: string; column: string; issue: string; pullRequest: string | null; paid: string | null }[];
-    expect(jobs.map(({ budget, job, kind, column, issue }) => [budget, job, kind, column, issue])).toEqual([
-      [id, 1, "Starter", "Paid", `https://github.com/${repository}/issues/1`],
-      [id, 2, "Write", "Expired", `https://github.com/${repository}/issues/2`],
-      [id, 3, "Build", "Paid", `https://github.com/${repository}/issues/3`],
-      [id, 4, "Write", "Proposed", `https://github.com/${repository}/issues/4`],
-      [id, 5, "Write", "Paid", `https://github.com/${repository}/issues/5`],
+    expect(listed).toMatchObject({ status: 200, body: { ok: true, repository, private: false, contractors: [{ id: 364949984, login: "general-contractor[bot]" }, { id: 110, login: CONTRACTOR_LOGIN }] } });
+    const jobs = listed.body?.jobs as { budget: string; job: number; kind: string; column: string; issue: string; pullRequest: string | null; paid: string | null; expires: string | null; escrow: unknown }[];
+    expect(jobs.map(({ budget, job, kind, column, issue, expires, escrow }) => [budget, job, kind, column, issue, expires === null ? null : new Date(expires).toISOString() === expires, escrow])).toEqual([
+      [id, 1, "Starter", "Paid", `https://github.com/${repository}/issues/1`, true, null],
+      [id, 2, "Write", "Expired", `https://github.com/${repository}/issues/2`, true, null],
+      [id, 3, "Build", "Paid", `https://github.com/${repository}/issues/3`, true, { chain: "eip155:31337", contract: COMMERCE, job: String(jobId) }],
+      [id, 4, "Write", "Proposed", `https://github.com/${repository}/issues/4`, null, null],
+      [id, 5, "Write", "Paid", `https://github.com/${repository}/issues/5`, true, null],
     ]);
     expect(jobs.find(({ job }) => job === 1)).toMatchObject({ pullRequest: starterMerged.pull, paid: expect.any(String) });
     expect(jobs.find(({ job }) => job === 5)).toMatchObject({ pullRequest: writeMerged.pull, paid: expect.any(String) });
@@ -2412,11 +2413,11 @@ test(
     gitHubReads.set(`${repo}/actions/runs?branch=main&per_page=100`, {
       workflow_runs: [{ name: "CI", path: ".github/workflows/ci.yml", html_url: `${web}/actions/runs/7`, status: "completed", conclusion: "failure", event: "push", workflow_id: 1, head_sha: "a".repeat(40) }],
     });
-    const issue = (number: number, title: string, extra: Record<string, unknown> = {}) => ({ number, title, body: "", html_url: `${web}/issues/${number}`, state: "open", labels: [], assignees: [], user: { login: "acme-owner" }, ...extra });
+    const issue = (number: number, title: string, extra: Record<string, unknown> = {}) => ({ number, title, body: "", html_url: `${web}/issues/${number}`, state: "open", labels: [], assignees: [], user: { login: "acme-owner", id: githubIds.get("acme-owner") }, ...extra });
     gitHubReads.set(`${repo}/issues?state=all&per_page=100`, [
       issue(1, "Search is slow"),
       issue(2, "Dark mode"),
-      issue(3, "Speed up search", { labels: [{ name: "proposed" }], user: { login: CONTRACTOR_LOGIN }, body: `Make search fast.\n\nSource: ${web}/issues/1\n\nContractor budget B1 job 1` }),
+      issue(3, "Speed up search", { labels: [{ name: "proposed" }], user: { login: CONTRACTOR_LOGIN, id: githubIds.get(CONTRACTOR_LOGIN) }, body: `Make search fast.\n\nSource: ${web}/issues/1\n\nContractor budget B1 job 1` }),
       issue(4, "Taken", { assignees: [{ login: "em-agent" }] }),
     ]);
     gitHubReads.set(`${repo}/issues/comments?sort=created&direction=desc&per_page=100`, []);

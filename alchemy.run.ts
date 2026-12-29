@@ -44,6 +44,11 @@ const chainSettings = () => {
   };
 };
 
+const legacyContractorId = (id: string | undefined): string => {
+  if (id === undefined || !/^[1-9]\d*$/.test(id)) throw new Error("CONTRACTOR_LOGIN is set, so CONTRACTOR_ID must be that account's GitHub id: a login can change hands, its id cannot");
+  return id;
+};
+
 const BearerTokens = Effect.all({
   Customer: Alchemy.makeRandom("CustomerToken"),
   Contractor: Alchemy.makeRandom("ContractorToken"),
@@ -55,7 +60,7 @@ const TEST_DAY_MS = 1_000;
 
 const PRODUCTION = { name: "smart-contractor", domain: "multiagency.services" } as const;
 
-const GITHUB_APP = { id: "6062487", slug: "general-contractor" } as const;
+const GITHUB_APP = { id: "6062487", slug: "general-contractor", user: "364949984" } as const;
 
 const ALERT_REPOSITORY = "MultiAgency/smart-contractor";
 
@@ -92,6 +97,7 @@ const SmartContractor = (
       ...(process.env.RETIRED_CLIENT_ACCOUNTS ? { RETIRED_CLIENT_ACCOUNTS: process.env.RETIRED_CLIENT_ACCOUNTS } : {}),
       GITHUB_APP_ID: GITHUB_APP.id,
       GITHUB_APP_SLUG: GITHUB_APP.slug,
+      GITHUB_APP_USER_ID: GITHUB_APP.user,
       ...(alerting ? { ALERT_REPOSITORY } : {}),
       ...(Option.isSome(github.webhookSecret) ? { GITHUB_WEBHOOK_SECRET: github.webhookSecret.value } : {}),
       ...(Option.isSome(github.appKey) ? { GITHUB_APP_PRIVATE_KEY: github.appKey.value } : {}),
@@ -102,7 +108,7 @@ const SmartContractor = (
       ...(process.env.NEARAI_API_KEY ? { NEARAI_API_KEY: Redacted.make(process.env.NEARAI_API_KEY) } : {}),
       ...(process.env.NEARAI_BASE_URL ? { NEARAI_BASE_URL: process.env.NEARAI_BASE_URL } : {}),
       ...(process.env.GITHUB_API ? { GITHUB_API: process.env.GITHUB_API } : {}),
-      ...(process.env.CONTRACTOR_LOGIN ? { CONTRACTOR_LOGIN: process.env.CONTRACTOR_LOGIN } : {}),
+      ...(process.env.CONTRACTOR_LOGIN ? { CONTRACTOR_LOGIN: process.env.CONTRACTOR_LOGIN, CONTRACTOR_ID: legacyContractorId(process.env.CONTRACTOR_ID) } : {}),
       SESSION_SECRET: sessionSecret,
       BUDGET_KEY_SECRET: budgetKeySecret,
       OAUTH_KV: oauthKv,

@@ -473,8 +473,10 @@ pure def lawOnlyTheFirstClaimOfAJobIsHired(budget: Budget, job: int, asked: JobK
 
 The Contractor records each job as it posts it: the issue it opened, or
 commented on, with the job line, and the budget, number and kind that line
-named when the Contractor wrote it. A job is recorded on the first issue it is
-posted on. Whoever can edit an issue can rewrite its text afterwards, so a
+named when the Contractor wrote it. What the Contractor wrote is what an
+account of its own wrote, told by GitHub's id for the account and never by its
+login, which someone else can take once its owner gives it up. A job is
+recorded on the first issue it is posted on. Whoever can edit an issue can rewrite its text afterwards, so a
 claim is hired, and a merge counts, only for what the record holds: a claim
 takes the first job recorded on its issue of the kind it asks for, and a merge
 counts for each job recorded on the issues it closes. An issue the Contractor
@@ -867,7 +869,11 @@ it, and the payment of its fee. Anyone may read a public repository's page. A
 private repository's page is shown only to someone signed in with GitHub whose
 login GitHub says can read the repository; to anyone else it answers as a
 repository the App is not installed on, so it never confirms that a guessed
-private name exists.
+private name exists. A program that asks the site for the same jobs is also
+told when a hired job expires, a build job's job in the escrow once its client
+account committed it, and the GitHub accounts the Contractor posts with, each
+by GitHub's id for it, so it can tell an issue the Contractor opened to post a
+job from one it posted on in a comment.
 
 Once a budget's retainer is paid, the Contractor also keeps one board for its
 repository, a private project of the organization that owns the repository,
@@ -883,8 +889,8 @@ as the job does.
 
 ### A private repository's jobs are shown only to a signed-in GitHub login that can read the repository
 
-A job's agent account and the transaction that paid it lead on chain to its budget's key, so they are shown only
-where the budget is: for a public repository, and to the budget's customer and the Contractor.
+A job's agent account, its job in the escrow and the transaction that paid it lead on chain to its budget's key, so
+they are shown only where the budget is: for a public repository, and to the budget's customer and the Contractor.
 
 ```quint
 pure def jobsShown(isPrivate: bool, signedIn: bool, canRead: bool): bool = not(isPrivate) or (signedIn and canRead)

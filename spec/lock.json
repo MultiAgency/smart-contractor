@@ -394,7 +394,7 @@
         "1355f85c55cb"
       ],
       "Story: Claim a job / A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it": [
-        "f6fb82727108",
+        "7eac0b01537b",
         "66bf6ef8e7b8",
         "1744a37e7957"
       ],
@@ -536,10 +536,10 @@
         "90593ac8c22f"
       ],
       "## Story: See where each job stands": [
-        "a43d3e261d13"
+        "84b53c263d69"
       ],
       "Story: See where each job stands / A private repository's jobs are shown only to a signed-in GitHub login that can read the repository": [
-        "4198d9cc0b93",
+        "683148a5b6ce",
         "62c1cd8e3e87",
         "f724553f26d2"
       ],
