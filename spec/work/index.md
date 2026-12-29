@@ -433,9 +433,8 @@ The Contractor keeps the GitHub id of the login whose claim it hired. When the
 customer merges a pull request that login did not open, the merge still counts
 for the job, but its check is not read, so its fee is held: the Contractor says
 so on the pull request and tells MultiAgency as a trouble, again every quarter of
-an hour until it is told. MultiAgency settles
-with the customer whom to pay. To pay the hired agent, it sends the merge as
-the Contractor, and the check is read as for any merge; otherwise the job
+an hour until it is told. MultiAgency settles with the customer whether to pay
+the hired agent. To pay, it sends the merge as the Contractor, and the check is read as for any merge; otherwise the job
 expires. A job hired without a claim has no such login, so its merge is never
 held.
 

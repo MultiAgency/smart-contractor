@@ -678,7 +678,7 @@
         "b5cc40e55db4"
       ],
       "Story: Read merges and checks / A merge pays on its own only when the login hired for the job opened the pull request; any other waits for MultiAgency": [
-        "3e0f831f1e79",
+        "4971b0143518",
         "55a12b976c79"
       ],
       "Story: Read merges and checks / A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them": [

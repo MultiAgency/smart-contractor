@@ -1050,10 +1050,10 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return held.value.status !== ACCOUNT_ACTIVE;
   }
 
-  private async notHiring(id: string): Promise<Answer> {
+  private async notHiring(id: string, error = `budget ${id} is stopped, closed or ended in the client account, so it hires nobody`): Promise<Answer> {
     return this.gated(async () => {
       await this.settle();
-      return { status: 409, body: { ok: false, error: `budget ${id} is stopped, closed or ended in the client account, so it hires nobody`, ...(await this.snapshot(id)) }, headers: {} };
+      return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
     });
   }
 
@@ -1486,7 +1486,11 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   async post(id: string, pathname: string, authorization: string | null, read: BodyRead): Promise<Answer> {
     const caller = await this.run(bearer(this.env.BEARER_TOKENS, authorization));
     if (caller === undefined) return { status: 401, body: { ok: false, error: "sign in: send Authorization: Bearer <token>" }, headers: {} };
-    if (pathname === `/api/budgets/${id}/commit` && caller.by === "Contractor" && (await this.inactiveInAccount())) return this.notHiring(id);
+    if (pathname === `/api/budgets/${id}/commit` && caller.by === "Contractor") {
+      if (await this.inactiveInAccount()) return this.notHiring(id);
+      const refusal = read.ok && isRecord(read.data) && read.data.kind === "Build" ? this.unhirable("Build") : undefined;
+      if (refusal !== undefined) return this.notHiring(id, refusal);
+    }
     return this.gated(async () => {
       await this.settle();
       const outcome = await this.step(pathname, carried(read), caller);

@@ -1824,14 +1824,19 @@ test(
     const transaction = yield* fundInAccount(funding);
     expect((yield* fund(base, id, { transaction })).status).toBe(200);
     yield* fundInAccount({ ...funding, account: RETIRED_ACCOUNT });
-    yield* rewriteAccountPeriod(id, transaction, `UPDATE escrow_period SET account = '${RETIRED_ACCOUNT}'`);
 
-    expect((yield* send("commit", { job: 1, kind: "Build", fee: 2000, agent: AGENT, deadline: (yield* read).now + 30 }, "Contractor")).status).toBe(200);
+    const hire = (job: number) => Effect.flatMap(read, ({ now }) => send("commit", { job, kind: "Build", fee: 2000, agent: AGENT, deadline: now + 30 }, "Contractor"));
+    expect((yield* hire(1)).status).toBe(200);
+    yield* accountCallsUntil(key, (made) => made.some(({ fn, ran }) => fn === "commit" && ran), "the job is not committed in the client account yet");
+    const committing = accountAbi.encodeFunctionData("commit", [CUSTOMER, `0x${key}`, 1, AGENT, 2000n * UNITS_PER_CENT, funding.periodEnd, "a job hired before the account was retired"]);
+    const contractedTo = (contractor: string) => accountAbi.encodeFunctionData("setContractor", [contractor]);
+    for (const data of [contractedTo(DEPLOYER.address), committing, contractedTo(OPERATOR.address)]) yield* Effect.promise(() => mined(DEPLOYER, RETIRED_ACCOUNT, data));
+    yield* rewriteAccountPeriod(id, transaction, `UPDATE escrow_period SET account = '${RETIRED_ACCOUNT}'`);
+    expect(yield* hire(2)).toMatchObject({ status: 409, body: { error: expect.stringContaining("held in an earlier client account") } });
     const { jobId } = yield* accountJob(CUSTOMER, key, 1, RETIRED_ACCOUNT).pipe(
       Effect.filterOrFail(({ status }) => status === ACCOUNT_JOB.Committed, () => new Error("the job is not committed in the retired client account yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
     );
-    expect(yield* accountJob(CUSTOMER, key, 1)).toEqual({ jobId: 0n, status: ACCOUNT_JOB.Unhired });
     const pullRequest = `https://github.com/${repository}/pull/1`;
     expect((yield* send("passCheck", { job: 1 }, "Contractor")).status).toBe(200);
     expect((yield* send("merge", { job: 1 }, "Customer")).status).toBe(200);

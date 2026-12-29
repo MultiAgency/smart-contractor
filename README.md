@@ -373,7 +373,7 @@ path, with nothing but a GitHub account and a key:
    `workflow`, which GitHub grants only with full `repo`, so use an account that holds nothing else, or press
    **Sync fork** on GitHub instead. Run the repository's own checks; in this one, `pnpm install --ignore-workspace`,
    then `pnpm check`, or `pnpm gen` before `pnpm test` and `pnpm test:deploy`.
-4. **Open a pull request** whose description says `Closes #<issue>`. For a write job, it adds the issue you wrote as
+4. **Open a pull request** from the GitHub account that claimed the job, whose description says `Closes #<issue>`. For a write job, it adds the issue you wrote as
    `issues/<short-name>.md`: its title on the first line, then the work, what done means and how to verify it. The
    customer reviews it like code; once the merge counts, the App opens it as an issue labelled `proposed`.
 5. **Wait for the merge.** Only the customer's merge pays, so never merge your own pull request. On your first pull
