@@ -3,6 +3,7 @@ import { assert, it, layer } from "@effect/vitest"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { type PersonId, type Role, jobAt } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory } from "../src/app.vibe"
+import { Accounts, AccountsMemory } from "../src/accounts.vibe"
 import { posted } from "../src/routes.vibe"
 import { checker, merger, signedIn } from "../src/sign-in.auth.vibe"
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe"
@@ -32,6 +33,34 @@ effect function books(people: string[]) {
   for (const who of people) balances.push(try budgets.balanceOf(who))
   return { balances, totals: try budgets.totals() }
 }
+
+layer(AccountsMemory, { buildPerTest: true })((it) => {
+  // spec/balance/account.md, "Story: Take back what no job holds"; spec/balance/account.md, "Story: Trust the account"
+  // spec/balance/index.md, "Story: Retain the Contractor for a repository"; spec/balance/index.md, "Story: Deposit into a balance"; spec/balance/index.md, "Story: Set the limit"; spec/balance/index.md, "Story: Hire from a balance"; spec/balance/index.md, "Story: Withdraw what no job holds"
+  it.effect("only an owner withdraws their free balance, leaving another owner and a hired job untouched on replay", () => effect {
+    const accounts = try Accounts
+    const ana = signedIn("Customer", "ana")
+    const bob = signedIn("Customer", "bob")
+    const op = signedIn("Contractor", "op")
+    try accounts.dispatch("repo", { type: "retain", amount: 800 }, ana)
+    try accounts.dispatch("repo", { type: "deposit", amount: 500 }, ana)
+    try accounts.dispatch("repo", { type: "deposit", amount: 700 }, bob)
+    try accounts.dispatch("repo", { type: "open", limit: 100 }, ana)
+    try accounts.dispatch("repo", { type: "setLimit", limit: 200 }, ana)
+    try accounts.dispatch("repo", { type: "serve" }, ana)
+    try accounts.dispatch("repo", { type: "commit", job: 1, kind: "Build", fee: 200, agent: "cy", deadline: 5 }, op)
+    const over = effect { try accounts.dispatch("repo", { type: "withdraw", amount: 301 }, ana); return "accepted" } catch (error) => error._tag
+    const operator = effect { try accounts.dispatch("repo", { type: "withdraw", amount: 1, who: "ana" }, op); return "accepted" } catch (error) => error._tag
+    const refused = [over, operator]
+    try accounts.dispatch("repo", { type: "withdraw", amount: 300, who: "bob" }, ana)
+    const { balances, holders } = try accounts.get("repo")
+    const { deposited, held, committed, withdrawn, paid } = balances.ana
+    try Effect.try(() => assert.deepStrictEqual(
+      [refused, deposited, held, committed, withdrawn, paid, holders[1], balances.bob.held, balances.bob.withdrawn],
+      [["Rejected", "Rejected"], 500, 0, 200, 300, 0, "ana", 700, 0],
+    ))
+  })
+})
 
 layer(BudgetsMemory, { buildPerTest: true })((it) => {
   // spec/index.md, "Story: Pay the retainer"; spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Hire agents for jobs"; spec/index.md, "Story: Check and merge"; spec/index.md, "Story: Pay what is owed"

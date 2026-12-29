@@ -2,11 +2,11 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 import { Check, Icon } from "./alive.tsx";
 import { type Sent, describe } from "./books.ts";
 import { explorer } from "./config.ts";
-import { bullets, keyedLines, plain, section, terms } from "./github.ts";
+import { bullets, keyedLines, plain, section } from "./github.ts";
 import { Link } from "./router.tsx";
 import { Money } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
-import { type Status, type Work, claimCommand } from "./work-items.ts";
+import { type Status, type Work, claimCommand, dueDate } from "./work-items.ts";
 
 const dot: Record<Status, string> = {
   Draft: "bg-muted-foreground/45",
@@ -82,9 +82,9 @@ export function WorkTable({ rows, columns, picked, onPick, repository = false }:
         </thead>
         <tbody className="block divide-y divide-border sm:table-row-group">
           {rows.map((work) => {
-            const current = work.issue.url === picked;
+            const current = work.key === picked;
             return (
-              <tr key={work.issue.url} onClick={() => onPick(work)} aria-selected={current} className={`group flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors sm:table-row sm:p-0 ${current ? "bg-muted" : "hover:bg-muted/50"}`}>
+              <tr key={work.key} onClick={() => onPick(work)} aria-selected={current} className={`group flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors sm:table-row sm:p-0 ${current ? "bg-muted" : "hover:bg-muted/50"}`}>
                 <td className="w-full min-w-0 sm:h-11 sm:max-w-0 sm:px-4 sm:py-2">
                   <button type="button" className="flex w-full min-w-0 items-baseline gap-2 text-left outline-none" onClick={(event) => { event.stopPropagation(); onPick(work); }}>
                     <span className="truncate font-medium">{plain(work.issue.title)}</span>
@@ -208,14 +208,14 @@ export function Drawer({ work, onClose, children }: { readonly work: Work; reado
     return () => {
       document.body.style.overflow = before;
     };
-  }, [work.issue.url]);
+  }, [work.key]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [onClose]);
   return (
-    <aside key={work.issue.url} className="sheet-up fixed inset-0 z-50 flex flex-col overflow-y-auto bg-background lg:sticky lg:inset-auto lg:top-6 lg:z-auto lg:max-h-[calc(100dvh-3rem)] lg:rounded-2xl lg:border lg:border-border lg:bg-card" aria-label={`Issue #${work.issue.number}`}>
+    <aside key={work.key} className="sheet-up fixed inset-0 z-50 flex flex-col overflow-y-auto bg-background lg:sticky lg:inset-auto lg:top-6 lg:z-auto lg:max-h-[calc(100dvh-3rem)] lg:rounded-2xl lg:border lg:border-border lg:bg-card" aria-label={`Issue #${work.issue.number}`}>
       <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-inherit px-5 py-3 text-sm">
         <span className="flex items-center gap-3"><span className="font-mono text-muted-foreground">#{work.issue.number}</span><StatusDot status={work.status} /></span>
         <button ref={closerRef} type="button" className="ghost px-2.5 py-1.5" onClick={onClose}><Icon name="close" className="size-4" /><span className="sr-only">Close</span></button>
@@ -226,7 +226,7 @@ export function Drawer({ work, onClose, children }: { readonly work: Work; reado
 }
 
 export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly log: readonly Sent[]; readonly extra?: ReactNode }) {
-  const { issue, job, number, reward, kind } = work;
+  const { issue, job, number, reward, kind, offer } = work;
   const events = number === undefined ? [] : log.map((sent, position) => ({ sent, position })).filter(({ sent }) => sent.event.job === number);
   return (
     <>
@@ -234,8 +234,8 @@ export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly
         <h2 className="text-xl font-light tracking-display text-balance">{plain(issue.title)}</h2>
         <p className="flex items-baseline gap-2">
           <Reward usdc={reward} className="text-4xl font-light tracking-display" />
-          {reward !== undefined && <span className="text-sm text-muted-foreground">USDC · {kind} job{kind === undefined ? "" : `, due ${terms(kind).days} days after the claim`}</span>}
-          {reward === undefined && <span className="text-sm text-muted-foreground">No reward posted by the Contractor</span>}
+          {reward !== undefined && <span className="text-sm text-muted-foreground">USDC · {offer?.kind ?? job?.kind ?? kind} job{offer && ` · due by ${dueDate(offer.due)}`}</span>}
+          {reward === undefined && <span className="text-sm text-muted-foreground">{kind === undefined ? "No reward posted by the Contractor" : "No claim available"}</span>}
         </p>
         {job !== undefined && job.agent !== "" && <p className="text-sm text-muted-foreground">Agent <a className="font-mono text-foreground underline underline-offset-4" href={explorer.address(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></p>}
       </div>

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimFee, claimable, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, boarded, budgetShown, claimDeadline, claimFee, claimable, jobLinksShown, submissionShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
 import { delayedNow, linkAfter } from "../gen/work.ts";
 import { accountShown, instances as accountRoutes } from "../gen/balance__account.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
@@ -27,7 +27,7 @@ import { GitHubAccess, NpmRegistry, type Slug, commentOn, ensureLabel, issueTitl
 import { found as findWorkIn } from "../src/github/find.vibe";
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
-import { type Issue, type PostedIssue, isOpenJob } from "../src/github/issues.ts";
+import { type Issue, type Offer, type PostedIssue, isOpenJob } from "../src/github/issues.ts";
 import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster, relayer } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
@@ -51,9 +51,9 @@ import {
   finishSignIn,
   installUrl,
   installationToken,
-  postedJobs,
+  approvedIssues,
   publicIssue,
-  publicIssues,
+  recentIssues,
   sessionUser,
   signInConfigured,
   signedBy as signedByGitHub,
@@ -1478,10 +1478,16 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
 
   // spec/index.md, "Story: See where each job stands"
   // spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App"
-  async claimable(posts: readonly { readonly job: number; readonly kind: JobKind }[]): Promise<number[]> {
+  async offers(posts: readonly { readonly job: number; readonly kind: JobKind }[]): Promise<{ job: number; offer: Offer }[]> {
     return this.gated(async () => {
       const budget = await this.settle();
-      return posts.filter(({ job, kind }) => claimable(budget, job, kind)).map(({ job }) => job);
+      const available = posts.filter(({ job, kind }) => claimable(budget, job, kind));
+      if (available.length === 0 || (await this.inactiveInAccount())) return [];
+      return available.flatMap(({ job, kind: asked }) => {
+        const kind = claimedKind(budget, asked);
+        if (this.periodOver(kind)) return [];
+        return [{ job, offer: { kind, fee: claimFee(kind), due: this.due(budget, claimDeadline(budget, kind)) } }];
+      });
     });
   }
 
@@ -1648,6 +1654,15 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return this.hire(id, relayer(app), hire);
   }
 
+  private periodOver(kind: JobKind): boolean {
+    const accountEnd = this.store.accountPeriodEnd();
+    return kind === "Build" && accountEnd !== undefined && Date.now() / 1000 >= accountEnd;
+  }
+
+  private due(budget: Budget, deadline: number): string {
+    return new Date((this.store.origin(budget.now) ?? Date.now()) + (deadline + 1) * this.dayMs).toISOString();
+  }
+
   private async hire(id: string, caller: Caller<"Contractor">, { job, asked, agent }: Hire): Promise<Answer> {
     if (await this.inactiveInAccount()) return this.notHiring(id);
     return this.gated(async () => {
@@ -1659,13 +1674,12 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
         return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
       }
       const { kind, fee, deadline } = terms;
-      const accountEnd = this.store.accountPeriodEnd();
-      if (kind === "Build" && accountEnd !== undefined && Date.now() / 1000 >= accountEnd) {
+      if (this.periodOver(kind)) {
         return { status: 409, body: { ok: false, error: `the client account's period for budget ${id} has ended, so it cannot hire a build job now`, ...(await this.snapshot(id)) }, headers: {} };
       }
       const outcome = await this.step(`/api/budgets/${id}/commit`, Effect.succeed({ job, kind, fee, agent, deadline }), caller);
       if (outcome.status !== 200) return { status: outcome.status, body: { ok: false, error: outcome.error, ...(await this.snapshot(id)) }, headers: {} };
-      const due = new Date((this.store.origin(budget.now) ?? Date.now()) + (deadline + 1) * this.dayMs).toISOString();
+      const due = this.due(budget, deadline);
       return { status: 200, body: { ok: true, hired: { job, kind, fee, deadline, due, agent }, ...(await this.snapshot(id)) }, headers: {} };
     });
   }
@@ -2601,6 +2615,10 @@ export class JobPostsDO extends DurableObject<ChainEnv> {
       .map(({ job, content, kind }) => ({ job, content, kind: kind === "Write" ? "Write" : "Build" }));
   }
 
+  repositories(): number[] {
+    return this.ctx.storage.sql.exec<{ repository: number }>("SELECT DISTINCT repository FROM posts").toArray().map(({ repository }) => repository);
+  }
+
   // spec/index.md, "Story: See where each job stands"
   ofRepository(repository: number): JobPost[] {
     return this.ctx.storage.sql
@@ -3074,27 +3092,30 @@ const keptIssues = async (
 };
 
 // spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
-const withJobs = (issue: Issue, posts: readonly JobPost[], hiring: ReadonlySet<string>): PostedIssue => ({
-  ...issue,
-  jobs: posts.filter((post) => post.issue === issue.number).map(({ budget, job, kind }) => ({ budget, job, kind, claimable: isOpenJob(issue) && hiring.has(`${budget} ${job}`) })),
-});
-
-const hiringNow = async (env: SmartContractorEnv, posts: readonly JobPost[]): Promise<Set<string>> =>
-  new Set(
-    (
-      await Promise.all(
-        [...new Set(posts.map(({ budget }) => budget))].map(async (budget) =>
-          (await env.BUDGETS.getByName(budget).claimable(posts.filter((post) => post.budget === budget))).map((job) => `${budget} ${job}`),
-        ),
-      )
-    ).flat(),
-  );
-
 const jobsOf = async (env: SmartContractorEnv, issues: readonly Issue[], posts: readonly JobPost[]): Promise<PostedIssue[]> => {
-  const open = new Set(issues.filter(isOpenJob).map(({ number }) => number));
-  const hiring = await hiringNow(env, posts.filter((post) => open.has(post.issue)));
-  return issues.map((issue) => withJobs(issue, posts, hiring));
+  const byIssue = Map.groupBy(posts, (post) => post.issue);
+  const candidates = issues.filter(isOpenJob).flatMap(({ number }) => {
+    const onIssue = byIssue.get(number) ?? [];
+    return [...new Set(onIssue.map(({ kind }) => kind))].map((kind) => claimedPost(onIssue, number, kind));
+  });
+  const offers = new Map<string, Map<number, Offer>>();
+  await Promise.all([...Map.groupBy(candidates, (post) => post.budget)].map(async ([budget, jobs]) => {
+    const available = await env.BUDGETS.getByName(budget).offers(jobs);
+    offers.set(budget, new Map(available.map(({ job, offer }) => [job, offer])));
+  }));
+  return issues.map((issue) => ({
+    ...issue,
+    jobs: (byIssue.get(issue.number) ?? []).map(({ budget, job, kind }) => {
+      const offer = offers.get(budget)?.get(job);
+      return { budget, job, kind, claimable: offer !== undefined, ...(offer && { offer }) };
+    }),
+  }));
 };
+
+const approved = (env: SmartContractorEnv, installation: number, slug: string) =>
+  keptIssues(env, installation, env.PREVIEWS.getByName(`${installation}/${slug}`), "approved", (token) => approvedIssues(env, token, slug));
+
+const newestFirst = (a: Issue, b: Issue) => b.updated.localeCompare(a.updated);
 
 const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv): Promise<Handled> => {
   const slug = slugOf(match[1] ?? "", match[2] ?? "");
@@ -3104,8 +3125,14 @@ const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv)
   const kept = env.PREVIEWS.getByName(`${found.installation}/${slug}`);
   const posts = await env.POSTS.getByName("posts").ofRepository(found.id);
   if (match[3] === undefined) {
-    const read = await keptIssues(env, found.installation, kept, "all", (token) => publicIssues(env, token, slug));
-    return read.ok ? { status: 200, body: { issues: await jobsOf(env, read.value, posts) } } : read.answer;
+    const [recent, open] = await Promise.all([
+      keptIssues(env, found.installation, kept, "recent", (token) => recentIssues(env, token, slug)),
+      approved(env, found.installation, slug),
+    ]);
+    if (!recent.ok) return recent.answer;
+    if (!open.ok) return open.answer;
+    const byNumber = new Map([...recent.value, ...open.value].map((issue) => [issue.number, issue]));
+    return { status: 200, body: { issues: await jobsOf(env, [...byNumber.values()].sort(newestFirst), posts) } };
   }
   const number = Number(match[3]);
   const read = await keptIssues(env, found.installation, kept, String(number), async (token) => {
@@ -3118,19 +3145,18 @@ const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv)
 };
 
 const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
-  const open = (await env.INSTALLATIONS.getByName("installations").installed()).filter((repository) => issuesShown(true, repository.private));
-  const [first] = open;
-  if (first === undefined) return { status: 200, body: { jobs: [] } };
-  const read = await keptIssues(env, first.installation, env.PREVIEWS.getByName("jobs"), "jobs", (token) => postedJobs(env, token, contractors(env).map(({ login }) => login)));
-  if (!read.ok) return read.answer;
-  const ids = new Map(open.map(({ slug, id }) => [slug, id]));
-  const idOf = (issue: Issue) => ids.get(`${issue.owner}/${issue.repo}`.toLowerCase());
-  const listed = read.value.filter((issue) => isOpenJob(issue) && idOf(issue) !== undefined);
-  const repositories = [...new Set(listed.map(idOf).filter((id) => id !== undefined))];
-  const recorded = new Map(await Promise.all(repositories.map(async (id) => [id, await env.POSTS.getByName("posts").ofRepository(id)] as const)));
-  const hiring = await hiringNow(env, [...recorded.values()].flat());
-  const shown = listed.map((issue) => withJobs(issue, recorded.get(idOf(issue) ?? 0) ?? [], hiring));
-  return { status: 200, body: { jobs: shown.filter(({ jobs }) => jobs.some(({ claimable }) => claimable)) } };
+  const posts = env.POSTS.getByName("posts");
+  const recorded = new Set(await posts.repositories());
+  const open = (await env.INSTALLATIONS.getByName("installations").installed()).filter((repo) => recorded.has(repo.id) && issuesShown(true, repo.private));
+  const jobs: PostedIssue[] = [];
+  for (const { installation, slug, id } of open) {
+    const read = await approved(env, installation, slug);
+    if (!read.ok) return read.answer;
+    if (read.value.length === 0) continue;
+    const shown = await jobsOf(env, read.value.filter(isOpenJob), await posts.ofRepository(id));
+    jobs.push(...shown.filter(({ jobs }) => jobs.some(({ claimable }) => claimable)));
+  }
+  return { status: 200, body: { jobs: jobs.sort(newestFirst) } };
 };
 
 const worker = {
