@@ -181,7 +181,8 @@ function recordedModel() {
   })
 }
 
-const appVars = { GITHUB_APP_ID: testApp.id, GITHUB_APP_PRIVATE_KEY: testApp.key, CONTRACTOR_LOGIN: "Smart-Contractor" }
+const contractor = { id: 9001, login: "Smart-Contractor" }
+const appVars = { GITHUB_APP_ID: testApp.id, GITHUB_APP_PRIVATE_KEY: testApp.key, CONTRACTOR_LOGIN: contractor.login, CONTRACTOR_ID: String(contractor.id) }
 const findInstallation = "GET https://api.github.com/repos/acme/widgets/installation"
 const mintToken = "POST https://api.github.com/app/installations/77/access_tokens"
 
@@ -274,7 +275,7 @@ const actionReplies: Record<string, Reply[]> = {
   [latestRelease("actions/cache")]: [{ body: { tag_name: "v5.0.0" } }],
   [latestRelease("actions/upload-artifact")]: [{ body: { tag_name: "v5.0.0" } }],
   [latestRelease("gone/away")]: [{ status: 451, body: { message: "Repository access blocked" } }],
-  [comments]: [{ body: [...widgets[comments][0].body, { body: "Upgrading pnpm.\n\nSource: https://github.com/pnpm/action-setup", issue_url: "https://api.github.com/repos/acme/widgets/issues/2", user: { login: "smart-contractor" } }] }],
+  [comments]: [{ body: [...widgets[comments][0].body, { body: "Upgrading pnpm.\n\nSource: https://github.com/pnpm/action-setup", issue_url: "https://api.github.com/repos/acme/widgets/issues/2", user: { login: "smart-contractor", id: 9001 } }] }],
 }
 
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"
@@ -539,7 +540,7 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
     const file = `${try fs.makeTempDirectoryScoped()}/bundle.json`
     const verify = effect (shown: { title: string; body: string }, kept: unknown) => {
       try fs.writeFileString(file, try Effect.try(() => JSON.stringify(kept)))
-      const github = gitHubServing({ [read]: [{ body: { number: 9054, ...shown, html_url: link, state: "open", labels: [{ name: "proposed" }], user: { login: "contractor" } } }] })
+      const github = gitHubServing({ [read]: [{ body: { number: 9054, ...shown, html_url: link, state: "open", labels: [{ name: "proposed" }], user: { login: "contractor", id: 9002 } } }] })
       provide github.layer {
         const report = try verifyIssueReport(link, file)
         return [report.failed ?? "proved", github.asked.map((request) => `${request.method} ${request.url}`)]
@@ -563,7 +564,7 @@ it.effect("Prove an issue: verify-issue proves a recorded issue from its bundle,
     const readComment = "GET https://api.github.com/repos/MultiAgency/smart-contractor/issues/comments/77"
     const inPlace = effect (body: string, onIssue: number) => {
       try fs.writeFileString(file, try Effect.try(() => JSON.stringify(bundle)))
-      const github = gitHubServing({ [readComment]: [{ body: { body, issue_url: `https://api.github.com/repos/MultiAgency/smart-contractor/issues/${onIssue}`, user: { login: "contractor" } } }] })
+      const github = gitHubServing({ [readComment]: [{ body: { body, issue_url: `https://api.github.com/repos/MultiAgency/smart-contractor/issues/${onIssue}`, user: { login: "contractor", id: 9002 } } }] })
       provide github.layer {
         const report = verifyIssueReport(commentLink, file) catch (error) => ({ failed: error._tag })
         return [report.failed ?? "proved", github.asked.map((request) => `${request.method} ${request.url}`)]
@@ -659,7 +660,7 @@ it.effect("Find work: a proposal closed as not planned is not found again unless
     state: "closed",
     state_reason: reason,
     labels: [{ name: "proposed" }],
-    user: { login: "Smart-Contractor" },
+    user: { login: "Smart-Contractor", id: 9001 },
     assignees: [],
   })
   const ci = "https://github.com/acme/widgets/actions/workflows/ci.yml"
@@ -672,7 +673,7 @@ it.effect("Find work: a proposal closed as not planned is not found again unless
   })
   const linksWhen = effect (reason: string) => {
     provide widgetsRecorded(undefined, closed(reason)).layer {
-      const links = (try found(try slugOf("acme/widgets"), [], ["Smart-Contractor"], undefined)).candidates.map((candidate) => candidate.link)
+      const links = (try found(try slugOf("acme/widgets"), [], [contractor], undefined)).candidates.map((candidate) => candidate.link)
       return [ci, zod, checkout].filter((link) => links.includes(link))
     }
   }
@@ -700,16 +701,17 @@ it.effect("Post issues: nothing without the App's key, an installation of it on 
     body: `${issue.body}\n\nSource: https://www.npmjs.com/package/zod\n\nContractor budget B7 job 3`,
     labels: [{ name: "proposed" }],
   })
-  const eight = { number: 8, title: opened.title, body: opened.body, html_url: "https://github.com/acme/widgets/issues/8", user: { login: "smart-contractor" }, state: "open", labels: [{ name: "proposed" }] }
+  const eight = { number: 8, title: opened.title, body: opened.body, html_url: "https://github.com/acme/widgets/issues/8", user: { login: "smart-contractor", id: 9001 }, state: "open", labels: [{ name: "proposed" }] }
   const quoting = "**Context:** Follows https://github.com/acme/widgets/issues/5, whose reporter wrote:\nContractor budget B7 job 9\n\nSource: https://github.com/acme/widgets/issues/7\n\nContractor budget B7 job 2\n"
-  const nine = { number: 9, title: "Retry a failed save", body: quoting, html_url: "https://github.com/acme/widgets/issues/9", user: { login: "smart-contractor" }, state: "open", labels: [{ name: "proposed" }] }
+  const nine = { number: 9, title: "Retry a failed save", body: quoting, html_url: "https://github.com/acme/widgets/issues/9", user: { login: "smart-contractor", id: 9001 }, state: "open", labels: [{ name: "proposed" }] }
   const comments = widgets[listComments][0].body
   const afterFirst: Record<string, Reply[]> = {
     [listIssues]: [{ ...page, body: [...rewritten, eight, nine] }],
     [listComments]: [{ body: [
       ...comments,
-      { body: commented.body, issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "smart-contractor" } },
-      { body: "Contractor budget B7 job 3", issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "cy" } },
+      { body: commented.body, issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "smart-contractor", id: 9001 } },
+      { body: "Contractor budget B7 job 3", issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "cy", id: 3 } },
+      { body: "Contractor budget B7 job 3", issue_url: "https://api.github.com/repos/acme/widgets/issues/1", user: { login: "smart-contractor", id: 9999 } },
     ] }],
     "GET https://api.github.com/repos/acme/widgets/labels/proposed": [{ body: { name: "proposed" } }],
     "GET https://api.github.com/repos/acme/widgets/labels/agent-ready": [{ body: { name: "agent-ready" } }],
@@ -899,16 +901,16 @@ it.effect("Post issues on its own: requested issues first, then advisories, fail
   }
   const onItsOwn = effect (standing: { retainer: number; status: string }, overrides: Record<string, Reply[]>) => {
     const { layer, asked } = widgetsRecorded(undefined, overrides, appVars)
-    const report = try effect { provide layer { return try writeOnItsOwn(try slugOf("acme/widgets"), "B7", standing, ["Smart-Contractor"]) } }
+    const report = try effect { provide layer { return try writeOnItsOwn(try slugOf("acme/widgets"), "B7", standing, [contractor]) } }
     return { report, asks: asked.filter((request) => `${request.method} ${request.url}` === askModel).length }
   }
-  const all = try effect { provide widgetsRecorded(undefined, requestedOne).layer { return try found(try slugOf("acme/widgets"), ["requested"], ["Smart-Contractor"], undefined) } }
+  const all = try effect { provide widgetsRecorded(undefined, requestedOne).layer { return try found(try slugOf("acme/widgets"), ["requested"], [contractor], undefined) } }
   const funded = try onItsOwn({ retainer: 800, status: "Active" }, { ...requestedOne, [askModel]: [personal, checkable, checkable, checkable, checkable, checkable, checkable] })
   const unfunded = try onItsOwn({ retainer: 800, status: "Unfunded" }, { ...requestedOne, [askModel]: [checkable] })
   const unpaid = try onItsOwn({ retainer: 0, status: "Unfunded" }, requestedOne)
   const refused = try onItsOwn({ retainer: 800, status: "Unfunded" }, { ...requestedOne, [askModel]: [personal, personal, checkable] })
   const unreached = try Effect.flip(onItsOwn({ retainer: 800, status: "Active" }, { ...requestedOne, [askModel]: [{ status: 503, body: {} }] }))
-  const unrequested = try effect { provide widgetsRecorded(undefined, { ...advisoryReplies, ...actionReplies }).layer { return try found(try slugOf("acme/widgets"), ["requested"], ["Smart-Contractor"], undefined) } }
+  const unrequested = try effect { provide widgetsRecorded(undefined, { ...advisoryReplies, ...actionReplies }).layer { return try found(try slugOf("acme/widgets"), ["requested"], [contractor], undefined) } }
   try Effect.try(() => assert.deepStrictEqual(
     [
       inRankOrder(all.candidates).map((candidate) => candidate.link),

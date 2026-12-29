@@ -108,6 +108,14 @@ interface Standing {
   readonly agent: string | null;
   readonly pullRequest: string | null;
   readonly paid: string | null;
+  readonly expires: string | null;
+  readonly escrow: Escrow | null;
+}
+
+interface Escrow {
+  readonly chain: string;
+  readonly contract: string;
+  readonly job: string;
 }
 
 interface Posted {
@@ -399,6 +407,7 @@ const BUDGET_TABLES = [
   "CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY CHECK (id = 0), slug TEXT NOT NULL, repository INTEGER NOT NULL, installation INTEGER NOT NULL, url TEXT, retry_ms INTEGER)",
   "CREATE TABLE IF NOT EXISTS board_cards (job INTEGER PRIMARY KEY, placed TEXT)",
   "CREATE TABLE IF NOT EXISTS writing (id INTEGER PRIMARY KEY CHECK (id = 0), delayed INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS escrow_jobs (job INTEGER PRIMARY KEY, job_id TEXT NOT NULL)",
 ];
 
 class BudgetStore implements Logs, Outbox {
@@ -490,6 +499,15 @@ class BudgetStore implements Logs, Outbox {
       .exec<{ signed: string; done: number; settled_ms: number | null }>("SELECT signed, done, settled_ms FROM escrow_calls WHERE job = ? AND step = ?", job, step)
       .toArray();
     return row === undefined ? undefined : { signed: JSON.parse(row.signed) as SignedCall, state: ACCOUNT_CALL_STATES[row.done] ?? "sent", settled: row.settled_ms ?? 0 };
+  }
+
+  escrowJob(job: number): bigint | undefined {
+    const [row] = this.storage.sql.exec<{ job_id: string }>("SELECT job_id FROM escrow_jobs WHERE job = ?", job).toArray();
+    return row === undefined ? undefined : BigInt(row.job_id);
+  }
+
+  keepEscrowJob(job: number, jobId: bigint): void {
+    this.storage.sql.exec("INSERT INTO escrow_jobs (job, job_id) VALUES (?, ?) ON CONFLICT DO NOTHING", job, String(jobId));
   }
 
   keepAccountCall(job: number, step: AccountStep, signed: SignedCall): void {
@@ -1471,10 +1489,23 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
     return this.gated(async () => {
       const budget = await this.settle();
       const pulls = this.store.pulls();
-      const standings = jobs.map((job) => {
+      const standings: Standing[] = [];
+      for (const job of jobs) {
         const at = jobAt(budget, job);
-        return { job, kind: at.status === "Unhired" ? null : at.kind, column: columns[column(at)], status: at.status, fee: at.fee, agent: at.agent, pullRequest: pulls.get(job) ?? null, paid: at.status === "Paid" && at.tx !== "" ? at.tx : null };
-      });
+        const expires = this.expiry(budget, job);
+        standings.push({
+          job,
+          kind: at.status === "Unhired" ? null : at.kind,
+          column: columns[column(at)],
+          status: at.status,
+          fee: at.fee,
+          agent: at.agent,
+          pullRequest: pulls.get(job) ?? null,
+          paid: at.status === "Paid" && at.tx !== "" ? at.tx : null,
+          expires: expires === undefined ? null : new Date(expires).toISOString(),
+          escrow: (await this.escrow(job)) ?? null,
+        });
+      }
       return { customer: budget.customer, standings };
     });
   }
@@ -1565,9 +1596,25 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
   }
 
   async expiresAt(job: number): Promise<number | undefined> {
-    const budget = await this.current();
+    return this.expiry(await this.current(), job);
+  }
+
+  // spec/index.md, "Anyone expires a hired job not released by its deadline and grace; a build job's fee is refunded to the customer"
+  private expiry(budget: Budget, job: number): number | undefined {
     const origin = this.store.origin(budget.now);
     return origin === undefined || !budget.hired.includes(job) ? undefined : origin + (jobAt(budget, job).deadline + grace + 1) * this.dayMs;
+  }
+
+  // spec/index.md, "Story: See where each job stands"
+  private async escrow(job: number): Promise<Escrow | undefined> {
+    const at = this.account();
+    if (at === undefined || this.store.accountCall(job, "commit")?.state !== "done") return undefined;
+    let jobId = this.store.escrowJob(job);
+    if (jobId === undefined) {
+      jobId = await this.accountJob(job);
+      if (jobId !== undefined) this.store.keepEscrowJob(job, jobId);
+    }
+    return jobId === undefined ? undefined : { chain: this.env.CHAIN, contract: at.commerce, job: String(jobId) };
   }
 
   // spec/index.md, "Only the Contractor records that its check of a hired job's pull request passed"; spec/work/index.md, "A check passes only when the latest run of every check and every status on the merged pull request's head commit completed and succeeded, at least one did, and every check its base branch requires is among them"
@@ -2515,12 +2562,12 @@ const repositoryJobs = async (match: RegExpExecArray, request: Request, env: Sma
       budgets.map(async (budget) => {
         const { customer, standings: stood } = await env.BUDGETS.getByName(budget).stands(posts.filter((post) => post.budget === budget).map(({ job }) => job));
         const linked = jobLinksShown(installed.private, contractor, speaksFor("Customer", customer));
-        return [budget, new Map(stood.map((standing) => [standing.job, linked ? standing : { ...standing, agent: null, paid: null }]))] as const;
+        return [budget, new Map(stood.map((standing) => [standing.job, linked ? standing : { ...standing, agent: null, paid: null, escrow: null }]))] as const;
       }),
     ),
   );
   const jobs = posts.map(({ budget, job, issue, kind }) => ({ ...standings.get(budget)?.get(job), budget, job, kind: standings.get(budget)?.get(job)?.kind ?? kind, issue: `https://github.com/${slug}/issues/${issue}` }));
-  return jsonResponse({ ok: true, repository: slug, private: installed.private, jobs }, 200, installed.private ? UNSHARED : {});
+  return jsonResponse({ ok: true, repository: slug, private: installed.private, contractors: contractors(env), jobs }, 200, installed.private ? UNSHARED : {});
 };
 
 // spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
@@ -3050,7 +3097,7 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
   const open = (await env.INSTALLATIONS.getByName("installations").installed()).filter((repository) => issuesShown(true, repository.private));
   const [first] = open;
   if (first === undefined) return { status: 200, body: { jobs: [] } };
-  const read = await keptIssues(env, first.installation, env.PREVIEWS.getByName("jobs"), "jobs", (token) => postedJobs(env, token, contractors(env)));
+  const read = await keptIssues(env, first.installation, env.PREVIEWS.getByName("jobs"), "jobs", (token) => postedJobs(env, token, contractors(env).map(({ login }) => login)));
   if (!read.ok) return read.answer;
   const ids = new Map(open.map(({ slug, id }) => [slug, id]));
   const idOf = (issue: Issue) => ids.get(`${issue.owner}/${issue.repo}`.toLowerCase());

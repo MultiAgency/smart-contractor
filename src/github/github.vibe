@@ -2,6 +2,7 @@
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import semver from "semver"
 import { encoded, encodedPath } from "../defects.vibe"
+import { type Contractor, wrote } from "./claim.ts"
 
 export type Slug = string & { readonly __brand: "Slug" }
 
@@ -28,7 +29,8 @@ schema RepoReply { default_branch: string }
 schema RunReply { workflow_id: number; name: string; path: string; event: string; status: string; conclusion: string | null; html_url: string; head_sha: string }
 schema RunsReply { workflow_runs: RunReply[] }
 schema LabelReply { name: string }
-schema UserReply { login: string }
+schema UserReply { login: string; id: number }
+schema AssigneeReply { login: string }
 schema IssueReply {
   number: number
   title: string
@@ -38,7 +40,7 @@ schema IssueReply {
   state_reason?: string | null
   labels: LabelReply[]
   user: UserReply | null
-  assignees?: UserReply[]
+  assignees?: AssigneeReply[]
   pull_request?: Schema.Unknown
 }
 schema CommentReply { body?: string; issue_url: string; user: UserReply | null }
@@ -90,10 +92,12 @@ export service GitHubAccess {
 
 export const appSlug = Config.withDefault(Config.String("GITHUB_APP_SLUG"), "general-contractor")
 
-export const contractorLogins = effect {
-  const app = try appSlug
+export const appUserId = Config.withDefault(Config.Int("GITHUB_APP_USER_ID"), 364949984)
+
+export const contractors = effect {
+  const app: Contractor = { id: try appUserId, login: `${try appSlug}[bot]` }
   const login = Option.getOrUndefined(try Config.option(Config.String("CONTRACTOR_LOGIN")))
-  return [`${app}[bot]`, ...(login === undefined || login === "" ? [] : [login])]
+  return login === undefined || login === "" ? [app] : [app, { id: try Config.Int("CONTRACTOR_ID"), login }]
 }
 
 export const GitHubFromEnv = Layer.effect(GitHubAccess, effect {
@@ -216,11 +220,11 @@ export function latestRuns(runs: readonly RunReply[]): Run[] {
   return latest
 }
 
-effect function notesBy(base: string, contractors: readonly string[]) {
+effect function notesBy(base: string, contractors: readonly Contractor[]) {
   const notes = new Map<number, string[]>()
   const comments = try getPages(`${base}/issues/comments?sort=created&direction=desc&per_page=100`, Schema.Array(CommentReply), commentPages)
   for (const comment of comments.values.flat()) {
-    if (!contractors.includes((comment.user?.login ?? "").toLowerCase())) continue
+    if (!wrote(contractors, comment.user)) continue
     const issue = Number(comment.issue_url.split("/").pop())
     notes.set(issue, [...(notes.get(issue) ?? []), comment.body ?? ""])
   }
@@ -229,13 +233,12 @@ effect function notesBy(base: string, contractors: readonly string[]) {
 
 export effect function tokenAccount() {
   const access = try GitHubAccess
-  return access.token === undefined ? undefined : (try getJson(`${access.api}/user`, UserReply)).login
+  return access.token === undefined ? undefined : try getJson(`${access.api}/user`, UserReply)
 }
 
-export effect function readRepository(slug: Slug, contractors: readonly string[]) {
+export effect function readRepository(slug: Slug, contractors: readonly Contractor[]) {
   const access = try GitHubAccess
   const base = `${access.api}/repos/${slug}`
-  const ours = contractors.map((login) => login.toLowerCase())
   const repo = try getJson(base, RepoReply)
   const branch = try encoded(repo.default_branch)
   const readRuns = Effect.catchTag(getPages(`${base}/actions/runs?branch=${branch}&per_page=100`, RunsReply, runPages), "Unreadable", (error) =>
@@ -243,7 +246,7 @@ export effect function readRepository(slug: Slug, contractors: readonly string[]
   const [runs, issues, comments, tree] = try.all [
     readRuns,
     getPages(`${base}/issues?state=all&per_page=100`, Schema.Array(IssueReply), issuePages),
-    notesBy(base, ours),
+    notesBy(base, contractors),
     getJson(`${base}/git/trees/${branch}?recursive=1`, TreeReply),
   ]
   const truncated = tree.truncated === true
@@ -279,7 +282,7 @@ export effect function readRepository(slug: Slug, contractors: readonly string[]
       rejected: issue.state === "closed" && issue.state_reason === "not_planned",
       labels: issue.labels.map((label) => label.name),
       assignees: (issue.assignees ?? []).map((assignee) => assignee.login),
-      notes: [...(ours.includes((issue.user?.login ?? "").toLowerCase()) ? [issue.body ?? ""] : []), ...(comments.notes.get(issue.number) ?? [])],
+      notes: [...(wrote(contractors, issue.user) ? [issue.body ?? ""] : []), ...(comments.notes.get(issue.number) ?? [])],
     })),
     paths,
     truncated,

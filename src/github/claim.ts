@@ -36,13 +36,20 @@ const COMMAND = /^\s*\/claim\s+(write|build)(?:\s+(0x[0-9a-f]{40})\s+(0x[0-9a-f]
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
-const loginOf = (value: unknown): string => (isRecord(value) ? text(value.login).toLowerCase() : "");
 
-export const postedIn = (delivery: unknown, contractors: readonly string[]): Posting | undefined => {
+export interface Contractor {
+  readonly id: number;
+  readonly login: string;
+}
+
+/** @throws {never} */
+export const wrote = (contractors: readonly Contractor[], user: unknown): boolean => isRecord(user) && contractors.some(({ id }) => id === user.id);
+
+export const postedIn = (delivery: unknown, contractors: readonly Contractor[]): Posting | undefined => {
   if (!isRecord(delivery) || !isRecord(delivery.issue) || delivery.issue.pull_request !== undefined) return undefined;
   const { issue, comment } = delivery;
   const written = delivery.action === "created" && isRecord(comment) ? comment : delivery.action === "opened" && comment === undefined ? issue : undefined;
-  if (written === undefined || !contractors.map((login) => login.toLowerCase()).includes(loginOf(written.user))) return undefined;
+  if (written === undefined || !wrote(contractors, written.user)) return undefined;
   const line = jobLineOf(text(written.body));
   const repository = parseRepository(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+$/.exec(text(issue.html_url))?.[1] ?? "");
   const number = Number(issue.number);

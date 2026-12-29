@@ -17,7 +17,7 @@ interface Alert {
   readonly body: string;
 }
 
-export type WritersEnv = Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API" | "GITHUB_APP_SLUG" | "CONTRACTOR_LOGIN"> & {
+export type WritersEnv = Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY" | "GITHUB_API" | "GITHUB_APP_SLUG" | "GITHUB_APP_USER_ID" | "CONTRACTOR_LOGIN" | "CONTRACTOR_ID"> & {
   readonly NEARAI_API_KEY?: string;
   readonly NEARAI_BASE_URL?: string;
   readonly CONTRACTOR_MODEL?: string;

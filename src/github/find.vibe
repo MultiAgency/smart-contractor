@@ -1,6 +1,7 @@
 // spec/work/index.md, "Story: Find work"; spec/work/index.md, "Work already posted is never found again"; spec/work/index.md, "An open issue someone is assigned to is not found"
 import { type Candidate, type Job, isNew, keepsOut, unassigned } from "../../gen/work.effect.vibe"
 import semver from "semver"
+import type { Contractor } from "./claim.ts"
 import { type Advised, type Advisory, type Issue, type Published, type Release, type Slug, type Snapshot, advisoriesOf, publishedActions, publishedVersions, readRepository, within } from "./github.vibe"
 
 export interface Found extends Candidate {
@@ -250,7 +251,7 @@ export function actionsRead(snapshot: Snapshot, most: number | undefined): { rea
   return { read, warnings: read.length < named.length ? [`Showing outdated actions from the first ${read.length} of ${named.length} actions.`] : [] }
 }
 
-export effect function found(slug: Slug, labels: readonly string[], contractors: readonly string[], most: number | undefined) {
+export effect function found(slug: Slug, labels: readonly string[], contractors: readonly Contractor[], most: number | undefined) {
   const snapshot = try readRepository(slug, contractors)
   const named = dependenciesRead(snapshot, most)
   const published = try publishedVersions(named.read)
