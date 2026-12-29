@@ -14,6 +14,10 @@ export interface Issue {
   readonly comments: number;
 }
 
+export interface PostedIssue extends Issue {
+  readonly jobs: readonly { readonly budget: string; readonly job: number; readonly kind: "Write" | "Build" }[];
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const REPOSITORY_URL = /\/repos\/([^/]+)\/([^/]+)$/;

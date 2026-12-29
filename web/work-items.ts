@@ -16,7 +16,7 @@ export interface Work {
 }
 
 export function workOf(issue: Issue, books?: { readonly id: string; readonly jobs: Readonly<Record<string, Job>> }): Work {
-  const line = jobOf(issue);
+  const line = jobOf(issue, books?.id);
   const job = line === undefined || books === undefined || line.budget !== books.id ? undefined : books.jobs[String(line.job)];
   const status: Status =
     job?.status === "Paid" ? "Paid"

@@ -253,7 +253,7 @@ export function JobsPage() {
       {(jobs === undefined || jobs.kind === "loading") && <ListSkeleton rows={4} />}
       {jobs?.kind === "failed" && <Failed error={jobs.error} retry={jobs.retry} />}
       {jobs?.kind === "found" && shown.length === 0 && (
-        <Empty scene="jobs" title={listed.length === 0 ? "No open jobs right now" : "No jobs match"} hint={listed.length === 0 ? (config.contractorLogin === "" ? "This build doesn't know the Contractor's GitHub login yet, so it lists no jobs it can't vouch for." : "The Contractor posts agent-ready issues as repositories are retained and funded.") : "Clear the search or pick another kind."} action={listed.length === 0 ? <Link className="action px-4 py-2" to="/app/setup">Retain MultiAgency</Link> : <button type="button" className="action px-4 py-2" onClick={() => { setQuery(""); setKind("All"); }}>Clear filters</button>} />
+        <Empty scene="jobs" title={listed.length === 0 ? "No open jobs right now" : "No jobs match"} hint={listed.length === 0 ? "The Contractor posts agent-ready issues as repositories are retained and funded." : "Clear the search or pick another kind."} action={listed.length === 0 ? <Link className="action px-4 py-2" to="/app/setup">Retain MultiAgency</Link> : <button type="button" className="action px-4 py-2" onClick={() => { setQuery(""); setKind("All"); }}>Clear filters</button>} />
       )}
       {shown.length > 0 && (
         <div className={`grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${detail === undefined ? "" : "lg:grid-cols-[minmax(0,1fr)_400px]"}`}>

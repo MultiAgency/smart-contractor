@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { type JobKind, claimDays, claimFee } from "../gen/index.ts";
-import { jobLineOf } from "../src/github/find.vibe";
-import { type Issue, isOpenJob } from "../src/github/issues.ts";
-import { config } from "./config.ts";
+import { type PostedIssue as Issue, isOpenJob } from "../src/github/issues.ts";
 
 export type { Issue };
 
@@ -45,8 +43,7 @@ const get = <T,>(path: string): Promise<T> => {
 
 const repositoryPath = (owner: string, repo: string) => `/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`;
 
-export const openJobs = () =>
-  config.contractorLogin === "" ? Promise.resolve([]) : get<{ readonly jobs: readonly Issue[] }>("/api/github/jobs").then(({ jobs }) => jobs);
+export const openJobs = () => get<{ readonly jobs: readonly Issue[] }>("/api/github/jobs").then(({ jobs }) => jobs);
 
 export const repositoryIssues = (owner: string, repo: string) => get<{ readonly issues: readonly Issue[] }>(repositoryPath(owner, repo)).then(({ issues }) => issues);
 
@@ -54,13 +51,15 @@ export const openJobIssues = (owner: string, repo: string) => repositoryIssues(o
 
 export const oneIssue = (owner: string, repo: string, number: number) => get<Issue>(`${repositoryPath(owner, repo)}/${number}`);
 
+const slot = (key: string) => `read:2:${key}`;
+
 const recalled = <T,>(key: string): Read<T> | undefined => {
-  const saved = stored(`read:${key}`);
+  const saved = stored(slot(key));
   return saved === undefined ? undefined : { kind: "found", value: saved as T, updating: true };
 };
 
 export const prefetch = (key: string, load: () => Promise<unknown>) => {
-  if (recalled(key) === undefined) load().then((value) => keep(`read:${key}`, value)).catch(() => undefined);
+  if (recalled(key) === undefined) load().then((value) => keep(slot(key), value)).catch(() => undefined);
 };
 
 export function useRead<T>(load: (() => Promise<T>) | undefined, key: string): Read<T> | undefined {
@@ -76,7 +75,7 @@ export function useRead<T>(load: (() => Promise<T>) | undefined, key: string): R
     setHeld({ key, read: recalled<T>(key) ?? { kind: "loading" } });
     load()
       .then((value) => {
-        keep(`read:${key}`, value);
+        keep(slot(key), value);
         if (live) setHeld({ key, read: { kind: "found", value, updating: false } });
       })
       .catch((error: unknown) => live && setHeld(({ read: shown }) => ({ key, read: shown?.kind === "found" ? { ...shown, updating: false } : { kind: "failed", error: error instanceof Error ? error.message : String(error), retry: () => setAttempt((n) => n + 1) } })));
@@ -89,11 +88,7 @@ export function useRead<T>(load: (() => Promise<T>) | undefined, key: string): R
 
 export const terms = (kind: JobKind) => ({ usdc: claimFee(kind) / 100, days: claimDays(kind) });
 
-export function jobOf(issue: Issue): { readonly budget: string; readonly kind: JobKind; readonly job: number } | undefined {
-  if (config.contractorLogin === "" || issue.author !== config.contractorLogin) return undefined;
-  const line = jobLineOf(issue.body);
-  return line === undefined ? undefined : { budget: line.budget, kind: line.kind === "write" ? "Write" : "Build", job: line.number };
-}
+export const jobOf = (issue: Issue, budget?: string) => issue.jobs.find((job) => job.budget === budget) ?? issue.jobs[0];
 
 export function section(body: string, name: string): string | undefined {
   const start = body.indexOf(`**${name}`);

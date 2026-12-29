@@ -10,7 +10,6 @@ interface ImportMetaEnv {
   readonly VITE_COMMERCE_ADDRESS?: string;
   readonly VITE_BOOKS_ADDRESS?: string;
   readonly VITE_MULTIAGENCY_ACCOUNT?: string;
-  readonly VITE_CONTRACTOR_LOGIN?: string;
   readonly VITE_PRIVY_APP_ID?: string;
 }
 
