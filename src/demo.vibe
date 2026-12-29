@@ -2,7 +2,9 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import { type Job, type PersonId, type Role, jobAt } from "../gen/index.effect.vibe"
 import { Budgets, BudgetsMemory, reason } from "./app.vibe"
 import { signedIn } from "./sign-in.auth.vibe"
-import { json } from "./defects.vibe"
+import type { Balance, Totals } from "./ledger.ts"
+
+const amounts = (sums: Balance | Totals): string => Object.entries(sums).map(([name, cents]) => `${name} ${cents}`).join(", ")
 
 const steps: [string, Role, PersonId, string, object][] = [
   ["B1", "Customer", "ana", "retain", { amount: 500 }],
@@ -60,8 +62,8 @@ effect function main() {
       } catch (error) => `✗ ${sent} ${reason(error)}`
       try Console.log(line)
     }
-    for (const who of ["ana", "ben", "cy", "dee"]) try Console.log(`${who}: ${try json(try budgets.balanceOf(who))}`)
-    try Console.log(`totals: ${try json(try budgets.totals())}`)
+    for (const who of ["ana", "ben", "cy", "dee"]) try Console.log(`${who}: ${amounts(try budgets.balanceOf(who))}`)
+    try Console.log(`totals: ${amounts(try budgets.totals())}`)
   }
 }
 
