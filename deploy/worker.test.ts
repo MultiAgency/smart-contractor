@@ -2530,15 +2530,16 @@ test(
       state: "open",
       updated: "2026-12-03T00:00:00Z",
       comments: 0,
+      jobs: [{ budget, job: 1, kind: "Build" }],
     };
     const pages = Effect.gen(function* () {
       const all = yield* read(`/api/github/repos/${slug}/issues`);
       expect(all.status).toBe(200);
-      const { issues } = all.body as { readonly issues: readonly { readonly number: number; readonly state: string }[] };
-      expect(issues.map(({ number, state }) => [number, state])).toEqual([[4, "open"], [3, "open"], [1, "closed"]]);
+      const { issues } = all.body as { readonly issues: readonly { readonly number: number; readonly state: string; readonly jobs: readonly unknown[] }[] };
+      expect(issues.map(({ number, state, jobs }) => [number, state, jobs.length])).toEqual([[4, "open", 0], [3, "open", 1], [1, "closed", 0]]);
       expect(issues[1]).toEqual(shown);
       expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: shown });
-      const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: `Contractor budget ${budget} job 2`, updated: "2026-12-05T00:00:00Z" };
+      const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: `Contractor budget ${budget} job 2`, updated: "2026-12-05T00:00:00Z", jobs: [{ budget, job: 2, kind: "Build" }] };
       expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [botShown, shown] } });
     });
     const ours = (from: number) =>

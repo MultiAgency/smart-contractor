@@ -121,7 +121,8 @@ It reads at most 10 dependencies, proposing no upgrade while any is unread, and 
 repository and installation. The public pages never ask GitHub from the browser:
 `GET /api/github/repos/<owner>/<name>/issues` answers a repository's hundred issues updated last and every open
 `agent-ready` one, `.../issues/<number>` one issue, and `GET /api/github/jobs` the open `agent-ready` issues the Contractor
-posted in the public repositories the App is installed on. Each is read with an installation token and kept for ten
+posted in the public repositories the App is installed on. Each issue comes with the jobs the Contractor recorded
+posting on it, which is how a page tells a job. Each is read with an installation token and kept for ten
 minutes, and a private repository is answered exactly as one without the App, before GitHub is asked anything. The App's private key (`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
 deploy, and installation tokens are minted from the key.
 

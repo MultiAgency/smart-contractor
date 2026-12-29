@@ -7,7 +7,6 @@ import { defineConfig } from "vite";
 export default defineConfig({
   root: import.meta.dirname,
   plugins: [vibelang(), react(), tailwindcss()],
-  define: { "import.meta.env.VITE_CONTRACTOR_LOGIN": JSON.stringify(process.env.VITE_CONTRACTOR_LOGIN ?? process.env.CONTRACTOR_LOGIN ?? "") },
   build: {
     outDir: "dist",
     emptyOutDir: true,

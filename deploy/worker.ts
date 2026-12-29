@@ -27,7 +27,7 @@ import { GitHubAccess, NpmRegistry, type Slug, commentOn, ensureLabel, issueTitl
 import { found as findWorkIn } from "../src/github/find.vibe";
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
-import { type Issue, isOpenJob } from "../src/github/issues.ts";
+import { type Issue, type PostedIssue, isOpenJob } from "../src/github/issues.ts";
 import { posted } from "../src/routes.vibe";
 import { type Caller, bearer, checker, clock, funder, merger, payer, paymaster, relayer } from "../src/sign-in.auth.vibe";
 import type { SmartContractorEnv } from "../alchemy.run.ts";
@@ -3073,15 +3073,22 @@ const keptIssues = async (
   return { ok: true, value: issues };
 };
 
+// spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"
+const withJobs = (issue: Issue, posts: readonly JobPost[]): PostedIssue => ({
+  ...issue,
+  jobs: posts.filter((post) => post.issue === issue.number).map(({ budget, job, kind }) => ({ budget, job, kind: kind === "Write" ? "Write" : "Build" })),
+});
+
 const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv): Promise<Handled> => {
   const slug = slugOf(match[1] ?? "", match[2] ?? "");
   if (slug === undefined) return { status: 400, body: { ok: false, error: "not a repository: /api/github/repos/<owner>/<name>/issues" } };
   const found = await env.INSTALLATIONS.getByName("installations").installation(slug);
   if (found === undefined || !issuesShown(true, found.private)) return NO_PUBLIC_REPOSITORY;
   const kept = env.PREVIEWS.getByName(`${found.installation}/${slug}`);
+  const posts = await env.POSTS.getByName("posts").ofRepository(found.id);
   if (match[3] === undefined) {
     const read = await keptIssues(env, found.installation, kept, "all", (token) => publicIssues(env, token, slug));
-    return read.ok ? { status: 200, body: { issues: read.value } } : read.answer;
+    return read.ok ? { status: 200, body: { issues: read.value.map((issue) => withJobs(issue, posts)) } } : read.answer;
   }
   const number = Number(match[3]);
   const read = await keptIssues(env, found.installation, kept, String(number), async (token) => {
@@ -3090,7 +3097,7 @@ const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv)
   });
   if (!read.ok) return read.answer;
   const [issue] = read.value;
-  return issue === undefined ? { status: 404, body: { ok: false, error: "no such issue" } } : { status: 200, body: issue };
+  return issue === undefined ? { status: 404, body: { ok: false, error: "no such issue" } } : { status: 200, body: withJobs(issue, posts) };
 };
 
 const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
@@ -3103,8 +3110,8 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
   const idOf = (issue: Issue) => ids.get(`${issue.owner}/${issue.repo}`.toLowerCase());
   const listed = read.value.filter((issue) => isOpenJob(issue) && idOf(issue) !== undefined);
   const repositories = [...new Set(listed.map(idOf).filter((id) => id !== undefined))];
-  const posted = new Map(await Promise.all(repositories.map(async (id) => [id, await env.POSTS.getByName("posts").ofRepository(id)] as const)));
-  const posts = [...posted.values()].flat();
+  const recorded = new Map(await Promise.all(repositories.map(async (id) => [id, await env.POSTS.getByName("posts").ofRepository(id)] as const)));
+  const posts = [...recorded.values()].flat();
   const hiring = new Set(
     (
       await Promise.all(
@@ -3114,8 +3121,8 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
       )
     ).flat(),
   );
-  const claimableOn = (issue: Issue) => (posted.get(idOf(issue) ?? 0) ?? []).some((post) => post.issue === issue.number && hiring.has(`${post.budget} ${post.job}`));
-  return { status: 200, body: { jobs: listed.filter(claimableOn) } };
+  const claimable = listed.map((issue) => withJobs(issue, (recorded.get(idOf(issue) ?? 0) ?? []).filter((post) => hiring.has(`${post.budget} ${post.job}`))));
+  return { status: 200, body: { jobs: claimable.filter(({ jobs }) => jobs.length > 0) } };
 };
 
 const worker = {

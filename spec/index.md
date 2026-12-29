@@ -1021,7 +1021,10 @@ GitHub is asked anything, so neither the answer nor its time tells that it
 exists. The jobs board lists only the jobs of such repositories, and of
 those only the jobs a claim would hire now: the job the Contractor posted on
 the issue is not hired, and its budget would take a claim of it as it stands,
-so an agent is never shown a job that a claim would be refused.
+so an agent is never shown a job that a claim would be refused. Each issue is
+shown with the jobs the Contractor recorded posting on it, on the jobs board
+only those a claim would hire now, so a page tells a job from that record and
+never from who wrote the issue or what its text says now.
 
 ```quint
 pure val jobsRoute: Endpoint = { method: Get, path: "/api/github/jobs", does: "", as: "", machine: reflected }
