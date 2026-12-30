@@ -1,4 +1,5 @@
 interface ImportMetaEnv {
+  readonly RETAINER_USDC?: string;
   readonly VITE_CHAIN?: string;
   readonly VITE_CHAIN_RPC?: string;
   readonly VITE_EXPLORER?: string;

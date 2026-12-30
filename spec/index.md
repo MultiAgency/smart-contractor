@@ -159,6 +159,41 @@ pure def isOwed(j: Job): bool = (j.status == Committed and j.passed and j.merged
 pure def committedFor(b: Budget, kind: JobKind): int = if (kind == Build) b.buildCommitted else b.ownCommitted
 ```
 
+## Story: Choose a repository
+
+> As a customer, I want to pick my repository from a list, so that I never have
+> to type its name.
+
+Someone who signs in to the dashboard with GitHub is shown the repositories
+they administer that the App is installed on. GitHub names them at the
+sign-in, and the Contractor keeps the list with that sign-in for an hour, and
+never GitHub's token. Signing out forgets the list, and signing in again reads
+it anew, so a repository the App was just installed on appears then. An
+installation GitHub refuses to read is left out, and hides no other. When none
+can be read the old list is forgotten, and no failure here stops the sign-in. The list
+only saves typing: every payment and preview still checks the repository's
+admin itself.
+
+Anyone may browse the public repositories the Contractor has posted a job on.
+
+### A repository is listed only to a signed-in admin of it, or to anyone once it is public with a job posted, and only while it has the App
+
+```quint
+pure def chooses(signedIn: bool, admin: bool, installed: bool): bool = signedIn and admin and installed
+
+pure def browsed(installed: bool, privateRepository: bool, posted: bool): bool = issuesShown(installed, privateRepository) and posted
+
+pure def lawNobodySignedOutChooses(admin: bool, installed: bool): bool = not(chooses(false, admin, installed))
+
+pure def lawNoNonAdminChooses(signedIn: bool, installed: bool): bool = not(chooses(signedIn, false, installed))
+
+pure def lawNoRepositoryWithoutTheAppIsChosen(signedIn: bool, admin: bool): bool = not(chooses(signedIn, admin, false))
+
+pure def lawAPrivateRepositoryIsNeverBrowsed(installed: bool, posted: bool): bool = not(browsed(installed, true, posted))
+
+pure def lawARepositoryWithoutAJobIsNotBrowsed(installed: bool, privateRepository: bool): bool = not(browsed(installed, privateRepository, false))
+```
+
 ## Story: Preview the work before paying
 
 > As a customer, I want to see the work the Contractor would propose for my
@@ -418,19 +453,17 @@ who pays. The Contractor hires the agent's linked account for it on the
 first valid claim, at the terms below, and answers with them; a claim it
 cannot hire on records nothing.
 
-### A claim is hired at the fee and deadline of its kind: a write job 1 USDC within two days, a build job 2 USDC within five, and a build job claimed before the budget is funded is its starter job, 1 USDC within a week
+### A claim is hired for 0.01 USDC, with the deadline of its kind: a write job within two days, a build job within five, and a build job claimed before the budget is funded is its starter job, within a week
 
-A write or build job's deadline is cut to the period's end.
+A write or build job's deadline is cut to the period's end. The fee is
+the pilot's, the least the books can count, so that test money goes far.
 
 ```quint
-pure val writeFee = 100
-pure val buildFee = 200
+pure val claimFee = 1
 pure val writeDays = 2
 pure val buildDays = 5
 
 pure def claimedKind(b: Budget, asked: JobKind): JobKind = if (asked == Build and b.status == Unfunded) Starter else asked
-
-pure def claimFee(kind: JobKind): int = if (kind == Build) buildFee else if (kind == Write) writeFee else maxStarterFee
 
 pure def claimDays(kind: JobKind): int = if (kind == Build) buildDays else if (kind == Write) writeDays else starterDays
 
@@ -439,7 +472,7 @@ pure def claimDeadline(b: Budget, kind: JobKind): int =
 
 pure def claimed(b: Budget, job: int, asked: JobKind, agent: PersonId, who: PersonId): Job =
   val kind = claimedKind(b, asked)
-  val fee = claimFee(kind)
+  val fee = claimFee
   val deadline = claimDeadline(b, kind)
   if (canCommit(b, job, kind, fee, agent, deadline, who, Contractor))
     { ...noJob, kind: kind, status: Committed, agent: agent, fee: fee, deadline: deadline }
@@ -1095,7 +1128,7 @@ MultiAgency's own repository, titled by the trouble and the account or budget
 it concerns, which names a budget only by its key; it says what is wrong and
 what to do.
 
-### The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer
+### The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below 8 USDC
 
 The operator pays for every transaction the Worker sends; a build job's
 client account calls, the costliest, take under a million gas, so a balance
@@ -1104,9 +1137,8 @@ whatever its coin is worth. A call costs at least a million gas at the chain's
 gas price, and as much as the costliest of the operator's recent transactions
 did, its gas and any fee its chain adds for posting it elsewhere, as Base adds
 for Ethereum. The balance is counted in the calls it pays for, as the allowance
-is counted in cents. A week's retainer, 8 USDC, is the most MultiAgency pays in
-write and starter fees on one budget, so an allowance below it may not cover
-the next budget's.
+is counted in cents. The allowance pays every write and starter fee, so it is
+told below 8 USDC, while there is time to top it up, whatever a retainer costs.
 
 ```quint
 pure val minOperatorCalls = 50
@@ -1119,7 +1151,7 @@ pure def lawTheOperatorIsLowBelowFiftyCalls(calls: int): bool = operatorLow(call
 
 pure def allowanceLow(cents: int): bool = cents < minAllowance
 
-pure def lawTheAllowanceIsLowBelowAWeeksRetainer(cents: int): bool = allowanceLow(cents) iff cents < 800
+pure def lawTheAllowanceIsLowBelowEightUsdc(cents: int): bool = allowanceLow(cents) iff cents < 800
 
 pure val callsValues = Set(0, 49, 50)
 pure val centsValues = Set(0, 799, 800)

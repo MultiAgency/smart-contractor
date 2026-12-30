@@ -1,4 +1,5 @@
 import { CHAINS, DEFAULT_CHAIN } from "../src/chain/chains.ts";
+import { retainerUsdc } from "../src/retainer.ts";
 
 const env = import.meta.env;
 const caip2 = env.VITE_CHAIN ?? DEFAULT_CHAIN;
@@ -30,7 +31,7 @@ export const config = {
   booksAddress: address(env.VITE_BOOKS_ADDRESS),
   multiAgencyAccount: address(env.VITE_MULTIAGENCY_ACCOUNT),
   privyAppId: env.VITE_PRIVY_APP_ID ?? "",
-  retainer: { usdc: 8, per: "week" },
+  retainer: { usdc: retainerUsdc(env.RETAINER_USDC), price: retainerUsdc(env.RETAINER_USDC).toFixed(2), per: "week" },
   githubApp: { name: "General Contractor", install: "https://github.com/apps/general-contractor/installations/new" },
   usdcDecimals: 6,
   links: {

@@ -4,13 +4,13 @@ import { CountMoney, Coin, Icon, type IconName, LiveDot, LostCrate, Timeline } f
 import { Empty, EventList, Failed, ListSkeleton, TestnetBar } from "./app.tsx";
 import { type Books, type Budget, type ChainBooks, type ShownJob, budgetPage, cents, chainBooks, repositoryJobs, repositoryOfBudget, untouched, useBooks, useHeld, useJobs } from "./books.ts";
 import { config, explorer } from "./config.ts";
-import { type Repository, parseRepository } from "./contractor.ts";
+import { type Repository, browsedRepositories, parseRepository } from "./contractor.ts";
 import { type Issue, bullets, keyedLines, oneIssue, openJobs, plain, section, useRead, writtenUp } from "./github.ts";
 import { Refunds, Stop } from "./refunds.tsx";
 import { navigate } from "./navigation.ts";
 import { Link } from "./router.tsx";
 import { Money, Shell } from "./ui.tsx";
-import { Checkbox, Input } from "./ui/fields.tsx";
+import { Checkbox } from "./ui/fields.tsx";
 import { type Column, Copy, CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable } from "./work.tsx";
 import { rewardColumn, updatedColumn } from "./columns.tsx";
 import { claimCommand, dueDate, offersOf, openWork, workOf } from "./work-items.ts";
@@ -184,25 +184,39 @@ function ShownJobRow({ job }: { readonly job: ShownJob }) {
   );
 }
 
+// spec/index.md, "Story: Choose a repository"
+function BrowseRepositories() {
+  const read = useRead(browsedRepositories, "browsed-repositories");
+  const [query, setQuery] = useState("");
+  if (read === undefined || read.kind === "loading") return <ListSkeleton rows={3} />;
+  if (read.kind === "failed") return <Failed error={read.error} retry={read.retry} />;
+  const shown = read.value.filter(({ slug }) => slug.includes(query.trim().toLowerCase()));
+  return (
+    <div className="flex flex-col gap-3" data-story='spec/index.md, "Story: Choose a repository"' data-quint="browsed">
+      <Search value={query} onChange={setQuery} label="Search repositories" />
+      {shown.length === 0 ? <p className="text-sm text-muted-foreground">{query.trim() === "" ? "No public repository has a job yet." : "No repository matches."}</p> : (
+        <ul className="flex flex-col divide-y divide-border rounded-2xl border border-border bg-card">
+          {shown.map(({ slug }) => <li key={slug}><Link to={`/r/${slug}`} className="block px-4 py-3 font-mono text-sm wrap-anywhere hover:bg-muted/50">{slug}</Link></li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function RepoPage({ owner, repo }: { readonly owner?: string; readonly repo?: string }) {
   const id = new URLSearchParams(location.search).get("id") ?? undefined;
   const repository = owner === undefined || repo === undefined ? undefined : parseRepository(`${owner}/${repo}`);
   const books = useBooks(repository !== undefined ? { repository } : { id });
-  const [typed, setTyped] = useState("");
-  const picked = parseRepository(typed);
   const title = repository !== undefined ? `${repository.owner}/${repository.name}` : id;
   const listed = repository ?? (books.kind === "found" ? repositoryOfBudget(books.id) : undefined);
   return (
     <Page>
       <div className="flex flex-col gap-3">
-        <p className="text-sm text-muted-foreground">Repository budget · this {config.retainer.per}</p>
+        {title !== undefined && <p className="text-sm text-muted-foreground">Repository budget · this {config.retainer.per}</p>}
         {title === undefined ? (
           <>
-            <h1 className="text-title font-light tracking-display">Find a repository</h1>
-            <form className="flex flex-col gap-3 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (picked !== undefined) navigate(`/r/${picked.owner}/${picked.name}`); }}>
-              <Input className="font-mono sm:w-80" placeholder="acme/widgets" aria-label="Repository" value={typed} onChange={(e) => setTyped(e.target.value)} />
-              <button type="submit" className="action self-start px-4 py-2" disabled={picked === undefined}>Show this week's budget</button>
-            </form>
+            <h1 className="text-title font-light tracking-display">Public budgets</h1>
+            <BrowseRepositories />
           </>
         ) : (
           <div className="flex flex-wrap items-center gap-3">

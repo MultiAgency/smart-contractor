@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, accountHires, boarded, budgetShown, claimDeadline, claimFee, claimable, jobLinksShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, accountHires, boarded, browsed, budgetShown, chooses, claimDeadline, claimFee, claimable, jobLinksShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
 import { delayedNow, linkAfter, mergeHeld } from "../gen/work.ts";
 import { accountShown, instances as accountRoutes } from "../gen/balance__account.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn, writeUpIn } from "../src/github/claim.ts";
@@ -35,7 +35,7 @@ import { logError, loggedError } from "./logged.ts";
 import { type ChainEnv, onChain } from "./storage.ts";
 import { SAFE_ID } from "./mcp.ts";
 import { MCP_METADATA, OAUTH_PATHS, authorize, mcp, oauth } from "./oauth.ts";
-import { type Held, type PaymentIdentity, RETAINER_CENTS, type RetainerEnv, heldBefore, hold } from "./retainer.ts";
+import { type Held, type PaymentIdentity, type RetainerEnv, heldBefore, hold, retainerCents } from "./retainer.ts";
 import { type BodyRead, type Unreadable, carried, isRecord } from "./bodies.ts";
 import { type Answer, GITHUB_NOT_CONFIGURED, type Holder, PAYMENTS_TABLE, PaymentDesk, REFUSAL_FLOOR_MS, type Retained, type RetainerVetting, type Transfer, anAdmin, floored, notBefore, notRetainer } from "./payments.ts";
 import {
@@ -55,6 +55,7 @@ import {
   issueComments,
   publicIssue,
   recentIssues,
+  SESSION_MS,
   sessionUser,
   signInConfigured,
   signedBy as signedByGitHub,
@@ -327,7 +328,7 @@ const operatorAlert = (operator: string, balance: bigint, costliest: bigint): Al
 
 const allowanceAlert = (revenue: string, operator: string, cents: number): Alert => ({
   title: `The allowance from ${revenue} to the operator ${operator} is low`,
-  body: `${usdc(cents)} USDC is left of the allowance the revenue account \`${revenue}\` granted the operator \`${operator}\`, below a week's retainer of 8 USDC. Write and starter fees stop being paid once it runs out. Top it up from the revenue account.`,
+  body: `${usdc(cents)} USDC is left of the allowance the revenue account \`${revenue}\` granted the operator \`${operator}\`, below the 8 USDC it should hold. Write and starter fees stop being paid once it runs out. Top it up from the revenue account.`,
 });
 
 const units = (value: bigint): string => `${value / 1_000_000n}.${(value % 1_000_000n).toString().padStart(6, "0").replace(/0{1,4}$/, "")}`;
@@ -1454,7 +1455,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       return available.flatMap(({ job, kind: asked }) => {
         const kind = claimedKind(budget, asked);
         if (this.unhirable(kind) !== undefined) return [];
-        return [{ job, offer: { kind, fee: claimFee(kind), due: this.due(budget, claimDeadline(budget, kind)) } }];
+        return [{ job, offer: { kind, fee: claimFee, due: this.due(budget, claimDeadline(budget, kind)) } }];
       });
     });
   }
@@ -1534,13 +1535,13 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       vetted: (held, repository) => notRetainer(this.env, repository, held.payer),
       refusal: async (held) => {
         const budget = await this.settle();
-        if (!enabled(budget, { type: "retain", amount: RETAINER_CENTS, who: held.payer }, "Customer")) return `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
+        if (!enabled(budget, { type: "retain", amount: retainerCents(this.env), who: held.payer }, "Customer")) return `retain is not allowed for this ${budget.status} budget from ${held.payer}`;
         await this.key();
         return undefined;
       },
       record: async (held) => {
         await this.settle();
-        return this.step(pathname, Effect.succeed({ amount: RETAINER_CENTS }), payer(held.payer));
+        return this.step(pathname, Effect.succeed({ amount: retainerCents(this.env) }), payer(held.payer));
       },
       taken: async (_held, repository) => {
         if (repository !== undefined) this.store.locate(repository);
@@ -1663,7 +1664,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       const terms = claimed(budget, job, asked, agent, caller.who);
       if (terms.status !== "Committed") {
         const kind = claimedKind(budget, asked);
-        const error = budget.hired.includes(job) ? `job ${job} is already claimed` : `this ${budget.status} budget cannot hire a ${kind} job ${job} at ${usdc(claimFee(kind))} USDC now`;
+        const error = budget.hired.includes(job) ? `job ${job} is already claimed` : `this ${budget.status} budget cannot hire a ${kind} job ${job} at ${usdc(claimFee)} USDC now`;
         return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
       }
       const { kind, fee, deadline } = terms;
@@ -2228,7 +2229,7 @@ export class AlertsDO extends DurableObject<AlertsEnv> {
     });
   }
 
-  // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"
+  // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below 8 USDC"
   async watch(): Promise<void> {
     const operator = operatorAddress(this.env);
     if (operator === undefined) return;
@@ -2796,15 +2797,33 @@ const linkedBody = (read: BodyRead) => {
   return { account, challenge, signature };
 };
 
+// spec/index.md, "Story: Choose a repository"
+const listOf = (env: SmartContractorEnv, user: string) => env.PREVIEWS.getByName(`user/${user}`);
+
+const bySlug = (a: { readonly slug: string }, b: { readonly slug: string }) => a.slug.localeCompare(b.slug);
+
 const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): Promise<Response | undefined> => {
   const route = `${request.method} ${url.pathname}`;
   const links = () => env.LINKS.getByName("links");
   const signInFirst = () => jsonResponse({ ok: false, error: "sign in with GitHub first" }, 401);
   if (route === "GET /api/github/login" || route === "GET /api/github/callback") {
     if (!signInConfigured(env)) return jsonResponse({ error: "github_sign_in_not_configured" }, 503);
-    return secured(route === "GET /api/github/login" ? startSignIn(env, url) : await finishSignIn(env, request, url));
+    return secured(route === "GET /api/github/login" ? startSignIn(env, url) : await finishSignIn(env, request, url, (user, repositories) => listOf(env, user).administers(repositories?.map(({ id }) => id))));
   }
-  if (route === "POST /api/github/logout") return secured(endSession());
+  if (route === "POST /api/github/logout") {
+    const user = await sessionUser(env, request);
+    if (user !== undefined) await listOf(env, user.id).administers(undefined);
+    return secured(endSession());
+  }
+  if (route === "GET /api/github/repositories") {
+    const user = await sessionUser(env, request);
+    if (user === undefined) return jsonResponse({ ok: false, error: "sign in with GitHub first" }, 401, UNSHARED);
+    const administered = await listOf(env, user.id).administered();
+    if (administered === undefined) return jsonResponse({ repositories: null }, 200, UNSHARED);
+    const installed = await env.INSTALLATIONS.getByName("installations").installed();
+    const chosen = installed.filter(({ id }) => chooses(true, administered.includes(id), true));
+    return jsonResponse({ repositories: chosen.map(({ slug, private: isPrivate }) => ({ slug, private: isPrivate })).sort(bySlug) }, 200, UNSHARED);
+  }
   if (route === "GET /api/github/session") {
     const user = await sessionUser(env, request);
     return user === undefined ? signInFirst() : jsonResponse({ login: user.login, account: (await links().account(user.id)) ?? null });
@@ -3016,8 +3035,8 @@ export class PreviewsDO extends DurableObject {
     return found !== undefined && found.until > Date.now() ? found.value : undefined;
   }
 
-  private async keep(key: string, value: unknown): Promise<void> {
-    const until = Date.now() + PREVIEW_MS;
+  private async keep(key: string, value: unknown, lifetimeMs = PREVIEW_MS): Promise<void> {
+    const until = Date.now() + lifetimeMs;
     await this.ctx.storage.put(key, { until, value });
     await this.ctx.storage.setAlarm(until);
   }
@@ -3036,6 +3055,16 @@ export class PreviewsDO extends DurableObject {
 
   previewed(preview: Preview): Promise<void> {
     return this.keep("preview", preview);
+  }
+
+  // spec/index.md, "Story: Choose a repository"
+  administered(): Promise<number[] | undefined> {
+    return this.kept<number[]>("administered");
+  }
+
+  async administers(repositories: readonly number[] | undefined): Promise<void> {
+    if (repositories === undefined) await this.ctx.storage.delete("administered");
+    else await this.keep("administered", repositories, SESSION_MS);
   }
 
   issues(key: string): Promise<Issue[] | undefined> {
@@ -3161,10 +3190,14 @@ const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv)
   return issue === undefined ? { status: 404, body: { ok: false, error: "no such issue" } } : { status: 200, body: issue };
 };
 
+const browsedRepositories = async (env: SmartContractorEnv) => {
+  const posted = new Set(await env.POSTS.getByName("posts").repositories());
+  return (await env.INSTALLATIONS.getByName("installations").installed()).filter((repo) => browsed(true, repo.private, posted.has(repo.id)));
+};
+
 const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
   const posts = env.POSTS.getByName("posts");
-  const recorded = new Set(await posts.repositories());
-  const open = (await env.INSTALLATIONS.getByName("installations").installed()).filter((repo) => recorded.has(repo.id) && issuesShown(true, repo.private));
+  const open = await browsedRepositories(env);
   const jobs: PostedIssue[] = [];
   for (const { installation, slug, id } of open) {
     const read = await approved(env, installation, slug);
@@ -3177,7 +3210,7 @@ const postedOpenJobs = async (env: SmartContractorEnv): Promise<Handled> => {
 };
 
 const worker = {
-  // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"
+  // spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below 8 USDC"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"
   scheduled(controller: ScheduledController, env: SmartContractorEnv, ctx: ExecutionContext): void {
     const alerts = env.ALERTS.getByName("alerts");
     ctx.waitUntil(controller.cron === EVERY_QUARTER_HOUR ? alerts.watchRevenue().then(() => env.FUNDINGS.getByName("fundings").read()) : alerts.watch());
@@ -3213,6 +3246,9 @@ const worker = {
       if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
       const { status, body } = listing === null ? await postedOpenJobs(env) : await repositoryIssues(listing, env);
       return jsonResponse(body, status);
+    }
+    if (request.method === "GET" && url.pathname === "/api/github/repos") {
+      return jsonResponse({ repositories: (await browsedRepositories(env)).map(({ slug }) => ({ slug })).sort(bySlug) });
     }
     const repository = REPOSITORY_PATH.exec(url.pathname);
     if (repository !== null) {

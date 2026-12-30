@@ -158,7 +158,32 @@ export async function recordStop(id: string, transaction: string): Promise<void>
 
 export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/link")}`;
 
-export const checkoutSignIn = `/api/github/login?return=${encodeURIComponent("/app/setup")}`;
+export const signInAt = (path: string) => `/api/github/login?return=${encodeURIComponent(path)}`;
+
+export const checkoutSignIn = signInAt("/app/setup");
+
+export interface Listed {
+  readonly slug: string;
+  readonly private?: boolean;
+}
+
+export type Mine = { readonly kind: "signed out" } | { readonly kind: "unread" } | { readonly kind: "listed"; readonly repositories: readonly Listed[] };
+
+// spec/index.md, "Story: Choose a repository"
+export async function myRepositories(): Promise<Mine> {
+  const answer = await fetch("/api/github/repositories", { credentials: "same-origin", signal: AbortSignal.timeout(8000) }).catch(() => undefined);
+  if (answer?.status === 401) return { kind: "signed out" };
+  if (answer === undefined || !answer.ok) throw new Error("Couldn't read your repositories");
+  const { repositories } = (await answer.json()) as { readonly repositories: readonly Listed[] | null };
+  return repositories === null ? { kind: "unread" } : { kind: "listed", repositories };
+}
+
+// spec/index.md, "Story: Choose a repository"
+export async function browsedRepositories(): Promise<readonly Listed[]> {
+  const answer = await fetch("/api/github/repos", { signal: AbortSignal.timeout(8000) }).catch(() => undefined);
+  if (answer === undefined || !answer.ok) throw new Error("Couldn't read the repositories");
+  return ((await answer.json()) as { readonly repositories: readonly Listed[] }).repositories;
+}
 
 export const LINK_ON_RETURN = "link";
 

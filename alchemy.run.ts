@@ -23,6 +23,7 @@ import {
 } from "vibestack/alchemy";
 import type { AccountLinksDO, AlertsDO, BoardsDO, BudgetLedgerDO, FundingsDO, InstallationsDO, JobPostsDO, MergeWatchDO, PaymentClaimsDO, PreviewsDO, RepositoryAccountDO, SenderDO, WritersDO } from "./deploy/worker.ts";
 import { CHAINS, DEFAULT_CHAIN } from "./src/chain/chains.ts";
+import { retainerUsdc } from "./src/retainer.ts";
 import { DAILY_AT_NOON_UTC, EVERY_QUARTER_HOUR } from "./deploy/crons.ts";
 
 const chainSettings = () => {
@@ -41,6 +42,7 @@ const chainSettings = () => {
     USDC_VERSION: setting("USDC_VERSION", known?.usdc.version),
     FACILITATOR_URL: setting("FACILITATOR_URL", known?.facilitator),
     CONTRACTOR_ACCOUNT: setting("CONTRACTOR_ACCOUNT", undefined),
+    RETAINER_USDC: String(retainerUsdc(process.env.RETAINER_USDC)),
   };
 };
 

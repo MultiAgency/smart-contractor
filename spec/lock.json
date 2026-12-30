@@ -299,6 +299,14 @@
         "6f1a4794ac96",
         "1744a37e7957"
       ],
+      "## Story: Choose a repository": [
+        "1223838637be"
+      ],
+      "Story: Choose a repository / A repository is listed only to a signed-in admin of it, or to anyone once it is public with a job posted, and only while it has the App": [
+        "e3b0c44298fc",
+        "faf0aeda0139",
+        "b1e8f5c9c872"
+      ],
       "## Story: Preview the work before paying": [
         "5a5f1152724f"
       ],
@@ -378,20 +386,20 @@
       "## Story: Claim a job": [
         "6247b4c293d0"
       ],
-      "Story: Claim a job / A claim is hired at the fee and deadline of its kind: a write job 1 USDC within two days, a build job 2 USDC within five, and a build job claimed before the budget is funded is its starter job, 1 USDC within a week": [
-        "b1079da2c88d",
-        "d729a07f874e",
+      "Story: Claim a job / A claim is hired for 0.01 USDC, with the deadline of its kind: a write job within two days, a build job within five, and a build job claimed before the budget is funded is its starter job, within a week": [
+        "d92f6c51dd58",
+        "0953b0e97c69",
         "182921cc1e59"
       ],
       "Story: Claim a job / A login linked to no account is never hired": [
         "e3b0c44298fc",
         "8cf798c44b17",
-        "1355f85c55cb"
+        "5b5ef10baf83"
       ],
       "Story: Claim a job / Only the first claim of a job is hired": [
         "d70fa8b88fee",
         "b89ba69b2e43",
-        "1355f85c55cb"
+        "5b5ef10baf83"
       ],
       "Story: Claim a job / A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it": [
         "7eac0b01537b",
@@ -401,7 +409,7 @@
       "Story: Claim a job / A claim is hired only as the Contractor may hire: never past the period's end, and never for more than the money of its kind left uncommitted": [
         "75e15a192288",
         "68da6c3ffb8e",
-        "1355f85c55cb"
+        "5b5ef10baf83"
       ],
       "Story: Claim a job / A build job is hired only from a budget held in the current client account, before its period ends there": [
         "15ee719d993b",
@@ -546,7 +554,7 @@
       "Story: See where each job stands / A private repository's jobs are shown only to a signed-in GitHub login that can read the repository": [
         "683148a5b6ce",
         "62c1cd8e3e87",
-        "dabed4c32531"
+        "d8d299bae575"
       ],
       "Story: See where each job stands / A budget has a board only once its retainer is paid": [
         "17ba61fe87c6",
@@ -564,12 +572,12 @@
       "Story: Reach the Contractor over HTTP / A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it": [
         "b45e35225336",
         "6584476694e1",
-        "8c9100350027"
+        "834372925a2d"
       ],
       "Story: Reach the Contractor over HTTP / The public pages read a repository's issues through the Contractor, only for a public repository with the App": [
         "aea8767178a9",
         "d5a1ce618231",
-        "d765992ff4d1"
+        "820aef84a3da"
       ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
         "97d4c278046b",
@@ -584,9 +592,9 @@
       "## Story: Be told before money stops moving": [
         "a7ada71f3707"
       ],
-      "Story: Be told before money stops moving / The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer": [
-        "839a61fea51b",
-        "ddf3f2309c7a"
+      "Story: Be told before money stops moving / The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below 8 USDC": [
+        "c31f0c860467",
+        "0c56b4baeeca"
       ],
       "Story: Be told before money stops moving / A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once": [
         "de9ea7d54a1b",

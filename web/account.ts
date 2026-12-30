@@ -1,6 +1,6 @@
 import { createContext, use } from "react";
 import type { StepState } from "./ui.tsx";
-import type { Repository } from "./contractor.ts";
+import { type Repository, signOut } from "./contractor.ts";
 import type { Wallet } from "./wallet.ts";
 
 export interface Account {
@@ -22,10 +22,16 @@ export const rememberRepository = (repository: string) => {
   localStorage.setItem(CHOSEN, repository);
 };
 
-export const forgetRepository = () => {
+const forgetRepository = () => {
   sessionStorage.removeItem(CHOSEN);
   localStorage.removeItem(CHOSEN);
 };
+
+export async function leave(disconnect: () => Promise<void>) {
+  forgetRepository();
+  await Promise.all([signOut(), disconnect()]);
+  location.reload();
+}
 
 export const AccountContext = createContext<Account | undefined>(undefined);
 

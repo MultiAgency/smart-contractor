@@ -50,7 +50,7 @@ function Footer() {
       <div className="mx-auto grid max-w-6xl gap-12 px-5 pt-14 pb-10 lg:grid-cols-[1.2fr_2fr]">
         <div className="flex flex-col items-start gap-5">
           <a href="/" className="flex items-center"><Logo /></a>
-          <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent, paid in USDC on {config.chain.name}. {config.retainer.usdc} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
+          <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent, paid in USDC on {config.chain.name}. {config.retainer.price} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
           <a className="action px-4 py-2" href="/app/setup">Retain MultiAgency</a>
           <span className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
             <span aria-hidden="true" className="relative inline-flex size-2"><span className="live-ring absolute inset-0 rounded-full bg-ok" /><span className="relative size-2 rounded-full bg-ok" /></span>

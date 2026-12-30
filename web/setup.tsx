@@ -1,11 +1,12 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, Coin, Icon, type IconName } from "./alive.tsx";
-import { forgetRepository, useAccount } from "./account.ts";
+import { leave, useAccount } from "./account.ts";
 import { PageTitle } from "./app.tsx";
 import { config, explorer } from "./config.ts";
-import { type Repository, type WorkPreview, appInstalled, budgetId, checkoutSignIn, confirming, LINK_ON_RETURN, setupLinkSignIn, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, signOut, usdcBalance, workPreview } from "./contractor.ts";
+import { type Repository, type WorkPreview, appInstalled, budgetId, checkoutSignIn, confirming, LINK_ON_RETURN, setupLinkSignIn, fundBudget, fundedOnChain, NotFunding, githubLink, linkAccount, payRetainer, recordFunding, usdcBalance, workPreview } from "./contractor.ts";
 import { useBooks } from "./books.ts";
 import { type Read, approvedJobIssues, useRead } from "./github.ts";
+import { RepositoryPicker } from "./picker.tsx";
 import { Link } from "./router.tsx";
 import { errorText } from "./errors.ts";
 import { Money, type StepState, type Transaction } from "./ui.tsx";
@@ -73,7 +74,7 @@ function PaySheet({ open, onClose, onPay, repository }: { readonly open: boolean
           <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Network fee</dt><dd>paid by the facilitator</dd></div>
         </dl>
         <div className="flex flex-col gap-2">
-          <button type="button" className="action w-full py-3" onClick={onPay}>{`Sign ${config.retainer.usdc}.00 USDC in your wallet`}</button>
+          <button type="button" className="action w-full py-3" onClick={onPay}>{`Sign ${config.retainer.price} USDC in your wallet`}</button>
           <button type="button" className="ghost w-full py-3" onClick={onClose}>Cancel</button>
         </div>
       </div>
@@ -167,12 +168,6 @@ async function signLink(wallet: Wallet, setLinking: (state: StepState) => void) 
   }
 }
 
-async function leave(disconnect: () => Promise<void>) {
-  forgetRepository();
-  await Promise.all([signOut(), disconnect()]);
-  location.reload();
-}
-
 function AddUsdc() {
   return <a className="action px-4 py-2" href="https://faucet.circle.com" target="_blank" rel="noreferrer">Add USDC <span aria-hidden="true" className="nudge">→</span></a>;
 }
@@ -203,8 +198,8 @@ function AllSet({ repo, delayed }: { readonly repo: Repository; readonly delayed
 }
 
 export function Setup() {
-  const { repository, setRepository, repo, wallet, connecting, connect, disconnect } = useAccount();
-  const [budget, setBudget] = useState("100");
+  const { repository, repo, wallet, connecting, connect, disconnect } = useAccount();
+  const [budget, setBudget] = useState("1");
   const [fundedFor, setFundedFor] = useState<{ readonly repository: string; readonly transaction: string }>();
   const [balance, setBalance] = useState<number | null>();
   const [retaining, setRetaining] = useState<StepState>(ready);
@@ -337,12 +332,11 @@ export function Setup() {
             <Money usdc={config.retainer.usdc} className="text-5xl font-light tracking-display" />
             <span className="text-muted-foreground">USDC / {config.retainer.per}</span>
           </p>
-          <label className="flex flex-col gap-1.5 text-sm font-medium">
-            Repository
-            <Input className="font-mono" placeholder="acme/widgets" autoComplete="off" spellCheck={false} value={repository} onChange={(e) => setRepository(e.target.value)} aria-invalid={repository !== "" && repo === undefined} />
-          </label>
+          <div className="flex flex-col gap-2">
+            <h3 className="text-sm font-medium">Repository</h3>
+            <RepositoryPicker />
+          </div>
           {id !== undefined && <BudgetId id={resolved ?? id} />}
-          {repository !== "" && repo === undefined && <p className="text-sm text-destructive">Enter it as owner/repo</p>}
           <dl className="flex flex-col gap-2 border-t border-border pt-5 text-sm" aria-label="Order summary">
             <div className="flex justify-between gap-4">
               <dt className="text-muted-foreground">Retainer, this {config.retainer.per}</dt>
@@ -396,7 +390,7 @@ export function Setup() {
             n={4}
             icon="coin"
             title="Pay retainer"
-            hint={id === undefined ? "Enter the repository first." : `${config.retainer.usdc}.00 USDC for this ${config.retainer.per}, over x402.`}
+            hint={id === undefined ? "Choose the repository first." : `${config.retainer.price} USDC for this ${config.retainer.per}, over x402.`}
             state={retainState}
             current={current === 3}
             after="After step 3"

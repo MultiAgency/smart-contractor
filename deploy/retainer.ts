@@ -13,6 +13,7 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { id as keccakOf } from "ethers";
 import { authorizationStateData } from "../src/chain/calls.ts";
 import { type Log, type Receipt, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
+import { retainerUsdc } from "../src/retainer.ts";
 
 export interface RetainerEnv {
   readonly CHAIN: string;
@@ -22,9 +23,10 @@ export interface RetainerEnv {
   readonly USDC_VERSION: string;
   readonly CONTRACTOR_ACCOUNT: string;
   readonly FACILITATOR_URL: string;
+  readonly RETAINER_USDC: string;
 }
 
-export const RETAINER_CENTS = 800;
+export const retainerCents = (env: Pick<RetainerEnv, "RETAINER_USDC">): number => Math.round(retainerUsdc(env.RETAINER_USDC) * 100);
 const RETAIN_ROUTES = ["POST /api/budgets/:id/retain", "POST /api/accounts/:id/retain"];
 const PAYMENT_WINDOW_SECONDS = 60;
 const UNITS_PER_CENT = 10_000n;
@@ -106,7 +108,7 @@ const build = async (env: RetainerEnv): Promise<x402HTTPResourceServer> => {
         network,
         payTo: env.CONTRACTOR_ACCOUNT,
         price: {
-          amount: String(BigInt(RETAINER_CENTS) * UNITS_PER_CENT),
+          amount: String(BigInt(retainerCents(env)) * UNITS_PER_CENT),
           asset: env.USDC_ADDRESS,
           extra: { name: env.USDC_NAME, version: env.USDC_VERSION, assetTransferMethod: "eip3009" },
         },
