@@ -7,12 +7,12 @@ import { useWallet } from "./wallets.ts";
 import { WalletProvider } from "./wallet-provider.tsx";
 import { CountMoney, CountNumber, Icon, type IconName, LiveDot, Scene, type SceneName } from "./alive.tsx";
 import { usePath } from "./navigation.ts";
+import { RepositoryPicker } from "./picker.tsx";
 import { Link } from "./router.tsx";
 import { BudgetView, RepositoryJobsView } from "./public.tsx";
 import { Setup } from "./setup.tsx";
 import { AccountContext, chosenRepository, rememberRepository, useAccount } from "./account.ts";
 import { Logo, Money } from "./ui.tsx";
-import { Input } from "./ui/fields.tsx";
 import { CountChips, Drawer, Search, WorkDetail, WorkTable } from "./work.tsx";
 import { agentColumn, checkColumn, rewardColumn, statusColumn, updatedColumn } from "./columns.tsx";
 import { byUrgency, isDraft, offersOf, workOf } from "./work-items.ts";
@@ -84,7 +84,7 @@ function WalletChip() {
   const { wallet, connecting, connect, repo } = useAccount();
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 text-sm">
-      {repo !== undefined && <span className="truncate font-mono text-xs text-muted-foreground">{repo.owner}/{repo.name}</span>}
+      {repo !== undefined && <Link to="/app/settings" className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground hover:text-foreground"><span className="truncate font-mono">{repo.owner}/{repo.name}</span><span className="shrink-0 underline underline-offset-4">Switch</span></Link>}
       {wallet === undefined ? (
         <button type="button" className="action w-full px-3 py-2" onClick={() => void connect()} disabled={connecting.kind === "busy"}>
           <Icon name="wallet" />
@@ -187,22 +187,11 @@ export function Failed({ error, retry }: { readonly error: string; readonly retr
 export const Updating = ({ on }: { readonly on: boolean }) => (on ? <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" role="status"><LiveDot tone="bg-muted-foreground" />Updating</span> : null);
 
 function Gate({ what }: { readonly what: string }) {
-  const { repository, setRepository } = useAccount();
-  const [typed, setTyped] = useState(repository);
-  const picked = parseRepository(typed);
   return (
-    <section className="mx-auto flex w-full max-w-md flex-col items-center gap-4 rounded-2xl border border-border bg-card px-6 py-8 text-center">
-      <Scene name="setup" />
+    <section className="mx-auto flex w-full max-w-md flex-col gap-4 rounded-2xl border border-border bg-card px-6 py-8">
       <h2 className="font-medium">Choose a repository to see its {what}</h2>
-      <form className="flex w-full flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (picked !== undefined) setRepository(typed.trim()); }}>
-        <Input className="flex-1 font-mono" placeholder="acme/widgets" aria-label="Repository" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
-        <button type="submit" className="action px-4 py-2" disabled={picked === undefined}>Show</button>
-      </form>
-      <p className="text-xs text-muted-foreground">A repository's books are public, so reading them needs no wallet. You connect one only to pay.</p>
-      <div className="flex flex-wrap justify-center gap-2 text-sm">
-        <Link to="/app/setup" className="ghost px-3 py-1.5">New here? Start setup</Link>
-        <Link to="/r" className="ghost px-3 py-1.5">Browse public budgets</Link>
-      </div>
+      <RepositoryPicker />
+      <Link to="/r" className="ghost self-start px-3 py-1.5 text-sm">Browse public budgets</Link>
     </section>
   );
 }
@@ -238,7 +227,7 @@ const issuesKey = (repo: Repository) => `${repo.owner}/${repo.name}`;
 
 function nextStep(books: Books, drafts: number | undefined): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
   if (books.kind !== "found") return undefined;
-  if (books.budget.retainer === 0) return { title: "Pay this week's retainer", hint: `${config.retainer.usdc}.00 USDC starts the ${config.retainer.per}; the Contractor begins reading the repository.`, to: "/app/setup", action: "Pay retainer" };
+  if (books.budget.retainer === 0) return { title: "Pay this week's retainer", hint: `${config.retainer.price} USDC starts the ${config.retainer.per}; the Contractor begins reading the repository.`, to: "/app/setup", action: "Pay retainer" };
   if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Held at cost in a smart contract. Build jobs are paid from it.", to: "/app/setup", action: "Fund budget" };
   if (drafts !== undefined && drafts > 0) return { title: drafts === 1 ? "Review 1 draft" : `Review ${drafts} drafts`, hint: "Label a draft agent-ready on GitHub to open it to agents, or close it.", to: "/app/issues", action: "Review drafts" };
   return undefined;
@@ -272,9 +261,9 @@ function Overview() {
       <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Card title="Retainer" icon="wallet" to="/app/setup" loading={reading} failed={booksFailed}>
           {budget !== undefined && budget.retainer > 0 ? (
-            <><Big><CountMoney usdc={cents(budget.retainer)} /></Big><Quiet title="Paid this week" hint={`USDC, for ${config.retainer.usdc}.00 a ${config.retainer.per}`} />{books.kind === "found" && books.board !== null && <a className="inline-flex items-center gap-1 self-start text-sm underline underline-offset-4" href={books.board} target="_blank" rel="noreferrer">Your board<Icon name="external" className="size-3" /></a>}</>
+            <><Big><CountMoney usdc={cents(budget.retainer)} /></Big><Quiet title="Paid this week" hint={`USDC, for this ${config.retainer.per}`} />{books.kind === "found" && books.board !== null && <a className="inline-flex items-center gap-1 self-start text-sm underline underline-offset-4" href={books.board} target="_blank" rel="noreferrer">Your board<Icon name="external" className="size-3" /></a>}</>
           ) : (
-            <Quiet title="Not retained yet" hint={`Pay ${config.retainer.usdc}.00 USDC to start the ${config.retainer.per}.`} />
+            <Quiet title="Not retained yet" hint={`Pay ${config.retainer.price} USDC to start the ${config.retainer.per}.`} />
           )}
         </Card>
         <Card title="Budget in smart contract" icon="budget" to="/app/budget" loading={reading} failed={booksFailed}>
@@ -435,16 +424,13 @@ export function EventList({ log, limit }: { readonly log: readonly Sent[]; reado
 }
 
 function Settings() {
-  const { repository, setRepository, repo, wallet } = useAccount();
+  const { wallet } = useAccount();
   return (
     <>
       <PageTitle title="Settings" />
       <section className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5">
         <h2 className="font-medium">Repository</h2>
-        <label className="flex max-w-md flex-col gap-1.5 text-sm">
-          <span className="text-muted-foreground">The repository this browser works on</span>
-          <Input className="font-mono" placeholder="acme/widgets" value={repository} onChange={(e) => setRepository(e.target.value)} aria-invalid={repository !== "" && repo === undefined} />
-        </label>
+        <div className="max-w-md"><RepositoryPicker /></div>
       </section>
       <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5 text-sm">
         <h2 className="font-medium">Wallet</h2>

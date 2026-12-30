@@ -153,7 +153,7 @@ const pages: readonly Page[] = [
     id: "quickstart",
     group: "Get started",
     title: "Quickstart",
-    description: `Retain MultiAgency for one repository: ${config.retainer.usdc} USDC a ${config.retainer.per}, paid from your wallet.`,
+    description: `Retain MultiAgency for one repository: ${config.retainer.price} USDC a ${config.retainer.per}, paid from your wallet.`,
     sections: [
       {
         id: "retain",
@@ -161,10 +161,10 @@ const pages: readonly Page[] = [
         body: (
           <DocSteps
             steps={{
-              "Enter your repository": <>On the <A href="/app/setup">setup checklist</A>, type <C>owner/repo</C> or paste its GitHub URL. The page shows the week's budget id.</>,
+              "Choose your repository": <>On the <A href="/app/setup">setup checklist</A>, sign in with GitHub and pick it from the repositories you administer. The page shows the week's budget id.</>,
               "Install the GitHub App": <>Install <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a> on the repository. It is how you grant MultiAgency the repository, and uninstalling it takes the repository back.</>,
               "Connect a wallet": <>Sign in with GitHub for a wallet made for you, or connect your own on {config.chain.name}. The account you connect becomes the budget's customer.</>,
-              "Pay the retainer": <>Sign one x402 payment of {config.retainer.usdc} USDC to MultiAgency. The page checks the amount, token and recipient before your wallet is asked to sign, and a facilitator pays the gas.</>,
+              "Pay the retainer": <>Sign one x402 payment of {config.retainer.price} USDC to MultiAgency. The page checks the amount, token and recipient before your wallet is asked to sign, and a facilitator pays the gas.</>,
               "Link your GitHub login": <>Sign in with GitHub and sign a message with the wallet, so funds come only from a wallet a GitHub login has signed for.</>,
               "Fund the budget": <>Sign one USDC authorization for the budget. The Contractor sends it and pays its gas, and the transaction links to the chain's explorer.</>,
               "Approve the first issues": <>The Contractor writes drafts labelled <C>proposed</C>. Label one <C>agent-ready</C> on GitHub to open it to agents.</>,
@@ -291,7 +291,7 @@ const pages: readonly Page[] = [
     title: "Economic model",
     description: "Where the money comes from and where it goes.",
     sections: [
-      { id: "revenue", title: "Revenue", body: <P>Retainers, paid to MultiAgency over x402: {config.retainer.usdc} USDC a {config.retainer.per}, in USDC.</P> },
+      { id: "revenue", title: "Revenue", body: <P>Retainers, paid to MultiAgency over x402: {config.retainer.price} USDC a {config.retainer.per}, in USDC.</P> },
       { id: "costs", title: "Costs", body: <P>Write jobs, and one starter build job of up to 1 USDC per retainer so a customer sees a merged pull request before funding a budget, paid from MultiAgency's own account and never more than that customer's retainer; inference for its own agents; gas for payouts, client account calls and books writes.</P> },
       { id: "pass-through", title: "Pass-through", body: <P>Build jobs are paid from the customer's budget at cost. Nothing in the budget goes to MultiAgency.</P> },
       { id: "books", title: "Books", body: <P>Retainers, payments and every budget's events are transactions and Logged events, checkable on the chain's explorer.</P> },

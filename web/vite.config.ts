@@ -6,6 +6,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   root: import.meta.dirname,
+  envPrefix: ["VITE_", "RETAINER_USDC"],
   plugins: [vibelang(), react(), tailwindcss()],
   build: {
     outDir: "dist",

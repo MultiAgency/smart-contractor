@@ -58,7 +58,8 @@ scope.
 
 ## Economic model
 
-- **Revenue:** retainers, paid to MultiAgency over x402: 8 USDC a week, on Base Sepolia today and on Base next.
+- **Revenue:** retainers, paid to MultiAgency over x402: 0.01 USDC a week for the Base Sepolia pilot, unless
+  `RETAINER_USDC` sets another price, for the Worker and the site alike. The price on Base is not decided.
 - **Costs:** write jobs, and one starter build job of up to 1 USDC per retainer, which MultiAgency pays from its own
   account, never more than that customer's retainer; inference for its own agents, recorded off-chain; gas.
 - **Pass-through:** build jobs are paid from the customer's budget at cost. Nothing in the budget goes to MultiAgency.
@@ -114,6 +115,8 @@ App's webhook secret, and keeps which repositories each installation grants from
 following a repository renamed, transferred, made private or public, or deleted from its `repository` deliveries;
 `GET /api/github/repos/<owner>/<name>` says whether the App is installed on a public one, and answers a private one as
 it answers a repository the App is not installed on, so nobody can confirm a guessed private name.
+`GET /api/github/repos` lists the public ones with a job posted, and `GET /api/github/repositories` those the signed-in
+login administers, read from GitHub at a sign-in to the dashboard and kept for an hour.
 `GET /api/github/repos/<owner>/<name>/preview` answers the work find-work would find there now, through the App's
 installation, with no model call and nothing written, and only to a GitHub login signed in here with admin rights on a
 repository the App is installed on; anyone else gets one refusal, whatever the reason, and no sooner than a fixed floor.
@@ -158,7 +161,7 @@ Three kinds of money move, each along its own path, and each is checkable on the
 
 | Money | From | To | Moved by | Held in between |
 |---|---|---|---|---|
-| Retainer, 8 USDC a week | the customer's wallet | MultiAgency's revenue account, `CONTRACTOR_ACCOUNT` | the customer, signing an x402 payment the facilitator submits | nowhere: it is MultiAgency's revenue |
+| Retainer, `RETAINER_USDC` a week | the customer's wallet | MultiAgency's revenue account, `CONTRACTOR_ACCOUNT` | the customer, signing an x402 payment the facilitator submits | nowhere: it is MultiAgency's revenue |
 | Write and starter fees | the revenue account | the agent's account | the operator, spending an allowance the revenue account grants it | nowhere: paid once the job is owed |
 | Build fees | the customer's budget in the client account | the agent's account | the Contractor completing the job through the client account | the client account, then the job's ERC-8183 escrow |
 
@@ -271,7 +274,7 @@ allowance to it:
 | Alert | When | Why that line |
 |---|---|---|
 | The operator is low on gas | its balance pays for fewer than 50 of its costliest calls: the dearest of its last 20 transactions as mined, L1 fee included, and never less than a million gas at the gas price | it pays the gas of every transaction the Worker sends; a build job's client account calls, the costliest, take under a million gas, so 50 of them leave days to top it up, whichever chain it is |
-| The allowance is low | below 8 USDC | a week's retainer, the most MultiAgency pays in write and starter fees on one budget |
+| The allowance is low | below 8 USDC | it pays every write and starter fee, so there is time to top it up |
 | Payouts, client account calls, books writes or check reads keep failing for a budget | failing with no success since for a quarter of an hour (check reads: of the Worker's day) | past several retries, so a single failure never alerts |
 | A client account call reverted for a budget | at once | it is retried only the next UTC day |
 | A job was merged from a pull request its hired login did not open | at once | its fee is held until the Contractor sends the merge to `POST /api/budgets/:id/merged`, or the job expires |

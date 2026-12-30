@@ -8,7 +8,7 @@ import { type Caller, bearer, clock, payer } from "../src/sign-in.auth.vibe";
 import { type BodyRead, carried, isRecord } from "./bodies.ts";
 import { logError } from "./logged.ts";
 import { type Answer, type Holder, PAYMENTS_TABLE, PaymentDesk, type PaymentsEnv, type Retained, type RetainerVetting, floored, notRetainer } from "./payments.ts";
-import { type Held, RETAINER_CENTS } from "./retainer.ts";
+import { type Held, retainerCents } from "./retainer.ts";
 import { onChain } from "./storage.ts";
 
 const OWN = "";
@@ -126,7 +126,7 @@ export class RepositoryAccountDO extends DurableObject<AccountEnv> {
   }
 
   private holder(): Holder {
-    const retaining = (held: Held): Event => ({ type: "retain", amount: RETAINER_CENTS, who: held.payer });
+    const retaining = (held: Held): Event => ({ type: "retain", amount: retainerCents(this.env), who: held.payer });
     return {
       vetted: (held, repository) => notRetainer(this.env, repository, held.payer),
       refusal: async (held) => (enabled(await this.settle(), retaining(held), "Customer") ? undefined : `retain is not allowed for this account's current window from ${held.payer}`),

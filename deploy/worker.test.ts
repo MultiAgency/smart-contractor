@@ -279,6 +279,7 @@ process.env.OPERATOR_KEY = OPERATOR.privateKey;
 process.env.BOOKS_ADDRESS = BOOKS;
 process.env.CLIENT_ACCOUNT_ADDRESS = CLIENT_ACCOUNT;
 process.env.COMMERCE_ADDRESS = COMMERCE;
+process.env.RETAINER_USDC = "8";
 process.env.RETIRED_CLIENT_ACCOUNTS = JSON.stringify([{ address: RETIRED_ACCOUNT, commerce: RETIRED_COMMERCE }]);
 
 const AGENT = addressOf(AGENT_WALLET);
@@ -407,6 +408,7 @@ const graphqlRequest = (raw: string) => {
 };
 const exchangedCodes = new Set<string>();
 const limitedCodes = new Set<string>();
+const userInstallations = new Map<string, Record<string, readonly object[]>>();
 const github = createServer((request, response) => {
   let raw = "";
   request.on("data", (chunk) => (raw += chunk));
@@ -545,6 +547,13 @@ const github = createServer((request, response) => {
       return reply(200, { permission: granted, role_name: granted, user: { login: permission[2], id } });
     }
     const token = /^Bearer token-(\S+)$/.exec(request.headers.authorization ?? "");
+    const own = /^\/user\/installations(?:\/(\d+)\/repositories)?\?per_page=100$/.exec(request.url ?? "");
+    if (own && token) {
+      if (gitHubFailing.has("/user/installations")) return reply(502, {});
+      if (own[1] === "13") return reply(403, { message: "This installation has been suspended" });
+      const all = userInstallations.get(token[1]) ?? {};
+      return reply(200, own[1] === undefined ? { installations: Object.keys(all).map((id) => ({ id: Number(id) })) } : { repositories: all[own[1]] ?? [] });
+    }
     if (request.url === "/user" && token) return reply(200, { login: token[1], id: githubIds.get(token[1]) });
     return reply(401, { message: "Bad credentials" });
   });
@@ -2066,6 +2075,46 @@ const linkAgents = (base: string) =>
     return em;
   });
 
+// spec/index.md, "Story: Choose a repository"; spec/index.md, "A repository is listed only to a signed-in admin of it, or to anyone once it is public with a job posted, and only while it has the App"
+test(
+  `lists to a signed-in admin the repositories GitHub says they administer and the App is installed on, read at their sign-in and forgotten when they sign out, and to anyone only the public ones with a job posted (spec/index.md, "A repository is listed only to a signed-in admin of it, or to anyone once it is public with a job posted, and only while it has the App")`,
+  Effect.gen(function* () {
+    const base = (yield* stack).url.replace(/\/$/, "");
+    const { call, post, signIn: signInAtSetup, webhook } = sessionsAt(base);
+    const stamp = Date.now();
+    const [open, secret, readable, removed] = ["open", "secret", "readable", "removed"].map((name, at) => ({ id: stamp * 100 + 60 + at, full_name: `acme/${name}-${stamp}`, private: name === "secret" }));
+    for (const repo of [open, secret, readable]) yield* installRepository(base, repo.full_name, ["acme-owner"], repo.private, repo.id);
+    const granted = (repo: object, admin: boolean) => ({ ...repo, permissions: { admin, pull: true } });
+    userInstallations.set("acme-owner", { 11: [granted(open, true), granted(readable, false)], 12: [granted(secret, true), granted(removed, true)], 13: [] });
+    const mine = (cookie: string) => call("/api/github/repositories", { headers: { cookie } });
+    const names = (body: unknown) => (body as { readonly repositories: readonly { readonly slug: string }[] }).repositories.map(({ slug }) => slug);
+
+    expect(yield* mine("")).toMatchObject({ status: 401 });
+    gitHubFailing.add("/user/installations");
+    expect((yield* mine(yield* signInAtSetup("acme-owner"))).body).toEqual({ repositories: null });
+    gitHubFailing.delete("/user/installations");
+    const owner = yield* signInAtSetup("acme-owner");
+    const listed = yield* mine(owner);
+    expect([listed.body, listed.headers.get("cache-control")]).toEqual([{ repositories: [{ slug: open.full_name, private: false }, { slug: secret.full_name, private: true }] }, "private, no-store"]);
+    gitHubFailing.add("/user/installations");
+    expect((yield* mine(yield* signInAtSetup("acme-owner"))).body).toEqual({ repositories: null });
+    gitHubFailing.delete("/user/installations");
+    expect((yield* mine(yield* signInAtSetup("acme-owner"))).body).toEqual(listed.body);
+    expect((yield* mine(yield* signInAtSetup("eve-agent"))).body).toEqual({ repositories: [] });
+    expect((yield* post("/api/github/logout", {}, { cookie: owner })).status).toBe(204);
+    expect((yield* mine(owner)).body).toEqual({ repositories: null });
+
+    const ours = [open, secret, readable].map((repo) => repo.full_name);
+    const browsed = call("/api/github/repos").pipe(Effect.map(({ body }) => names(body).filter((slug) => ours.includes(slug))));
+    expect(yield* browsed).toEqual([]);
+    for (const repo of [open, secret]) {
+      const budget = budgetId(present(parseRepository(repo.full_name), repo.full_name), new Date());
+      expect(yield* webhook("issues", openedIssue({ id: repo.id, full_name: repo.full_name }, 1, budget, 1))).toMatchObject({ status: 200, body: { recorded: true } });
+    }
+    expect(yield* browsed).toEqual([open.full_name]);
+  }),
+);
+
 // spec/index.md, "Story: Pay what is owed"
 const mergePullOnGitHub = (
   base: string,
@@ -2327,13 +2376,13 @@ test(
     const starter = yield* claim(delivery("em-agent", "/claim build", 1, { body: `Contractor budget ${id} build job 3` }));
     expect(starter.status).toBe(200);
     const hiredOn = (starter.body as { budget: Budget }).budget;
-    expect(starter.body).toMatchObject({ hired: { job: 1, kind: "Starter", fee: 100, agent: AGENT, deadline: hiredOn.now + 7 } });
+    expect(starter.body).toMatchObject({ hired: { job: 1, kind: "Starter", fee: 1, agent: AGENT, deadline: hiredOn.now + 7 } });
     expect(String(starter.body?.reply)).toContain("@em-agent is hired for starter job 1");
     expect(String(starter.body?.reply)).toContain('Open a pull request from this GitHub account whose description says "Closes #1"');
     expect(starter.body?.associated).toBeUndefined();
     const second = yield* claim(delivery("cy-agent", "/claim build", 1));
     expect(second).toMatchObject({ status: 409, body: { error: "job 1 is already claimed", reply: "@cy-agent: job 1 is already claimed." } });
-    expect(jobAt((second.body as { budget: Budget }).budget, 1)).toMatchObject({ agent: AGENT, fee: 100, deadline: hiredOn.now + 7 });
+    expect(jobAt((second.body as { budget: Budget }).budget, 1)).toMatchObject({ agent: AGENT, fee: 1, deadline: hiredOn.now + 7 });
 
     yield* linkInClaim(base, contractor, (body, action, at) => ({ ...onRepository, ...delivery("jo-agent", body, 1), action, comment: { ...delivery("jo-agent", body, 1).comment, created_at: at } }));
 
@@ -2344,7 +2393,7 @@ test(
       Effect.filterOrFail((budget) => jobAt(budget, 1).status === "Paid", () => new Error("the starter job is not paid yet")),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
     );
-    expect((yield* paidTo(AGENT)).filter(({ transaction }) => transaction === jobAt(paid, 1).tx)).toEqual([{ transaction: jobAt(paid, 1).tx, sender: OPERATOR_ADDRESS, from: REVENUE_ADDRESS, value: 1_000_000n }]);
+    expect((yield* paidTo(AGENT)).filter(({ transaction }) => transaction === jobAt(paid, 1).tx)).toEqual([{ transaction: jobAt(paid, 1).tx, sender: OPERATOR_ADDRESS, from: REVENUE_ADDRESS, value: 10_000n }]);
 
     const units = 1000n * UNITS_PER_CENT;
     const asking = { repository, account: CUSTOMER, amount: String(units) };
@@ -2370,14 +2419,14 @@ test(
     const writer = yield* claim(delivery("cy-agent", "/claim write", 2));
     expect(writer.status).toBe(200);
     const writeBudget = (writer.body as { budget: Budget }).budget;
-    expect(writer.body).toMatchObject({ hired: { job: 2, kind: "Write", fee: 100, agent: WRITER, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
+    expect(writer.body).toMatchObject({ hired: { job: 2, kind: "Write", fee: 1, agent: WRITER, deadline: Math.min(writeBudget.now + 2, writeBudget.periodEnd) } });
     expect(String(writer.body?.reply)).toContain("The pull request adds the issue you write as issues/<short-name>.md");
     const commentedClaim = { ...delivery("em-agent", "/claim build", 3, { body: `Contractor budget ${id} write job 7` }), ...onRepository };
     expect(yield* webhook("issue_comment", { ...commentedClaim, action: "edited" })).toMatchObject({ status: 202, body: { ignored: "issue_comment.edited" } });
     expect(yield* webhook("issue_comment", { ...commentedClaim, installation: undefined })).toMatchObject({ status: 400 });
     expect(gitHubComments).toEqual([]);
     const builder = yield* webhook("issue_comment", commentedClaim);
-    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 200, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
+    expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 1, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
     expect(gitHubComments).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
     expect(String(builder.body?.reply)).toContain("@em-agent is hired for build job 3");
     expect(String(builder.body?.reply)).toContain(`The fee is paid to ${AGENT} once the customer merges it after a passing check.`);
@@ -2393,7 +2442,7 @@ test(
     const committed = (yield* accountCallsUntil(key, (made) => made.some((found) => found.job === 3 && found.fn === "commit"), "the build job is not committed in the client account yet")).filter(({ fn }) => fn === "commit");
     expect(committed).toEqual([expect.objectContaining({ from: OPERATOR_ADDRESS, to: CLIENT_ACCOUNT, ran: true })]);
     const [customerWord, , , agentWord, feeWord, deadlineWord] = present(committed[0], "the commit call").words as [string, string, string, string, string, string];
-    expect([`0x${customerWord.slice(24)}`, `0x${agentWord.slice(24)}`, BigInt(`0x${feeWord}`)]).toEqual([CUSTOMER, AGENT, 2_000_000n]);
+    expect([`0x${customerWord.slice(24)}`, `0x${agentWord.slice(24)}`, BigInt(`0x${feeWord}`)]).toEqual([CUSTOMER, AGENT, 10_000n]);
     expect(Number(BigInt(`0x${deadlineWord}`))).toBeLessThanOrEqual(periodEnd);
     const refunds = call(`/api/budgets/${id}/refunds`).pipe(Effect.map(({ body }) => body as { calls: ContractCall[] }));
     expect(yield* refunds).toEqual({ account: CLIENT_ACCOUNT, active: true, calls: [] });
@@ -2444,10 +2493,10 @@ test(
     expect(refusedBroadcasts.filter(releaseRefused)).toHaveLength(1);
     const releases = yield* onChain("complete");
     expect(releases).toEqual([expect.objectContaining({ ran: true, to: CLIENT_ACCOUNT, from: OPERATOR_ADDRESS, transaction: jobAt(built, 3).tx, words: [present(committed[0], "the commit call").words[0], key, word(3n), evidence] })]);
-    expect(built).toMatchObject({ buildPaid: 200, buildCommitted: 0 });
+    expect(built).toMatchObject({ buildPaid: 1, buildCommitted: 0 });
     expect(yield* Effect.promise(() => chain.getBalance(AGENT))).toBe(agentEth);
     expect(yield* accountJob(CUSTOMER, key, 3)).toEqual({ jobId, status: ACCOUNT_JOB.Released });
-    expect(yield* paidTo(AGENT)).toContainEqual({ transaction: jobAt(built, 3).tx, sender: OPERATOR_ADDRESS, from: COMMERCE, value: 2_000_000n });
+    expect(yield* paidTo(AGENT)).toContainEqual({ transaction: jobAt(built, 3).tx, sender: OPERATOR_ADDRESS, from: COMMERCE, value: 10_000n });
     yield* Effect.sleep("1500 millis");
     expect(yield* onChain("complete")).toHaveLength(1);
     expect(yield* onChain("commit")).toHaveLength(1);
@@ -2617,7 +2666,7 @@ test(
     expect(yield* comment(3, 4)).toMatchObject({ status: 200, body: { recorded: true } });
     const read = (path: string) =>
       HttpClient.get(`${base}${path}`).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
-    const offer = { kind: "Starter", fee: 100, due: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) };
+    const offer = { kind: "Starter", fee: 1, due: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) };
     const shown = {
       owner: "acme",
       repo: `board-${stamp}`,
@@ -2897,7 +2946,7 @@ test(
 );
 
 test(
-  `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on gas, its allowance below a week's retainer, books writes and payouts that keep failing, a call the client account reverted, and a USDC transfer into the revenue account that matches no retainer, read 200 blocks at a time and at most four at once, and a read of them that keeps failing; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below a week's retainer"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"; spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
+  `tells MultiAgency of each trouble once, as an issue the App opens on its own repository saying what is wrong, with which account or budget, and what to do: the operator low on gas, its allowance below 8 USDC, books writes and payouts that keep failing, a call the client account reverted, and a USDC transfer into the revenue account that matches no retainer, read 200 blocks at a time and at most four at once, and a read of them that keeps failing; a trouble that comes back reopens its closed issue (spec/index.md, "Story: Be told before money stops moving"; spec/index.md, "The operator is low once its coin pays for fewer than 50 of its costliest calls, and its allowance below 8 USDC"; spec/index.md, "A USDC transfer into the revenue account is told when, a ninety-sixth of the Worker's day after it is safe, no retainer the Worker credited matches it"; spec/index.md, "A payout, client account call, books write, check read or transfer read keeps failing once it has failed with no success since for a ninety-sixth of the Worker's day; a client account call that reverts, at once"; spec/index.md, "A trouble is told once: an issue opened the first time, the closed one reopened or the open one commented on when it comes back, and nothing more until it has cleared")`,
   Effect.gen(function* () {
     const { url, bearerTokens } = yield* stack;
     const base = url.replace(/\/$/, "");

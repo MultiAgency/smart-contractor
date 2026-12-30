@@ -363,7 +363,7 @@ export const installUrl = (env: Pick<GitHubEnv, "GITHUB_APP_SLUG">): string => `
 
 const SESSION = "sc_session";
 const STATE = "sc_oauth";
-const SESSION_MS = 3_600_000;
+export const SESSION_MS = 3_600_000;
 const STATE_SECONDS = 600;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const EXCHANGE_TRIES = 5;
@@ -424,7 +424,24 @@ const userFor = async (env: GitHubEnv, token: string): Promise<GitHubUser | stri
   return typeof login === "string" && LOGIN.test(login) && Number.isSafeInteger(id) && Number(id) > 0 ? { login, id: String(id) } : "the login it answered is not one we accept";
 };
 
-export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): Promise<Response> => {
+// spec/index.md, "Story: Choose a repository"
+const administered = async (env: GitHubEnv, token: string): Promise<Repository[] | undefined> => {
+  const installations = await listing(env, "/user/installations?per_page=100", token, "installations");
+  if (installations === undefined) return undefined;
+  const ids = installations.flatMap((entry) => (isRecord(entry) && Number.isSafeInteger(entry.id) && (entry.suspended_at ?? null) === null ? [Number(entry.id)] : []));
+  const read = await Promise.all(
+    ids.map(async (id) => {
+      const rows = await listing(env, `/user/installations/${id}/repositories?per_page=100`, token, "repositories").catch(() => undefined);
+      return rows && repositoriesIn(rows.filter((row) => isRecord(row) && isRecord(row.permissions) && row.permissions.admin === true));
+    }),
+  );
+  const found = read.filter((repositories) => repositories !== undefined);
+  return ids.length > 0 && found.length === 0 ? undefined : found.flat();
+};
+
+const forDashboard = (path: string): boolean => /^\/app(?:[/?]|$)/.test(path);
+
+export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL, keep: (user: string, repositories: readonly Repository[] | undefined) => Promise<void>): Promise<Response> => {
   const held = cookie(request, STATE) ?? "";
   const dot = held.indexOf(".");
   const state = dot < 0 ? held : held.slice(0, dot);
@@ -457,7 +474,12 @@ export const finishSignIn = async (env: GitHubEnv, request: Request, url: URL): 
   const { access_token: token, error } = (exchanged.ok ? await exchanged.json() : {}) as { access_token?: unknown; error?: unknown };
   const user = typeof token === "string" ? await userFor(env, token) : exchanged.ok ? `the code exchange answered ${typeof error === "string" ? error : "no token"}` : `the code exchange answered status ${exchanged.status}`;
   if (typeof user === "string") return refused(`GitHub did not sign you in: ${user}`);
-  const headers = new Headers({ location: returnPath(decoded(back)) });
+  const location = returnPath(decoded(back));
+  if (typeof token === "string" && forDashboard(location)) {
+    const repositories = await administered(env, token).catch(() => undefined);
+    await keep(user.id, repositories).catch(() => undefined);
+  }
+  const headers = new Headers({ location });
   headers.append("set-cookie", setCookie(SESSION, await sessionOf(env, user, SESSION_MS), SESSION_MS / 1000));
   headers.append("set-cookie", setCookie(STATE, `.${back}`, STATE_SECONDS));
   return new Response(null, { status: 302, headers });

@@ -15,7 +15,7 @@ export function Crate() {
           <p className="text-muted-foreground">{config.chain.name}</p>
           <p className="text-ok">SUCCESS</p>
           <p>TRANSFER</p>
-          <p className="mt-1 border-t border-dashed border-border pt-1">8.00 USDC</p>
+          <p className="mt-1 border-t border-dashed border-border pt-1"><Money usdc={config.retainer.usdc} /> USDC</p>
         </div>
       </div>
       <div className="float-b absolute inset-0">
@@ -76,7 +76,7 @@ export function PaymentSheet() {
   return (
     <Mock>
       <p className="text-xs text-muted-foreground">Pay MultiAgency</p>
-      <p className="mt-2 text-4xl font-light tracking-display"><Money usdc={8} /> <span className="text-sm tracking-normal text-muted-foreground">USDC</span></p>
+      <p className="mt-2 text-4xl font-light tracking-display"><Money usdc={config.retainer.usdc} /> <span className="text-sm tracking-normal text-muted-foreground">USDC</span></p>
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-tiny">
         <dt className="text-muted-foreground">budget</dt><dd className="truncate">acme.widgets-2026-49</dd>
         <dt className="text-muted-foreground">over</dt><dd>x402 · {config.chain.name}</dd>
