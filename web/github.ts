@@ -61,6 +61,8 @@ export function section(body: string, name: string): string | undefined {
   return (end < 0 ? rest : rest.slice(0, end)).trim();
 }
 
+export const writtenUp = (issue: Issue) => issue.writeUp ?? issue.body;
+
 export const bullets = (text: string) =>
   text
     .split("\n")

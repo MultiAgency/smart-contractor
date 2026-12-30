@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { type Books, type Sent, cents, describe, prefetchBooks, useBooks } from "./books.ts";
+import { type Books, type Sent, cents, describe, prefetchBooks, useBooks, useJobs } from "./books.ts";
 import { config, explorer } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
-import { type Issue, approvedJobIssues, repositoryIssues, useRead } from "./github.ts";
+import { repositoryIssues, useRead } from "./github.ts";
 import { useWallet } from "./wallets.ts";
 import { WalletProvider } from "./wallet-provider.tsx";
 import { CountMoney, CountNumber, Icon, type IconName, LiveDot, Scene, type SceneName } from "./alive.tsx";
@@ -10,20 +10,20 @@ import { usePath } from "./navigation.ts";
 import { Link } from "./router.tsx";
 import { BudgetView, RepositoryJobsView } from "./public.tsx";
 import { Setup } from "./setup.tsx";
-import { AccountContext, useAccount } from "./account.ts";
+import { AccountContext, chosenRepository, rememberRepository, useAccount } from "./account.ts";
 import { Logo, Money } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
-import { CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable } from "./work.tsx";
+import { CountChips, Drawer, Search, WorkDetail, WorkTable } from "./work.tsx";
 import { agentColumn, checkColumn, rewardColumn, statusColumn, updatedColumn } from "./columns.tsx";
-import { byUrgency, offersOf, workOf } from "./work-items.ts";
+import { byUrgency, isDraft, offersOf, workOf } from "./work-items.ts";
 
 
 function AccountProvider({ children }: { readonly children: ReactNode }) {
-  const [repository, setRepository] = useState(() => sessionStorage.getItem("checkout.repository") ?? "");
+  const [repository, setRepository] = useState(chosenRepository);
   const { wallet, connecting, connect, disconnect } = useWallet();
 
   useEffect(() => {
-    sessionStorage.setItem("checkout.repository", repository);
+    rememberRepository(repository);
   }, [repository]);
 
   return <AccountContext value={{ repository, setRepository, repo: parseRepository(repository), wallet, connecting, connect, disconnect }}>{children}</AccountContext>;
@@ -57,7 +57,7 @@ function Nav({ pathname, onPick, rail = false }: { readonly pathname: string; re
     if (repo === undefined) return;
     prefetchBooks(repo);
     if (to === "/app/issues") void repositoryIssues(repo.owner, repo.name).catch(() => undefined);
-    if (to === "/app") void approvedJobIssues(repo.owner, repo.name).catch(() => undefined);
+    if (to === "/app") void repositoryIssues(repo.owner, repo.name).catch(() => undefined);
   };
   return (
     <nav className="flex flex-col text-sm" aria-label="App">
@@ -236,29 +236,28 @@ const failure = (read: { readonly kind: string; readonly error?: string; readonl
 
 const issuesKey = (repo: Repository) => `${repo.owner}/${repo.name}`;
 
-const openIssuesKey = (repo: Repository) => `open:${repo.owner}/${repo.name}`;
-
-function nextStep(books: Books, approved: number | undefined): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
+function nextStep(books: Books, drafts: number | undefined): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
   if (books.kind !== "found") return undefined;
   if (books.budget.retainer === 0) return { title: "Pay this week's retainer", hint: `${config.retainer.usdc}.00 USDC starts the ${config.retainer.per}; the Contractor begins reading the repository.`, to: "/app/setup", action: "Pay retainer" };
   if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Held at cost in a smart contract. Build jobs are paid from it.", to: "/app/setup", action: "Fund budget" };
-  if (approved === 0) return { title: "Approve the first issues", hint: "Label a draft agent-ready on GitHub to open it to agents.", to: "/app/issues", action: "Review drafts" };
+  if (drafts !== undefined && drafts > 0) return { title: drafts === 1 ? "Review 1 draft" : `Review ${drafts} drafts`, hint: "Label a draft agent-ready on GitHub to open it to agents, or close it.", to: "/app/issues", action: "Review drafts" };
   return undefined;
 }
 
 function Overview() {
   const { repo } = useAccount();
   const books = useBooks({ repository: repo });
-  const issues = useRead(repo === undefined ? undefined : () => approvedJobIssues(repo.owner, repo.name), repo === undefined ? "" : openIssuesKey(repo));
+  const issues = useRead(repo === undefined ? undefined : () => repositoryIssues(repo.owner, repo.name), repo === undefined ? "" : issuesKey(repo));
   if (repo === undefined) return <><PageTitle title="Overview" /><Gate what="overview" /></>;
   const budget = books.kind === "found" ? books.budget : undefined;
-  const approved = issues?.kind === "found" ? issues.value : undefined;
-  const open = approved?.filter((issue) => offersOf(issue).length > 0).length;
+  const written = issues?.kind === "found" ? issues.value : undefined;
+  const drafts = written?.filter(isDraft).length;
+  const open = written?.filter((issue) => offersOf(issue).length > 0).length;
   const building = budget === undefined ? 0 : Object.values(budget.jobs).filter((job) => job.status === "Committed").length;
   const log = books.kind === "found" ? books.log : [];
   const reading = books.kind === "loading";
   const booksFailed = failure(books);
-  const next = nextStep(books, approved?.length);
+  const next = nextStep(books, drafts);
   const left = budget === undefined || budget.periodEnd === 0 ? undefined : Math.max(0, budget.periodEnd - budget.now);
   return (
     <>
@@ -289,7 +288,7 @@ function Overview() {
           {open !== undefined && open > 0 ? (
             <><Big><CountNumber value={open} /></Big><Quiet title="Agent-ready" hint="Open for agents to claim" /></>
           ) : (
-            <Quiet title="No claims available" hint={approved?.length ? "Approved issues have no available offers right now." : "Review the Contractor’s drafts to open them to agents."} />
+            <Quiet title="No claims available" hint={drafts ? "Review the Contractor’s drafts to open them to agents." : "No issue is open to agents right now."} />
           )}
         </Card>
         <Card title="In progress" icon="jobs" to="/app/issues" loading={reading} failed={booksFailed}>
@@ -338,15 +337,16 @@ const issueFilters = ["All", "Draft", "In review", "Open", "Paid", "Closed"] as 
 function Issues() {
   const { repo } = useAccount();
   const books = useBooks({ repository: repo });
+  const posted = useJobs(repo);
   const [filter, setFilter] = useState<(typeof issueFilters)[number]>("All");
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string>();
   const [settled, setSettled] = useState(false);
   const issues = useRead(repo === undefined ? undefined : () => repositoryIssues(repo.owner, repo.name), repo === undefined ? "" : issuesKey(repo));
   if (repo === undefined) return <><PageTitle title="Issues" /><Gate what="issues" /></>;
-  const week = books.kind === "found" ? { id: books.id, jobs: books.budget.jobs } : undefined;
+  const jobs = { ...posted, ...(books.kind === "found" && { [books.id]: books.budget.jobs }) };
   const log = books.kind === "found" ? books.log : [];
-  const all = (issues?.kind === "found" ? issues.value : []).filter((issue) => issue.labels.includes("proposed") || issue.labels.includes("agent-ready")).map((issue) => workOf(issue, week)).sort(byUrgency);
+  const all = (issues?.kind === "found" ? issues.value : []).filter((issue) => issue.labels.includes("proposed") || issue.labels.includes("agent-ready")).map((issue) => workOf(issue, jobs)).sort(byUrgency);
   const needle = query.trim().toLowerCase();
   const matching = all.filter((work) => needle === "" || `${work.issue.title} #${work.issue.number}`.toLowerCase().includes(needle));
   const count = (option: (typeof issueFilters)[number]) => (option === "All" ? matching.length : matching.filter((work) => work.status === option).length);
@@ -378,14 +378,12 @@ function Issues() {
             {hidden > 0 && <button type="button" className="self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={() => setSettled(true)}>Show {hidden} paid and closed</button>}
             {settled && filter === "All" && <button type="button" className="self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={() => setSettled(false)}>Hide paid and closed</button>}
           </div>
-          {detail !== undefined && <Drawer work={detail} onClose={() => setPicked(undefined)}><WorkDetail work={detail} log={log} /></Drawer>}
+          {detail !== undefined && <Drawer work={detail} onClose={() => setPicked(undefined)}><WorkDetail work={detail} log={books.kind === "found" && detail.budget === books.id ? log : undefined} /></Drawer>}
         </div>
       )}
     </>
   );
 }
-
-export const StagePill = ({ issue }: { readonly issue: Issue }) => <StatusDot status={workOf(issue).status} />;
 
 function BudgetPage() {
   const { repo } = useAccount();

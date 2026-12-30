@@ -1,5 +1,5 @@
 import type { JobKind } from "../gen/index.ts";
-import { type Job, cents } from "./books.ts";
+import { type Job, type JobsByBudget, cents } from "./books.ts";
 import type { Issue } from "./github.ts";
 
 export type Status = "Draft" | "Open" | "In review" | "Paid" | "Closed";
@@ -10,6 +10,7 @@ export interface Work {
   readonly key: string;
   readonly issue: Issue;
   readonly kind: JobKind | undefined;
+  readonly budget: string | undefined;
   readonly number: number | undefined;
   readonly job: Job | undefined;
   readonly reward: number | undefined;
@@ -22,9 +23,11 @@ type Posting = Issue["jobs"][number];
 
 export const offersOf = (issue: Issue) => issue.jobs.filter((line): line is Required<Posting> => line.claimable && line.offer !== undefined);
 
-export function workOf(issue: Issue, books?: { readonly id: string; readonly jobs: Readonly<Record<string, Job>> }, selected?: Posting): Work {
-  const line = selected ?? issue.jobs.find((post) => post.budget === books?.id) ?? offersOf(issue)[0] ?? issue.jobs[0];
-  const job = line === undefined || books === undefined || line.budget !== books.id ? undefined : books.jobs[String(line.job)];
+const latest = (posts: readonly Posting[]) => posts.reduce<Posting | undefined>((last, post) => (last === undefined || post.budget > last.budget ? post : last), undefined);
+
+export function workOf(issue: Issue, jobs: JobsByBudget = {}, selected?: Posting): Work {
+  const line = selected ?? latest(issue.jobs);
+  const job = line && jobs[line.budget]?.[String(line.job)];
   const status: Status =
     job?.status === "Paid" ? "Paid"
     : job?.status === "Committed" ? "In review"
@@ -34,12 +37,14 @@ export function workOf(issue: Issue, books?: { readonly id: string; readonly job
   const offer = line?.claimable && (job === undefined || job.status === "Unhired") ? line.offer : undefined;
   const reward = job !== undefined && job.fee > 0 ? cents(job.fee) : offer && cents(offer.fee);
   const key = line === undefined ? issue.url : `${issue.url}/${line.budget}/${line.job}`;
-  return { key, issue, kind: line?.kind, number: job === undefined ? undefined : line.job, job, reward, status, claimable: offer !== undefined, offer };
+  return { key, issue, kind: line?.kind, budget: line?.budget, number: job === undefined ? undefined : line?.job, job, reward, status, claimable: offer !== undefined, offer };
 }
 
 export const openWork = (issue: Issue) => offersOf(issue).map((line) => workOf(issue, undefined, line));
 
 export const dueDate = (due: string) => new Date(due).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export const isDraft = (issue: Issue) => issue.state === "open" && issue.labels.includes("proposed") && !issue.labels.includes("agent-ready");
 
 export const byUrgency = (a: Work, b: Work) => statuses.indexOf(a.status) - statuses.indexOf(b.status) || b.issue.updated.localeCompare(a.issue.updated);
 

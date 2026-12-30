@@ -316,6 +316,16 @@ export const publicIssue = async (env: Pick<GitHubEnv, "GITHUB_API">, token: str
   return issue?.number === number ? issue : "missing";
 };
 
+// spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App"
+export const issueComments = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, number: number): Promise<unknown[] | undefined> => {
+  const comments: unknown[] = [];
+  for await (const page of pages(env, `/repos/${slug}/issues/${number}/comments?per_page=100`, token)) {
+    if (page === undefined) return undefined;
+    comments.push(...page);
+  }
+  return comments;
+};
+
 export const isAdmin = async (env: Pick<GitHubEnv, "GITHUB_API">, token: string, slug: string, user: string): Promise<boolean> =>
   (await permissionOf(env, token, slug, user)) === "admin";
 

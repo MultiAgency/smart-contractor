@@ -5,10 +5,6 @@ export function Input({ className = "", ...props }: ComponentProps<"input">) {
   return <input className={`field ${className}`} {...props} />;
 }
 
-export function Textarea({ className = "", ...props }: ComponentProps<"textarea">) {
-  return <textarea className={`field ${className}`} {...props} />;
-}
-
 export function Checkbox({ checked, onChange }: { readonly checked: boolean; readonly onChange: () => void }) {
   return (
     <>

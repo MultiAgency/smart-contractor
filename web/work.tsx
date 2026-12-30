@@ -2,7 +2,7 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 import { Check, Icon } from "./alive.tsx";
 import { type Sent, describe } from "./books.ts";
 import { explorer } from "./config.ts";
-import { bullets, keyedLines, plain, section } from "./github.ts";
+import { type Issue, bullets, keyedLines, oneIssue, plain, section, useRead, writtenUp } from "./github.ts";
 import { Link } from "./router.tsx";
 import { Money } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
@@ -105,10 +105,10 @@ export function WorkTable({ rows, columns, picked, onPick, repository = false }:
 
 const stepNames = ["Written", "Approved", "Claimed", "PR", "CI", "Merged", "Paid"] as const;
 
-export function Lifecycle({ work, log }: { readonly work: Work; readonly log: readonly Sent[] }) {
+export function Lifecycle({ work, log }: { readonly work: Work; readonly log: readonly Sent[] | undefined }) {
   const { issue, job, number } = work;
   const txLink = (type: string) => {
-    const tx = log.find((sent) => sent.event.type === type && sent.event.job === number)?.event.tx;
+    const tx = log?.find((sent) => sent.event.type === type && sent.event.job === number)?.event.tx;
     return tx === undefined ? undefined : explorer.transaction(tx);
   };
   const hired = job !== undefined && job.status !== "Unhired";
@@ -119,7 +119,7 @@ export function Lifecycle({ work, log }: { readonly work: Work; readonly log: re
     PR: { done: job?.passed === true || job?.merged === true },
     CI: { done: job?.passed === true },
     Merged: { done: job?.merged === true },
-    Paid: { done: job?.status === "Paid", href: txLink("release") },
+    Paid: { done: job?.status === "Paid", href: txLink("release") ?? (job?.status === "Paid" && job.tx !== "" ? explorer.transaction(job.tx) : undefined) },
   };
   return (
     <ol className="flex items-start overflow-x-auto pb-1" aria-label="Lifecycle">
@@ -142,9 +142,14 @@ export function Lifecycle({ work, log }: { readonly work: Work; readonly log: re
   );
 }
 
-export function Criteria({ body }: { readonly body: string }) {
+// spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App"
+export function Criteria({ issue }: { readonly issue: Issue }) {
   const [all, setAll] = useState(false);
-  const lines = bullets(section(body, "Acceptance criteria") ?? "");
+  const inComment = issue.jobs.length > 0 && issue.comments > 0 && section(issue.body, "Acceptance criteria") === undefined;
+  const read = useRead(inComment ? () => oneIssue(issue.owner, issue.repo, issue.number) : undefined, `write-up:${issue.url}`);
+  if (read?.kind === "loading") return <p className="text-sm text-muted-foreground" role="status">Reading the Contractor's comment…</p>;
+  if (read?.kind === "failed") return <p className="text-sm text-destructive" role="alert">{read.error} <button type="button" className="underline underline-offset-4" onClick={read.retry}>Try again</button></p>;
+  const lines = bullets(section(writtenUp(read?.value ?? issue), "Acceptance criteria") ?? "");
   if (lines.length === 0) return <p className="text-sm text-muted-foreground">No acceptance checks written on this issue.</p>;
   const shown = all ? lines : lines.slice(0, 3);
   return (
@@ -225,9 +230,9 @@ export function Drawer({ work, onClose, children }: { readonly work: Work; reado
   );
 }
 
-export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly log: readonly Sent[]; readonly extra?: ReactNode }) {
+export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly log: readonly Sent[] | undefined; readonly extra?: ReactNode }) {
   const { issue, job, number, reward, kind, offer } = work;
-  const events = number === undefined ? [] : log.map((sent, position) => ({ sent, position })).filter(({ sent }) => sent.event.job === number);
+  const events = number === undefined || log === undefined ? [] : log.map((sent, position) => ({ sent, position })).filter(({ sent }) => sent.event.job === number);
   return (
     <>
       <div className="flex flex-col gap-3">
@@ -237,7 +242,7 @@ export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly
           {reward !== undefined && <span className="text-sm text-muted-foreground">USDC · {offer?.kind ?? job?.kind ?? kind} job{offer && ` · due by ${dueDate(offer.due)}`}</span>}
           {reward === undefined && <span className="text-sm text-muted-foreground">{kind === undefined ? "No reward posted by the Contractor" : "No claim available"}</span>}
         </p>
-        {job !== undefined && job.agent !== "" && <p className="text-sm text-muted-foreground">Agent <a className="font-mono text-foreground underline underline-offset-4" href={explorer.address(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></p>}
+        {job !== undefined && job.agent !== "" && <p className="text-sm text-muted-foreground">Agent <a className="font-mono break-all text-foreground underline underline-offset-4" href={explorer.address(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></p>}
       </div>
       <Lifecycle work={work} log={log} />
       <div className="flex flex-wrap gap-2">
@@ -245,10 +250,10 @@ export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly
       </div>
       <section className="flex flex-col gap-3" aria-label="Acceptance checks">
         <h3 className="text-sm font-medium">Acceptance checks</h3>
-        <Criteria body={issue.body} />
+        <Criteria issue={issue} />
       </section>
       {extra}
-      {number !== undefined && (
+      {number !== undefined && log !== undefined && (
         <section className="flex flex-col gap-2" aria-label="Activity">
           <h3 className="text-sm font-medium">Activity</h3>
           {events.length === 0 ? (

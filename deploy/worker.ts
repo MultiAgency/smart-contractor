@@ -4,7 +4,7 @@ import { FetchHttpClient, type HttpClient } from "effect/http";
 import { type Budget, type Column, type JobKind, type JobPost, accountHires, boarded, budgetShown, claimDeadline, claimFee, claimable, jobLinksShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
 import { delayedNow, linkAfter, mergeHeld } from "../gen/work.ts";
 import { accountShown, instances as accountRoutes } from "../gen/balance__account.ts";
-import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn } from "../src/github/claim.ts";
+import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn, writeUpIn } from "../src/github/claim.ts";
 import { type Board, cardOf, columns, ensureBoard, makePrivate, placeCard, setColumn } from "../src/github/board.vibe";
 import { CHALLENGE_MS, challengeText, signedBy, statementText } from "../src/chain/link.ts";
 import { Backoff, FIRST_RETRY_MS, LAST_RETRY_MS } from "../src/backoff.ts";
@@ -24,7 +24,7 @@ import { type OperatorConfig, operatorAddress } from "../src/chain/operator.vibe
 import { NotAnAddress, type Payer, type PayerConfig, type Signed, chainPayer } from "../src/chain/payout.vibe";
 import { type Books, type Logged, type Outbox, chainBooks, publish } from "../src/chain/books.vibe";
 import { GitHubAccess, NpmRegistry, type Slug, commentOn, ensureLabel, issueTitled, openIssue, proposed, reopenIssue, slugOf as repositorySlug, writtenIssue } from "../src/github/github.vibe";
-import { found as findWorkIn } from "../src/github/find.vibe";
+import { found as findWorkIn, jobLineOf } from "../src/github/find.vibe";
 import { checkPassed, issuesMerged } from "../src/github/merges.vibe";
 import { idOn } from "../src/kinds/endpoint.vibe";
 import { type Issue, type Offer, type PostedIssue, isOpenJob } from "../src/github/issues.ts";
@@ -52,6 +52,7 @@ import {
   installUrl,
   installationToken,
   approvedIssues,
+  issueComments,
   publicIssue,
   recentIssues,
   sessionUser,
@@ -2845,23 +2846,22 @@ const agentRoute = async (request: Request, url: URL, env: SmartContractorEnv): 
   return undefined;
 };
 
-const FUNDING_BODY = 'the body is { "repository": "owner/repo", "account": "0x<its 40 hex digits>", "amount": "<USDC units, in whole cents>", "goal": "<optional, up to 500 characters>" }, with "validAfter" and "signature": the account\'s signature of the authorization it answers to sign, for the Contractor to send it';
+const FUNDING_BODY = 'the body is { "repository": "owner/repo", "account": "0x<its 40 hex digits>", "amount": "<USDC units, in whole cents>" }, with "validAfter" and "signature": the account\'s signature of the authorization it answers to sign, for the Contractor to send it';
 const MERGED_BODY = 'the body is { "job": 1, "pullRequest": "https://github.com/owner/repo/pull/1", "mergeCommit": "<40 hex digits>", "mergedAt": "<ISO 8601>" }';
 const UNITS = /^[1-9][0-9]{0,19}$/;
 const UINT64_MAX = 2n ** 64n - 1n;
 
 const fundingBody = (read: BodyRead) => {
   if (!read.ok || !isRecord(read.data)) return undefined;
-  const { repository, amount, goal, validAfter, signature } = read.data;
+  const { repository, amount, validAfter, signature } = read.data;
   const account = addressIn(read.data.account);
   if ((signature === undefined) !== (validAfter === undefined)) return undefined;
   if (signature !== undefined && (typeof signature !== "string" || !Number.isSafeInteger(validAfter))) return undefined;
   const parsed = typeof repository === "string" ? parseRepository(repository) : undefined;
   if (parsed === undefined || account === undefined || typeof amount !== "string" || !UNITS.test(amount)) return undefined;
-  if (goal !== undefined && (typeof goal !== "string" || goal.length > 500)) return undefined;
   const units = BigInt(amount);
   if (units % UNITS_PER_CENT !== 0n || units > UINT64_MAX) return undefined;
-  return { repository: parsed, account, units, goal, signed: signature === undefined ? undefined : { signature, validAfter: Number(validAfter) } };
+  return { repository: parsed, account, units, signed: signature === undefined ? undefined : { signature, validAfter: Number(validAfter) } };
 };
 
 // spec/index.md, "Story: Fund a budget"; spec/index.md, "Story: Pay what is owed"; spec/index.md, "Story: Get back what is not spent"
@@ -2916,11 +2916,10 @@ const accountRoute = async (request: Request, url: URL, env: SmartContractorEnv)
     periodEnd,
     validAfter,
   });
-  const goal = body.goal === undefined ? {} : { goal: body.goal };
-  if (body.signed === undefined) return jsonResponse({ sign: fundingTyped(authorization(Math.floor(Date.now() / 1000) - VALID_FROM_SECONDS)), periodEnd, ...goal }, 200, shown.headers);
+  if (body.signed === undefined) return jsonResponse({ sign: fundingTyped(authorization(Math.floor(Date.now() / 1000) - VALID_FROM_SECONDS)), periodEnd }, 200, shown.headers);
   const sent = await budget.fundingSigned(authorization(body.signed.validAfter), body.signed.signature);
   if ("error" in sent) return jsonResponse({ ok: false, error: sent.error }, 409, shown.headers);
-  return jsonResponse({ ok: true, transaction: sent.transaction, periodEnd, ...goal }, 202, shown.headers);
+  return jsonResponse({ ok: true, transaction: sent.transaction, periodEnd }, 202, shown.headers);
 };
 
 
@@ -3151,7 +3150,11 @@ const repositoryIssues = async (match: RegExpExecArray, env: SmartContractorEnv)
   const number = Number(match[3]);
   const read = await keptIssues(env, found.installation, kept, String(number), async (token) => {
     const issue = await publicIssue(env, token, slug, number);
-    return issue === "missing" ? [] : issue && [issue];
+    if (issue === "missing" || issue === undefined) return issue && [];
+    if (issue.comments === 0 || jobLineOf(issue.body) !== undefined || !posts.some((post) => post.issue === number)) return [issue];
+    const comments = await issueComments(env, token, slug, number);
+    const writeUp = comments && writeUpIn(comments, contractors(env));
+    return comments && [{ ...issue, ...(writeUp !== undefined && { writeUp }) }];
   });
   if (!read.ok) return read.answer;
   const [issue] = await jobsOf(env, read.value, posts);

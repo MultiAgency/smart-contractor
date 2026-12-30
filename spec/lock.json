@@ -274,7 +274,7 @@
     },
     "spec/index.md": {
       "@document": [
-        "903b7bdfda73"
+        "366e26e6a41e"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -567,7 +567,7 @@
         "8c9100350027"
       ],
       "Story: Reach the Contractor over HTTP / The public pages read a repository's issues through the Contractor, only for a public repository with the App": [
-        "08b38ec1a03a",
+        "aea8767178a9",
         "d5a1ce618231",
         "d765992ff4d1"
       ],

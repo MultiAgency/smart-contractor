@@ -57,6 +57,10 @@ export const postedIn = (delivery: unknown, contractors: readonly Contractor[]):
   return { issue: number, content: text(issue.node_id), budget: line.budget, job: line.number, kind: line.kind === "write" ? "Write" : "Build" };
 };
 
+// spec/index.md, "The public pages read a repository's issues through the Contractor, only for a public repository with the App"
+export const writeUpIn = (comments: readonly unknown[], contractors: readonly Contractor[]): string | undefined =>
+  comments.filter(isRecord).filter(({ user }) => wrote(contractors, user)).map(({ body }) => text(body)).findLast((body) => jobLineOf(body) !== undefined);
+
 export const claimIn = (delivery: unknown): Claim | NotAClaim => {
   if (!isRecord(delivery) || !isRecord(delivery.issue) || !isRecord(delivery.comment)) return { ignored: "not an issue_comment delivery" };
   const { issue, comment } = delivery;

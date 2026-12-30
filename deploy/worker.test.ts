@@ -2347,7 +2347,7 @@ test(
     expect((yield* paidTo(AGENT)).filter(({ transaction }) => transaction === jobAt(paid, 1).tx)).toEqual([{ transaction: jobAt(paid, 1).tx, sender: OPERATOR_ADDRESS, from: REVENUE_ADDRESS, value: 1_000_000n }]);
 
     const units = 1000n * UNITS_PER_CENT;
-    const asking = { repository, account: CUSTOMER, amount: String(units), goal: "Ship the importer" };
+    const asking = { repository, account: CUSTOMER, amount: String(units) };
     const owner = yield* signIn("acme-owner");
     const funding = (body: unknown, session = owner) => post(`/api/budgets/${id}/funding`, body, { cookie: session });
     const signedOut = yield* funding(asking, "");
@@ -2359,7 +2359,7 @@ test(
     yield* linkCustomer(base);
     const periodEnd = present(weekEnd(id), "the budget's week");
     const [authorized, stranger] = yield* Effect.promise(() => Promise.all([CUSTOMER_WALLET, STRANGER_WALLET].map((by) => authorizedFunding(by, CLIENT_ACCOUNT, key, units, periodEnd))));
-    expect(yield* funding(asking)).toMatchObject({ status: 200, body: { goal: "Ship the importer", periodEnd, sign: { domain: fundingTyped(authorized.authorization).domain, message: { ...fundingTyped(authorized.authorization).message, validAfter: expect.any(String) } } } });
+    expect(yield* funding(asking)).toMatchObject({ status: 200, body: { periodEnd, sign: { domain: fundingTyped(authorized.authorization).domain, message: { ...fundingTyped(authorized.authorization).message, validAfter: expect.any(String) } } } });
     expect(yield* funding({ ...asking, validAfter: stranger.authorization.validAfter, signature: stranger.signature })).toMatchObject({ status: 409, body: { error: `the signature is not ${CUSTOMER}'s authorization of this funding` } });
     const customerSent = yield* Effect.promise(() => chain.getTransactionCount(CUSTOMER_WALLET.address));
     const relayed = yield* Effect.acquireUseRelease(holdSafe(), () => funding({ ...asking, validAfter: authorized.authorization.validAfter, signature: authorized.signature }), (release) => release);
@@ -2584,7 +2584,11 @@ test(
     const job = raw(slug, 3, "Speed up search", posted);
     const hiddenJob = raw(hidden, 1, "Secret job", posted);
     const botJob = raw(slug, 5, "Cache the jobs board", { ...posted, user: { login: "general-contractor[bot]" }, body: `Contractor budget ${budget} job 2` });
-    const byComment = raw(slug, 6, "Update the guide", { labels: ["agent-ready"] });
+    const byComment = raw(slug, 6, "Update the guide", { labels: ["agent-ready"], comments: 3 });
+    const writeUp = `**Acceptance criteria**\n- The guide names the new flag.\n\nContractor budget ${budget} job 3`;
+    const said = (login: string, body: string) => ({ user: { login, id: githubIds.get(login) }, body });
+    gitHubReads.set(`/repos/${slug}/issues/6`, byComment);
+    gitHubReads.set(`/repos/${slug}/issues/6/comments?per_page=100`, [said(CONTRACTOR_LOGIN, writeUp), said(CONTRACTOR_LOGIN, "@em-agent is hired"), said("eve-agent", `**Acceptance criteria**\n- Anything goes.\n\nContractor budget ${budget} job 3`)]);
     gitHubReads.set(`/repos/${hidden}/issues?state=all&sort=updated&per_page=100`, [hiddenJob]);
     gitHubReads.set(`/repos/${hidden}/issues?state=open&labels=agent-ready&per_page=100`, [hiddenJob]);
     gitHubReads.set(`/repos/${slug}/issues/3`, job);
@@ -2636,15 +2640,16 @@ test(
       expect(issues[3]).toEqual(shown);
       expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: shown });
       const botShown = { ...shown, number: 5, author: "general-contractor[bot]", title: "Cache the jobs board", url: `https://github.com/${slug}/issues/5`, body: `Contractor budget ${budget} job 2`, updated: "2026-12-05T00:00:00Z", jobs: [{ budget, job: 2, kind: "Build", claimable: true, offer }] };
-      const commentShown = { ...shown, number: 6, author: "acme-owner", title: byComment.title, url: byComment.html_url, body: "", updated: byComment.updated_at, jobs: [{ budget, job: 3, kind: "Build", claimable: true, offer }] };
+      const commentShown = { ...shown, number: 6, author: "acme-owner", title: byComment.title, url: byComment.html_url, body: "", updated: byComment.updated_at, comments: 3, jobs: [{ budget, job: 3, kind: "Build", claimable: true, offer }] };
       expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [commentShown, botShown, shown] } });
+      expect(yield* read(`/api/github/repos/${slug}/issues/6`)).toEqual({ status: 200, body: { ...commentShown, writeUp } });
     });
     const ours = (from: number) =>
       gitHubRequests.slice(from).filter((request) => [slug, hidden, absent].some((repository) => request.includes(`/repos/${repository}/`)) || request.startsWith("GET /search/issues?"));
     const asked = gitHubRequests.length;
     yield* pages;
     expect(ours(asked).sort()).toEqual(
-      [`GET ${recent}`, `GET ${recent}&page=2`, `GET ${approved}`, `GET ${approved}&page=2`, `GET /repos/${slug}/issues/3`].sort(),
+      [`GET ${recent}`, `GET ${recent}&page=2`, `GET ${approved}`, `GET ${approved}&page=2`, `GET /repos/${slug}/issues/3`, `GET /repos/${slug}/issues/6`, `GET /repos/${slug}/issues/6/comments?per_page=100`].sort(),
     );
     const reloaded = gitHubRequests.length;
     yield* pages;

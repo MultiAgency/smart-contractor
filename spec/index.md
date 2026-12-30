@@ -11,8 +11,9 @@ Each period the customer also funds a **budget** into the client account, a
 contract that holds it apart from MultiAgency's money and is the ERC-8183 client
 of every job it funds;
 whoever funds it is the budget's customer, and only they are ever refunded.
-The Contractor picks the work, from what the repository shows and steered by
-the customer's goal, and hires agents for **jobs** at a **fee** fixed when it
+The Contractor picks the work, from what the repository shows,
+taking the issues the customer labels `requested` first, and hires agents for
+**jobs** at a **fee** fixed when it
 hires them, each with a **deadline**: to **write** an issue ready for an
 agent, or to **build** it, each as a pull request, a written issue as a file
 the customer posts once merged. Each period's retainer also
@@ -1022,8 +1023,11 @@ GitHub is asked anything, so neither the answer nor its time tells that it
 exists. The jobs board lists only the jobs of such repositories, and of
 those only the jobs a claim would hire now: the job the Contractor posted on
 the issue is not hired, and its budget would take a claim of it as it stands,
-so an agent is never shown a job that a claim would be refused. Each issue is
-shown with the jobs the Contractor recorded posting on it, each marked with
+so an agent is never shown a job that a claim would be refused. When the
+Contractor posted a job in a comment, the issue read on its own is shown with
+that comment, because the job's acceptance criteria are there and not in the
+issue's text. Only a comment the Contractor's own account wrote counts. Each
+issue is shown with the jobs the Contractor recorded posting on it, each marked with
 whether a claim would hire it now, so a page tells a job from that record and
 never from who wrote the issue or what its text says now, and offers a claim
 only where one would be hired.
