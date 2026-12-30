@@ -276,6 +276,7 @@ allowance to it:
 | The operator is low on gas | its balance pays for fewer than 50 of its costliest calls: the dearest of its last 20 transactions as mined, L1 fee included, and never less than a million gas at the gas price | it pays the gas of every transaction the Worker sends; a build job's client account calls, the costliest, take under a million gas, so 50 of them leave days to top it up, whichever chain it is |
 | The allowance is low | below 8 USDC | it pays every write and starter fee, so there is time to top it up |
 | Payouts, client account calls, books writes or check reads keep failing for a budget | failing with no success since for a quarter of an hour (check reads: of the Worker's day) | past several retries, so a single failure never alerts |
+| Writing a budget's issues keeps failing, or every draft was refused | after six tries; a refusal at once | the setup page tells the customer their issues are delayed; the Worker's logs, never the alert, say why, since the reason can name a private repository |
 | A client account call reverted for a budget | at once | it is retried only the next UTC day |
 | A job was merged from a pull request its hired login did not open | at once | its fee is held until the Contractor sends the merge to `POST /api/budgets/:id/merged`, or the job expires |
 

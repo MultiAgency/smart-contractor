@@ -313,7 +313,7 @@ wrote is posted, whatever failed beside it.
 
 A run that could not read the repository, or left work it could not reach the
 model for while it may still post, is tried again: six tries soon after each
-other, then, once MultiAgency is told why, every hour for a week, or until the
+other, then, once MultiAgency is told, every hour for a week, or until the
 budget is stopped, closed or ended. So a trouble that passes costs the
 customer hours, not the week they paid for. A run that reached both, may post
 issues, and posts none because the checks refused every draft it wrote, or the

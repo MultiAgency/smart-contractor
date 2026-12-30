@@ -2741,7 +2741,7 @@ test(
 // spec/work/index.md, "An unattended run writes at most twice the drafts it may post, and posts what it wrote; one that cannot reach GitHub or the model is tried six times, then told and tried hourly for a week, and one whose every draft was refused is told at once"
 // spec/work/index.md, "A budget's issues are shown delayed from when an unattended run's trouble is told until a run posts or may post nothing"
 test(
-  "writes a budget's issues on its own once its retainer is paid, telling MultiAgency once why, and the customer that its issues are delayed, after six tries that cannot read the repository, and trying again after that",
+  "writes a budget's issues on its own once its retainer is paid, telling MultiAgency once, by the budget's key alone, and the customer that its issues are delayed, after six tries that cannot read the repository, and trying again after that",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -2755,11 +2755,12 @@ test(
     );
     yield* retainAsCustomer(base, id);
     expect(yield* delayed).toBe(false);
-    const title = `Writing issues for budget ${id} keeps failing`;
+    const key = yield* keyOf(base, id);
+    const title = `Writing issues for budget ${key} keeps failing`;
     const [told] = yield* alerted(title);
     expect(told).toMatchObject({ labels: ["alert"], comments: [] });
-    expect(told.body).toContain(`writing budget \`${id}\`'s issues on its own`);
-    expect(told.body).toMatch(/The last try failed with: Unreadable: \S/);
+    expect(told.body).toContain(`writing budget \`${key}\`'s issues on its own`);
+    expect(told.body).not.toContain(slug.split("/")[1]);
     const tries = () => gitHubRequests.filter((request) => request === `GET /repos/${slug}`).length;
     expect(tries()).toBeGreaterThanOrEqual(6);
     yield* Effect.sleep("3 seconds");
