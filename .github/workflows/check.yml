@@ -68,7 +68,7 @@ jobs:
       - *node
       - *install
 
-      - run: pnpm gen
+      - run: exit 1
 
       - parallel:
           - run: pnpm lint
