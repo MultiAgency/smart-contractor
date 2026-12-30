@@ -919,8 +919,8 @@ it.effect("Read merges and checks: a pull request merged into the default branch
 })
 
 // spec/work/index.md, "On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies"
-// spec/work/index.md, "An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once"
-it.effect("Post issues on its own: requested issues first, then advisories, failing CI, actions and dependencies; unrequested issues never; stops once the run's drafts pass, writes at most twice what it may post, and fails when the model cannot be reached", () => effect {
+// spec/work/index.md, "An unattended run writes at most twice the drafts it may post, and posts what it wrote; one that cannot reach GitHub or the model is tried six times, then told and tried hourly for a week, and one whose every draft was refused is told at once"
+it.effect("Post issues on its own: requested issues first, then advisories, failing CI, actions and dependencies; unrequested issues never; stops once the run's drafts pass, writes at most twice what it may post, posts what it wrote beside work the model could not be reached for, and stops at the second such work", () => effect {
   const [checkable, , personal] = widgets[askModel]
   const page = widgets[listIssues][1]
   const requestedOne: Record<string, Reply[]> = {
@@ -938,7 +938,10 @@ it.effect("Post issues on its own: requested issues first, then advisories, fail
   const unfunded = try onItsOwn({ retainer: 800, status: "Unfunded" }, { ...requestedOne, [askModel]: [checkable] })
   const unpaid = try onItsOwn({ retainer: 0, status: "Unfunded" }, requestedOne)
   const refused = try onItsOwn({ retainer: 800, status: "Unfunded" }, { ...requestedOne, [askModel]: [personal, personal, checkable] })
-  const unreached = try Effect.flip(onItsOwn({ retainer: 800, status: "Active" }, { ...requestedOne, [askModel]: [{ status: 503, body: {} }] }))
+  const down: Reply = { status: 503, body: {} }
+  const unreached = try onItsOwn({ retainer: 800, status: "Active" }, { ...requestedOne, [askModel]: [down] })
+  const passedOver = try onItsOwn({ retainer: 800, status: "Active" }, { ...requestedOne, [askModel]: [checkable, down, checkable, checkable, checkable] })
+  const stopped = try onItsOwn({ retainer: 800, status: "Active" }, { ...requestedOne, [askModel]: [checkable, down, checkable, down, checkable] })
   const unrequested = try effect { provide widgetsRecorded(undefined, { ...advisoryReplies, ...actionReplies }).layer { return try found(try slugOf("acme/widgets"), ["requested"], [contractor], undefined) } }
   try Effect.try(() => assert.deepStrictEqual(
     [
@@ -948,7 +951,7 @@ it.effect("Post issues on its own: requested issues first, then advisories, fail
       [unfunded.asks, unfunded.report.posted.map((posted) => posted.source)],
       [unpaid.asks, unpaid.report.posted],
       [refused.asks, refused.report.may, refused.report.posted, refused.report.reported.length],
-      unreached._tag,
+      ...[unreached, passedOver, stopped].map(({ asks, report }) => [asks, report.posted.map((posted) => posted.source), report.unreached?.reason]),
     ],
     [
       ["https://github.com/acme/widgets/issues/1", "https://www.npmjs.com/package/left-pad", "https://www.npmjs.com/package/zod", "https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/actions/checkout"],
@@ -957,7 +960,9 @@ it.effect("Post issues on its own: requested issues first, then advisories, fail
       [1, ["https://github.com/acme/widgets/issues/1"]],
       [0, []],
       [2, 1, [], 2],
-      "Unreached",
+      [2, [], "NEAR AI Cloud answered status 503"],
+      [5, ["https://github.com/acme/widgets/issues/1", "https://www.npmjs.com/package/zod", "https://github.com/acme/widgets/actions/workflows/ci.yml", "https://github.com/actions/checkout"], "NEAR AI Cloud answered status 503"],
+      [4, ["https://github.com/acme/widgets/issues/1", "https://www.npmjs.com/package/zod"], "NEAR AI Cloud answered status 503"],
     ],
   ))
 })

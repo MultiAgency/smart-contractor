@@ -185,7 +185,7 @@ function AllSet({ repo, delayed }: { readonly repo: Repository; readonly delayed
       </ol>
       {delayed && (
         <p className="text-sm text-muted-foreground" data-story='spec/work/index.md, "Story: Post issues"'>
-          The Contractor couldn't write your issues yet. MultiAgency has been told, and they'll appear once it can.
+          The Contractor couldn't write all of your issues yet. MultiAgency has been told, and it tries again every hour.
         </p>
       )}
       <div className="flex flex-wrap gap-2">

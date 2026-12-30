@@ -663,9 +663,9 @@
         "11ff5dc38755",
         "13d85d129740"
       ],
-      "Story: Post issues / An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once": [
-        "e790b72a6aa9",
-        "93f94235c7c0"
+      "Story: Post issues / An unattended run writes at most twice the drafts it may post, and posts what it wrote; one that cannot reach GitHub or the model is tried six times, then told and tried hourly for a week, and one whose every draft was refused is told at once": [
+        "2ab2ad661b82",
+        "901fe39bacc0"
       ],
       "Story: Post issues / A budget's issues are shown delayed from when an unattended run's trouble is told until a run posts or may post nothing": [
         "ca57c2c5d166",

@@ -85,6 +85,8 @@ export effect function writeIssuesReport(input: string, options: WriteOptions) {
   const standing = options.post ? try readyToPost(options.budget) : { retainer: 0, status: "" }
   const { snapshot, candidates, warnings } = try found(slug, options.labels, try ours(options.post), undefined)
   const written = try writeIssues(candidates.slice(0, options.limit), snapshot, options.goal, { budget: options.budget, first: options.firstJob })
+  const [unreached] = written.unreached
+  if (unreached !== undefined && written.issues.length === 0) throw unreached.error
   const bundles = try saveBundles(options.bundles, written.issues)
   const posted = try postIssues(slug, written.issues.slice(0, postCount(standing.retainer, standing.status, options.budget, postedJobs(snapshot.issues), options.limit, written.issues.length)))
   return {
@@ -92,7 +94,7 @@ export effect function writeIssuesReport(input: string, options: WriteOptions) {
     posted,
     bundles,
     issues: written.issues.map(({ bundle: _, ...issue }) => ({ ...issue, candidate: brief(issue.candidate) })),
-    reported: written.reported.map((report) => ({ ...report, candidate: brief(report.candidate) })),
+    reported: [...written.reported, ...written.unreached.map(({ candidate, error }) => ({ candidate, problems: [], reason: error.reason }))].map((report) => ({ ...report, candidate: brief(report.candidate) })),
     notWritten: candidates.slice(options.limit).map(brief),
     warnings,
   }
