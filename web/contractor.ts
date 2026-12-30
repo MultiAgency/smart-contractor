@@ -1,3 +1,4 @@
+import { claimFee } from "../gen/index.ts";
 import { Effect } from "effect";
 import { config, toUnits } from "./config.ts";
 import type { Wallet } from "./wallet.ts";
@@ -12,9 +13,37 @@ import { confirmed } from "../src/chain/confirmed.vibe";
 
 export type { ContractCall } from "../src/chain/calls.ts";
 export { budgetId, isoWeek, parseRepository, type Repository } from "../src/github/repository.ts";
-import type { Repository } from "../src/github/repository.ts";
+import { isoWeek, type Repository } from "../src/github/repository.ts";
 
 const BALANCE_OF = "0x70a08231";
+
+const calendar = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+
+export function checkoutWeek(date: Date) {
+  const end = present(weekEnd(`week-${isoWeek(date)}`), "the end of this week") * 1000;
+  return { end, deadline: `${calendar.format(end)} at 00:00 UTC`, lastDay: end - date.getTime() <= 86_400_000 };
+}
+
+export const suggestedBudget = "1.00";
+
+export function checkoutAmounts(retained: boolean, budget: string, balance: number | null | undefined) {
+  const fee = retained ? 0 : Math.round(config.retainer.usdc * 100);
+  const build = validBudget(budget) ? Math.round(Number(budget) * 100) : 0;
+  const available = typeof balance === "number" ? Math.floor(Math.round(balance * 10 ** config.usdcDecimals) / 10 ** (config.usdcDecimals - 2)) : undefined;
+  return {
+    remaining: (fee + build) / 100,
+    short: available === undefined ? 0 : Math.max(0, fee + build - available) / 100,
+    payShort: available !== undefined && fee > available,
+    fundShort: available !== undefined && build > available,
+    builds: Math.floor(build / claimFee),
+    perBuild: claimFee / 100,
+  };
+}
+
+export function validBudget(input: string): boolean {
+  const amount = Number(input);
+  return /^\d+(?:\.\d{1,2})?$/.test(input) && amount > 0 && Number.isSafeInteger(Math.round(amount * 10 ** config.usdcDecimals));
+}
 
 export async function usdcBalance(account: string): Promise<number | undefined> {
   const answer = await rpc(config.chain.rpc).call(config.usdc.address, `${BALANCE_OF}${account.slice(2).padStart(64, "0")}`).catch(() => undefined);
@@ -156,11 +185,9 @@ export async function recordStop(id: string, transaction: string): Promise<void>
   if (!recorded.ok) throw await refusal(recorded, `Stopped in ${transaction}, but the Contractor has not recorded it yet; try again to record it`);
 }
 
-export const githubSignIn = `/api/github/login?return=${encodeURIComponent("/link")}`;
-
 export const signInAt = (path: string) => `/api/github/login?return=${encodeURIComponent(path)}`;
 
-export const checkoutSignIn = signInAt("/app/setup");
+export const githubSignIn = (job?: string) => signInAt(job === undefined ? "/link" : `/link?job=${job.slice("/jobs/".length)}`);
 
 export interface Listed {
   readonly slug: string;
@@ -175,6 +202,7 @@ export async function myRepositories(): Promise<Mine> {
   if (answer?.status === 401) return { kind: "signed out" };
   if (answer === undefined || !answer.ok) throw new Error("Couldn't read your repositories");
   const { repositories } = (await answer.json()) as { readonly repositories: readonly Listed[] | null };
+  if (repositories !== null && !Array.isArray(repositories)) throw new Error("Couldn’t read your repositories.");
   return repositories === null ? { kind: "unread" } : { kind: "listed", repositories };
 }
 
@@ -184,10 +212,6 @@ export async function browsedRepositories(): Promise<readonly Listed[]> {
   if (answer === undefined || !answer.ok) throw new Error("Couldn't read the repositories");
   return ((await answer.json()) as { readonly repositories: readonly Listed[] }).repositories;
 }
-
-export const LINK_ON_RETURN = "link";
-
-export const setupLinkSignIn = `/api/github/login?return=${encodeURIComponent(`/app/setup?${LINK_ON_RETURN}=1`)}`;
 
 export async function githubLink(): Promise<{ readonly login: string; readonly account: string | undefined } | undefined> {
   const answer = await fetch("/api/github/session", { credentials: "same-origin" }).catch(() => undefined);
@@ -213,8 +237,9 @@ export async function linkAccount(wallet: Wallet): Promise<void> {
 export async function appInstalled(repository: Repository): Promise<boolean> {
   const answer = await fetch(`/api/github/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`, { credentials: "same-origin" });
   if (!answer.ok) throw await refusal(answer, "Whether the App is installed could not be read");
-  const { installed } = (await answer.json()) as { readonly installed?: unknown };
-  return installed === true;
+  const body = (await answer.json().catch(() => undefined)) as { readonly installed?: unknown } | undefined;
+  if (typeof body?.installed !== "boolean") throw new Error("Couldn’t check GitHub App access.");
+  return body.installed;
 }
 
 export interface WorkPreview {
@@ -226,5 +251,7 @@ export async function workPreview(repository: Repository): Promise<WorkPreview |
   const answer = await fetch(`/api/github/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/preview`, { credentials: "same-origin" });
   if (answer.status === 403) return undefined;
   if (!answer.ok) throw await refusal(answer, "The Contractor could not read the repository");
-  return (await answer.json()) as WorkPreview;
+  const preview = (await answer.json().catch(() => undefined)) as WorkPreview | undefined;
+  if (!Array.isArray(preview?.candidates) || !Array.isArray(preview.warnings)) throw new Error("Couldn’t load the preview.");
+  return preview;
 }

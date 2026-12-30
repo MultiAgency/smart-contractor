@@ -110,6 +110,7 @@ interface Standing {
   readonly agent: string | null;
   readonly pullRequest: string | null;
   readonly paid: string | null;
+  readonly due: string | null;
   readonly expires: string | null;
   readonly escrow: Escrow | null;
 }
@@ -1477,6 +1478,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
           agent: at.agent,
           pullRequest: pulls.get(job) ?? null,
           paid: at.status === "Paid" && at.tx !== "" ? at.tx : null,
+          due: expires === undefined ? null : this.due(budget, at.deadline),
           expires: expires === undefined ? null : new Date(expires).toISOString(),
           escrow: (await this.escrow(job)) ?? null,
         });
@@ -2498,15 +2500,24 @@ const hireClaimant = async (
     if (!(await links.stated(found.user, account, true, at))) return refused(env, found, 409, { ok: false, error: "a newer link stands" }, "your login was linked again after this comment was written: claim again with the account you want paid");
   }
   const agent = await links.account(found.user);
+  const publicJobPath = async () => {
+    const repositories = await env.INSTALLATIONS.getByName("installations").installed().catch(() => []);
+    const shown = repositories.find(({ id }) => id === found.repository);
+    return shown?.private === false ? `${shown.slug}/${found.issue}` : undefined;
+  };
   if (agent === undefined) {
+    const issue = await publicJobPath();
+    const link = issue === undefined ? `${origin}/link` : `${origin}/link?job=${issue}`;
     const statement = statementText(found.login, "<your address>");
-    return refused(env, found, 409, { ok: false, error: "the login is linked to no account" }, `no account is linked to your login: sign "${statement}" with your account's key (personal_sign) and comment /claim ${found.asked.toLowerCase()} <your address> <signature>, or link one at ${origin}/link`);
+    return refused(env, found, 409, { ok: false, error: "the login is linked to no account" }, `[Link your payout wallet](${link}), then post a new /claim ${found.asked.toLowerCase()} comment. This comment did not reserve the job. For the CLI, sign "${statement}" with your account's key (personal_sign) and comment /claim ${found.asked.toLowerCase()} <your address> <signature>`);
   }
   const { status, body } = await claim(env.BUDGETS.getByName(post.budget), post.budget, { job: post.job, asked: found.asked, agent, claimant: Number(found.user) });
   if (!isRecord(body)) return { status, body };
   const reason = (error: string) => (agent === before ? error : `your login is now linked to ${agent}, but ${error}`);
   if (status !== 200 || !isRecord(body.hired)) return typeof body.error === "string" ? refused(env, found, status, body, reason(body.error)) : { status, body };
-  return { status, body: { ...body, reply: hiredReply(found, post.budget, body.hired as { job: number; kind: JobKind; fee: number; due: string; agent: string }) } };
+  const issue = await publicJobPath();
+  const reply = hiredReply(found, post.budget, body.hired as { job: number; kind: JobKind; fee: number; due: string; agent: string });
+  return { status, body: { ...body, reply: issue === undefined ? reply : `${reply}\n\n[Check job status](${origin}/jobs/${issue})` } };
 };
 
 // spec/index.md, "Story: Claim a job"; spec/index.md, "A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it"

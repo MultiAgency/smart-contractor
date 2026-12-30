@@ -15,7 +15,7 @@ const get = <T,>(path: string): Promise<T> => {
   }).then(async (answer) => {
     const body = (await answer.json().catch(() => undefined)) as (T & { readonly error?: string }) | undefined;
     if (answer.status === 404) throw new Error(body?.error ?? "No such issue or repository");
-    if (!answer.ok || body === undefined) throw new Error("Couldn't read GitHub just now; try again in a minute");
+    if (!answer.ok || body == null) throw new Error("Couldn’t load issues from GitHub. Try again.");
     return body;
   }).finally(() => cache.delete(path));
   cache.set(path, asked);
@@ -24,11 +24,16 @@ const get = <T,>(path: string): Promise<T> => {
 
 const repositoryPath = (owner: string, repo: string) => `/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`;
 
-export const openJobs = () => get<{ readonly jobs: readonly Issue[] }>("/api/github/jobs").then(({ jobs }) => jobs);
+const issueList = (rows: readonly Issue[]): readonly Issue[] => {
+  if (!Array.isArray(rows)) throw new Error("Couldn’t load issues from GitHub. Try again.");
+  return rows as readonly Issue[];
+};
 
-export const repositoryIssues = (owner: string, repo: string) => get<{ readonly issues: readonly Issue[] }>(repositoryPath(owner, repo)).then(({ issues }) => issues);
+export const openJobs = () => get<{ readonly jobs: readonly Issue[] }>("/api/github/jobs").then(({ jobs }) => issueList(jobs));
 
-export const approvedJobIssues = (owner: string, repo: string) => repositoryIssues(owner, repo).then((issues) => issues.filter((issue) => isOpenJob(issue) && issue.jobs.length > 0));
+export const repositoryIssues = (owner: string, repo: string) => get<{ readonly issues: readonly Issue[] }>(repositoryPath(owner, repo)).then(({ issues }) => issueList(issues));
+
+export const approvedJob = (issue: Issue) => isOpenJob(issue) && issue.jobs.length > 0;
 
 export const oneIssue = (owner: string, repo: string, number: number) => get<Issue>(`${repositoryPath(owner, repo)}/${number}`);
 

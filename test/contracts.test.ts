@@ -15,7 +15,7 @@ import { LOGGED, budgetPage, replayed, repositoryOfBudget } from "../web/books.t
 import { type Sent, replay } from "../src/ledger.ts";
 import { Backoff } from "../src/backoff.ts";
 import type { Event } from "../gen/index.ts";
-import { budgetId, parseRepository } from "../web/contractor.ts";
+import { budgetId, checkoutAmounts, checkoutWeek, suggestedBudget, parseRepository, validBudget } from "../web/contractor.ts";
 import { isBudgetOf } from "../src/github/repository.ts";
 import { transferAuthorization } from "../web/wallet.ts";
 import { isOpenJob, issueOf } from "../src/github/issues.ts";
@@ -780,6 +780,38 @@ describe('Fund a budget from the landing page (spec/index.md, "Story: Fund a bud
     expect(signers.map((signer) => signer === signable.customer)).toEqual([false, false, false, false, false]);
     expect(() => fundingTyped({ ...signable, account: STRANGER.slice(0, 10) })).toThrow("not addresses");
     expect(() => fundingTyped({ ...signable, validAfter: NOW + 86_400 })).toThrow("valid from before the period ends");
+  });
+
+  it("allows positive whole cents and refuses amounts that would round or overflow before signing", () => {
+    expect(["0.01", "1.2", "100", "105.04"].map(validBudget)).toEqual([true, true, true, true]);
+    for (const value of ["", "0", "0.00", "-1", "1.009", "1e3", "NaN", "100000000000000000"]) {
+      expect(validBudget(value)).toBe(false);
+    }
+  });
+
+  it("shows the pilot service fee separately from the default budget and its build capacity", () => {
+    expect(suggestedBudget).toBe("1.00");
+    expect(checkoutAmounts(false, suggestedBudget, 1.01)).toEqual({ remaining: 1.01, short: 0, builds: 100, perBuild: 0.01, payShort: false, fundShort: false });
+    expect(checkoutAmounts(true, suggestedBudget, 1)).toMatchObject({ remaining: 1, short: 0, builds: 100 });
+    expect(checkoutAmounts(true, "0.01", 0.01)).toMatchObject({ remaining: 0.01, short: 0, builds: 1 });
+  });
+
+  it("never rounds a wallet shortfall up to an available cent", () => {
+    expect(checkoutAmounts(false, "1.00", 1.009999)).toMatchObject({ short: 0.01, payShort: false });
+    expect(checkoutAmounts(false, "0.01", 0.009999)).toMatchObject({ short: 0.02, payShort: true, fundShort: true });
+    expect(checkoutAmounts(true, "1.00", 0.999999)).toMatchObject({ short: 0.01, fundShort: true });
+    expect(checkoutAmounts(true, "1.00", null).short).toBe(0);
+  });
+
+  it("shows the same UTC deadline as the signing request across the ISO week year", () => {
+    const repo = repository("acme/app");
+    const sunday = new Date("2027-01-03T23:59:59Z");
+    const monday = new Date("2027-01-04T00:00:00Z");
+    expect(budgetId(repo, sunday)).toBe("acme.app-2026-53");
+    expect(checkoutWeek(sunday)).toEqual({ end: monday.getTime(), deadline: "Jan 4, 2027 at 00:00 UTC", lastDay: true });
+    expect(budgetId(repo, monday)).toBe("acme.app-2027-01");
+    expect(checkoutWeek(monday)).toEqual({ end: Date.parse("2027-01-11T00:00:00Z"), deadline: "Jan 11, 2027 at 00:00 UTC", lastDay: false });
+    for (const date of [sunday, monday]) expect(checkoutWeek(date).end / 1000).toBe(weekEnd(budgetId(repo, date)));
   });
 
   it("funds a budget until the end of the ISO week its id names", () => {

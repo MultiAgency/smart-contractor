@@ -45,17 +45,19 @@ function StopBudget({ id, customer, account, stoppedIn, setStoppedIn }: Stopping
     }
   };
   return (
-    <section className="flex flex-col gap-3 rounded-2xl border bg-card p-5" aria-labelledby="stop">
-      <h2 id="stop" className="font-medium">Stop the budget</h2>
-      <p className="text-sm text-muted-foreground">Nothing more is hired, and what no job holds comes back to the wallet that funded it at once. Jobs already hired are still paid on merge.</p>
+    <details className="rounded-2xl border border-border bg-card p-5" data-story='spec/index.md, "Story: Get back what is not spent"' data-quint="stop">
+      <summary className="cursor-pointer font-medium">Stop this budget</summary>
+      <p className="my-4 text-sm text-muted-foreground">Stopping prevents new hires and returns uncommitted USDC to the funding wallet. Jobs already hired can still be paid on merge.</p>
       <Steps>
-        <Step n={1} title="Stop the budget" state={wallet === undefined && stoppedIn === undefined ? connecting : state} outcome={<p className="text-sm">Done: the budget is stopped and what no job held is back in your wallet.</p>}>
+        <Step n={1} title="Confirm with the funding wallet" state={wallet === undefined && stoppedIn === undefined ? connecting : state} outcome={<p className="text-sm">Budget stopped. Uncommitted USDC has returned to your wallet.</p>}>
           {wallet === undefined && stoppedIn === undefined
             ? <Button disabled={connecting.kind === "busy"} onClick={connect}>Connect your wallet</Button>
-            : <Button disabled={state.kind === "busy"} onClick={() => void stopNow()}>{stoppedIn === undefined ? "Sign the stop in your wallet" : "Record the stop again"}</Button>}
+            : wallet !== undefined && wallet.account !== customer && stoppedIn === undefined
+              ? <p className="break-all text-sm">Use the wallet that funded this budget — {customer}</p>
+              : <button type="button" className="ghost px-4 py-2 whitespace-normal" disabled={state.kind === "busy"} onClick={() => void stopNow()}>{stoppedIn === undefined ? "Sign the stop in your wallet" : "Record the stop again"}</button>}
         </Step>
       </Steps>
-    </section>
+    </details>
   );
 }
 
