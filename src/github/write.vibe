@@ -322,18 +322,21 @@ export effect function writeOne(candidate: Found, snapshot: Snapshot, goal: stri
 export effect function writeIssues(candidates: readonly Found[], snapshot: Snapshot, goal: string, jobs: Jobs, enough = Infinity) {
   const issues: Issue[] = []
   const reported: Reported[] = []
+  const unreached: { readonly candidate: Found; readonly error: Unreached }[] = []
   const first = Math.max(jobs.first, ...postedJobs(snapshot.issues).filter((job) => job.budget === jobs.budget).map((job) => job.number + 1))
   for (const candidate of candidates) {
-    if (issues.length >= enough) break
+    if (issues.length >= enough || unreached.length > 1) break
     const next = { budget: jobs.budget, first: first + issues.length }
     const result = writeOne(candidate, snapshot, goal, next) catch effect (error) => match (error) {
       when Unwritten: ({ kind: "reported" as const, report: { candidate, problems: [], reason: error.reason } satisfies Reported });
       when Unreadable: ({ kind: "reported" as const, report: { candidate, problems: [], reason: `${error.url}: ${error.reason}` } satisfies Reported });
+      when Unreached: ({ kind: "unreached" as const, candidate, error });
       default: throw error;
     }
     if (result.kind === "issue") issues.push(result.issue)
+    else if (result.kind === "unreached") unreached.push(result)
     else reported.push(result.report)
   }
-  return { issues, reported }
+  return { issues, reported, unreached }
 }
 

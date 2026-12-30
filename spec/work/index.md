@@ -301,32 +301,42 @@ pure val candidatesValues: Set[List[Found]] = Set(
 )
 ```
 
-### An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once
+### An unattended run writes at most twice the drafts it may post, and posts what it wrote; one that cannot reach GitHub or the model is tried six times, then told and tried hourly for a week, and one whose every draft was refused is told at once
 
-A run writes at most twice as many drafts as it may post, so a few drafts
+A try writes at most twice as many drafts as the run may post, so a few drafts
 refused near the top of the order do not block the work below them, and a
-run asks the model a bounded number of times. A run that posts nothing
-because it could not read the repository, or could not reach or verify the
-model, is tried again, up to six tries in all, and then told to MultiAgency.
-A run that reached both, may post issues, and posts none because the checks
-refused every draft it wrote, or the model answered with no usable draft, is
-told at once and not tried again, since asking again would most likely fail
-the same way. A run that posts, or may post nothing, is done.
+try asks the model a bounded number of times. Work whose draft could not be
+asked of the model, or whose answer could not be verified, is passed over, so
+one piece of work that always fails does not block the rest; a try stops at
+the second such piece, since the model is then most likely down. What a try
+wrote is posted, whatever failed beside it.
+
+A run that could not read the repository, or left work it could not reach the
+model for while it may still post, is tried again: six tries soon after each
+other, then, once MultiAgency is told why, every hour for a week, or until the
+budget is stopped, closed or ended. So a trouble that passes costs the
+customer hours, not the week they paid for. A run that reached both, may post
+issues, and posts none because the checks refused every draft it wrote, or the
+model answered with no usable draft, is told at once and not tried again,
+since asking again would most likely fail the same way. Any other run is done.
 
 ```quint
 pure val runTries = 6
+pure val hourlyTries = 168
 
 pure def draftCap(may: int): int = if (may < 1) 0 else 2 * may
 
-pure def tryAgain(reached: bool, tries: int, made: int): bool = made == 0 and not(reached) and tries < runTries
+pure def tryAgain(reached: bool, tries: int): bool = not(reached) and tries < runTries + hourlyTries
 
 pure def runTold(reached: bool, tries: int, may: int, made: int): bool =
-  made == 0 and ((not(reached) and tries >= runTries) or (reached and may > 0))
+  if (reached) made == 0 and may > 0 else tries == runTries
 
-pure def lawARunThatPostsNothingItMayIsTriedAgainOrToldNeverBoth(reached: bool, tries: int, may: int, made: int): bool =
-  not(tryAgain(reached, tries, made) and runTold(reached, tries, may, made))
-    and ((made == 0 and (not(reached) or may > 0)) implies (tryAgain(reached, tries, made) or runTold(reached, tries, may, made)))
-    and (made > 0 implies not(tryAgain(reached, tries, made) or runTold(reached, tries, may, made)))
+pure def lawAnUnreachedRunIsTriedAgainAndToldOnceARefusedOneOnlyToldAndAnyOtherIsDone(reached: bool, tries: int, may: int, made: int): bool =
+  (reached implies not(tryAgain(reached, tries)))
+    and ((reached and made == 0 and may > 0) implies runTold(reached, tries, may, made))
+    and ((reached and (made > 0 or may < 1)) implies not(runTold(reached, tries, may, made)))
+    and ((not(reached) and tries <= runTries) implies tryAgain(reached, tries))
+    and (not(reached) implies (runTold(reached, tries, may, made) == (tries == runTries)))
 ```
 
 ### A budget's issues are shown delayed from when an unattended run's trouble is told until a run posts or may post nothing

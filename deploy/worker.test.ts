@@ -2724,10 +2724,10 @@ test(
   }),
 );
 
-// spec/work/index.md, "An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once"
+// spec/work/index.md, "An unattended run writes at most twice the drafts it may post, and posts what it wrote; one that cannot reach GitHub or the model is tried six times, then told and tried hourly for a week, and one whose every draft was refused is told at once"
 // spec/work/index.md, "A budget's issues are shown delayed from when an unattended run's trouble is told until a run posts or may post nothing"
 test(
-  "writes a budget's issues on its own once its retainer is paid, trying a run that cannot read the repository six times in all, then telling MultiAgency once and the customer that its issues are delayed",
+  "writes a budget's issues on its own once its retainer is paid, telling MultiAgency once why, and the customer that its issues are delayed, after six tries that cannot read the repository, and trying again after that",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/$/, "");
@@ -2745,9 +2745,12 @@ test(
     const [told] = yield* alerted(title);
     expect(told).toMatchObject({ labels: ["alert"], comments: [] });
     expect(told.body).toContain(`writing budget \`${id}\`'s issues on its own`);
-    expect(gitHubRequests.filter((request) => request === `GET /repos/${slug}`)).toHaveLength(6);
+    expect(told.body).toMatch(/The last try failed with: Unreadable: \S/);
+    const tries = () => gitHubRequests.filter((request) => request === `GET /repos/${slug}`).length;
+    expect(tries()).toBeGreaterThanOrEqual(6);
     yield* Effect.sleep("3 seconds");
-    expect([alertsTitled(title).length, gitHubRequests.filter((request) => request === `GET /repos/${slug}`).length, yield* delayed]).toEqual([1, 6, true]);
+    expect(tries()).toBeGreaterThan(6);
+    expect([alertsTitled(title), yield* delayed]).toMatchObject([[{ comments: [] }], true]);
   }),
 );
 

@@ -3,10 +3,10 @@ import { DEFAULT_NEAR_AI_CLOUD_BASE_URL, InferenceClient } from "@nearai/inferen
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
-import { runTold, tryAgain } from "../gen/work.ts";
+import { postLimit, runTold, runTries, tryAgain } from "../gen/work.ts";
 import { FIRST_RETRY_MS, LAST_RETRY_MS } from "../src/backoff.ts";
 import { GitHubAccess, NpmRegistry, type Slug } from "../src/github/github.vibe";
-import { writeOnItsOwn } from "../src/github/unattended.vibe";
+import { RUN_LIMIT, writeOnItsOwn } from "../src/github/unattended.vibe";
 import { Model, modelOf } from "../src/github/write.vibe";
 import { type GitHubEnv, contractors, installationToken } from "./github.ts";
 import { logError } from "./logged.ts";
@@ -33,14 +33,22 @@ interface Run {
   readonly slug: string;
   readonly installation: number;
   readonly tries: number;
+  readonly made?: number;
   readonly due: number;
 }
 
-type Outcome = { readonly reached: true; readonly may: number; readonly made: number; readonly refused: readonly string[] } | { readonly reached: false; readonly reason: string };
+type Outcome = { readonly may: number; readonly made: number } & ({ readonly reached: true; readonly refused: readonly string[] } | { readonly reached: false; readonly reason: string });
+
+const NOTHING: Outcome = { reached: true, may: 0, made: 0, refused: [] };
+
+const reasonOf = (failure: unknown): string => {
+  const { _tag: tag, reason } = (failure ?? {}) as { readonly _tag?: unknown; readonly reason?: unknown };
+  return typeof reason === "string" ? `${String(tag)}: ${reason}` : (String(failure).split("\n")[0] ?? "");
+};
 
 const unreachedAlert = (budget: string, reason = ""): Alert => ({
   title: `Writing issues for budget ${budget} keeps failing`,
-  body: `The Contractor could not read the repository or reach NEAR AI Cloud's model in any of its tries at writing budget \`${budget}\`'s issues on its own, so nothing was posted. The last try failed with: ${reason}\n\nIt runs again when the retainer is paid or the budget is funded.`,
+  body: `The Contractor could not read the repository, or reach NEAR AI Cloud's model for all of its work, in six tries at writing budget \`${budget}\`'s issues on its own. What it could write is posted. The last try failed with: ${reason}\n\nIt is tried every hour for a week, or until the budget ends, and again when the budget is funded.`,
 });
 
 const refusedAlert = (budget: string, refused: readonly string[] = []): Alert => ({
@@ -67,18 +75,17 @@ export class WritersDO extends DurableObject<WritersEnv> {
     if (run === undefined) return;
     const outcome = await this.write(run);
     const tries = run.tries + 1;
-    const reached = outcome.reached;
-    const may = reached ? outcome.may : 0;
-    const made = reached ? outcome.made : 0;
+    const { reached, may } = outcome;
+    const made = (run.made ?? 0) + outcome.made;
     const latest = await this.ctx.storage.get<Run>("run");
     if (latest?.due !== run.due) return;
-    // spec/work/index.md, "An unattended run writes at most twice the drafts it may post; one that cannot reach GitHub or the model is tried up to six times, then told, and one whose every draft was refused is told at once"
-    if (tryAgain(reached, tries, made)) {
-      await this.ctx.storage.put("run", { ...run, tries });
-      await this.ctx.storage.setAlarm(Date.now() + Math.min(LAST_RETRY_MS, Number(this.env.DAY_LENGTH_MS), FIRST_RETRY_MS * 2 ** (tries - 1)));
-      return;
-    }
-    await this.ctx.storage.delete("run");
+    // spec/work/index.md, "An unattended run writes at most twice the drafts it may post, and posts what it wrote; one that cannot reach GitHub or the model is tried six times, then told and tried hourly for a week, and one whose every draft was refused is told at once"
+    if (tryAgain(reached, tries)) {
+      const day = Number(this.env.DAY_LENGTH_MS);
+      const soon = outcome.made > 0 ? LAST_RETRY_MS : Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** (tries - 1));
+      await this.ctx.storage.put("run", { ...run, tries, made });
+      await this.ctx.storage.setAlarm(Date.now() + (tries < runTries ? Math.min(day, soon) : Math.ceil(day / 24)));
+    } else await this.ctx.storage.delete("run");
     const alerts = this.env.ALERTS.getByName("alerts");
     const budget = this.env.BUDGETS.getByName(run.budget);
     if (runTold(reached, tries, may, made)) {
@@ -86,25 +93,32 @@ export class WritersDO extends DurableObject<WritersEnv> {
       await budget.issuesWritten(true, false);
       return;
     }
+    if (!reached) return;
     await Promise.all([alerts.cleared(unreachedAlert(run.budget).title), alerts.cleared(refusedAlert(run.budget).title), budget.issuesWritten(false, true)]);
   }
 
   private async write(run: Run): Promise<Outcome> {
     const name = this.env.CONTRACTOR_MODEL;
     const key = this.env.NEARAI_API_KEY;
-    if (!name || !key) return { reached: true, may: 0, made: 0, refused: [] };
-    const [minted, snapshot] = await Promise.all([installationToken(this.env, run.installation), this.env.BUDGETS.getByName(run.budget).read(run.budget)]);
-    if (minted.kind !== "token") return { reached: false, reason: minted.kind === "refused" ? `GitHub answered ${minted.status} to the installation token` : "the GitHub App is not configured" };
+    if (!name || !key) return NOTHING;
+    const snapshot = await this.env.BUDGETS.getByName(run.budget).read(run.budget);
+    if (postLimit(snapshot.budget.status, run.budget, [], RUN_LIMIT) < 1) return NOTHING;
+    const minted = await installationToken(this.env, run.installation);
+    if (minted.kind !== "token") return { reached: false, may: 0, made: 0, reason: minted.kind === "refused" ? `GitHub answered ${minted.status} to the installation token` : "the GitHub App is not configured" };
     const access = Layer.succeed(GitHubAccess, { api: this.env.GITHUB_API ?? "https://api.github.com", token: minted.token });
     const standing = { retainer: snapshot.budget.retainer, status: snapshot.budget.status };
     const exit = await Effect.runPromiseExit(
       Effect.provide(writeOnItsOwn(run.slug as Slug, run.budget, standing, contractors(this.env)), Layer.provideMerge(Layer.mergeAll(access, NpmRegistry, modelLayer(this.env, name, key)), FetchHttpClient.layer)),
     );
     if (Exit.isSuccess(exit)) {
-      const { may, posted, reported } = exit.value;
+      const { may, posted, reported, unreached } = exit.value;
+      if (unreached !== undefined) {
+        logError("writers", { budget: run.budget, failure: unreached });
+        return { reached: false, may, made: posted.length, reason: reasonOf(unreached) };
+      }
       return { reached: true, may, made: posted.length, refused: reported.map((report) => `${report.candidate.link}: ${report.reason}${report.problems.length > 0 ? ` (${report.problems.join(", ")})` : ""}`) };
     }
     logError("writers", { budget: run.budget, failure: exit.cause });
-    return { reached: false, reason: Cause.pretty(exit.cause).split("\n")[0] ?? "" };
+    return { reached: false, may: 0, made: 0, reason: reasonOf(Cause.squash(exit.cause)) };
   }
 }
