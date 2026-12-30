@@ -12,7 +12,6 @@ export interface Job {
   readonly status: string;
   readonly agent: string;
   readonly fee: number;
-  readonly deadline: number;
   readonly passed: boolean;
   readonly merged: boolean;
   readonly tx: string;
@@ -164,6 +163,16 @@ export interface ShownJob {
   readonly paid: string | null;
 }
 
+export type JobsByBudget = Readonly<Record<string, Readonly<Record<string, Job>>>>;
+
+export function jobsByBudget(shown: readonly ShownJob[]): JobsByBudget {
+  const jobs: Record<string, Record<string, Job>> = {};
+  for (const { budget, job, kind, column, status, fee, agent, paid } of shown) {
+    (jobs[budget] ??= {})[String(job)] = { kind, status, agent: agent ?? "", fee, passed: status === "Paid", merged: column === "Merged" || column === "Paid", tx: paid ?? "" };
+  }
+  return jobs;
+}
+
 export type RepositoryJobs = { readonly kind: "shown"; readonly jobs: readonly ShownJob[] } | { readonly kind: "sign in"; readonly signIn: string } | { readonly kind: "hidden" };
 
 // spec/index.md, "Story: See where each job stands"
@@ -176,6 +185,11 @@ export async function repositoryJobs(repository: Repository): Promise<Repository
   if (answer.status === 401 && typeof body.signIn === "string" && body.signIn.startsWith("/api/github/login")) return { kind: "sign in", signIn: body.signIn };
   if (!answer.ok || body.jobs === undefined) throw new Error(`The Contractor answered ${answer.status}`);
   return { kind: "shown", jobs: body.jobs };
+}
+
+export function useJobs(repository: Repository | undefined): JobsByBudget {
+  const read = useRead(repository === undefined ? undefined : () => repositoryJobs(repository), `jobs:${repository?.owner}/${repository?.name}`);
+  return read?.kind === "found" && read.value.kind === "shown" ? jobsByBudget(read.value.jobs) : {};
 }
 
 export const useHeld = (id: string | undefined): Read<Held> | undefined => useRead(id === undefined ? undefined : () => heldFor(id), `refunds:${id ?? ""}`);

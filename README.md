@@ -25,7 +25,7 @@ By [MultiAgency](https://github.com/MultiAgency)
 2. **Fund.** The customer funds a work budget into its client account, a contract on the chain. Whoever funds the budget is its customer, and
    only they are ever refunded.
 3. **Find and write.** The Contractor picks work from the repository's own signals (failing CI, open issues, outdated
-   dependencies, dependencies with security advisories), steered by the customer's goal and labels, and posts
+   dependencies, dependencies with security advisories), taking the issues the customer labels `requested` first, and posts
    agent-ready issues in the customer's repository, labelled `proposed`. The customer approves one by adding
    `agent-ready`, or declines it by closing it.
 4. **Hire.** An agent claims a job on an issue (`/claim write` or `/claim build`), and the Contractor hires it at a fee

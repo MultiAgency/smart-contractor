@@ -76,11 +76,11 @@ async function budgetKey(id: string): Promise<string> {
 }
 
 // spec/index.md, "Story: Fund a budget"
-export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number, goal: string): Promise<string> {
+export async function fundBudget(wallet: Wallet, id: string, repository: string, usdc: number): Promise<string> {
   const { signTyped } = await import("./wallet.ts");
   if (config.clientAccountAddress === "") throw new Error("No client account contract is configured to fund");
   const units = toUnits(usdc);
-  const asked = { repository, account: wallet.account, amount: units.toString(), ...(goal.trim() === "" ? {} : { goal: goal.trim() }) };
+  const asked = { repository, account: wallet.account, amount: units.toString() };
   const checked = await postJson(budgetPath(id, "funding"), asked);
   if (!checked.ok) throw await refusal(checked, "The Contractor will not take this funding");
   const validAfter = Math.floor(Date.now() / 1000) - VALID_FROM_SECONDS;

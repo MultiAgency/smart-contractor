@@ -1,19 +1,19 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { JobKind } from "../gen/index.ts";
 import { CountMoney, Coin, Icon, type IconName, LiveDot, LostCrate, Timeline } from "./alive.tsx";
-import { Empty, EventList, Failed, ListSkeleton, StagePill, TestnetBar } from "./app.tsx";
-import { type Books, type Budget, type ChainBooks, type ShownJob, budgetPage, cents, chainBooks, repositoryJobs, repositoryOfBudget, untouched, useBooks, useHeld } from "./books.ts";
+import { Empty, EventList, Failed, ListSkeleton, TestnetBar } from "./app.tsx";
+import { type Books, type Budget, type ChainBooks, type ShownJob, budgetPage, cents, chainBooks, repositoryJobs, repositoryOfBudget, untouched, useBooks, useHeld, useJobs } from "./books.ts";
 import { config, explorer } from "./config.ts";
 import { type Repository, parseRepository } from "./contractor.ts";
-import { type Issue, bullets, keyedLines, oneIssue, openJobs, plain, section, useRead } from "./github.ts";
+import { type Issue, bullets, keyedLines, oneIssue, openJobs, plain, section, useRead, writtenUp } from "./github.ts";
 import { Refunds, Stop } from "./refunds.tsx";
 import { navigate } from "./navigation.ts";
 import { Link } from "./router.tsx";
 import { Money, Shell } from "./ui.tsx";
 import { Checkbox, Input } from "./ui/fields.tsx";
-import { type Column, Copy, CountChips, Drawer, Search, WorkDetail, WorkTable } from "./work.tsx";
+import { type Column, Copy, CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable } from "./work.tsx";
 import { rewardColumn, updatedColumn } from "./columns.tsx";
-import { claimCommand, dueDate, offersOf, openWork } from "./work-items.ts";
+import { claimCommand, dueDate, offersOf, openWork, workOf } from "./work-items.ts";
 
 function Page({ children, wide = false }: { readonly children: ReactNode; readonly wide?: boolean }) {
   return (
@@ -173,7 +173,7 @@ function ShownJobRow({ job }: { readonly job: ShownJob }) {
         <span className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
           <a className={link} href={job.issue} target="_blank" rel="noreferrer">Issue #{job.issue.split("/").at(-1)}</a>
           {job.pullRequest !== null && <a className={link} href={job.pullRequest} target="_blank" rel="noreferrer">Pull request #{job.pullRequest.split("/").at(-1)}</a>}
-          {job.agent === "" ? <span>Not hired yet</span> : job.agent !== null && <span>Agent <a className={`font-mono ${link}`} href={explorer.address(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></span>}
+          {job.agent === "" ? <span>Not hired yet</span> : job.agent !== null && <span>Agent <a className={`font-mono break-all ${link}`} href={explorer.address(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></span>}
         </span>
       </div>
       <div className="flex items-center gap-4">
@@ -328,14 +328,18 @@ function Checks({ lines }: { readonly lines: readonly string[] }) {
 
 export function JobPage({ owner, repo, issue: number }: { readonly owner: string; readonly repo: string; readonly issue: string }) {
   const n = Number(number);
-  const valid = Number.isInteger(n) && n > 0 && parseRepository(`${owner}/${repo}`) !== undefined;
+  const repository = parseRepository(`${owner}/${repo}`);
+  const valid = Number.isInteger(n) && n > 0 && repository !== undefined;
+  const jobs = useJobs(valid ? repository : undefined);
   const read = useRead(valid ? () => oneIssue(owner, repo, n) : undefined, `${owner}/${repo}#${number}`);
   if (!valid) return <NotFound />;
   const issue = read?.kind === "found" ? read.value : undefined;
   const offers = issue === undefined ? [] : offersOf(issue);
-  const criteria = issue === undefined ? [] : bullets(section(issue.body, "Acceptance criteria") ?? "");
-  const goal = issue === undefined ? undefined : section(issue.body, "Goal");
-  const verify = issue === undefined ? undefined : section(issue.body, "Verify");
+  const status = issue && workOf(issue, jobs).status;
+  const text = issue && writtenUp(issue);
+  const criteria = text === undefined ? [] : bullets(section(text, "Acceptance criteria") ?? "");
+  const goal = text === undefined ? undefined : section(text, "Goal");
+  const verify = text === undefined ? undefined : section(text, "Verify");
   return (
     <Page wide>
       <Link to="/jobs" className="self-start text-sm text-muted-foreground hover:text-foreground"><span aria-hidden="true">←</span> All jobs</Link>
@@ -345,7 +349,7 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
         <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <div className="flex flex-col gap-6">
             <div className="flex flex-col gap-3">
-              <p className="flex items-center gap-2 font-mono text-sm text-muted-foreground"><StagePill issue={issue} />{issue.owner}/{issue.repo}#{issue.number}</p>
+              <p className="flex items-center gap-2 font-mono text-sm text-muted-foreground">{status !== undefined && <StatusDot status={status} />}{issue.owner}/{issue.repo}#{issue.number}</p>
               <h1 className="text-4xl font-light tracking-display text-balance sm:text-5xl">{plain(issue.title)}</h1>
               {goal !== undefined && <p className="text-lg text-muted-foreground">{plain(goal)}</p>}
             </div>
@@ -362,7 +366,7 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
           <div className="order-first flex flex-col gap-4 lg:order-none lg:sticky lg:top-20">
             {offers.length === 0 && (
               <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5" aria-label="Reward">
-                <p className="text-sm">{issue.jobs.length === 0 ? "The Contractor didn't post this issue as a job, so it isn't paid through the Contractor." : "This issue is not open to claims right now."}</p>
+                <p className="text-sm">{issue.jobs.length === 0 ? "The Contractor didn't post this issue as a job, so it isn't paid through the Contractor." : status === "Paid" ? "This job is done, and its agent was paid." : "This issue is not open to claims right now."}</p>
                 <a href={issue.url} className="text-sm underline underline-offset-4" target="_blank" rel="noreferrer">View issue on GitHub</a>
               </section>
             )}

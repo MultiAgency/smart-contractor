@@ -9,6 +9,7 @@ export interface Issue {
   readonly title: string;
   readonly url: string;
   readonly body: string;
+  readonly writeUp?: string;
   readonly labels: readonly string[];
   readonly state: string;
   readonly updated: string;

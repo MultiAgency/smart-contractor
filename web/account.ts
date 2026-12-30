@@ -13,6 +13,20 @@ export interface Account {
   readonly disconnect: () => Promise<void>;
 }
 
+const CHOSEN = "checkout.repository";
+
+export const chosenRepository = () => sessionStorage.getItem(CHOSEN) ?? localStorage.getItem(CHOSEN) ?? "";
+
+export const rememberRepository = (repository: string) => {
+  sessionStorage.setItem(CHOSEN, repository);
+  localStorage.setItem(CHOSEN, repository);
+};
+
+export const forgetRepository = () => {
+  sessionStorage.removeItem(CHOSEN);
+  localStorage.removeItem(CHOSEN);
+};
+
 export const AccountContext = createContext<Account | undefined>(undefined);
 
 export const useAccount = () => {
