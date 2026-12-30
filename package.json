@@ -92,7 +92,8 @@
       "tmp@<0.2.7": "0.2.7",
       "zod@<4.6.6": "4.6.7",
       "semver@>=7 <7.8.6": "7.8.6",
-      "tar": "^8.1.4"
+      "minimatch@>=11 <11.0.25": "11.0.25",
+      "tar": "^8.2.1"
     },
     "patchedDependencies": {
       "@nearai/inference-sdk": "patches/@nearai__inference-sdk.patch"
