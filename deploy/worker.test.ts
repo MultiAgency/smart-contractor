@@ -1136,13 +1136,13 @@ test(
     expect(page.status).toBe(200);
     expect(page.headers["x-content-type-options"]).toBe("nosniff");
     expect(page.headers["x-frame-options"]).toBe("DENY");
-    expect(yield* page.text).toContain("Smart Contractor");
+    expect(yield* page.text).toContain("<title>MultiAgency</title>");
     const link = yield* HttpClient.get(`${url}/link`);
     expect(link.status).toBe(200);
     expect(yield* link.text).toContain("Link GitHub to your wallet");
     const docs = yield* HttpClient.get(`${url}/docs`);
     expect(docs.status).toBe(200);
-    expect(yield* docs.text).toContain("Docs · Smart Contractor");
+    expect(yield* docs.text).toContain("Docs · MultiAgency");
     const llms = yield* HttpClient.get(`${url}/llms.txt`);
     expect(llms.status).toBe(200);
     expect(llms.headers["content-type"]).toContain("text/plain");

@@ -76,10 +76,10 @@ function Footer() {
         </nav>
       </div>
       <div className="mx-auto flex max-w-6xl flex-col gap-2 border-t border-border px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-        <span>© {year} <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">MultiAgency</a> · MIT licensed</span>
+        <span>© {year} <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">{config.agency}</a> · Runs on <a className="underline underline-offset-4 hover:text-foreground" href={config.links.repository}>Smart Contractor</a>, open source under MIT</span>
         <span>Every rule that moves money is proved in Quint and Dafny.</span>
       </div>
-      <p aria-hidden="true" className="pointer-events-none -mb-[0.22em] px-5 text-center text-[clamp(3rem,13vw,11rem)] leading-none font-light tracking-display whitespace-nowrap text-muted select-none">Smart Contractor</p>
+      <p aria-hidden="true" className="pointer-events-none -mb-[0.22em] px-5 text-center text-[clamp(3rem,13vw,11rem)] leading-none font-light tracking-display whitespace-nowrap text-muted select-none">{config.agency}</p>
     </footer>
   );
 }
@@ -148,7 +148,12 @@ export function Shell({ children, float = false }: { readonly children: ReactNod
 }
 
 export function Logo({ className = "h-[22px]" }: { readonly className?: string }) {
-  return <img src="/lockup.svg" alt="Smart Contractor" className={`w-auto max-w-none ${className}`} />;
+  return (
+    <span className={`inline-flex items-center gap-2 text-lg leading-none font-medium tracking-tight whitespace-nowrap ${className}`}>
+      <img src="/icon.svg" alt="" className="h-full w-auto" />
+      {config.agency}
+    </span>
+  );
 }
 
 export function Money({ usdc, className = "" }: { readonly usdc: number; readonly className?: string }) {

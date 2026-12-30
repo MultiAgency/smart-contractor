@@ -26,9 +26,9 @@ function Row({ n, icon, title, hint, state, current, after, action, outcome, chi
   const transactions = state.kind === "done" || state.kind === "failed" ? state.transactions : [];
   const open = state.kind === "ready" || state.kind === "busy" || state.kind === "failed";
   return (
-    <li className={`ico-host relative flex flex-col gap-3 px-5 py-4 transition-[background-color] duration-300 ${current ? "bg-background/60 shadow-[inset_3px_0_0_var(--color-foreground)]" : ""}`} data-proto-id={`setup-${n}`}>
+    <li className={`ico-host relative flex flex-col gap-3 px-5 py-4 transition-[background-color] duration-200 ${current ? "bg-background/60 shadow-[inset_3px_0_0_var(--color-foreground)]" : ""}`} data-proto-id={`setup-${n}`}>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
-        <span aria-label={`Step ${n}, ${stateName[state.kind]}`} className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs transition-colors duration-300 ${state.kind === "done" ? "pop border-foreground bg-lime text-foreground" : state.kind === "failed" ? "border-destructive text-destructive" : state.kind === "waiting" ? "border-border text-muted-foreground" : "border-foreground"} ${state.kind === "busy" ? "motion-safe:animate-pulse" : ""}`}>
+        <span aria-label={`Step ${n}, ${stateName[state.kind]}`} className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs transition-colors duration-200 ${state.kind === "done" ? "pop border-foreground bg-lime text-foreground" : state.kind === "failed" ? "border-destructive text-destructive" : state.kind === "waiting" ? "border-border text-muted-foreground" : "border-foreground"} ${state.kind === "busy" ? "motion-safe:animate-pulse" : ""}`}>
           {state.kind === "done" ? <Check /> : n}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -42,7 +42,7 @@ function Row({ n, icon, title, hint, state, current, after, action, outcome, chi
       {state.kind === "failed" && <p className="pl-11 text-sm text-destructive" role="alert">{state.error}</p>}
       {transactions.map((transaction) => (
         <a key={transaction.id} className="flex flex-wrap items-baseline gap-x-2 pl-11 text-sm" href={explorer.transaction(transaction.id)} target="_blank" rel="noreferrer">
-          <Check className="size-3.5 text-ok" />
+          <Check className="size-3.5 text-foreground" />
           <span className="text-muted-foreground">{transaction.label}</span>
           <span className="break-all font-mono underline underline-offset-4">{transaction.id}</span>
         </a>
@@ -61,8 +61,8 @@ function PaySheet({ open, onClose, onPay, repository }: { readonly open: boolean
     <dialog ref={dialogRef} onClose={onClose} aria-labelledby="pay-title" className="sheet m-auto w-[min(26rem,calc(100vw-2rem))] rounded-3xl border border-border bg-card p-0 text-foreground shadow-2xl">
       <div className="flex flex-col gap-6 p-6">
         <div className="flex items-center justify-between">
-          <p id="pay-title" className="flex items-center gap-2 text-sm font-medium">{open && <Coin className="size-8" spin />}Pay with x402</p>
-          <span className="rounded-full bg-amber-soft px-2 py-0.5 text-micro font-medium text-amber-ink">{config.chain.name}</span>
+          <p id="pay-title" className="flex items-center gap-2 text-sm font-medium">{open && <Coin className="size-8" />}Pay with x402</p>
+          <span className="rounded-full bg-muted px-2 py-0.5 text-micro font-medium">{config.chain.name}</span>
         </div>
         <p className="flex items-baseline gap-2">
           <Money usdc={config.retainer.usdc} className="text-6xl font-light tracking-display" />
@@ -122,7 +122,7 @@ function BudgetId({ id }: { readonly id: string }) {
       Budget
       <span className="min-w-0 truncate font-mono text-foreground" title={id}>{head}</span>
       <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-muted" onClick={() => void navigator.clipboard.writeText(id).then(() => setCopied(true), () => undefined)}>
-        {copied ? <><Check className="size-3 text-ok" />Copied</> : <><Icon name="copy" className="size-3" />Copy</>}
+        {copied ? <><Check className="size-3 text-foreground" />Copied</> : <><Icon name="copy" className="size-3" />Copy</>}
       </button>
     </p>
   );

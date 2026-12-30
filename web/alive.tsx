@@ -123,13 +123,12 @@ export function CountNumber({ value }: { readonly value: number }) {
   return <>{Math.round(useCountUp(value))}</>;
 }
 
-export function Coin({ className = "size-12", spin = false }: { readonly className?: string; readonly spin?: boolean }) {
+export function Coin({ className = "size-12" }: { readonly className?: string }) {
   return (
-    <span aria-hidden="true" className={`relative inline-flex shrink-0 items-center justify-center rounded-full border-[3px] border-card bg-usdc font-semibold text-primary-foreground shadow-lg ${spin ? "coin-spin" : ""} ${className}`}>
+    <span aria-hidden="true" className={`relative inline-flex shrink-0 items-center justify-center rounded-full border-[3px] border-card bg-usdc font-semibold text-primary-foreground shadow-lg ${className}`}>
       <svg viewBox="0 0 24 24" className="size-[55%]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
         <path d="M12 5v14M15.5 8.5c0-1.4-1.6-2.3-3.5-2.3s-3.5.9-3.5 2.4 1.6 2 3.5 2.6 3.5 1.1 3.5 2.6-1.6 2.5-3.5 2.5-3.5-1-3.5-2.4" />
       </svg>
-      <span className="coin-shine pointer-events-none absolute inset-0 rounded-full" />
     </span>
   );
 }
@@ -162,14 +161,14 @@ const Frame = ({ children }: { readonly children: ReactNode }) => <div aria-hidd
 const scenes = {
   issues: (
     <Frame>
-      <div className="float-a absolute inset-0">
+      <div className="absolute inset-0">
         <div className="absolute top-3 left-5 w-32 -rotate-6 rounded-lg border border-border bg-card p-3 shadow-md">
           <span className="mb-2 inline-block rounded-full bg-pink px-1.5 py-px font-mono text-micro">proposed</span>
           <Lines widths={["90%", "70%", "40%"]} />
-          <span className="type-caret mt-1.5 block h-1.5 rounded-full bg-foreground/70" />
+          <span className="mt-1.5 block h-1.5 w-3/4 rounded-full bg-foreground/70" />
         </div>
       </div>
-      <svg viewBox="0 0 24 24" className="scribble absolute top-12 right-5 size-9 -rotate-12 text-foreground" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+      <svg viewBox="0 0 24 24" className="absolute top-12 right-5 size-9 -rotate-12 text-foreground" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
         <path d="M16.5 3.5l4 4L9 19l-5 1 1-5z" fill="var(--color-yellow)" />
         <path d="M14 6l4 4" />
       </svg>
@@ -177,34 +176,34 @@ const scenes = {
   ),
   jobs: (
     <Frame>
-      <div className="float-b absolute top-0 left-[4.5rem] z-0"><Coin className="size-10" /></div>
+      <div className="absolute top-0 left-[4.5rem] z-0"><Coin className="size-10" /></div>
       <svg viewBox="0 0 80 56" className="absolute inset-x-6 bottom-0 z-10 h-20 w-32 drop-shadow-lg">
-        <rect x="26" y="2" width="28" height="12" rx="4" fill="none" stroke="var(--color-orange-deep)" strokeWidth="4" />
-        <rect x="2" y="12" width="76" height="42" rx="8" fill="var(--color-orange)" />
-        <rect x="2" y="12" width="76" height="14" rx="8" fill="var(--color-orange-deep)" />
-        <rect x="34" y="22" width="12" height="9" rx="2" fill="var(--color-yellow)" />
+        <rect x="26" y="2" width="28" height="12" rx="4" fill="none" stroke="var(--color-foreground)" strokeWidth="4" />
+        <rect x="2" y="12" width="76" height="42" rx="8" fill="var(--color-yellow)" />
+        <rect x="2" y="12" width="76" height="14" rx="8" fill="var(--color-foreground)" />
+        <rect x="34" y="22" width="12" height="9" rx="2" fill="var(--color-foreground)" />
       </svg>
     </Frame>
   ),
   budget: (
     <Frame>
-      <div className="float-a absolute top-0 left-[4.25rem] z-0 flex flex-col items-center gap-1">
+      <div className="absolute top-0 left-[4.25rem] z-0 flex flex-col items-center gap-1">
         <Coin className="size-11" />
       </div>
-      <span className="coin-shadow absolute bottom-[3.9rem] left-[4.6rem] h-1.5 w-8 rounded-full bg-foreground/10" />
-      <div className="absolute inset-x-8 bottom-0 z-10 h-14 rounded-b-xl rounded-t-sm bg-orange shadow-xl">
-        <div className="h-2.5 rounded-t-sm bg-orange-deep" />
-        <div className="mx-auto mt-3 h-2 w-10 rounded-full bg-orange-deep" />
+      <span className="absolute bottom-[3.9rem] left-[4.6rem] h-1.5 w-8 rounded-full bg-foreground/10" />
+      <div className="absolute inset-x-8 bottom-0 z-10 h-14 rounded-b-xl rounded-t-sm bg-yellow shadow-xl">
+        <div className="h-2.5 rounded-t-sm bg-foreground" />
+        <div className="mx-auto mt-3 h-2 w-10 rounded-full bg-foreground" />
       </div>
-      <div className="absolute bottom-14 left-6 h-2.5 w-14 origin-right -rotate-12 rounded-sm bg-orange-deep" />
+      <div className="absolute bottom-14 left-6 h-2.5 w-14 origin-right -rotate-12 rounded-sm bg-foreground" />
     </Frame>
   ),
   activity: (
     <Frame>
-      <div className="float-b absolute inset-x-4 top-3 rounded-lg border border-border bg-card p-3 shadow-md">
+      <div className="absolute inset-x-4 top-3 rounded-lg border border-border bg-card p-3 shadow-md">
         <div className="mb-2 flex items-center gap-1.5"><LiveDot tone="bg-lime" /><span className="font-mono text-micro text-muted-foreground">Books</span></div>
         <svg viewBox="0 0 120 30" className="h-8 w-full text-foreground" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path className="pulse-draw" pathLength="1" d="M2 18h22l6-12 9 20 6-10h20l5-8 7 14 5-6h36" />
+          <path pathLength="1" d="M2 18h22l6-12 9 20 6-10h20l5-8 7 14 5-6h36" />
         </svg>
         <Lines widths={["60%"]} />
       </div>
@@ -212,21 +211,21 @@ const scenes = {
   ),
   setup: (
     <Frame>
-      <div className="float-a absolute top-4 left-2 w-28 -rotate-3 rounded-lg border border-border bg-card p-3 shadow-md">
+      <div className="absolute top-4 left-2 w-28 -rotate-3 rounded-lg border border-border bg-card p-3 shadow-md">
         <p className="font-mono text-micro text-muted-foreground">owner/repo</p>
         <Lines widths={["80%", "55%"]} />
       </div>
       <svg viewBox="0 0 60 40" className="absolute right-1 bottom-2 h-14 w-20" fill="none" strokeLinecap="round">
-        <path className="wire" d="M2 8c14 0 10 22 28 22" stroke="var(--color-foreground)" strokeWidth="1.6" strokeDasharray="3 3" />
+        <path d="M2 8c14 0 10 22 28 22" stroke="var(--color-foreground)" strokeWidth="1.6" strokeDasharray="3 3" />
         <rect x="30" y="22" width="14" height="16" rx="3" fill="var(--color-foreground)" />
         <path d="M44 26h6M44 34h6" stroke="var(--color-foreground)" strokeWidth="2" />
-        <circle className="plug-glow" cx="37" cy="30" r="2.5" fill="var(--color-lime)" />
+        <circle cx="37" cy="30" r="2.5" fill="var(--color-lime)" />
       </svg>
     </Frame>
   ),
   inbox: (
     <Frame>
-      <div className="float-a absolute top-1 left-12 w-20 rotate-6 rounded-md border border-border bg-card p-2 shadow-md"><Lines widths={["80%", "50%"]} /></div>
+      <div className="absolute top-1 left-12 w-20 rotate-6 rounded-md border border-border bg-card p-2 shadow-md"><Lines widths={["80%", "50%"]} /></div>
       <svg viewBox="0 0 80 40" className="absolute inset-x-6 bottom-0 h-16 w-32 drop-shadow-md">
         <path d="M4 18l8-14h56l8 14v18H4z" fill="var(--color-card)" stroke="var(--color-border)" strokeWidth="1.5" />
         <path d="M4 18h20l4 6h24l4-6h20" fill="none" stroke="var(--color-foreground)" strokeWidth="1.5" strokeLinejoin="round" />
@@ -244,11 +243,11 @@ export function LostCrate() {
     <div aria-hidden="true" className="relative mx-auto h-56 w-72">
       <div className="absolute inset-x-0 top-0 flex items-center justify-center gap-1 text-[7rem] leading-none font-light tracking-display">
         <span>4</span>
-        <span className="float-a inline-flex"><Coin className="size-24 text-5xl" /></span>
+        <span className="inline-flex"><Coin className="size-24 text-5xl" /></span>
         <span>4</span>
       </div>
-      <div className="absolute bottom-0 left-10 h-16 w-40 rotate-[8deg] rounded-xl rounded-tl-sm bg-orange shadow-xl">
-        <div className="h-3 rounded-tl-sm rounded-tr-xl bg-orange-deep" />
+      <div className="absolute bottom-0 left-10 h-16 w-40 rotate-[8deg] rounded-xl rounded-tl-sm bg-yellow shadow-xl">
+        <div className="h-3 rounded-tl-sm rounded-tr-xl bg-foreground" />
       </div>
       <div className="slide-out absolute bottom-6 left-40 w-32 -rotate-12 rounded-lg border border-border bg-card p-2.5 shadow-md">
         <p className="font-mono text-micro text-muted-foreground">acme/widgets #404</p>
@@ -266,7 +265,7 @@ export function Timeline() {
         <li key={step} className="flex flex-1 flex-col items-center gap-1.5 text-micro text-muted-foreground">
           <span className="flex w-full items-center">
             <span className={`h-px flex-1 ${index === 0 ? "bg-transparent" : "bg-border"}`} />
-            <span className="seq-dot size-2.5 rounded-full border border-border bg-card" style={{ animationDelay: `${index * 0.6}s` }} />
+            <span className="seq-dot size-2.5 rounded-full border border-foreground bg-yellow" style={{ animationDelay: `${index * 0.12}s` }} />
             <span className={`h-px flex-1 ${index === steps.length - 1 ? "bg-transparent" : "bg-border"}`} />
           </span>
           {step}

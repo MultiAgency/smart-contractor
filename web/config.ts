@@ -12,6 +12,7 @@ const address = (value: string | undefined) => (value ?? "").toLowerCase();
 const repository = "https://github.com/MultiAgency/smart-contractor";
 
 export const config = {
+  agency: "MultiAgency",
   chain: {
     caip2,
     id: chainId,
