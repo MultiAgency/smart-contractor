@@ -151,8 +151,10 @@ export class SenderDO extends DurableObject<SenderEnv> implements Sender {
       if (row.broadcast === 1 && (await this.chain.receipt(row.hash)) !== undefined) continue;
       await this.cancel(wallet, row);
     }
-    const left = this.ctx.storage.sql.exec<{ waiting: number }>("SELECT COUNT(*) AS waiting FROM lane WHERE nonce >= ?", mined).toArray()[0]?.waiting ?? 0;
-    if (left > 0) await this.armed(now + VALID_MS / 6);
+    const [due] = this.ctx.storage.sql
+      .exec<{ next: number | null }>("SELECT MIN(CASE WHEN broadcast = 0 AND cancel_raw IS NULL THEN signed_ms + ? ELSE ? END) AS next FROM lane WHERE nonce >= ?", UNSENT_MS, now + VALID_MS / 6, mined)
+      .toArray();
+    if (due !== undefined && due.next !== null) await this.armed(due.next);
   }
 
   private async cancel(wallet: Wallet, row: Row): Promise<void> {
