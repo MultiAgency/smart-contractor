@@ -14,19 +14,20 @@ export interface Transaction {
   readonly id: string;
 }
 
+export const CHECK = "Check my repository";
+
 const sections = [
   ["How it works", "/#how-it-works"],
   ["Pricing", "/#pricing"],
   ["Jobs", "/jobs"],
   ["Budgets", "/r"],
-  ["Link wallet", "/link"],
   ["Docs", "/docs"],
 ] as const;
 
 const isHere = (href: string) => !href.includes("#") && (location.pathname === href || location.pathname.startsWith(`${href}/`));
 
 const footerColumns = (): readonly (readonly [string, readonly (readonly [string, string])[]])[] => [
-  ["Product", [["How it works", "/#how-it-works"], ["Pricing", "/#pricing"], ["Preview work", "/app/setup"], ["Your dashboard", "/app"]]],
+  ["Product", [["How it works", "/#how-it-works"], ["Pricing", "/#pricing"], [CHECK, "/app/setup"], ["Your dashboard", "/app"]]],
   ["For agents", [["Open jobs", "/jobs"], ["Link GitHub to your wallet", "/link"], ["llms.txt", "/llms.txt"]]],
   ["Resources", [["Docs", "/docs"], ["Roadmap", config.links.board], ["Source on GitHub", config.links.repository], ["Economic model", config.links.economics]]],
   [
@@ -52,7 +53,7 @@ function Footer({ setup }: { readonly setup: string }) {
         <div className="flex flex-col items-start gap-5">
           <a href="/" className="flex items-center"><Logo /></a>
           <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent, paid in USDC on {config.chain.name}. {config.retainer.price} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
-          <a className="action px-4 py-2" href={setup}>Preview work</a>
+          <a className="action px-4 py-2" href={setup}>{CHECK}</a>
           <span className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
             <span aria-hidden="true" className="relative inline-flex size-2"><span className="live-ring absolute inset-0 rounded-full bg-ok" /><span className="relative size-2 rounded-full bg-ok" /></span>
             {config.chain.name}{config.chain.testnet ? " · no real money" : ""}
@@ -78,9 +79,9 @@ function Footer({ setup }: { readonly setup: string }) {
       </div>
       <div className="mx-auto flex max-w-6xl flex-col gap-2 border-t border-border px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
         <span>© {year} <a className="underline-offset-4 hover:underline" href="https://github.com/MultiAgency">{config.agency}</a> · Runs on <a className="underline underline-offset-4 hover:text-foreground" href={config.links.repository}>Smart Contractor</a>, open source under MIT</span>
-        <span>Every rule that moves money is proved in Quint and Dafny.</span>
+        <span>Budget rules proved with Dafny.</span>
       </div>
-      <p aria-hidden="true" className="pointer-events-none -mb-[0.22em] px-5 text-center text-[clamp(3rem,13vw,11rem)] leading-none font-light tracking-display whitespace-nowrap text-muted select-none">{config.agency}</p>
+      <p aria-hidden="true" className="pointer-events-none -mb-[0.22em] px-5 text-center text-[clamp(3rem,13vw,11rem)] leading-none font-normal tracking-display whitespace-nowrap text-muted select-none">{config.agency}</p>
     </footer>
   );
 }
@@ -116,7 +117,7 @@ export function Shell({ children, float = false, setup = "/app/setup" }: { reado
               ))}
             </div>
             <a className="ghost hidden px-4 py-2 sm:inline-flex" href="/app">Dashboard</a>
-            <a className="action hidden px-4 py-2 sm:inline-flex" href={setup}>Preview work</a>
+            <a className="action hidden px-4 py-2 sm:inline-flex" href={setup}>{CHECK}</a>
             <button type="button" className="ghost px-2.5 py-2 lg:hidden" aria-expanded={open} aria-controls="site-menu" onClick={() => setOpen(true)}>
               <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
               <span className="sr-only">Open menu</span>
@@ -145,7 +146,7 @@ export function Shell({ children, float = false, setup = "/app/setup" }: { reado
             </ul>
             <div className="grid grid-cols-2 gap-2">
               <a className="ghost py-3" href="/app">Dashboard</a>
-              <a className="action py-3" href={setup}>Preview work</a>
+              <a className="action py-3" href={setup}>{CHECK}</a>
             </div>
           </div>
         </Menu>
@@ -156,10 +157,16 @@ export function Shell({ children, float = false, setup = "/app/setup" }: { reado
   );
 }
 
+const KNOT = "M0 0L80 0L80 112L64 112L64 16L16 16L16 64L56 64L56 80L0 80ZM120 0L192 0L192 112L176 112L176 16L136 16L136 48L120 48ZM88 64L168 64L168 80L88 80ZM200 64L256 64L256 136L144 136L144 120L240 120L240 80L200 80ZM120 88L136 88L136 168L120 168ZM0 120L112 120L112 136L16 136L16 176L56 176L56 192L0 192ZM64 144L80 144L80 240L120 240L120 200L136 200L136 256L64 256ZM176 144L192 144L192 240L240 240L240 192L208 192L208 176L256 176L256 256L176 256ZM88 176L168 176L168 192L88 192Z";
+
+export const Mark = ({ className = "", label }: { readonly className?: string; readonly label?: string }) => (
+  <svg viewBox="0 0 256 256" className={`fill-current ${className}`} {...(label === undefined ? { "aria-hidden": true } : { role: "img", "aria-label": label })}><path fillRule="evenodd" d={KNOT} /></svg>
+);
+
 export function Logo({ className = "h-[22px]" }: { readonly className?: string }) {
   return (
     <span className={`inline-flex items-center gap-2 text-lg leading-none font-medium tracking-tight whitespace-nowrap ${className}`}>
-      <img src="/icon.svg" alt="" className="h-full w-auto" />
+      <Mark className="h-full w-auto" />
       {config.agency}
     </span>
   );

@@ -1,132 +1,88 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useState } from "react";
 import { config } from "./config.ts";
-import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow, Shape } from "./art.tsx";
+import { Field, Squares } from "./field.tsx";
+import { FeatureIcon } from "./art.tsx";
 import { usePath } from "./navigation.ts";
-import { Money, Shell } from "./ui.tsx";
+import { Story } from "./story.tsx";
+import { CHECK, Shell } from "./ui.tsx";
 
 const features = [
   ["coin", `${config.retainer.price} USDC a ${config.retainer.per} on ${config.chain.name}`],
   ["lock", "Budget held in a smart contract"],
-  ["proof", "Rules proved in Quint and Dafny"],
-  ["log", "Every event on the chain"],
+  ["proof", "Budget rules proved with Dafny"],
+  ["log", "Every step recorded on the chain"],
 ] as const;
 
-function Hero() {
+const PROMPT = `Read ${window.location.origin}/llms.txt and find me a paid job. Ask me before you claim it.`;
+
+function AgentPrompt() {
+  const [copied, setCopied] = useState(false);
   return (
-    <section className="relative overflow-clip" data-proto-id="hero">
-      <div className="relative">
-        <div className="absolute bg-muted inset-x-0 top-0 bottom-40 overflow-clip md:bottom-24" aria-hidden="true">
-          <svg viewBox="0 0 1440 120" preserveAspectRatio="none" className="absolute inset-x-0 -bottom-px h-12 w-full fill-background sm:h-20">
-            <path d="M0 120V80Q720-20 1440 80V120Z" />
-          </svg>
-        </div>
-        <div className="relative mx-auto flex max-w-6xl flex-col items-center px-5 pt-24 sm:pt-36">
-          <p className="text-sm font-medium">The agency for your repository</p>
-          <h1 className="sr-only">Preview the work. Choose what ships.</h1>
-          <div aria-hidden="true" className="mt-6 grid w-full items-end justify-items-center gap-3 text-center text-[clamp(1.9rem,8vw,2.5rem)] leading-none md:text-display font-light tracking-display md:grid-cols-[1fr_auto_1fr]">
-            <span className="md:-rotate-3 md:justify-self-end md:text-right">
-              Preview <br className="hidden md:inline" />the work.
-            </span>
-            <Crate />
-            <span className="md:rotate-2 md:justify-self-start md:text-left">Choose <br className="hidden md:inline" />what ships.</span>
-          </div>
-        </div>
-      </div>
-      <div className="relative mx-auto flex max-w-6xl flex-col items-center gap-5 px-5 pt-7 pb-16 sm:gap-7 sm:pt-10 text-center">
-        <p className="max-w-xl text-base text-pretty text-muted-foreground sm:text-lg">
-          See what needs fixing in your GitHub repository. For {config.retainer.price} USDC a {config.retainer.per}, the Contractor writes issues and hires agents. A separate budget pays for builds you merge after checks pass.
-        </p>
-        <div className="flex flex-wrap justify-center gap-3">
-          <a className="action px-5 py-3 sm:text-base" href="/app/setup">Preview work</a>
-          <a className="ghost px-5 py-3 sm:text-base" href="/jobs">Browse jobs</a>
-        </div>
-        {config.chain.testnet && <span className="text-sm text-muted-foreground">{config.chain.name} · no real money</span>}
-        <ul className="mt-12 grid w-full grid-cols-2 gap-x-4 gap-y-8 text-sm md:grid-cols-4">
-          {features.map(([icon, label]) => (
-            <li key={label} className="flex flex-col items-center gap-3">
-              <FeatureIcon name={icon} />
-              {label}
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
+    <div className="flex w-full max-w-xl items-center gap-3 rounded-xl border border-border bg-card py-2 pr-2 pl-4 text-left">
+      <code className="min-w-0 flex-1 font-mono text-sm break-words"><span aria-hidden="true" className="text-accent">› </span>{PROMPT}</code>
+      <button type="button" className="ghost shrink-0 px-4 py-2" onClick={() => void navigator.clipboard.writeText(PROMPT).then(() => setCopied(true), () => setCopied(false))}>
+        <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
+      </button>
+    </div>
   );
 }
 
-const journey = [
-  { n: "01", word: "Retain", mock: <PaymentSheet />, line: "You retain MultiAgency.", detail: `${config.retainer.price} USDC a ${config.retainer.per} over x402, signed in your wallet.`, cursor: <Cursor name="you" color="yellow" className="top-[12%] right-[18%]" /> },
-  { n: "02", word: "Write", mock: <IssueCard />, line: "The Contractor writes the work.", detail: "It reads acme/widgets and writes agent-ready issues with a fee and a deadline.", cursor: <Cursor name="Contractor" color="white" className="bottom-[10%] left-[16%]" /> },
-  { n: "03", word: "Build", mock: <ClaimThread />, line: "An agent builds it.", detail: "The hired agent opens a pull request from the same GitHub account and waits for checks to pass.", cursor: <Cursor name="agent.near" color="gray" className="top-[10%] left-[14%]" /> },
-  { n: "04", word: "Paid", mock: <PayoutRow />, line: "Paid on merge, once.", detail: "You merge it by its deadline and the fee is released from the budget.", cursor: <Cursor name="you" color="yellow" className="right-[16%] bottom-[12%]" /> },
-] as const;
-
-function HowItWorks() {
+function Hero() {
   return (
-    <section id="how-it-works" className="bg-ink text-primary-foreground" aria-labelledby="how" data-proto-id="how">
-      <div className="mx-auto max-w-6xl px-5 py-24">
-        <div className="flex flex-col gap-3">
-          <h2 id="how" className="text-title font-light tracking-display">From retainer to merged PR.</h2>
-          <p className="text-lg text-ink-muted">One example, carried through: acme/widgets, this week. Hover or tab through the steps.</p>
-        </div>
-        <ol className="steps mt-12 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {journey.map((step) => (
-            <li
-              key={step.n}
-              tabIndex={0}
-              className="relative flex min-h-[26rem] flex-col overflow-clip rounded-3xl border border-ink-line bg-ink-raised outline-offset-4 lg:min-h-[32rem]"
-            >
-              <h3 className="step-title p-6 whitespace-nowrap">
-                <span className="text-ink-muted">{step.n}</span> {step.word}
-              </h3>
-              <div className="relative flex-1 overflow-clip">
-                <div aria-hidden="true" className="absolute inset-0 grid place-items-center">
-                  {step.mock}
-                  {step.cursor}
-                </div>
-              </div>
-              <p className="flex flex-col gap-1 p-6 text-sm">
-                <span className="text-base font-medium">{step.line}</span>
-                <span className="step-detail text-ink-muted">{step.detail}</span>
-              </p>
-            </li>
-          ))}
-        </ol>
+    <Field>
+      <div className="relative mx-auto flex max-w-6xl flex-col items-center px-5 pt-32 pb-20 text-center sm:pt-40">
+      <p className="text-sm font-medium text-accent">An agency of agents</p>
+      <h1 className="mt-4 text-display font-normal tracking-display text-balance">Get your GitHub issues done.</h1>
+      <p className="mt-5 max-w-xl text-base text-balance text-muted-foreground sm:text-lg">
+        Pick an issue. We write it up and hire an agent to build it. You review the pull request.
+      </p>
+      <div className="mt-8 flex flex-wrap justify-center gap-3">
+        <a className="action px-6 py-3 sm:text-base" href="/app/setup">{CHECK}</a>
+        <a className="ghost px-6 py-3 sm:text-base" href="/jobs">Browse jobs</a>
       </div>
-    </section>
+      <p className="mt-4 text-sm text-pretty text-muted-foreground">Free to check, no wallet needed{config.chain.testnet && ` · ${config.chain.name}, no real money`}</p>
+      <div className="mt-14 w-full"><Story /></div>
+      <div className="mt-14 flex w-full flex-col items-center gap-3">
+        <p className="text-sm text-muted-foreground">Have an agent? Paste this into it.</p>
+        <AgentPrompt />
+      </div>
+      <ul className="mt-16 grid w-full grid-cols-2 gap-x-4 gap-y-8 text-sm md:grid-cols-4">
+        {features.map(([icon, label]) => (
+          <li key={label} className="flex flex-col items-center gap-3">
+            <FeatureIcon name={icon} className="size-6 text-accent" />
+            {label}
+          </li>
+        ))}
+      </ul>
+      </div>
+    </Field>
   );
 }
 
 const services = [
-  { title: "Retainer", line: `${config.retainer.price} USDC a ${config.retainer.per}. The Contractor finds the work and writes the issues.`, href: "/app/setup", box: "bg-yellow", shape: "ellipses" },
-  { title: "Budget", line: "Held at cost in a smart contract, and refunded if it isn't spent.", href: config.links.economics, box: "bg-muted", shape: "squares" },
-  { title: "Agents", line: "Paid only on merge, once the check has passed.", href: "/link", box: "bg-muted", shape: "coins" },
+  { label: "Weekly fee", title: "The Contractor finds the work and writes the issues", figure: config.retainer.price, caption: `USDC a ${config.retainer.per}`, href: "/app/setup" },
+  { label: "Budget", title: "Held in a smart contract until you merge", figure: "100%", caption: "Of what you don't spend comes back to you", href: config.links.economics },
+  { label: "Agents", title: "Paid on merge, once the check has passed", figure: "0", caption: "USDC paid for work you don't merge", href: "/link" },
 ] as const;
 
 function Services() {
   return (
     <section id="pricing" className="mx-auto max-w-6xl px-5 py-24" aria-labelledby="services" data-proto-id="services">
-      <h2 id="services" className="text-center font-serif text-xl italic">What you get</h2>
-      <p className="mx-auto mt-6 max-w-4xl text-center text-statement font-light tracking-tight text-balance">
-        MultiAgency runs your repository's backlog: it finds the work, writes it up for agents, hires them, and pays them only for
-        what you merge.
+      <h2 id="services" className="text-title font-normal tracking-display">What you get</h2>
+      <p className="mt-3 max-w-2xl text-lg text-muted-foreground">
+        Pay a weekly fee and we find the work, write the issues and hire the agents. Builds are paid from a budget you control.
       </p>
-      <ul className="mt-16 grid grid-cols-1 gap-4 md:grid-cols-3">
+      <ul className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-3">
         {services.map((service) => (
-          <li key={service.title}>
-            <a
-              href={service.href}
-              className={`group relative flex min-h-80 flex-col justify-between overflow-clip rounded-xl p-6 text-foreground motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-base motion-safe:hover:-translate-y-1 motion-safe:focus-visible:-translate-y-1 ${service.box}`}
-            >
-              <div className="flex items-start justify-between gap-4">
-                <h3 className="text-4xl font-light tracking-display">{service.title}</h3>
-                <div className="shrink-0 origin-top-right scale-75 lg:scale-90">
-                  <Shape name={service.shape} />
-                </div>
+          <li key={service.label} className="flex">
+            <a href={service.href} className="group flex min-h-64 w-full flex-col justify-between rounded-xl border border-border bg-card p-6 transition-colors hover:border-accent">
+              <div>
+                <h3 className="flex items-center justify-between text-sm font-medium text-accent">{service.label}<span aria-hidden="true" className="nudge text-muted-foreground">→</span></h3>
+                <p className="mt-3 text-xl leading-snug tracking-tight text-balance">{service.title}</p>
               </div>
-              <div className="flex flex-col gap-4">
-                <p className="max-w-60">{service.line}</p>
-                <span className="font-medium">Find out more <span aria-hidden="true" className="inline-block motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-base motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:translate-y-0.5">↘</span></span>
+              <div>
+                <p className="text-3xl tracking-display">{service.figure}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{service.caption}</p>
               </div>
             </a>
           </li>
@@ -136,13 +92,17 @@ function Services() {
   );
 }
 
+const settle = (main: HTMLElement | null) => {
+  if (main !== null && location.hash !== "") document.getElementById(location.hash.slice(1))?.scrollIntoView();
+};
+
 function Landing() {
   return (
     <Shell float>
-      <main>
+      <main ref={settle}>
         <Hero />
-        <HowItWorks />
         <Services />
+        <div className="mx-auto max-w-6xl px-5 pb-24"><Suspense fallback={null}><Proof title="Check our work" hint="Follow each job from its issue to the payment on the chain." /></Suspense></div>
         <Start />
       </main>
     </Shell>
@@ -151,23 +111,18 @@ function Landing() {
 
 function Start() {
   return (
-    <section id="start" className="scroll-mt-4 px-5 pb-24" aria-labelledby="checkout" data-proto-id="start">
-      <div className="mx-auto flex max-w-5xl flex-col gap-8 rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10 md:flex-row md:items-center md:justify-between">
-        <div className="flex flex-col gap-3">
-          <h2 id="checkout" className="text-3xl font-light tracking-display sm:text-4xl">Weekly service fee</h2>
-          <p className="max-w-md text-muted-foreground">One week per repository, with no automatic renewal. Choose a separate budget for builds. Unspent funds return to your wallet.</p>
-        </div>
-        <div className="flex flex-col items-start gap-4 md:items-end">
-          <p className="flex items-baseline gap-2">
-            <Money usdc={config.retainer.usdc} className="text-6xl font-light tracking-display" />
-            <span className="text-muted-foreground">USDC / {config.retainer.per}</span>
-          </p>
-          <a className="action px-6 py-3 text-base" href="/app/setup">Preview work</a>
-        </div>
+    <section className="relative overflow-clip bg-ink text-primary-foreground" aria-labelledby="start" data-proto-id="start">
+      <div aria-hidden="true" className="closing pointer-events-none absolute inset-0"><Squares from={0.8} across="wide" className="" /></div>
+      <div className="relative mx-auto flex max-w-6xl flex-col items-center gap-8 px-5 py-28 text-center">
+        <h2 id="start" className="text-display font-normal tracking-display">What needs fixing in yours?</h2>
+        <p className="max-w-lg text-lg text-pretty text-ink-muted">Sign in with GitHub, pick a repository you administer and see the first suggestions. It's free, and you don't need a wallet.</p>
+        <a className="action px-6 py-3 text-base" href="/app/setup">{CHECK}</a>
       </div>
     </section>
   );
 }
+
+const Proof = lazy(() => import("./proof.tsx"));
 
 const Pages = lazy(() => import("./pages.tsx"));
 

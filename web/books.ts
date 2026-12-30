@@ -52,7 +52,7 @@ export function describe({ event, by }: Sent): string {
   const usdc = (value: number | undefined) => (value === undefined ? "" : ` ${cents(value).toFixed(2)} USDC`);
   switch (event.type) {
     case "retain":
-      return `${by} paid the retainer,${usdc(event.amount)}`;
+      return `${by} paid the weekly fee,${usdc(event.amount)}`;
     case "fund":
       return `${by} funded the budget with${usdc(event.amount)}`;
     case "commit":

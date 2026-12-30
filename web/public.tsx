@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { JobKind } from "../gen/index.ts";
 import { CountMoney, Coin, Icon, type IconName, LiveDot, LostCrate, Timeline } from "./alive.tsx";
 import { Empty, EventList, Failed, ListSkeleton, TestnetBar } from "./app.tsx";
+import Proof from "./proof.tsx";
 import { type Books, type Budget, type ChainBooks, type ShownJob, budgetPage, cents, chainBooks, jobsByBudget, repositoryOfBudget, untouched, useBooks, useHeld, useJobs } from "./books.ts";
 import { config, explorer } from "./config.ts";
 import { type Repository, browsedRepositories, parseRepository } from "./contractor.ts";
@@ -44,7 +45,7 @@ function Stat({ label, usdc }: { readonly label: string; readonly usdc: number }
   return (
     <div className="lift flex flex-col gap-1 rounded-2xl border border-border bg-card p-5">
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="text-3xl font-light tracking-display tabular-nums sm:text-4xl"><CountMoney usdc={usdc} /></dd>
+      <dd className="text-3xl font-normal tracking-display tabular-nums sm:text-4xl"><CountMoney usdc={usdc} /></dd>
     </div>
   );
 }
@@ -77,17 +78,18 @@ export function BudgetView({ books, owned = false, setup = "/app/setup" }: { rea
   const { budget, log } = books;
   if (untouched(budget)) {
     return owned
-      ? <Empty scene="budget" title="No budget yet this week" hint="Pay the retainer and fund the work budget from Setup. It's held at cost in a smart contract, and whatever isn't spent comes back." action={<Link className="action px-4 py-2" to="/app/setup">Go to setup</Link>} />
+      ? <Empty scene="budget" title="No budget yet this week" hint="Pay the weekly fee and fund the work budget from Setup. It's held at cost in a smart contract, and whatever isn't spent comes back." action={<Link className="action px-4 py-2" to="/app/setup">Go to setup</Link>} />
       : <Empty scene="budget" title={`Nothing retained for week ${books.id.slice(-7)}`} hint="Preview the work for this repository before paying the weekly fee." action={<Link className="action px-4 py-2" to={setup}>Preview work</Link>} />;
   }
   return (
     <>
       <Refunds held={held} />
       {budget.funded === 0 ? (
-        <Empty scene="budget" title="No budget funded yet" hint="The retainer is paid. Fund the work budget so the Contractor can hire agents for build jobs; it's held at cost in a smart contract." action={owned ? <Link className="action px-4 py-2" to="/app/setup">Fund budget</Link> : undefined} />
+        <Empty scene="budget" title="No budget funded yet" hint="The weekly fee is paid. Fund the work budget so the Contractor can hire agents for build jobs; it's held at cost in a smart contract." action={owned ? <Link className="action px-4 py-2" to="/app/setup">Fund budget</Link> : undefined} />
       ) : (
-        <dl className="stagger grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Stat label="Funded, in smart contract" usdc={cents(budget.funded)} />
+        <dl className="stagger grid grid-cols-2 gap-3 *:first:col-span-2 md:grid-cols-5 md:*:first:col-span-1">
+          <Stat label="Available" usdc={cents(budget.uncommitted)} />
+          <Stat label="Funded" usdc={cents(budget.funded)} />
           <Stat label="Committed from budget" usdc={cents(budget.buildCommitted)} />
           <Stat label="Paid from budget" usdc={cents(budget.buildPaid)} />
           <Stat label="Refunded" usdc={cents(budget.refunded)} />
@@ -98,7 +100,7 @@ export function BudgetView({ books, owned = false, setup = "/app/setup" }: { rea
           <h2 id="activity" className="font-medium">Activity</h2>
           {config.booksAddress !== "" && <ChainCheck budgetKey={books.key} written={books.written} budget={budget} />}
         </div>
-        {log.length === 0 ? <Empty scene="activity" title="No events yet" hint="Paying the retainer is the first event recorded." /> : <EventList log={log} />}
+        {log.length === 0 ? <Empty scene="activity" title="No events yet" hint="Paying the weekly fee is the first event recorded." /> : <EventList log={log} />}
       </section>
       {owned && budget.status === "Active" && <Stop key={books.id} id={books.id} customer={budget.customer} held={held} />}
     </>
@@ -194,6 +196,7 @@ export function ShownJobRow({ job, title }: { readonly job: ShownJob; readonly t
         </div>
         <span className="text-sm text-muted-foreground">{job.kind} · Week {job.budget.slice(-7)} · Job {job.job}</span>
         {job.status === "Committed" && !job.pullRequest && job.due && <time className="text-sm" dateTime={job.due}>Merge by {dueDate(job.due)}</time>}
+        {job.status === "Expired" && <p className="text-sm">No fee was paid: the job expired before the customer’s merge and a passing check both counted.</p>}
         {job.status === "Committed" && !job.pullRequest && !job.due && <p className="text-sm">Check the hiring comment on GitHub for the merge deadline.</p>}
         <span className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
           {path !== undefined && title !== undefined && <Link className={link} to={path}>Job details</Link>}
@@ -241,12 +244,12 @@ export function RepoPage({ owner, repo }: { readonly owner?: string; readonly re
         {title !== undefined && <p className="text-sm text-muted-foreground">Repository budget · {id === undefined ? `this ${config.retainer.per}` : `week ${id.slice(-7)}`}</p>}
         {title === undefined ? (
           <>
-            <h1 className="text-title font-light tracking-display">Public budgets</h1>
+            <h1 className="text-title font-normal tracking-display">Public budgets</h1>
             <BrowseRepositories />
           </>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="break-all text-4xl font-light tracking-display sm:text-5xl">{title}</h1>
+            <h1 className="break-all text-4xl font-normal tracking-display sm:text-5xl">{title}</h1>
             {books.kind === "found" && <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${statusTone[books.budget.status] ?? "bg-muted"}`}>{books.budget.status === "Active" && <LiveDot tone="bg-foreground" />}{books.budget.status}</span>}
           </div>
         )}
@@ -302,10 +305,13 @@ export function JobsPage() {
     <Page wide>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-serif text-xl italic">For contributors</p>
-          {jobs?.kind === "found" && <button className="text-sm underline underline-offset-4" type="button" onClick={() => setPrevious(jobs.value)}>Refresh jobs</button>}
+          <p className="text-sm font-medium text-accent">For contributors</p>
+          <p className="flex flex-wrap gap-5 text-sm">
+            <a className="underline underline-offset-4" href="/link">Link payout wallet</a>
+            {jobs?.kind === "found" && <button className="underline underline-offset-4" type="button" onClick={() => setPrevious(jobs.value)}>Refresh jobs</button>}
+          </p>
         </div>
-        <h1 className="text-title font-light tracking-display">Open jobs</h1>
+        <h1 className="text-title font-normal tracking-display">Open jobs</h1>
         <p className="max-w-2xl text-lg text-muted-foreground">Claim an issue on GitHub. Open the pull request from the account hired for the job. You earn USDC when checks pass and the customer merges it by the deadline.</p>
       </div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -317,8 +323,9 @@ export function JobsPage() {
       {snapshot !== undefined && jobs?.kind !== "found" && <p role="status" className="text-sm text-muted-foreground">Last updated {new Date(snapshot.asOf).toLocaleString()}. Availability may have changed.</p>}
       {jobs?.kind === "failed" && <Failed error={jobs.error} retry={jobs.retry} action="Retry jobs" />}
       {snapshot !== undefined && shown.length === 0 && (
-        <Empty scene="jobs" title={listed.length === 0 ? jobs?.kind === "found" ? "No open jobs right now" : "No open jobs at last check" : "No jobs match"} hint={listed.length === 0 ? "Get ready for the next opening. Learn the claim command or link the wallet where you want to be paid." : "Clear the search or pick another kind."} action={listed.length === 0 ? <><a className="action px-4 py-2" href="/docs#claim-a-job">Learn how to claim</a><a className="ghost px-4 py-2" href="/link">Link payout wallet</a></> : <button type="button" className="action px-4 py-2" onClick={() => { search(""); choose("All"); }}>Clear filters</button>} />
+        <Empty scene="jobs" title={listed.length === 0 ? jobs?.kind === "found" ? "No open jobs right now" : "No open jobs at last check" : "No jobs match"} hint={listed.length === 0 ? "Get ready for the next opening. Learn the claim command and link the wallet where you want to be paid." : "Clear the search or pick another kind."} action={listed.length === 0 ? <a className="action px-4 py-2" href="/docs#claim-a-job">Learn how to claim</a> : <button type="button" className="action px-4 py-2" onClick={() => { search(""); choose("All"); }}>Clear filters</button>} />
       )}
+      {snapshot !== undefined && listed.length === 0 && <Proof title="Recently paid" hint="This is what a job looks like once it's merged." />}
       {shown.length > 0 && (
         <div className={`grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${detail === undefined ? "" : "lg:grid-cols-[minmax(0,1fr)_400px]"}`}>
           <WorkTable rows={shown} columns={[kindColumn, rewardColumn, updatedColumn]} picked={detail?.key} onPick={(work) => setPicked(work.key)} repository />
@@ -332,6 +339,13 @@ export function JobsPage() {
     </Page>
   );
 }
+
+const Hired = ({ issue, kind }: { readonly issue: Issue; readonly kind: JobKind }) => (
+  <>
+    <p>Open the pull request from the GitHub account that claimed this job. Put <code>Closes #{issue.number}</code> in the pull request description.{kind === "Write" && <> Add the issue as <code className="break-all">issues/&lt;short-name&gt;.md</code> with the title on the first line.</>}</p>
+    <p>Payment requires a passing check and a customer merge by the deadline.</p>
+  </>
+);
 
 function ClaimCard({ issue, kind, detail = false }: { readonly issue: Issue; readonly kind: JobKind; readonly detail?: boolean }) {
   const [tab, setTab] = useState<"GitHub" | "CLI">("GitHub");
@@ -361,8 +375,7 @@ function ClaimCard({ issue, kind, detail = false }: { readonly issue: Issue; rea
       )}
       <div className="flex flex-col gap-2 border-t border-border pt-3 text-sm">
         <p className="font-medium">After you’re hired</p>
-        <p>Open the pull request from the GitHub account that claimed this job. Put <code>Closes #{issue.number}</code> in the pull request description.{kind === "Write" && <> Add the issue as <code className="break-all">issues/&lt;short-name&gt;.md</code> with the title on the first line.</>}</p>
-        <p>Payment requires a passing check and a customer merge by the deadline.</p>
+        <Hired issue={issue} kind={kind} />
         {detail ? <p>Choose Refresh status above to check your claim.</p> : <a className="self-start underline underline-offset-4" href={`/jobs/${issue.owner}/${issue.repo}/${issue.number}`}>Check claim status</a>}
       </div>
     </section>
@@ -385,7 +398,7 @@ function Checks({ issue, lines }: { readonly issue: string; readonly lines: read
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span className="h-1 flex-1 overflow-clip rounded-full bg-muted"><span className="fill-bar block h-full rounded-full bg-lime" style={{ width: `${(ticked.size / lines.length) * 100}%` }} /></span>
+        <span className="h-1 flex-1 overflow-clip rounded-full bg-muted"><span className="fill-bar block h-full rounded-full bg-ok" style={{ width: `${(ticked.size / lines.length) * 100}%` }} /></span>
         {ticked.size} of {lines.length} · a self-check, kept in this tab
       </div>
       <ul className="stagger flex flex-col divide-y divide-border rounded-2xl border border-border bg-card">
@@ -440,7 +453,7 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
                 {status && <StatusDot status={status} />}
                 <a className="self-start font-mono text-sm text-muted-foreground underline underline-offset-4" href={issue.url} target="_blank" rel="noreferrer">{issue.owner}/{issue.repo}#{issue.number}</a>
               </div>
-              <h1 className="text-4xl font-light tracking-display text-balance sm:text-5xl">{plain(issue.title)}</h1>
+              <h1 className="text-4xl font-normal tracking-display text-balance sm:text-5xl">{plain(issue.title)}</h1>
               {goal !== undefined && <p className="text-lg text-muted-foreground">{plain(goal)}</p>}
             </div>
             <section className="order-last flex flex-col gap-3 lg:col-start-1 lg:row-start-2" aria-labelledby="checks">
@@ -457,12 +470,18 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
             {issue.jobs.length === 0 && standings?.length === 0
               ? <p className="text-sm">This issue has no paid job posted by the Contractor.</p>
               : showHistory && <JobHistory read={history} issue={issue.url} />}
+            {standings?.filter((row) => row.status === "Committed").map((row) => (
+              <section key={`${row.budget}/${row.job}`} className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5 text-sm" aria-label="Getting paid" data-story='spec/index.md, "Story: Check and merge"'>
+                <h2 className="font-medium">If you were hired</h2>
+                <Hired issue={issue} kind={row.kind} />
+              </section>
+            ))}
             {offers.map(({ budget, job, kind, offer }) => (
               <div key={`${budget}/${job}`} className="flex flex-col gap-4">
                 <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5" aria-label="Reward">
                   <p className="text-sm text-muted-foreground">Reward</p>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="flex items-baseline gap-2"><CountMoney usdc={cents(offer.fee)} className="text-6xl font-light tracking-display tabular-nums" /><span className="text-muted-foreground">USDC</span></p>
+                    <p className="flex items-baseline gap-2"><CountMoney usdc={cents(offer.fee)} className="text-6xl font-normal tracking-display tabular-nums" /><span className="text-muted-foreground">USDC</span></p>
                     <span className="pop hidden min-[375px]:block"><Coin className="size-14" /></span>
                   </div>
                   <p className="text-sm text-muted-foreground">{offer.kind} job · merge by <time dateTime={offer.due}>{dueDate(offer.due)}</time> · paid after a passing check and merge</p>
@@ -490,7 +509,7 @@ export function NotFound() {
     <Page>
       <div className="flex flex-col items-center gap-4 pt-6 text-center">
         <LostCrate />
-        <h1 className="text-title font-light tracking-display">This page isn't here.</h1>
+        <h1 className="text-title font-normal tracking-display">This page isn't here.</h1>
         <p className="max-w-md text-lg text-muted-foreground">The link may be old, or the job may have been closed. Try one of these.</p>
       </div>
       <ul className="stagger grid grid-cols-2 gap-3 lg:grid-cols-4">

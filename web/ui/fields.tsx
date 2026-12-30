@@ -9,7 +9,7 @@ export function Checkbox({ checked, onChange }: { readonly checked: boolean; rea
   return (
     <>
       <input type="checkbox" className="peer sr-only" checked={checked} onChange={onChange} />
-      <span aria-hidden="true" className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border transition-colors peer-focus-visible:outline-2 ${checked ? "border-foreground bg-lime" : "border-border"}`}>{checked && <Check className="size-3" />}</span>
+      <span aria-hidden="true" className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border transition-colors peer-focus-visible:outline-2 ${checked ? "border-foreground bg-ok" : "border-border"}`}>{checked && <Check className="size-3" />}</span>
     </>
   );
 }

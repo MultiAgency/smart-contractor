@@ -13,6 +13,7 @@ const repository = "https://github.com/MultiAgency/smart-contractor";
 
 export const config = {
   agency: "MultiAgency",
+  ownRepositories: ["agency-builder/toolkit", "MultiAgency/smart-contractor"],
   chain: {
     caip2,
     id: chainId,
