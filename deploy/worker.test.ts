@@ -2276,6 +2276,22 @@ const keptPrivateBoard = (base: string, em: string) =>
     expect(yield* page(kept, yield* signIn("acme-owner"))).toMatchObject({ status: 200, body: { jobs: [{ budget: keptId, job: 1, agent: "", paid: null }] } });
   });
 
+type PublishedJob = { budget: string; job: number; kind: string; column: string; issue: string; pullRequest: string | null; paid: string | null; due: string | null; expires: string | null; escrow: unknown };
+
+function expectPublishedJobs(jobs: PublishedJob[], repository: string, id: string, jobId: string) {
+  expect(jobs.map(({ budget, job, kind, column, issue, expires, escrow }) => [budget, job, kind, column, issue, expires === null ? null : new Date(expires).toISOString() === expires, escrow])).toEqual([
+    [id, 1, "Starter", "Paid", `https://github.com/${repository}/issues/1`, true, null],
+    [id, 2, "Write", "Expired", `https://github.com/${repository}/issues/2`, true, null],
+    [id, 3, "Build", "Paid", `https://github.com/${repository}/issues/3`, true, { chain: "eip155:31337", contract: COMMERCE, job: jobId }],
+    [id, 4, "Write", "Proposed", `https://github.com/${repository}/issues/4`, null, null],
+    [id, 5, "Write", "Paid", `https://github.com/${repository}/issues/5`, true, null],
+  ]);
+  for (const job of jobs) {
+    if (job.expires === null) expect(job.due).toBeNull();
+    else expect(Date.parse(job.expires) - Date.parse(job.due ?? "")).toBe(grace * 1_000);
+  }
+}
+
 // spec/work/index.md, "Story: Approve an issue"
 // spec/balance/account.md, "Story: Reach a repository's account over HTTP"
 test(
@@ -2366,7 +2382,7 @@ test(
     expect((yield* claim(recycled))).toMatchObject({ status: 409, body: { recorded: false } });
     const unlinked = yield* claim(delivery("eve-agent", "/claim build", 1));
     expect(unlinked).toMatchObject({ status: 409, body: { recorded: false } });
-    expect(unlinked.body?.reply).toBe(`@eve-agent: no account is linked to your login: sign "${statementText("eve-agent", "<your address>")}" with your account's key (personal_sign) and comment /claim build <your address> <signature>, or link one at ${new URL(base).origin}/link.`);
+    expect(unlinked.body?.reply).toBe(`@eve-agent: [Link your payout wallet](${new URL(base).origin}/link?job=${repository}/1), then post a new /claim build comment. This comment did not reserve the job. For the CLI, sign "${statementText("eve-agent", "<your address>")}" with your account's key (personal_sign) and comment /claim build <your address> <signature>.`);
     expect((yield* claim(delivery("eve-agent", "/claim build", 1))).body?.reply).toBeUndefined();
     expect((yield* call(`/api/budgets/${id}`)).body).toMatchObject({ budget: { hired: [] } });
 
@@ -2379,6 +2395,7 @@ test(
     expect(starter.body).toMatchObject({ hired: { job: 1, kind: "Starter", fee: 1, agent: AGENT, deadline: hiredOn.now + 7 } });
     expect(String(starter.body?.reply)).toContain("@em-agent is hired for starter job 1");
     expect(String(starter.body?.reply)).toContain('Open a pull request from this GitHub account whose description says "Closes #1"');
+    expect(String(starter.body?.reply)).toContain(`[Check job status](${new URL(base).origin}/jobs/${repository}/1)`);
     expect(starter.body?.associated).toBeUndefined();
     const second = yield* claim(delivery("cy-agent", "/claim build", 1));
     expect(second).toMatchObject({ status: 409, body: { error: "job 1 is already claimed", reply: "@cy-agent: job 1 is already claimed." } });
@@ -2429,6 +2446,9 @@ test(
     expect(builder).toMatchObject({ status: 200, body: { hired: { job: 3, kind: "Build", fee: 1, agent: AGENT }, replied: `https://github.com/${repository}/issues/3#issuecomment-1` } });
     expect(gitHubComments).toEqual([{ path: `/repos/${repository}/issues/3/comments`, body: String(builder.body?.reply), token: "Bearer ghs_installation" }]);
     expect(String(builder.body?.reply)).toContain("@em-agent is hired for build job 3");
+    expect(String(builder.body?.reply)).toContain(`[Check job status](${new URL(base).origin}/jobs/${repository}/3)`);
+    const hiredDue = (builder.body?.hired as { due: string }).due;
+    expect(String(builder.body?.reply)).toContain(`merged by ${hiredDue}`);
     expect(String(builder.body?.reply)).toContain(`The fee is paid to ${AGENT} once the customer merges it after a passing check.`);
     const taken = { ...delivery("cy-agent", "/claim build", 3), ...onRepository };
     gitHubFailing.add(`/repos/${repository}/issues/3/comments`);
@@ -2509,17 +2529,11 @@ test(
     yield* onBoard(finished);
     const listed = yield* page(repository);
     expect(listed).toMatchObject({ status: 200, body: { ok: true, repository, private: false, contractors: [{ id: 364949984, login: "general-contractor[bot]" }, { id: 110, login: CONTRACTOR_LOGIN }] } });
-    const jobs = listed.body?.jobs as { budget: string; job: number; kind: string; column: string; issue: string; pullRequest: string | null; paid: string | null; expires: string | null; escrow: unknown }[];
-    expect(jobs.map(({ budget, job, kind, column, issue, expires, escrow }) => [budget, job, kind, column, issue, expires === null ? null : new Date(expires).toISOString() === expires, escrow])).toEqual([
-      [id, 1, "Starter", "Paid", `https://github.com/${repository}/issues/1`, true, null],
-      [id, 2, "Write", "Expired", `https://github.com/${repository}/issues/2`, true, null],
-      [id, 3, "Build", "Paid", `https://github.com/${repository}/issues/3`, true, { chain: "eip155:31337", contract: COMMERCE, job: String(jobId) }],
-      [id, 4, "Write", "Proposed", `https://github.com/${repository}/issues/4`, null, null],
-      [id, 5, "Write", "Paid", `https://github.com/${repository}/issues/5`, true, null],
-    ]);
+    const jobs = listed.body?.jobs as PublishedJob[];
+    expectPublishedJobs(jobs, repository, id, String(jobId));
     expect(jobs.find(({ job }) => job === 1)).toMatchObject({ pullRequest: starterMerged.pull, paid: expect.any(String) });
     expect(jobs.find(({ job }) => job === 5)).toMatchObject({ pullRequest: writeMerged.pull, paid: expect.any(String) });
-    expect(jobs.find(({ job }) => job === 3)).toMatchObject({ pullRequest: merge.pullRequest, paid: expect.any(String) });
+    expect(jobs.find(({ job }) => job === 3)).toMatchObject({ pullRequest: merge.pullRequest, paid: expect.any(String), due: hiredDue });
     expect(jobs.find(({ job }) => job === 4)).toMatchObject({ pullRequest: null, paid: null });
     expect(gitHubBoards.projects.filter((project) => project.title === board.title)).toHaveLength(1);
     expect(board.options.map((option) => option.name)).toEqual(["Proposed", "Merged", "Paid", "Expired", "Blocked", "Hired"]);

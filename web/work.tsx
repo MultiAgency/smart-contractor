@@ -1,8 +1,9 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Icon } from "./alive.tsx";
 import { type Sent, describe } from "./books.ts";
 import { explorer } from "./config.ts";
 import { type Issue, bullets, keyedLines, oneIssue, plain, section, useRead, writtenUp } from "./github.ts";
+import { openDialog } from "./navigation.ts";
 import { Link } from "./router.tsx";
 import { Money } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
@@ -50,13 +51,13 @@ export function Search({ value, onChange, label }: { readonly value: string; rea
   );
 }
 
-export function CountChips<T extends string>({ options, value, onChange, count }: { readonly options: readonly T[]; readonly value: T; readonly onChange: (value: T) => void; readonly count: (option: T) => number }) {
+export function CountChips<T extends string>({ options, value, onChange, count }: { readonly options: readonly T[]; readonly value: T; readonly onChange: (value: T) => void; readonly count?: (option: T) => number | undefined }) {
   return (
     <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter">
       {options.map((option) => (
         <button key={option} type="button" aria-pressed={option === value} onClick={() => onChange(option)} className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors duration-150 ${option === value ? "border-foreground bg-foreground text-primary-foreground" : "border-border bg-card hover:bg-muted"}`}>
           {option}
-          <span className={`tabular-nums ${option === value ? "text-primary-foreground/60" : "text-muted-foreground"}`}>{count(option)}</span>
+          <span className={`tabular-nums ${option === value ? "text-primary-foreground/60" : "text-muted-foreground"}`}>{count?.(option) ?? "—"}</span>
         </button>
       ))}
     </div>
@@ -116,7 +117,7 @@ export function Lifecycle({ work, log }: { readonly work: Work; readonly log: re
     Written: { done: true, href: issue.url },
     Approved: { done: issue.labels.includes("agent-ready") || hired, href: issue.url },
     Claimed: { done: hired, href: txLink("commit") },
-    PR: { done: job?.passed === true || job?.merged === true },
+    PR: { done: job?.passed === true || job?.merged === true, href: work.standing?.pullRequest ?? undefined },
     CI: { done: job?.passed === true },
     Merged: { done: job?.merged === true },
     Paid: { done: job?.status === "Paid", href: txLink("release") ?? (job?.status === "Paid" && job.tx !== "" ? explorer.transaction(job.tx) : undefined) },
@@ -127,7 +128,7 @@ export function Lifecycle({ work, log }: { readonly work: Work; readonly log: re
         const step = done[name];
         const label = <span className={`text-micro ${step.done ? "font-medium text-foreground" : "text-muted-foreground"} ${step.done && step.href !== undefined ? "underline decoration-border underline-offset-2" : ""}`}>{name}</span>;
         return (
-          <li key={name} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
+          <li key={name} className="flex min-w-12 flex-1 flex-col items-center gap-1.5">
             <span className="flex w-full items-center">
               <span className={`h-px flex-1 ${index === 0 ? "opacity-0" : step.done ? "bg-foreground" : "bg-border"}`} />
               <span aria-hidden="true" className={`flex size-4 shrink-0 items-center justify-center rounded-full ${step.done ? "bg-lime text-foreground ring-1 ring-foreground/20" : "ring-1 ring-inset ring-border"}`}>{step.done && <Check className="size-2.5" />}</span>
@@ -168,13 +169,28 @@ export function Criteria({ issue }: { readonly issue: Issue }) {
 }
 
 export function Copy({ text, dark = true }: { readonly text: string; readonly dark?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const copy = () => void navigator.clipboard.writeText(text).then(() => setCopied(true), () => setFailed(true));
+  const [copied, setCopied] = useState<string>();
+  const [failed, setFailed] = useState<string>();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFailed(undefined);
+      setCopied(text);
+    } catch {
+      setCopied(undefined);
+      setFailed(text);
+    }
+  };
+  if (failed === text) return (
+    <label className="flex w-full min-w-0 flex-col gap-1 text-sm">
+      <span role="status">Select and copy the command</span>
+      <Input className="font-mono" readOnly value={text} onFocus={(event) => event.target.select()} onClick={(event) => event.currentTarget.select()} />
+    </label>
+  );
   if (!dark) {
     return (
-      <button type="button" className="ghost px-4 py-2" onClick={copy}>
-        {copied ? <><Check className="size-3.5 text-foreground" />Copied</> : failed ? "Select and copy" : <><Icon name="copy" className="size-3.5" />Copy claim command</>}
+      <button type="button" className="ghost px-4 py-2" onClick={() => void copy()}>
+        {copied === text ? <><Check className="size-3.5 text-foreground" />Copied</> : <><Icon name="copy" className="size-3.5" />Copy claim command</>}
       </button>
     );
   }
@@ -186,8 +202,8 @@ export function Copy({ text, dark = true }: { readonly text: string; readonly da
       </div>
       <div className="flex items-start gap-2 p-3">
         <code className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap"><span className="text-lime">$ </span>{text}<span aria-hidden="true" className="caret ml-0.5 text-ink-muted" /></code>
-        <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink-raised px-3 py-1 text-xs ring-1 ring-ink-line transition-colors hover:bg-ink-line" onClick={copy}>
-          {copied ? <><Check className="size-3 text-lime" />Copied</> : failed ? "Select and copy" : <><Icon name="copy" className="size-3" />Copy</>}
+        <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink-raised px-3 py-1 text-xs ring-1 ring-ink-line transition-colors hover:bg-ink-line" onClick={() => void copy()}>
+          {copied === text ? <><Check className="size-3 text-lime" />Copied</> : <><Icon name="copy" className="size-3" />Copy</>}
         </button>
       </div>
     </div>
@@ -198,56 +214,74 @@ export function WorkActions({ work }: { readonly work: Work }) {
   const { issue, status, kind, claimable } = work;
   const github = (label: string, primary: boolean) => <a className={`${primary ? "action" : "ghost"} px-4 py-2`} href={issue.url} target="_blank" rel="noreferrer">{label}<Icon name="external" className="size-3.5" /></a>;
   const page = <Link className="ghost px-4 py-2" to={`/jobs/${issue.owner}/${issue.repo}/${issue.number}`}>Public job page</Link>;
-  if (status === "Draft") return <>{github("Approve on GitHub", true)}{github("Drop on GitHub", false)}</>;
+  if (status === "Draft") return <><p className="w-full text-sm" data-story='spec/work/index.md, "Story: Approve an issue"' data-quint="claimable">Add the <code>agent-ready</code> label to approve, or close the issue to decline.</p>{github("Review on GitHub", true)}</>;
   if (status === "Open") return <>{github("Open on GitHub", true)}{kind !== undefined && claimable && <Copy text={claimCommand(issue, kind)} dark={false} />}{kind !== undefined && page}</>;
   return <>{github("Open on GitHub", true)}{kind !== undefined && page}</>;
 }
 
+const narrow = () => !matchMedia("(min-width: 64rem)").matches;
+function subscribeWidth(update: () => void) {
+  const width = matchMedia("(min-width: 64rem)");
+  width.addEventListener("change", update);
+  return () => width.removeEventListener("change", update);
+}
+
 export function Drawer({ work, onClose, children }: { readonly work: Work; readonly onClose: () => void; readonly children: ReactNode }) {
-  const closerRef = useRef<HTMLButtonElement>(null);
+  const compact = useSyncExternalStore(subscribeWidth, narrow);
+  const closeDrawer = useEffectEvent(onClose);
+  const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    closerRef.current?.focus({ preventScroll: true });
-    if (!window.matchMedia("(max-width: 1023px)").matches) return;
-    const before = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = before;
-    };
-  }, [work.key]);
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    if (compact) return;
+    const previous = document.activeElement;
+    closeRef.current?.focus({ preventScroll: true });
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") closeDrawer(); };
     window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [onClose]);
-  return (
-    <aside key={work.key} className="sheet-up fixed inset-0 z-50 flex flex-col overflow-y-auto bg-background lg:sticky lg:inset-auto lg:top-6 lg:z-auto lg:max-h-[calc(100dvh-3rem)] lg:rounded-2xl lg:border lg:border-border lg:bg-card" aria-label={`Issue #${work.issue.number}`}>
+    return () => {
+      window.removeEventListener("keydown", close);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [compact, work.key]);
+  const content = (
+    <>
       <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-inherit px-5 py-3 text-sm">
         <span className="flex items-center gap-3"><span className="font-mono text-muted-foreground">#{work.issue.number}</span><StatusDot status={work.status} /></span>
-        <button ref={closerRef} type="button" className="ghost px-2.5 py-1.5" onClick={onClose}><Icon name="close" className="size-4" /><span className="sr-only">Close</span></button>
+        <button ref={closeRef} type="button" className="ghost px-2.5 py-1.5" onClick={onClose}><Icon name="close" className="size-4" /><span className="sr-only">Close</span></button>
       </div>
       <div className="flex flex-col gap-6 p-5">{children}</div>
-    </aside>
+    </>
+  );
+  const label = `Issue #${work.issue.number}`;
+  return compact ? (
+    <dialog ref={openDialog} className="sheet-up fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto overscroll-contain bg-background p-0 text-foreground" aria-label={label} onClose={(event) => { if (!event.currentTarget.open) onClose(); }}>{content}</dialog>
+  ) : (
+    <aside className="sheet-up sticky top-6 max-h-[calc(100dvh-3rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-card" aria-label={label}>{content}</aside>
   );
 }
 
 export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly log: readonly Sent[] | undefined; readonly extra?: ReactNode }) {
-  const { issue, job, number, reward, kind, offer } = work;
+  const { issue, job, number, reward, kind, offer, standing } = work;
+  const agent = standing === undefined ? job?.agent : standing.agent;
   const events = number === undefined || log === undefined ? [] : log.map((sent, position) => ({ sent, position })).filter(({ sent }) => sent.event.job === number);
   return (
     <>
       <div className="flex flex-col gap-3">
         <h2 className="text-xl font-light tracking-display text-balance">{plain(issue.title)}</h2>
-        <p className="flex items-baseline gap-2">
+        <p className="flex flex-wrap items-baseline gap-2">
           <Reward usdc={reward} className="text-4xl font-light tracking-display" />
-          {reward !== undefined && <span className="text-sm text-muted-foreground">USDC · {offer?.kind ?? job?.kind ?? kind} job{offer && ` · due by ${dueDate(offer.due)}`}</span>}
+          {reward !== undefined && <span className="text-sm text-muted-foreground">USDC · {offer?.kind ?? job?.kind ?? kind} job{offer && ` · merge by ${dueDate(offer.due)}`}</span>}
           {reward === undefined && <span className="text-sm text-muted-foreground">{kind === undefined ? "No reward posted by the Contractor" : "No claim available"}</span>}
         </p>
-        {job !== undefined && job.agent !== "" && <p className="text-sm text-muted-foreground">Agent <a className="font-mono break-all text-foreground underline underline-offset-4" href={explorer.address(job.agent)} target="_blank" rel="noreferrer">{job.agent}</a></p>}
+        {agent && <p className="text-sm text-muted-foreground">Agent <a className="font-mono break-all text-foreground underline underline-offset-4" href={explorer.address(agent)} target="_blank" rel="noreferrer">{agent}</a></p>}
+        {standing && (
+          <p className="flex flex-wrap gap-3 text-sm">
+            <span>Week {standing.budget.slice(-7)} · Job {standing.job}</span>
+            {standing.pullRequest && <a className="underline" href={standing.pullRequest} target="_blank" rel="noreferrer">PR #{standing.pullRequest.split("/").at(-1)}</a>}
+            {standing.paid && <a className="underline" href={explorer.transaction(standing.paid)} target="_blank" rel="noreferrer">Payment receipt</a>}
+          </p>
+        )}
       </div>
       <Lifecycle work={work} log={log} />
-      <div className="flex flex-wrap gap-2">
-        <WorkActions work={work} />
-      </div>
+      {!extra && <div className="flex flex-wrap gap-2"><WorkActions work={work} /></div>}
       <section className="flex flex-col gap-3" aria-label="Acceptance checks">
         <h3 className="text-sm font-medium">Acceptance checks</h3>
         <Criteria issue={issue} />

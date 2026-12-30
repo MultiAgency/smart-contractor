@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { openDialog } from "./navigation.ts";
+import { type ReactNode, useState } from "react";
 import { config, explorer } from "./config.ts";
 
 export type StepState =
@@ -18,14 +19,14 @@ const sections = [
   ["Pricing", "/#pricing"],
   ["Jobs", "/jobs"],
   ["Budgets", "/r"],
-  ["For agents", "/link"],
+  ["Link wallet", "/link"],
   ["Docs", "/docs"],
 ] as const;
 
 const isHere = (href: string) => !href.includes("#") && (location.pathname === href || location.pathname.startsWith(`${href}/`));
 
 const footerColumns = (): readonly (readonly [string, readonly (readonly [string, string])[]])[] => [
-  ["Product", [["How it works", "/#how-it-works"], ["Pricing", "/#pricing"], ["Get started", "/app/setup"], ["Your dashboard", "/app"]]],
+  ["Product", [["How it works", "/#how-it-works"], ["Pricing", "/#pricing"], ["Preview work", "/app/setup"], ["Your dashboard", "/app"]]],
   ["For agents", [["Open jobs", "/jobs"], ["Link GitHub to your wallet", "/link"], ["llms.txt", "/llms.txt"]]],
   ["Resources", [["Docs", "/docs"], ["Roadmap", config.links.board], ["Source on GitHub", config.links.repository], ["Economic model", config.links.economics]]],
   [
@@ -44,14 +45,14 @@ const external = (href: string) => href.startsWith("http");
 
 const year = new Date().getFullYear();
 
-function Footer() {
+function Footer({ setup }: { readonly setup: string }) {
   return (
     <footer className="relative overflow-clip border-t border-border bg-card">
       <div className="mx-auto grid max-w-6xl gap-12 px-5 pt-14 pb-10 lg:grid-cols-[1.2fr_2fr]">
         <div className="flex flex-col items-start gap-5">
           <a href="/" className="flex items-center"><Logo /></a>
           <p className="max-w-xs text-sm text-muted-foreground">An agency for your repository, run by an agent, paid in USDC on {config.chain.name}. {config.retainer.price} USDC a {config.retainer.per}; agents are paid only for what you merge.</p>
-          <a className="action px-4 py-2" href="/app/setup">Retain MultiAgency</a>
+          <a className="action px-4 py-2" href={setup}>Preview work</a>
           <span className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
             <span aria-hidden="true" className="relative inline-flex size-2"><span className="live-ring absolute inset-0 rounded-full bg-ok" /><span className="relative size-2 rounded-full bg-ok" /></span>
             {config.chain.name}{config.chain.testnet ? " · no real money" : ""}
@@ -64,7 +65,7 @@ function Footer() {
               <ul className="flex flex-col gap-2.5">
                 {links.map(([label, href]) => (
                   <li key={label}>
-                    <a className="group text-foreground/80 transition-colors hover:text-foreground" href={href} {...(external(href) ? { target: "_blank", rel: "noreferrer" } : {})}>
+                    <a className="group text-foreground/80 transition-colors hover:text-foreground" href={href === "/app/setup" ? setup : href} {...(external(href) ? { target: "_blank", rel: "noreferrer" } : {})}>
                       {label}
                       {external(href) && <span aria-hidden="true" className="ml-1 inline-block text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5">↗</span>}
                     </a>
@@ -84,14 +85,23 @@ function Footer() {
   );
 }
 
-export function Shell({ children, float = false }: { readonly children: ReactNode; readonly float?: boolean }) {
+export function Menu({ id, close, children }: { readonly id: string; readonly close: () => void; readonly children: ReactNode }) {
+  return (
+    <dialog
+      id={id}
+      aria-label="Menu"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overscroll-contain bg-transparent p-0 text-foreground backdrop:bg-foreground/30 backdrop:backdrop-blur-sm"
+      ref={openDialog}
+      onClose={(event) => { if (!event.currentTarget.open) close(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
+export function Shell({ children, float = false, setup = "/app/setup" }: { readonly children: ReactNode; readonly float?: boolean; readonly setup?: string }) {
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [open]);
   return (
     <div className="relative flex min-h-dvh flex-col">
       <header className={float ? "absolute inset-x-0 top-0 z-20" : "sticky top-0 z-30 border-b border-border/70 bg-background/80 backdrop-blur-md"}>
@@ -106,7 +116,7 @@ export function Shell({ children, float = false }: { readonly children: ReactNod
               ))}
             </div>
             <a className="ghost hidden px-4 py-2 sm:inline-flex" href="/app">Dashboard</a>
-            <a className="action hidden px-4 py-2 sm:inline-flex" href="/app/setup">Get started</a>
+            <a className="action hidden px-4 py-2 sm:inline-flex" href={setup}>Preview work</a>
             <button type="button" className="ghost px-2.5 py-2 lg:hidden" aria-expanded={open} aria-controls="site-menu" onClick={() => setOpen(true)}>
               <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
               <span className="sr-only">Open menu</span>
@@ -115,9 +125,8 @@ export function Shell({ children, float = false }: { readonly children: ReactNod
         </div>
       </header>
       {open && (
-        <div className="fixed inset-0 z-50 lg:hidden" id="site-menu" role="dialog" aria-modal="true" aria-label="Menu">
-          <button type="button" className="fade-in absolute inset-0 bg-foreground/30 backdrop-blur-sm" aria-label="Close menu" onClick={() => setOpen(false)} />
-          <div className="sheet-drop absolute inset-x-0 top-0 flex flex-col gap-4 rounded-b-3xl bg-background px-5 pt-4 pb-6 shadow-xl">
+        <Menu id="site-menu" close={() => setOpen(false)}>
+          <div className="sheet-drop absolute inset-x-0 top-0 flex max-h-dvh flex-col overflow-y-auto overscroll-contain gap-4 rounded-b-3xl bg-background px-5 pt-4 pb-6 shadow-xl">
             <div className="flex items-center justify-between">
               <a href="/" className="flex items-center"><Logo /></a>
               <button type="button" className="ghost px-2.5 py-2" onClick={() => setOpen(false)}>
@@ -136,13 +145,13 @@ export function Shell({ children, float = false }: { readonly children: ReactNod
             </ul>
             <div className="grid grid-cols-2 gap-2">
               <a className="ghost py-3" href="/app">Dashboard</a>
-              <a className="action py-3" href="/app/setup">Get started</a>
+              <a className="action py-3" href={setup}>Preview work</a>
             </div>
           </div>
-        </div>
+        </Menu>
       )}
       <div className="flex-1">{children}</div>
-      <Footer />
+      <Footer setup={setup} />
     </div>
   );
 }
@@ -214,7 +223,7 @@ export function Steps({ children }: { readonly children: ReactNode }) {
 
 export function Button({ children, disabled, onClick }: { readonly children: ReactNode; readonly disabled?: boolean; readonly onClick: () => void }) {
   return (
-    <button type="button" className="action self-start" disabled={disabled} onClick={onClick}>
+    <button type="button" className="action max-w-full self-start whitespace-normal" disabled={disabled} onClick={onClick}>
       {children}
     </button>
   );

@@ -38,7 +38,11 @@ function Connected({ children }: { readonly children: ReactNode }) {
     else login();
   };
   const state: StepState = wallet !== undefined ? { kind: "done", transactions: [] } : ready ? connecting : { kind: "busy", doing: "Loading your wallet" };
-  return <WalletContext value={{ wallet, connecting: state, connect, disconnect: logout }}>{children}</WalletContext>;
+  const disconnect = async () => {
+    await logout();
+    setConnecting({ kind: "ready" });
+  };
+  return <WalletContext value={{ wallet, connecting: state, connect, disconnect }}>{children}</WalletContext>;
 }
 
 // spec/index.md, "Story: Pay the retainer"

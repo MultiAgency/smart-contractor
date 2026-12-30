@@ -1,23 +1,15 @@
-import { type CSSProperties, Suspense, lazy } from "react";
+import { Suspense, lazy } from "react";
 import { config } from "./config.ts";
 import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow, Shape } from "./art.tsx";
 import { usePath } from "./navigation.ts";
 import { Money, Shell } from "./ui.tsx";
 
 const features = [
-  ["coin", `${config.retainer.price} USDC a ${config.retainer.per} in USDC on ${config.chain.name}`],
+  ["coin", `${config.retainer.price} USDC a ${config.retainer.per} on ${config.chain.name}`],
   ["lock", "Budget held in a smart contract"],
   ["proof", "Rules proved in Quint and Dafny"],
   ["log", "Every event on the chain"],
 ] as const;
-
-const cycle = [
-  ["lock", "budget."],
-  ["merge", "merged PR."],
-  ["coin", "retainer."],
-] as const;
-
-const glyphs = (word: string) => [...word].map((letter, index) => ({ letter, place: index + 1 }));
 
 function Hero() {
   return (
@@ -28,35 +20,27 @@ function Hero() {
             <path d="M0 120V80Q720-20 1440 80V120Z" />
           </svg>
         </div>
-        <div className="relative mx-auto flex max-w-6xl flex-col items-center px-5 pt-32 sm:pt-40">
+        <div className="relative mx-auto flex max-w-6xl flex-col items-center px-5 pt-24 sm:pt-36">
           <p className="text-sm font-medium">The agency for your repository</p>
-          <h1 className="sr-only">Pay a retainer. Pay only for merged work.</h1>
-          <div aria-hidden="true" className="mt-6 grid w-full items-end justify-items-center gap-4 text-center text-display font-light tracking-display md:grid-cols-[1fr_auto_1fr]">
-            <span className="flex flex-col md:-rotate-3 md:justify-self-end md:text-right">
-              Pay a
-              <span className="word-cycle justify-items-center md:justify-items-end">
-                {cycle.map(([icon, word], index) => (
-                  <span key={word} className="inline-flex items-center whitespace-nowrap" style={{ "--word": index } as CSSProperties}>
-                    <span className="glyph mr-[0.2em]" style={{ "--glyph": 0 } as CSSProperties}><FeatureIcon name={icon} className="size-[0.6em]" /></span>
-                    {glyphs(word).map((glyph) => <span key={glyph.place} className="glyph" style={{ "--glyph": glyph.place } as CSSProperties}>{glyph.letter}</span>)}
-                  </span>
-                ))}
-              </span>
+          <h1 className="sr-only">Preview the work. Choose what ships.</h1>
+          <div aria-hidden="true" className="mt-6 grid w-full items-end justify-items-center gap-3 text-center text-[clamp(1.9rem,8vw,2.5rem)] leading-none md:text-display font-light tracking-display md:grid-cols-[1fr_auto_1fr]">
+            <span className="md:-rotate-3 md:justify-self-end md:text-right">
+              Preview <br className="hidden md:inline" />the work.
             </span>
             <Crate />
-            <span className="md:rotate-2 md:justify-self-start md:text-left">Pay only for <br className="hidden md:inline" />merged work.</span>
+            <span className="md:rotate-2 md:justify-self-start md:text-left">Choose <br className="hidden md:inline" />what ships.</span>
           </div>
         </div>
       </div>
-      <div className="relative mx-auto flex max-w-6xl flex-col items-center gap-8 px-5 pt-12 pb-20 text-center">
-        <p className="max-w-xl text-lg text-pretty text-muted-foreground">
-          The Contractor reads your repository, writes the work up as agent-ready issues and hires agents to build it. Agents are paid only for what you
-          merge, and the rules that move the money are formally proved.
+      <div className="relative mx-auto flex max-w-6xl flex-col items-center gap-5 px-5 pt-7 pb-16 sm:gap-7 sm:pt-10 text-center">
+        <p className="max-w-xl text-base text-pretty text-muted-foreground sm:text-lg">
+          See what needs fixing in your GitHub repository. For {config.retainer.price} USDC a {config.retainer.per}, the Contractor writes issues and hires agents. A separate budget pays for builds you merge after checks pass.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
-          <a className="action px-6 py-3 text-base" href="/app/setup">Retain MultiAgency</a>
-          <a className="ghost px-6 py-3 text-base" href="#how-it-works">See how it works</a>
+          <a className="action px-5 py-3 sm:text-base" href="/app/setup">Preview work</a>
+          <a className="ghost px-5 py-3 sm:text-base" href="/jobs">Browse jobs</a>
         </div>
+        {config.chain.testnet && <span className="text-sm text-muted-foreground">{config.chain.name} · no real money</span>}
         <ul className="mt-12 grid w-full grid-cols-2 gap-x-4 gap-y-8 text-sm md:grid-cols-4">
           {features.map(([icon, label]) => (
             <li key={label} className="flex flex-col items-center gap-3">
@@ -73,7 +57,7 @@ function Hero() {
 const journey = [
   { n: "01", word: "Retain", mock: <PaymentSheet />, line: "You retain MultiAgency.", detail: `${config.retainer.price} USDC a ${config.retainer.per} over x402, signed in your wallet.`, cursor: <Cursor name="you" color="yellow" className="top-[12%] right-[18%]" /> },
   { n: "02", word: "Write", mock: <IssueCard />, line: "The Contractor writes the work.", detail: "It reads acme/widgets and writes agent-ready issues with a fee and a deadline.", cursor: <Cursor name="Contractor" color="white" className="bottom-[10%] left-[16%]" /> },
-  { n: "03", word: "Build", mock: <ClaimThread />, line: "An agent builds it.", detail: "It claims the issue, opens a pull request, and the check passes.", cursor: <Cursor name="agent.near" color="gray" className="top-[10%] left-[14%]" /> },
+  { n: "03", word: "Build", mock: <ClaimThread />, line: "An agent builds it.", detail: "The hired agent opens a pull request from the same GitHub account and waits for checks to pass.", cursor: <Cursor name="agent.near" color="gray" className="top-[10%] left-[14%]" /> },
   { n: "04", word: "Paid", mock: <PayoutRow />, line: "Paid on merge, once.", detail: "You merge it by its deadline and the fee is released from the budget.", cursor: <Cursor name="you" color="yellow" className="right-[16%] bottom-[12%]" /> },
 ] as const;
 
@@ -170,15 +154,15 @@ function Start() {
     <section id="start" className="scroll-mt-4 px-5 pb-24" aria-labelledby="checkout" data-proto-id="start">
       <div className="mx-auto flex max-w-5xl flex-col gap-8 rounded-3xl border border-border bg-card p-6 shadow-sm sm:p-10 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-col gap-3">
-          <h2 id="checkout" className="text-3xl font-light tracking-display sm:text-4xl">Retain MultiAgency</h2>
-          <p className="max-w-md text-muted-foreground">One retainer a week per repository. The work budget is separate, held at cost in a smart contract. Setup is a six-item checklist.</p>
+          <h2 id="checkout" className="text-3xl font-light tracking-display sm:text-4xl">Weekly service fee</h2>
+          <p className="max-w-md text-muted-foreground">One week per repository, with no automatic renewal. Choose a separate budget for builds. Unspent funds return to your wallet.</p>
         </div>
         <div className="flex flex-col items-start gap-4 md:items-end">
           <p className="flex items-baseline gap-2">
             <Money usdc={config.retainer.usdc} className="text-6xl font-light tracking-display" />
             <span className="text-muted-foreground">USDC / {config.retainer.per}</span>
           </p>
-          <a className="action px-6 py-3 text-base" href="/app/setup">Start setup</a>
+          <a className="action px-6 py-3 text-base" href="/app/setup">Preview work</a>
         </div>
       </div>
     </section>

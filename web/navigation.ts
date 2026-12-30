@@ -42,3 +42,28 @@ const decoded = (part: string) => {
     return undefined;
   }
 };
+
+export function openDialog(dialog: HTMLDialogElement | null) {
+  if (dialog === null) return;
+  const desktop = matchMedia(dialog.id === "app-menu" ? "(min-width: 48rem)" : "(min-width: 64rem)");
+  const resize = () => { if (desktop.matches) dialog.close(); };
+  const wrap = (event: KeyboardEvent) => {
+    if (event.key !== "Tab" || event.defaultPrevented) return;
+    const controls = Array.from(dialog.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, summary, [tabindex]"))
+      .filter((control) => control.tabIndex >= 0 && !control.matches(":disabled") && control.getClientRects().length > 0);
+    const edge = event.shiftKey ? controls[0] : controls.at(-1);
+    if (edge === document.activeElement) {
+      event.preventDefault();
+      (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+    }
+  };
+  dialog.addEventListener("keydown", wrap);
+  desktop.addEventListener("change", resize);
+  dialog.showModal();
+  dialog.querySelector("button")?.focus();
+  return () => {
+    dialog.removeEventListener("keydown", wrap);
+    desktop.removeEventListener("change", resize);
+    dialog.close();
+  };
+}

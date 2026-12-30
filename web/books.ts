@@ -1,5 +1,6 @@
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
+import type { JobKind } from "../gen/index.ts";
 import { type Sent as Entry, replay } from "../src/ledger.ts";
 import { type Log, TRANSACTION_HASH, rpc } from "../src/chain/rpc.ts";
 import { present } from "../src/present.ts";
@@ -103,12 +104,13 @@ async function readPage(id: string): Promise<Page | Hidden> {
   });
   if (answer.status === 404) return { kind: "hidden", signIn: undefined };
   if (answer.status === 401) {
-    const { signIn } = (await answer.json()) as { readonly signIn?: unknown };
+    const { signIn } = (await answer.json().catch(() => ({}))) as { readonly signIn?: unknown };
     if (typeof signIn === "string" && signIn.startsWith("/api/github/login")) return { kind: "hidden", signIn };
   }
   if (!answer.ok) throw new Error(answer.status === 400 ? "That isn't a budget id" : `The Contractor answered ${answer.status}`);
-  const body = (await answer.json()) as Page;
-  return { key: body.key, budget: body.budget, log: body.log.filter((sent) => sent.event.type !== "tick"), board: typeof body.board === "string" && body.board.startsWith("https://github.com/") ? body.board : null, written: writtenIn(body), delayed: body.delayed === true };
+  const body = (await answer.json().catch(() => undefined)) as Page | undefined;
+  if (!body?.budget || !Array.isArray(body.log)) throw new Error("Couldn’t load the budget. Try again.");
+  return { key: body.key, budget: body.budget, log: body.log.filter((sent: Sent) => sent.event.type !== "tick"), board: typeof body.board === "string" && body.board.startsWith("https://github.com/") ? body.board : null, written: writtenIn(body), delayed: body.delayed === true };
 }
 
 type Found = Extract<Books, { kind: "found" }>;
@@ -133,9 +135,9 @@ export const prefetchBooks = (repository: Repository | undefined) => {
   if (key !== undefined) lookUp(key, { repository }).catch(() => undefined);
 };
 
-export function useBooks(source: { readonly repository?: Repository; readonly id?: string }): Books {
+export function useBooks(source: { readonly repository?: Repository; readonly id?: string }, revision = ""): Books {
   const key = keyOf(source);
-  const read = useRead(key === undefined ? undefined : () => lookUp(key, source), `budget:${key ?? ""}`);
+  const read = useRead(key === undefined ? undefined : () => lookUp(key, source), `budget:${key ?? ""}:${revision}`);
   return read?.kind === "found" ? read.value : read ?? { kind: "none" };
 }
 
@@ -153,7 +155,7 @@ export function budgetPage(id: string | null, now: Date): string {
 export interface ShownJob {
   readonly budget: string;
   readonly job: number;
-  readonly kind: string;
+  readonly kind: JobKind;
   readonly column: string;
   readonly status: string;
   readonly fee: number;
@@ -161,6 +163,7 @@ export interface ShownJob {
   readonly issue: string;
   readonly pullRequest: string | null;
   readonly paid: string | null;
+  readonly due?: string | null;
 }
 
 export type JobsByBudget = Readonly<Record<string, Readonly<Record<string, Job>>>>;
@@ -181,15 +184,14 @@ export async function repositoryJobs(repository: Repository): Promise<Repository
     throw new Error("Couldn't reach the Contractor");
   });
   if (answer.status === 404) return { kind: "hidden" };
-  const body = (await answer.json()) as { readonly jobs?: readonly ShownJob[]; readonly signIn?: string };
-  if (answer.status === 401 && typeof body.signIn === "string" && body.signIn.startsWith("/api/github/login")) return { kind: "sign in", signIn: body.signIn };
-  if (!answer.ok || body.jobs === undefined) throw new Error(`The Contractor answered ${answer.status}`);
+  const body = (await answer.json().catch(() => undefined)) as { readonly jobs?: readonly ShownJob[]; readonly signIn?: string } | undefined;
+  if (answer.status === 401 && typeof body?.signIn === "string" && body.signIn.startsWith("/api/github/login")) return { kind: "sign in", signIn: body.signIn };
+  if (!answer.ok || !Array.isArray(body?.jobs)) throw new Error("Couldn’t load job history. Try again.");
   return { kind: "shown", jobs: body.jobs };
 }
 
-export function useJobs(repository: Repository | undefined): JobsByBudget {
-  const read = useRead(repository === undefined ? undefined : () => repositoryJobs(repository), `jobs:${repository?.owner}/${repository?.name}`);
-  return read?.kind === "found" && read.value.kind === "shown" ? jobsByBudget(read.value.jobs) : {};
+export function useJobs(repository: Repository | undefined, revision = 0) {
+  return useRead(repository === undefined ? undefined : () => repositoryJobs(repository), `jobs:${repository?.owner}/${repository?.name}:${revision}`);
 }
 
 export const useHeld = (id: string | undefined): Read<Held> | undefined => useRead(id === undefined ? undefined : () => heldFor(id), `refunds:${id ?? ""}`);

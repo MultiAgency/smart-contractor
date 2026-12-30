@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PostedIssue } from "../src/github/issues.ts";
 import { type ShownJob, jobsByBudget } from "../web/books.ts";
-import { claimCommand, isDraft, openWork, workOf } from "../web/work-items.ts";
+import { claimCommand, issueWork, jobPath, isDraft, openWork, workOf } from "../web/work-items.ts";
 
 const due = "2026-12-31T00:00:00.000Z";
 const issue: PostedIssue = {
@@ -24,6 +24,22 @@ const issue: PostedIssue = {
 };
 
 describe('Open job details (spec/index.md, "Story: Claim a job")', () => {
+  it("returns to the original job after linking and keeps the destination inside the board", () => {
+    expect([jobPath(issue.url), jobPath("acme/docs/5")]).toEqual(["/jobs/acme/docs/5", "/jobs/acme/docs/5"]);
+    for (const suffix of ["#issuecomment-123", "?source=notification#issuecomment-42", "#issue-120", "/"]) {
+      expect(jobPath(issue.url + suffix)).toBe("/jobs/acme/docs/5");
+    }
+    for (const invalid of ["https://github.com/acme/docs/issues/5#other", "https://example.org/acme/docs/issues/5", "//example.org/5", "acme/docs/0", "acme/docs/2?next=/app", "acme/../5", "acme/docs/pull/5"]) {
+      expect(jobPath(invalid)).toBeUndefined();
+    }
+  });
+
+  it("keeps small rewards in cents until the board displays USDC", () => {
+    const roles = [{ kind: "Build", fee: 1 }, { kind: "Write", fee: 1 }] as const;
+    const jobs = roles.map(({ kind, fee }, index) => ({ kind, budget: "acme.docs-2027-01", job: index + 1, claimable: true, offer: { kind, fee, due } }));
+    expect(openWork({ ...issue, jobs }).map(({ reward }) => reward?.toFixed(2))).toEqual(["0.01", "0.01"]);
+  });
+
   it("shows each available offer once and uses the posted kind for the claim", () => {
     const rows = openWork(issue);
     expect(new Set(rows.map((work) => work.key)).size).toBe(2);
@@ -50,6 +66,23 @@ describe('Budget activity (spec/index.md, "Story: See where each job stands")', 
     expect(workOf(closed, jobsByBudget([paid]))).toMatchObject({ status: "Paid", reward: 2, budget: paid.budget, job: { agent: "alice", merged: true, passed: true, tx: "0xpaid" } });
     const again: PostedIssue = { ...closed, jobs: [...closed.jobs, { budget: "acme.docs-2026-52", job: 4, kind: "Build", claimable: false }] };
     expect(workOf(again, jobsByBudget([paid]))).toMatchObject({ status: "Closed", budget: "acme.docs-2026-52" });
+  });
+
+  it("keeps receipts and merge links with the matching issue when a job number is reused", () => {
+    const paid: ShownJob = {
+      budget: "acme.docs-2026-51", job: 1, kind: "Build", column: "Paid", status: "Paid", fee: 1, agent: "alice",
+      issue: issue.url.toUpperCase(), pullRequest: "https://github.com/acme/docs/pull/6", paid: "receipt",
+    };
+    const current = { ...paid, budget: "acme.docs-2026-52", column: "Hired", status: "Committed", agent: "bob", pullRequest: null, paid: null };
+    const other = { ...paid, issue: "https://github.com/acme/other/issues/5", budget: "acme.docs-2026-50" };
+    const history = [current, paid, other];
+    const rows = issueWork([issue], jobsByBudget(history), history);
+    expect(rows.find((row) => row.budget === paid.budget)).toMatchObject({ status: "Paid", reward: 0.01, claimable: false, standing: paid });
+    expect(rows.find((row) => row.budget === current.budget && row.number === 1)).toMatchObject({ status: "In review", claimable: false, standing: current });
+    expect(rows.some((row) => row.budget === other.budget)).toBe(false);
+    expect(rows.filter((row) => row.claimable)).toHaveLength(1);
+    const hidden = { ...paid, agent: null, paid: null };
+    expect(issueWork([{ ...issue, state: "closed", labels: [], jobs: [] }], jobsByBudget([hidden]), [hidden])).toMatchObject([{ status: "Paid", standing: hidden }]);
   });
 
   it("counts only an open issue still waiting for approval as a draft", () => {
