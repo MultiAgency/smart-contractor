@@ -36,7 +36,7 @@ const columns = [
   ["Proposed", "text-muted-foreground"],
   ["Hired", "text-foreground"],
   ["Merged", "text-foreground"],
-  ["Paid", "text-ok"],
+  ["Paid", "text-foreground"],
   ["Expired", "text-destructive"],
 ] as const;
 
@@ -390,7 +390,7 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
                   <p className="text-sm text-muted-foreground">Reward</p>
                   <div className="flex items-center justify-between gap-4">
                     <p className="flex items-baseline gap-2"><CountMoney usdc={cents(offer.fee)} className="text-6xl font-light tracking-display tabular-nums" /><span className="text-muted-foreground">USDC</span></p>
-                    <span className="float-a"><Coin className="size-14" spin /></span>
+                    <span className="pop"><Coin className="size-14" /></span>
                   </div>
                   <p className="text-sm text-muted-foreground">{offer.kind} job · due by <time dateTime={offer.due}>{dueDate(offer.due)}</time> · paid after merge and a passing check</p>
                   <div className="mt-3 border-t border-border pt-4"><Timeline /></div>

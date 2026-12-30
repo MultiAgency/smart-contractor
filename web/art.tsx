@@ -5,26 +5,26 @@ import { Money } from "./ui.tsx";
 export function Crate() {
   return (
     <div aria-hidden="true" className="relative h-56 w-64 shrink-0 text-base leading-normal font-normal tracking-normal sm:h-72 sm:w-80">
-      <div className="float-a absolute inset-0">
+      <div className="absolute inset-0">
         <div className="absolute top-4 left-2 w-40 -rotate-8 rounded-lg border border-border bg-card p-3 text-left shadow-md">
           <p className="font-mono text-micro text-muted-foreground">acme/widgets #41</p>
           <p className="mt-1 text-xs leading-snug font-medium">Retry failed webhook deliveries</p>
-          <span className="mt-2 inline-block rounded-full bg-lime px-2 py-0.5 font-mono text-micro">agent-ready</span>
+          <span className="mt-2 inline-block rounded-full bg-muted px-2 py-0.5 font-mono text-micro">agent-ready</span>
         </div>
         <div className="absolute top-0 right-2 w-32 rotate-6 rounded-md border border-border bg-card p-3 text-left font-mono text-micro leading-relaxed shadow-md">
           <p className="text-muted-foreground">{config.chain.name}</p>
-          <p className="text-ok">SUCCESS</p>
+          <p>SUCCESS</p>
           <p>TRANSFER</p>
           <p className="mt-1 border-t border-dashed border-border pt-1"><Money usdc={config.retainer.usdc} /> USDC</p>
         </div>
       </div>
-      <div className="float-b absolute inset-0">
+      <div className="absolute inset-0">
         <span className="absolute top-28 right-10 rotate-3 rounded-full bg-merged px-3 py-1 text-xs font-medium text-primary-foreground shadow-md">⑂ Merged</span>
         <span className="absolute top-28 left-28 flex size-14 -rotate-12 items-center justify-center rounded-full border-4 border-card bg-usdc text-xl font-semibold text-primary-foreground shadow-lg">$</span>
       </div>
-      <div className="absolute inset-x-0 bottom-0 h-28 rounded-t-md rounded-b-2xl bg-orange shadow-xl sm:h-32">
-        <div className="h-4 rounded-t-md bg-orange-deep" />
-        <div className="mx-auto mt-6 h-3 w-20 rounded-full bg-orange-deep" />
+      <div className="absolute inset-x-0 bottom-0 h-28 rounded-t-md rounded-b-2xl bg-yellow shadow-xl sm:h-32">
+        <div className="h-4 rounded-t-md bg-foreground" />
+        <div className="mx-auto mt-6 h-3 w-20 rounded-full bg-foreground" />
       </div>
     </div>
   );
@@ -47,14 +47,14 @@ export function FeatureIcon({ name, className = "size-6" }: { readonly name: key
 }
 
 const cursorColor = {
-  lime: { fill: "fill-lime", tag: "border-lime/60 text-lime" },
-  pink: { fill: "fill-pink", tag: "border-pink/60 text-pink" },
-  blue: { fill: "fill-blue", tag: "border-blue/60 text-blue" },
+  yellow: { fill: "fill-yellow", tag: "border-yellow text-yellow" },
+  white: { fill: "fill-card", tag: "border-card text-card" },
+  gray: { fill: "fill-faint", tag: "border-faint text-faint" },
 } as const;
 
-export function Cursor({ name, color, className, seconds }: { readonly name: string; readonly color: keyof typeof cursorColor; readonly className: string; readonly seconds: number }) {
+export function Cursor({ name, color, className }: { readonly name: string; readonly color: keyof typeof cursorColor; readonly className: string }) {
   return (
-    <span aria-hidden="true" className={`wander pointer-events-none absolute z-10 flex items-start gap-0.5 ${className}`} style={{ animationDuration: `${seconds}s` }}>
+    <span aria-hidden="true" className={`pointer-events-none absolute z-10 flex items-start gap-0.5 ${className}`}>
       <svg viewBox="0 0 16 16" className={`size-4 ${cursorColor[color].fill}`}><path d="M2 1l12 6-5.5 1.5L6 14z" /></svg>
       <span className={`mt-3 rounded-md border bg-ink px-1.5 py-0.5 font-mono text-tiny ${cursorColor[color].tag}`}>{name}</span>
     </span>
@@ -81,7 +81,7 @@ export function PaymentSheet() {
         <dt className="text-muted-foreground">budget</dt><dd className="truncate">acme.widgets-2026-49</dd>
         <dt className="text-muted-foreground">over</dt><dd>x402 · {config.chain.name}</dd>
       </dl>
-      <p className="loop-pay mt-4 grid rounded-full bg-foreground py-2 text-center text-xs font-medium text-background">
+      <p className="loop-pay mt-4 grid rounded-full bg-lime py-2 text-center text-xs font-medium text-foreground">
         <span className="loop-first col-start-1 row-start-1">Approve in your wallet</span>
         <span className="loop-second col-start-1 row-start-1">Paid ✓</span>
       </p>
@@ -97,13 +97,13 @@ export function IssueCard() {
       <p className="font-mono text-tiny text-muted-foreground">acme/widgets · issue #41</p>
       <p className="mt-2 pr-12 text-lg leading-snug font-medium">Retry failed webhook deliveries</p>
       <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-micro">
-        <span className="rounded-full bg-lime px-2 py-0.5">agent-ready</span>
+        <span className="rounded-full bg-foreground px-2 py-0.5 text-background">agent-ready</span>
         <span className="rounded-full bg-muted px-2 py-0.5">build</span>
       </div>
       <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
-        {checklist.map((line, i) => <li key={line} className="loop-in" style={after(i * 0.6)}>☐ {line}</li>)}
+        {checklist.map((line, i) => <li key={line} className="loop-in" style={after(i * 0.08)}>☐ {line}</li>)}
       </ul>
-      <p className="loop-in mt-3 border-t border-border pt-2 font-mono text-tiny" style={after(1.8)}>fee <Money usdc={12} /> USDC · due Fri</p>
+      <p className="loop-in mt-3 border-t border-border pt-2 font-mono text-tiny" style={after(0.24)}>fee <Money usdc={12} /> USDC · due Fri</p>
     </Mock>
   );
 }
@@ -114,10 +114,10 @@ export function ClaimThread() {
       <p className="font-mono text-tiny text-muted-foreground">#41 · agent.near commented</p>
       <p className="mt-2 rounded-md bg-muted px-2 py-1 font-mono text-xs">/claim build</p>
       <p className="mt-3 flex items-center gap-1.5 text-xs">
-        {[0, 1, 2].map((i) => <span key={i} className="loop-ci size-2 rounded-full bg-ok" style={after(i * 0.4)} />)}
+        {[0, 1, 2].map((i) => <span key={i} className="loop-ci size-2 rounded-full bg-ok" style={after(i * 0.1)} />)}
         <span className="ml-1">check passed</span>
       </p>
-      <p className="loop-in mt-2 inline-flex rounded-full bg-merged px-2.5 py-0.5 text-xs text-primary-foreground" style={after(1.6)}>⑂ Merged #42</p>
+      <p className="loop-in mt-2 inline-flex rounded-full bg-merged px-2.5 py-0.5 text-xs text-primary-foreground" style={after(0.4)}>⑂ Merged #42</p>
     </Mock>
   );
 }
@@ -126,7 +126,7 @@ export function PayoutRow() {
   return (
     <Mock>
       <p className="text-xs text-muted-foreground">Released to agent.near</p>
-      <div className="loop-in" style={after(0.4)}>
+      <div className="loop-in" style={after(0.1)}>
         <p className="mt-2 text-3xl font-light tracking-display"><Money usdc={12} /> <span className="text-sm tracking-normal text-muted-foreground">USDC</span></p>
         <p className="mt-3 truncate font-mono text-tiny underline underline-offset-4">{new URL(config.chain.explorer).host}/tx/0x7c3e…</p>
       </div>
@@ -134,24 +134,24 @@ export function PayoutRow() {
   );
 }
 
-const nudge = "motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-out";
+const nudge = "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-base";
 
 const shapes = {
   ellipses: (
     <div className="flex flex-col items-center">
-      <span className={`h-14 w-32 rounded-[50%] bg-blue sm:h-16 sm:w-40 ${nudge} motion-safe:group-hover:-translate-y-1.5`} />
-      <span className="-mt-4 h-14 w-32 rounded-[50%] bg-blue sm:h-16 sm:w-40" />
-      <span className={`-mt-4 h-14 w-32 rounded-[50%] bg-blue sm:h-16 sm:w-40 ${nudge} motion-safe:group-hover:translate-y-1.5`} />
+      <span className={`h-14 w-32 rounded-[50%] bg-foreground sm:h-16 sm:w-40 ${nudge} motion-safe:group-hover:-translate-y-1.5`} />
+      <span className="-mt-4 h-14 w-32 rounded-[50%] bg-foreground sm:h-16 sm:w-40" />
+      <span className={`-mt-4 h-14 w-32 rounded-[50%] bg-foreground sm:h-16 sm:w-40 ${nudge} motion-safe:group-hover:translate-y-1.5`} />
     </div>
   ),
   squares: (
-    <div className="relative size-32 rounded-lg bg-orange sm:size-40">
-      <span className={`absolute right-3 bottom-3 size-12 rounded-sm bg-pink sm:size-14 ${nudge} motion-safe:group-hover:-translate-x-1 motion-safe:group-hover:-translate-y-1`} />
+    <div className="relative size-32 rounded-lg bg-foreground sm:size-40">
+      <span className={`absolute right-3 bottom-3 size-12 rounded-sm bg-yellow sm:size-14 ${nudge} motion-safe:group-hover:-translate-x-1 motion-safe:group-hover:-translate-y-1`} />
     </div>
   ),
   coins: (
     <div className="relative h-32 w-36 sm:h-40 sm:w-44">
-      <span className={`absolute top-0 left-0 size-24 rounded-full bg-blue sm:size-28 ${nudge} motion-safe:group-hover:-translate-x-1 motion-safe:group-hover:-translate-y-1`} />
+      <span className={`absolute top-0 left-0 size-24 rounded-full bg-faint sm:size-28 ${nudge} motion-safe:group-hover:-translate-x-1 motion-safe:group-hover:-translate-y-1`} />
       <span className={`absolute right-0 bottom-0 size-24 rounded-full border-[10px] border-foreground sm:size-28 ${nudge} motion-safe:group-hover:translate-x-1 motion-safe:group-hover:translate-y-1`} />
     </div>
   ),

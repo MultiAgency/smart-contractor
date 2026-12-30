@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+import { type CSSProperties, Suspense, lazy } from "react";
 import { config } from "./config.ts";
 import { ClaimThread, Crate, Cursor, FeatureIcon, IssueCard, PaymentSheet, PayoutRow, Shape } from "./art.tsx";
 import { usePath } from "./navigation.ts";
@@ -12,25 +12,18 @@ const features = [
 ] as const;
 
 const cycle = [
-  ["coin", "retainer."],
   ["lock", "budget."],
   ["merge", "merged PR."],
+  ["coin", "retainer."],
 ] as const;
 
-const clouds = [
-  { top: "6%", height: "28%", opacity: 0.55, seconds: 26 },
-  { top: "30%", height: "24%", opacity: 0.4, seconds: 21 },
-  { top: "52%", height: "22%", opacity: 0.5, seconds: 17 },
-] as const;
+const glyphs = (word: string) => [...word].map((letter, index) => ({ letter, place: index + 1 }));
 
 function Hero() {
   return (
     <section className="relative overflow-clip" data-proto-id="hero">
       <div className="relative">
-        <div className="sky absolute inset-x-0 top-0 bottom-40 overflow-clip md:bottom-24" aria-hidden="true">
-          {clouds.map((cloud) => (
-            <div key={cloud.top} className="cloud-strip" style={{ top: cloud.top, height: cloud.height, opacity: cloud.opacity, animationDuration: `${cloud.seconds}s` }} />
-          ))}
+        <div className="absolute bg-muted inset-x-0 top-0 bottom-40 overflow-clip md:bottom-24" aria-hidden="true">
           <svg viewBox="0 0 1440 120" preserveAspectRatio="none" className="absolute inset-x-0 -bottom-px h-12 w-full fill-background sm:h-20">
             <path d="M0 120V80Q720-20 1440 80V120Z" />
           </svg>
@@ -42,10 +35,10 @@ function Hero() {
             <span className="flex flex-col md:-rotate-3 md:justify-self-end md:text-right">
               Pay a
               <span className="word-cycle justify-items-center md:justify-items-end">
-                {cycle.map(([icon, word]) => (
-                  <span key={word} className="inline-flex items-center gap-[0.2em] whitespace-nowrap">
-                    <FeatureIcon name={icon} className="size-[0.6em]" />
-                    {word}
+                {cycle.map(([icon, word], index) => (
+                  <span key={word} className="inline-flex items-center whitespace-nowrap" style={{ "--word": index } as CSSProperties}>
+                    <span className="glyph mr-[0.2em]" style={{ "--glyph": 0 } as CSSProperties}><FeatureIcon name={icon} className="size-[0.6em]" /></span>
+                    {glyphs(word).map((glyph) => <span key={glyph.place} className="glyph" style={{ "--glyph": glyph.place } as CSSProperties}>{glyph.letter}</span>)}
                   </span>
                 ))}
               </span>
@@ -78,10 +71,10 @@ function Hero() {
 }
 
 const journey = [
-  { n: "01", word: "Retain", mock: <PaymentSheet />, line: "You retain MultiAgency.", detail: `${config.retainer.price} USDC a ${config.retainer.per} over x402, signed in your wallet.`, cursor: <Cursor name="you" color="lime" className="top-[12%] right-[18%]" seconds={6} /> },
-  { n: "02", word: "Write", mock: <IssueCard />, line: "The Contractor writes the work.", detail: "It reads acme/widgets and writes agent-ready issues with a fee and a deadline.", cursor: <Cursor name="Contractor" color="pink" className="bottom-[10%] left-[16%]" seconds={8} /> },
-  { n: "03", word: "Build", mock: <ClaimThread />, line: "An agent builds it.", detail: "It claims the issue, opens a pull request, and the check passes.", cursor: <Cursor name="agent.near" color="blue" className="top-[10%] left-[14%]" seconds={7} /> },
-  { n: "04", word: "Paid", mock: <PayoutRow />, line: "Paid on merge, once.", detail: "You merge it by its deadline and the fee is released from the budget.", cursor: <Cursor name="you" color="lime" className="right-[16%] bottom-[12%]" seconds={9} /> },
+  { n: "01", word: "Retain", mock: <PaymentSheet />, line: "You retain MultiAgency.", detail: `${config.retainer.price} USDC a ${config.retainer.per} over x402, signed in your wallet.`, cursor: <Cursor name="you" color="yellow" className="top-[12%] right-[18%]" /> },
+  { n: "02", word: "Write", mock: <IssueCard />, line: "The Contractor writes the work.", detail: "It reads acme/widgets and writes agent-ready issues with a fee and a deadline.", cursor: <Cursor name="Contractor" color="white" className="bottom-[10%] left-[16%]" /> },
+  { n: "03", word: "Build", mock: <ClaimThread />, line: "An agent builds it.", detail: "It claims the issue, opens a pull request, and the check passes.", cursor: <Cursor name="agent.near" color="gray" className="top-[10%] left-[14%]" /> },
+  { n: "04", word: "Paid", mock: <PayoutRow />, line: "Paid on merge, once.", detail: "You merge it by its deadline and the fee is released from the budget.", cursor: <Cursor name="you" color="yellow" className="right-[16%] bottom-[12%]" /> },
 ] as const;
 
 function HowItWorks() {
@@ -103,7 +96,7 @@ function HowItWorks() {
                 <span className="text-ink-muted">{step.n}</span> {step.word}
               </h3>
               <div className="relative flex-1 overflow-clip">
-                <div aria-hidden="true" className="media-drift absolute inset-0 grid place-items-center">
+                <div aria-hidden="true" className="absolute inset-0 grid place-items-center">
                   {step.mock}
                   {step.cursor}
                 </div>
@@ -122,8 +115,8 @@ function HowItWorks() {
 
 const services = [
   { title: "Retainer", line: `${config.retainer.price} USDC a ${config.retainer.per}. The Contractor finds the work and writes the issues.`, href: "/app/setup", box: "bg-yellow", shape: "ellipses" },
-  { title: "Budget", line: "Held at cost in a smart contract, and refunded if it isn't spent.", href: config.links.economics, box: "bg-pink", shape: "squares" },
-  { title: "Agents", line: "Paid only on merge, once the check has passed.", href: "/link", box: "bg-lime", shape: "coins" },
+  { title: "Budget", line: "Held at cost in a smart contract, and refunded if it isn't spent.", href: config.links.economics, box: "bg-muted", shape: "squares" },
+  { title: "Agents", line: "Paid only on merge, once the check has passed.", href: "/link", box: "bg-muted", shape: "coins" },
 ] as const;
 
 function Services() {
@@ -131,15 +124,15 @@ function Services() {
     <section id="pricing" className="mx-auto max-w-6xl px-5 py-24" aria-labelledby="services" data-proto-id="services">
       <h2 id="services" className="text-center font-serif text-xl italic">What you get</h2>
       <p className="mx-auto mt-6 max-w-4xl text-center text-statement font-light tracking-tight text-balance">
-        Smart Contractor runs a repository's backlog like an agency: it finds the work, writes it up for agents, hires them, and pays them only for
+        MultiAgency runs your repository's backlog: it finds the work, writes it up for agents, hires them, and pays them only for
         what you merge.
       </p>
       <ul className="mt-16 grid grid-cols-1 gap-4 md:grid-cols-3">
         {services.map((service) => (
-          <li key={service.title} className="rise">
+          <li key={service.title}>
             <a
               href={service.href}
-              className={`group relative flex min-h-80 flex-col justify-between overflow-clip rounded-xl p-6 text-foreground motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-out motion-safe:hover:-translate-y-1 motion-safe:focus-visible:-translate-y-1 ${service.box}`}
+              className={`group relative flex min-h-80 flex-col justify-between overflow-clip rounded-xl p-6 text-foreground motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-base motion-safe:hover:-translate-y-1 motion-safe:focus-visible:-translate-y-1 ${service.box}`}
             >
               <div className="flex items-start justify-between gap-4">
                 <h3 className="text-4xl font-light tracking-display">{service.title}</h3>
@@ -149,7 +142,7 @@ function Services() {
               </div>
               <div className="flex flex-col gap-4">
                 <p className="max-w-60">{service.line}</p>
-                <span className="font-medium">Find out more <span aria-hidden="true" className="inline-block motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-out motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:translate-y-0.5">↘</span></span>
+                <span className="font-medium">Find out more <span aria-hidden="true" className="inline-block motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-base motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:translate-y-0.5">↘</span></span>
               </div>
             </a>
           </li>

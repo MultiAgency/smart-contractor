@@ -41,8 +41,8 @@ const nav = [
 export function TestnetBar() {
   if (!config.chain.testnet) return null;
   return (
-    <p className="testnet flex items-center justify-center gap-2 px-4 py-1.5 text-center text-xs font-medium text-amber-ink" role="note">
-      <LiveDot tone="bg-amber-ink" />
+    <p className="flex items-center justify-center gap-2 px-4 py-1.5 border-b border-border bg-muted text-center text-xs font-medium" role="note">
+      <LiveDot tone="bg-yellow" />
       {config.chain.name} · no real money
     </p>
   );

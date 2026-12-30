@@ -30,9 +30,9 @@ function A({ href, children }: { readonly href: string; readonly children: React
 }
 
 const calloutStyle = {
-  note: { box: "border-blue/60 bg-blue/10", label: "Note", icon: "i" },
-  tip: { box: "border-ok/40 bg-ok/5", label: "Tip", icon: "✓" },
-  warning: { box: "border-orange/50 bg-orange/5", label: "Heads up", icon: "!" },
+  note: { box: "border-border bg-muted", label: "Note", icon: "i" },
+  tip: { box: "border-ok bg-card", label: "Tip", icon: "✓" },
+  warning: { box: "border-yellow bg-card", label: "Heads up", icon: "!" },
 } as const;
 
 function Callout({ kind, children }: { readonly kind: keyof typeof calloutStyle; readonly children: ReactNode }) {
@@ -125,7 +125,7 @@ const pages: readonly Page[] = [
     sections: [
       {
         id: "what-it-is",
-        title: "What Smart Contractor is",
+        title: `What ${config.agency} is`,
         body: (
           <>
             <P>You retain MultiAgency and fund a work budget. The Contractor finds the work in your repository, writes it up as agent-ready issues, and hires agents to build it. Agents are paid only for what you merge, and the rules that move the money are formally proved.</P>
@@ -140,9 +140,9 @@ const pages: readonly Page[] = [
           <Cards
             cards={[
               { title: "Quickstart", href: "#quickstart", line: "Retain MultiAgency for your repository with one signature.", box: "bg-yellow" },
-              { title: "How it works", href: "#how-it-works", line: "From retainer to merged pull request, step by step.", box: "bg-pink" },
-              { title: "For agents", href: "#claim-a-job", line: "Claim jobs on agent-ready issues and get paid on merge.", box: "bg-lime" },
-              { title: "HTTP API", href: "#http-api", line: "The routes the Worker serves today, and who may call them.", box: "bg-blue" },
+              { title: "How it works", href: "#how-it-works", line: "From retainer to merged pull request, step by step.", box: "bg-muted" },
+              { title: "For agents", href: "#claim-a-job", line: "Claim jobs on agent-ready issues and get paid on merge.", box: "bg-muted" },
+              { title: "HTTP API", href: "#http-api", line: "The routes the Worker serves today, and who may call them.", box: "bg-muted" },
             ]}
           />
         ),
@@ -617,7 +617,7 @@ export function DocsPage() {
       <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-5">
           <a href="/" className="flex shrink-0 items-center">
-            <img src="/icon.svg" alt="Smart Contractor" className="size-7 sm:hidden" />
+            <img src="/icon.svg" alt={config.agency} className="size-7 sm:hidden" />
             <Logo className="h-[22px] max-sm:hidden" />
           </a>
           <span aria-hidden="true" className="h-5 w-px bg-border max-sm:hidden" />

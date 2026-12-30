@@ -174,7 +174,7 @@ export function Copy({ text, dark = true }: { readonly text: string; readonly da
   if (!dark) {
     return (
       <button type="button" className="ghost px-4 py-2" onClick={copy}>
-        {copied ? <><Check className="size-3.5 text-ok" />Copied</> : failed ? "Select and copy" : <><Icon name="copy" className="size-3.5" />Copy claim command</>}
+        {copied ? <><Check className="size-3.5 text-foreground" />Copied</> : failed ? "Select and copy" : <><Icon name="copy" className="size-3.5" />Copy claim command</>}
       </button>
     );
   }
