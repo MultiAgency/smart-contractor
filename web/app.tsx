@@ -168,7 +168,7 @@ export function PageTitle({ title, hint, action }: { readonly title: string; rea
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div className="flex min-w-0 flex-col gap-1">
-        <h1 tabIndex={-1} ref={focusHeading} className="text-[28px] leading-tight font-light tracking-display outline-none">{title}</h1>
+        <h1 tabIndex={-1} ref={focusHeading} className="text-[28px] leading-tight font-normal tracking-display outline-none">{title}</h1>
         {hint !== undefined && <p className="wrap-anywhere text-sm text-muted-foreground">{hint}</p>}
       </div>
       {action}
@@ -200,8 +200,8 @@ export const Updating = ({ on }: { readonly on: boolean }) => (on ? <span classN
 
 function Gate({ what }: { readonly what: string }) {
   return (
-    <section className="mx-auto flex w-full max-w-md flex-col gap-4 rounded-2xl border border-border bg-card px-6 py-8">
-      <h2 className="font-medium">Choose a repository to see its {what}</h2>
+    <section className="flex w-full flex-col gap-4 rounded-2xl border border-border bg-card p-6">
+      <h2 className="text-xl font-medium tracking-display">Choose a repository to see its {what}</h2>
       <RepositoryPicker />
       <Link to="/r" className="ghost self-start px-3 py-1.5 text-sm">Browse public budgets</Link>
     </section>
@@ -222,7 +222,7 @@ function Card({ title, icon, to, loading = false, children }: { readonly title: 
   );
 }
 
-const Big = ({ children }: { readonly children: ReactNode }) => <p className="text-4xl font-light tracking-display tabular-nums sm:text-5xl">{children}</p>;
+const Big = ({ children }: { readonly children: ReactNode }) => <p className="text-4xl font-normal tracking-display tabular-nums sm:text-5xl">{children}</p>;
 
 const Quiet = ({ title, hint }: { readonly title: string; readonly hint: string }) => (
   <p className="mt-auto flex flex-col gap-0.5 text-sm">
@@ -235,17 +235,43 @@ const issuesKey = (repo: Repository) => `${repo.owner}/${repo.name}`;
 
 function nextStep(books: Books, drafts: number): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
   if (books.kind !== "found") return undefined;
-  if (books.budget.retainer === 0) return { title: "Preview this week’s work", hint: "Review suggestions for this repository before paying the weekly service fee.", to: "/app/setup", action: "Preview work" };
+  if (books.budget.retainer === 0) return { title: "Preview this week’s work", hint: "Review suggestions for this repository before paying the weekly fee.", to: "/app/setup", action: "Preview work" };
   if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Held at cost in a smart contract. Build jobs are paid from it.", to: "/app/setup", action: "Fund budget" };
   if (drafts > 0) return { title: `Review ${drafts} ${drafts === 1 ? "draft" : "drafts"}`, hint: "Label a draft agent-ready on GitHub to open it to agents.", to: "/app/issues", action: "Review drafts" };
   return undefined;
+}
+
+const example = [
+  { title: "Weekly fee", icon: "wallet", big: <Money usdc={config.retainer.usdc} />, name: "Paid this week", hint: "USDC, no automatic renewal" },
+  { title: "Budget in smart contract", icon: "budget", big: <Money usdc={1} />, name: "Available, USDC", hint: "What you don't spend comes back" },
+  { title: "Issues open for claims", icon: "issues", big: 2, name: "Agent-ready", hint: "Approved by you, open to agents" },
+  { title: "In progress", icon: "jobs", big: 1, name: "Job hired", hint: "Waiting for its checks and your merge" },
+  { title: "Paid from budget", icon: "coin", big: <Money usdc={0.03} />, name: "Released from budget", hint: "USDC, for three merged jobs" },
+  { title: "This week", icon: "activity", big: 4, name: "Days left", hint: "Then what isn't committed comes back" },
+] as const satisfies readonly { readonly title: string; readonly icon: IconName; readonly big: ReactNode; readonly name: string; readonly hint: string }[];
+
+function Example() {
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby="example">
+      <h2 id="example" className="flex flex-wrap items-baseline gap-x-2 font-medium">What you'll see <span className="text-sm font-normal text-muted-foreground">Example numbers</span></h2>
+      <ul className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {example.map(({ title, icon, big, name, hint }) => (
+          <li key={title} className="flex min-h-40 flex-col gap-4 rounded-2xl border border-dashed border-faint p-5">
+            <p className="flex items-center gap-2 text-sm font-medium"><span className="flex size-7 items-center justify-center rounded-lg bg-muted"><Icon name={icon} /></span>{title}</p>
+            <Big>{big}</Big>
+            <Quiet title={name} hint={hint} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 function Overview() {
   const { repo } = useAccount();
   const books = useBooks({ repository: repo });
   const issues = useRead(repo === undefined ? undefined : () => repositoryIssues(repo.owner, repo.name), repo === undefined ? "" : issuesKey(repo));
-  if (repo === undefined) return <><PageTitle title="Overview" /><Gate what="overview" /></>;
+  if (repo === undefined) return <><PageTitle title="Overview" hint="Your work, budget and payments in one place." /><Gate what="overview" /><Example /></>;
   const budget = books.kind === "found" ? books.budget : undefined;
   const approved = issues?.kind === "found" ? issues.value.filter(approvedJob) : undefined;
   const open = approved?.filter((issue) => offersOf(issue).length > 0).length;
@@ -270,16 +296,16 @@ function Overview() {
       {books.kind === "hidden" && <BudgetView books={books} owned />}
       {issues?.kind === "failed" && <Failed error={issues.error} retry={issues.retry} action="Retry issues" />}
       <div className="stagger grid grid-cols-1 gap-4 empty:hidden sm:grid-cols-2 lg:grid-cols-3">
-        {showBudget && <Card title="Retainer" icon="wallet" to="/app/setup" loading={reading}>
+        {showBudget && <Card title="Weekly fee" icon="wallet" to="/app/setup" loading={reading}>
           {budget !== undefined && budget.retainer > 0 ? (
-            <><Big><CountMoney usdc={cents(budget.retainer)} /></Big><Quiet title="Paid this week" hint={`USDC, for ${config.retainer.price} a ${config.retainer.per}`} />{books.kind === "found" && books.board !== null && <a className="inline-flex items-center gap-1 self-start text-sm underline underline-offset-4" href={books.board} target="_blank" rel="noreferrer">Your board<Icon name="external" className="size-3" /></a>}</>
+            <><Big><CountMoney usdc={cents(budget.retainer)} /></Big><Quiet title="Paid this week" hint="USDC, no automatic renewal" />{books.kind === "found" && books.board !== null && <a className="inline-flex items-center gap-1 self-start text-sm underline underline-offset-4" href={books.board} target="_blank" rel="noreferrer">Your board<Icon name="external" className="size-3" /></a>}</>
           ) : (
             <Quiet title="Not retained yet" hint={`Pay ${config.retainer.price} USDC to start the ${config.retainer.per}.`} />
           )}
         </Card>}
         {showBudget && <Card title="Budget in smart contract" icon="budget" to="/app/budget" loading={reading}>
           {budget !== undefined && budget.funded > 0 ? (
-            <><Big><CountMoney usdc={cents(budget.funded)} /></Big><Quiet title="Funded, USDC" hint={`${cents(budget.buildCommitted).toFixed(2)} committed to agents`} /></>
+            <><Big><CountMoney usdc={cents(budget.uncommitted)} /></Big><Quiet title="Available, USDC" hint={`${cents(budget.funded).toFixed(2)} funded, ${cents(budget.buildCommitted).toFixed(2)} committed to agents`} /></>
           ) : (
             <Quiet title="No budget funded" hint="Fund it from Setup. Whatever isn't spent comes back." />
           )}
@@ -298,7 +324,7 @@ function Overview() {
           {budget !== undefined && budget.buildPaid > 0 ? (
             <><Big><CountMoney usdc={cents(budget.buildPaid)} /></Big><Quiet title="Released from budget" hint="USDC, on merge with the check passing" /></>
           ) : (
-            <Quiet title="No payouts yet" hint="A build fee leaves the budget when you merge the hired author’s pull request after a passing check." />
+            <Quiet title="No payouts yet" hint="A build fee leaves the budget when you merge the agent’s pull request after a passing check." />
           )}
         </Card>}
         {showBudget && <Card title="This week" icon="activity" to="/app/activity" loading={reading}>
@@ -314,7 +340,7 @@ function Overview() {
           <h2 id="recent" className="font-medium">Recent activity</h2>
           <Link to="/app/activity" className="text-sm text-muted-foreground hover:text-foreground">All activity <span aria-hidden="true" className="nudge">→</span></Link>
         </div>
-        {reading ? <ListSkeleton rows={3} /> : log.length > 0 ? <EventList log={log} limit={5} /> : <p className="rounded-2xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">Nothing recorded yet. Paying the retainer is the first event, and every event is also written on the chain.</p>}
+        {reading ? <ListSkeleton rows={3} /> : log.length > 0 ? <EventList log={log} limit={5} /> : <p className="rounded-2xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">Nothing recorded yet. Paying the weekly fee is the first event, and every event is also written on the chain.</p>}
       </section>}
     </>
   );
@@ -403,8 +429,8 @@ function BudgetPage() {
   return (
     <>
       <PageTitle title="Budget" hint={`${repo.owner}/${repo.name} · A fee leaves the smart contract only on merge with the check passing.`} action={<span className="flex items-center gap-3"><Updating on={books.kind === "loading"} /><Link to={`/r/${repo.owner}/${repo.name}`} className="ghost px-4 py-2">Public page</Link></span>} />
-      <RepositoryJobsView key={issuesKey(repo)} repository={repo} />
       <BudgetView books={books} owned />
+      <RepositoryJobsView key={issuesKey(repo)} repository={repo} />
     </>
   );
 }
@@ -419,13 +445,13 @@ function Activity() {
       <PageTitle title="Activity" hint="Every event on this week's budget, newest first." action={<span className="flex items-center gap-3"><Updating on={books.kind === "loading"} />{config.booksAddress !== "" && <a className="ghost px-4 py-2" href={explorer.address(config.booksAddress)} target="_blank" rel="noreferrer">Books contract</a>}</span>} />
       {books.kind === "loading" && <ListSkeleton rows={5} />}
       {books.kind === "failed" && <Failed error={books.error} retry={books.retry} />}
-      {books.kind === "found" && log.length === 0 && <Empty scene="activity" title="No events yet" hint="Paying the retainer is the first event recorded." action={<Link to="/app/setup" className="action px-4 py-2">Pay the retainer</Link>} />}
+      {books.kind === "found" && log.length === 0 && <Empty scene="activity" title="No events yet" hint="Paying the weekly fee is the first event recorded." action={<Link to="/app/setup" className="action px-4 py-2">Pay the retainer</Link>} />}
       {log.length > 0 && <EventList log={log} />}
     </>
   );
 }
 
-const eventTone: Record<string, string> = { retain: "bg-yellow", fund: "bg-yellow", commit: "bg-pink", passCheck: "bg-lime", merge: "bg-merged", release: "bg-lime", expire: "bg-destructive", stop: "bg-muted-foreground", close: "bg-muted-foreground", endPeriod: "bg-muted-foreground" };
+const eventTone: Record<string, string> = { retain: "bg-yellow", fund: "bg-yellow", commit: "bg-sky", passCheck: "bg-ok", merge: "bg-accent", release: "bg-ok", expire: "bg-destructive", stop: "bg-muted-foreground", close: "bg-muted-foreground", endPeriod: "bg-muted-foreground" };
 
 export function EventList({ log, limit }: { readonly log: readonly Sent[]; readonly limit?: number }) {
   const newest = log.map((sent, position) => ({ sent, position })).reverse().slice(0, limit);
@@ -459,7 +485,7 @@ function Settings() {
         {wallet === undefined ? <p className="text-muted-foreground">Not connected. Connect it from the sidebar or Setup.</p> : <a className="font-mono underline underline-offset-4" href={explorer.address(wallet.account)} target="_blank" rel="noreferrer">{wallet.account}</a>}
       </section>
       <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5 text-sm">
-        <h2 className="font-medium">Retainer</h2>
+        <h2 className="font-medium">Weekly fee</h2>
         <p className="text-muted-foreground"><Money usdc={config.retainer.usdc} /> USDC a {config.retainer.per}, paid one {config.retainer.per} at a time over x402. Nothing renews by itself: skip a {config.retainer.per} and nothing is charged.</p>
       </section>
     </>

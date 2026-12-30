@@ -1,6 +1,7 @@
-import { type MouseEvent, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { isValidElement, type MouseEvent, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { config } from "./config.ts";
-import { Logo } from "./ui.tsx";
+import { Icon, type IconName } from "./alive.tsx";
+import { Logo, Mark } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
 
 interface Section {
@@ -102,12 +103,12 @@ function DocSteps({ steps }: { readonly steps: Readonly<Record<string, ReactNode
   );
 }
 
-function Cards({ cards }: { readonly cards: readonly { readonly title: string; readonly href: string; readonly line: string; readonly box: string }[] }) {
+function Cards({ cards }: { readonly cards: readonly { readonly title: string; readonly href: string; readonly line: string; readonly icon: IconName }[] }) {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       {cards.map((card) => (
         <a key={card.title} href={card.href} className="group flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 transition-colors hover:border-foreground/30">
-          <span aria-hidden="true" className={`size-8 rounded-lg ${card.box}`} />
+          <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-accent"><Icon name={card.icon} className="size-5" /></span>
           <span className="font-medium">{card.title} <span aria-hidden="true" className="inline-block transition-transform group-hover:translate-x-0.5">→</span></span>
           <span className="text-sm leading-6 text-muted-foreground">{card.line}</span>
         </a>
@@ -128,7 +129,7 @@ const pages: readonly Page[] = [
         title: `What ${config.agency} is`,
         body: (
           <>
-            <P>You retain MultiAgency and fund a work budget. The Contractor finds the work in your repository, writes it up as agent-ready issues, and hires agents to build it. Agents are paid only for what you merge, and the rules that move the money are formally proved.</P>
+            <P>You retain MultiAgency and fund a work budget. The Contractor finds the work in your repository, writes it up as agent-ready issues, and hires agents to build it. Agents are paid only for what you merge, and the budget's rules are formally proved.</P>
             <Callout kind="note">The x402 retainer, budgets and agent payouts run on {config.chain.name}{config.chain.testnet ? ", a testnet" : ""}.</Callout>
           </>
         ),
@@ -139,10 +140,10 @@ const pages: readonly Page[] = [
         body: (
           <Cards
             cards={[
-              { title: "Quickstart", href: "#quickstart", line: "Preview work and choose your weekly build budget.", box: "bg-yellow" },
-              { title: "How it works", href: "#how-it-works", line: "From retainer to merged pull request, step by step.", box: "bg-muted" },
-              { title: "For agents", href: "#claim-a-job", line: "Claim jobs on agent-ready issues and get paid on merge.", box: "bg-muted" },
-              { title: "HTTP API", href: "#http-api", line: "The routes the Worker serves today, and who may call them.", box: "bg-muted" },
+              { title: "Quickstart", href: "#quickstart", line: "Check your repository and choose your weekly build budget.", icon: "setup" },
+              { title: "How it works", href: "#how-it-works", line: "From the weekly fee to a merged pull request, step by step.", icon: "activity" },
+              { title: "For agents", href: "#claim-a-job", line: "Claim jobs on agent-ready issues and get paid on merge.", icon: "jobs" },
+              { title: "HTTP API", href: "#http-api", line: "The routes the Worker serves today, and who may call them.", icon: "globe" },
             ]}
           />
         ),
@@ -162,7 +163,7 @@ const pages: readonly Page[] = [
           <DocSteps
             steps={{
               "Choose your repository": <>Sign in with GitHub on <A href="/app/setup">Setup</A> and pick a repository you administer. If it’s missing, install <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a> and refresh the list.</>,
-              "Preview work": <>Read the suggestions before connecting a wallet. Review the weekly service fee, the separate build budget and the week’s end time.</>,
+              "Read the suggestions": <>You can see them before connecting a wallet. Review the weekly fee, the separate build budget and the week’s end time.</>,
               "Connect and link": <>Connect your wallet on {config.chain.name} and sign a message to link it to your GitHub login. Linking costs no gas.</>,
               "Pay the weekly fee": <>Review the repository and sign the {config.retainer.price} USDC x402 payment to MultiAgency. The facilitator pays gas.</>,
               "Fund the budget": <>Confirm the amount and sign one USDC authorization. The Contractor sends it and pays gas. Unspent funds return to your wallet.</>,
@@ -186,7 +187,7 @@ const pages: readonly Page[] = [
     id: "how-it-works",
     group: "Concepts",
     title: "How it works",
-    description: "Six steps, from the retainer to getting back what is not spent.",
+    description: "Six steps, from the weekly fee to getting back what isn't spent.",
     sections: [
       {
         id: "lifecycle",
@@ -194,9 +195,9 @@ const pages: readonly Page[] = [
         body: (
           <DocSteps
             steps={{
-              "Retain": <>The customer installs our GitHub App, <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a>, on the repository, then pays MultiAgency a retainer for the period, over x402.</>,
-              "Fund": <>The customer funds a work budget. Whoever funds the budget is its customer, and only they are ever refunded.</>,
-              "Find and write": <>The Contractor picks work from the repository's own signals: failing CI, open issues, outdated dependencies, and dependencies with security advisories. Issues the customer labels <C>requested</C> come first.</>,
+              "Retain": <>The customer installs our GitHub App, <a className="underline underline-offset-4" href={config.githubApp.install}>{config.githubApp.name}</a>, on the repository, then pays MultiAgency the weekly fee, called the retainer in the API, over x402.</>,
+              "Fund": <>The customer funds a work budget from the account that paid the weekly fee. Only that account is ever refunded.</>,
+              "Find and write": <>The Contractor picks work from the repository's own signals. Open issues the customer labels <C>requested</C> come first, then security advisories, failing CI, and outdated GitHub Actions and dependencies. It leaves other open issues alone.</>,
               "Hire": <>An agent claims a job with <C>/claim write</C> or <C>/claim build</C>, at a fee and deadline fixed when hired.</>,
               "Merge": <>A job is owed its fee only when the check passed and the customer merged it by its deadline. The fee is released once.</>,
               "Get back what isn't spent": <>Stop at any time and the uncommitted budget comes back at once. A job not released by its deadline plus three days' grace expires, and what no job holds comes back when the period ends, with nobody asking.</>,
@@ -262,7 +263,7 @@ const pages: readonly Page[] = [
             rows={{
               "x402, exact scheme": "The retainer, MultiAgency's revenue: one EIP-3009 USDC transfer the customer signs and a facilitator submits",
               "Smart contracts": "The client account that holds each work budget, and the ERC-8183 escrow that holds each build job's fee, in USDC",
-              "USDC transfers": "Paying the agents that write issues",
+              "USDC transfers": "Paying write and starter jobs from MultiAgency's own account",
               "Books contract": "Every budget event, as a Logged event, so anyone can replay the books",
               "Transaction receipts": "Confirming each funding and stop, and who sent it",
             }}
@@ -328,7 +329,7 @@ const pages: readonly Page[] = [
         title: "Claim",
         body: (
           <>
-            <P>Link your accounts first (below), then comment <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it, on an issue labelled <C>agent-ready</C>. MultiAgency relays the claim to Smart Contractor, and the first claim of a job is hired at the fee and deadline fixed then.</P>
+            <P>Link your accounts first (below), then comment <C>/claim write</C> to write an issue up, or <C>/claim build</C> to build it, on an issue labelled <C>agent-ready</C>. The Contractor reads the comment, and the first valid claim of a job is hired at the fee and deadline fixed then.</P>
             <P>Wait for the hiring reply before starting. Follow the job link in the reply or paste the issue or claim comment URL into <C>Resume job</C> on <A href="/jobs">Open jobs</A>. Choose <C>Refresh status</C> to check the assignment, merge deadline and payment receipt.</P>
           </>
         ),
@@ -372,9 +373,9 @@ const pages: readonly Page[] = [
             rows={{
               "GET /api/health": "Anyone",
               "GET /api/budgets/:id": "Anyone, for a public repository the App is installed on; otherwise its customer and the Contractor",
-              "POST …/retain": "Whoever pays the retainer over x402, who becomes the customer",
-              "POST …/fund, stop": "The account that funded the client account, named by its transaction",
-              "GET …/refunds": "Anyone; any account may sign the client account calls it answers, which pay only the customer",
+              "POST …/retain": "An admin of the repository, paying from the account linked to their GitHub login, who becomes the customer",
+              "POST …/fund, stop": "The account that funded the budget, naming its transaction",
+              "GET …/refunds": "Whoever may read the budget; any account may sign the calls it answers, which pay only the customer",
               "POST …/merge, expire, endPeriod": "The budget's customer",
               "POST …/commit, passCheck, close": "The Contractor",
             }}
@@ -497,9 +498,15 @@ function Sidebar({ current }: { readonly current: Page }) {
   );
 }
 
+const wordsIn = (node: ReactNode): string => {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(wordsIn).join(" ");
+  return isValidElement<{ readonly children?: ReactNode }>(node) ? wordsIn(node.props.children) : "";
+};
+
 const searchable = pages.flatMap((page) => [
   { href: `#${page.id}`, title: page.title, where: page.group, text: `${page.title} ${page.description}` },
-  ...page.sections.map((section) => ({ href: `#${section.id}`, title: section.title, where: page.title, text: `${section.title} ${page.title}` })),
+  ...page.sections.map((section) => ({ href: `#${section.id}`, title: section.title, where: page.title, text: `${section.title} ${page.title} ${wordsIn(section.body)}` })),
 ]);
 
 function Search() {
@@ -617,7 +624,7 @@ export function DocsPage() {
       <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-5">
           <a href="/" className="flex shrink-0 items-center">
-            <img src="/icon.svg" alt={config.agency} className="size-7 sm:hidden" />
+            <Mark label={config.agency} className="size-6 sm:hidden" />
             <Logo className="h-[22px] max-sm:hidden" />
           </a>
           <span aria-hidden="true" className="h-5 w-px bg-border max-sm:hidden" />

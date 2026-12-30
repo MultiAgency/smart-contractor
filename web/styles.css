@@ -4,19 +4,18 @@
 @theme {
   --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
 
-  --text-display: clamp(2.5rem, 4.2vw, 4.25rem);
-  --text-display--line-height: 1;
-  --text-title: clamp(2.25rem, 4.2vw, 3.75rem);
-  --text-title--line-height: 1.02;
+  --text-display: clamp(2.25rem, 5vw, 4rem);
+  --text-display--line-height: 1.12;
+  --text-title: clamp(1.75rem, 3vw, 2.5rem);
+  --text-title--line-height: 1.2;
   --text-statement: clamp(1.5rem, 2.8vw, 2.5rem);
   --text-statement--line-height: 1.2;
   --text-micro: 0.625rem;
   --text-micro--line-height: 1.4;
   --text-tiny: 0.6875rem;
   --text-tiny--line-height: 1.45;
-  --tracking-display: -0.045em;
+  --tracking-display: -0.04em;
 
   --color-background: #ffffff;
   --color-foreground: #0a0b0d;
@@ -34,20 +33,19 @@
   --color-ink-line: #32353d;
   --color-ink-muted: #b1b7c3;
   --color-yellow: #ffd12f;
-  --color-pink: #fea8cd;
-  --color-lime: #b6f569;
-  --color-merged: #8250df;
-  --color-usdc: #2775ca;
-  --color-ink-title: #ffffff;
+  --color-yellow-strong: #f5c211;
+  --color-sky: #9ab8ff;
   --color-faint: #b1b7c3;
   --color-accent: #0000ff;
+
+  --shadow-panel: 0 1px 2px rgb(10 11 13 / 0.05), 0 24px 60px -24px rgb(10 11 13 / 0.22);
 
   --ease-base: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 @layer components {
   .field { @apply rounded-xl border border-border bg-card px-3.5 py-2.5 outline-foreground aria-invalid:border-destructive; }
-  .action { @apply inline-flex items-center justify-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-medium whitespace-nowrap text-primary-foreground transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40; }
+  .action { @apply inline-flex items-center justify-center gap-2 rounded-full bg-yellow px-5 py-2.5 text-sm font-medium whitespace-nowrap text-foreground transition-colors hover:bg-yellow-strong disabled:cursor-not-allowed disabled:opacity-40; }
   .ghost { @apply inline-flex items-center justify-center gap-2 rounded-full border border-border bg-card px-5 py-2.5 text-sm font-medium whitespace-nowrap transition-colors hover:bg-muted; }
   .money-cents { @apply text-muted-foreground; }
 }
@@ -55,44 +53,27 @@
 body { @apply bg-background font-sans text-foreground antialiased; }
 
 @layer base {
-  :focus-visible { outline: 2px solid var(--color-foreground); outline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
   button:not(:disabled) { cursor: pointer; }
 }
 
 
-.step-title { font-size: 2.25rem; font-weight: 500; letter-spacing: -1.5px; line-height: 1; color: var(--color-ink-title); }
-.loop-first { opacity: 0; }
-
-@media (min-width: 64rem) {
-  .steps { display: flex; }
-  .steps > li { flex: 1 1 0; min-width: 0; transition: flex-grow 0.4s var(--ease-base), opacity 0.2s var(--ease-base); }
-  .steps:has(> li:is(:hover, :focus-within)) > li { opacity: 0.6; }
-  .steps:has(> li:is(:hover, :focus-within)) > li:is(:hover, :focus-within) { flex-grow: 3; opacity: 1; }
-  .step-title { font-size: 1.875rem; transition: font-size 0.4s var(--ease-base); }
-  .steps > li:is(:hover, :focus-within) .step-title { font-size: 3.75rem; }
-  .step-detail { transition: opacity 0.2s var(--ease-base); }
-  .steps:has(> li:is(:hover, :focus-within)) > li:not(:hover, :focus-within) .step-detail { opacity: 0; }
+.dots { background-image: radial-gradient(var(--color-border) 1px, transparent 1px); background-size: 12px 12px; }
+.squares-quiet { mask-image: linear-gradient(transparent 5rem, black 9rem, black 60%, transparent 92%), radial-gradient(ellipse 40rem 20rem at 50% 18rem, transparent 72%, black 118%); mask-composite: intersect; }
+.squares-glow { background: radial-gradient(38rem 30rem at 104% 34%, rgb(255 209 47 / 0.5), transparent 70%), radial-gradient(34rem 28rem at -6% 62%, rgb(0 0 255 / 0.13), transparent 70%), radial-gradient(30rem 20rem at 88% 78%, rgb(154 184 255 / 0.4), transparent 70%); mask-image: linear-gradient(black 60%, transparent); }
+@media (max-width: 47.99rem) {
+  .squares-glow { opacity: 0.5; animation: none !important; background-size: 100% 45rem; background-repeat: no-repeat; mask-image: linear-gradient(black 20rem, transparent 45rem); }
 }
-
-@keyframes play-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
-@keyframes play-first { from { opacity: 1; } to { opacity: 0; } }
-@keyframes play-second { from { opacity: 0; } to { opacity: 1; } }
-@keyframes play-pay { from { background-color: var(--color-foreground); color: var(--color-background); } to { background-color: var(--color-lime); color: var(--color-foreground); } }
-@keyframes play-check { from { background-color: var(--color-border); scale: 1; } 60% { background-color: var(--color-ok); scale: 1.25; } to { background-color: var(--color-ok); scale: 1; } }
-
-@media (prefers-reduced-motion: no-preference) {
-  .steps > li:is(:hover, :focus-within) {
-    .loop-in { animation: play-in 0.24s var(--ease-base) backwards; }
-    .loop-first { animation: play-first 0.2s 0.4s var(--ease-base) backwards; }
-    .loop-second { animation: play-second 0.2s 0.4s var(--ease-base) backwards; }
-    .loop-pay { animation: play-pay 0.2s 0.4s var(--ease-base) backwards; }
-    .loop-ci { animation: play-check 0.24s var(--ease-base) backwards; }
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .steps > li, .step-title, .step-detail { transition: none; }
-}
+.closing { mask-image: radial-gradient(ellipse 40rem 16rem at 50% 50%, transparent 60%, black 130%); opacity: 0.8; }
+.coin { position: absolute; top: 0; left: 0; opacity: 0; offset-rotate: 0deg; }
+.coin-in { offset-path: path("M0 120H150"); }
+.coin-out { offset-path: path("M0 120H182C245 120 235 204 300 204"); }
+.squares-rest { opacity: 0.6; }
+.squares-wave { opacity: 0; mask-image: linear-gradient(115deg, transparent 30%, black 45%, black 52%, transparent 70%); mask-size: 300% 100%; }
+.squares-near { opacity: 0; mask-image: radial-gradient(circle 8rem at var(--x, -20rem) var(--y, -20rem), black, transparent); transition: opacity 0.4s var(--ease-base); }
+.squares:hover .squares-near { opacity: 1; }
+@property --ring { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.squares-ripple { opacity: 0; mask-image: radial-gradient(circle at var(--from-x) var(--from-y), transparent calc(var(--ring) - 90px), black var(--ring), transparent calc(var(--ring) + 20px)); }
 
 .ico-move { transform-box: fill-box; transform-origin: center; transition: transform 0.2s var(--ease-base); }
 :is(a, button, .ico-host):is(:hover, :focus-visible, [aria-current="page"], [aria-selected="true"]) .ico-move { transform: var(--to); }
@@ -123,6 +104,13 @@ dialog.sheet::backdrop { background: rgb(11 11 12 / 0.3); backdrop-filter: blur(
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slide-out { from { translate: -24px 6px; opacity: 0; } to { translate: 0 0; opacity: 1; } }
 @keyframes seq { from { background: var(--color-card); scale: 1; } 60% { background: var(--color-yellow); scale: 1.35; } to { background: var(--color-yellow); scale: 1; } }
+@keyframes flow { to { stroke-dashoffset: -10; } }
+@keyframes travel { from { offset-distance: 0%; opacity: 1; } 90% { opacity: 1; } to { offset-distance: 100%; opacity: 0; } }
+@keyframes fill { from { scale: 0 1; } to { scale: 1 1; } }
+@keyframes arrive { 0% { opacity: 0; scale: 0.6; } 60% { opacity: 1; scale: 1.12; } 100% { scale: 1; } }
+@keyframes glow { from { opacity: 0; translate: 0 -3rem; } to { opacity: 1; translate: 0 0; } }
+@keyframes wave { 0% { opacity: 0; mask-position: 100% 0; } 15%, 75% { opacity: 0.6; } 100% { opacity: 0; mask-position: 0% 0; } }
+@keyframes ripple { from { --ring: 0px; opacity: 1; } to { --ring: 900px; opacity: 0; } }
 @keyframes blink { 50% { opacity: 0; } }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -148,6 +136,14 @@ dialog.sheet::backdrop { background: rgb(11 11 12 / 0.3); backdrop-filter: blur(
   .fade-in { animation: fade 0.2s var(--ease-base) both; }
   .slide-out { animation: slide-out 0.4s 0.2s var(--ease-base) both; }
   .seq-dot { animation: seq 0.24s var(--ease-base) backwards; }
+  .wire { animation: flow 0.6s linear 3; }
+  .step-bar { animation: fill 1.6s linear both; }
+  .written { animation: rise-in 0.3s var(--ease-base) backwards; }
+  .coin { animation: travel 0.9s var(--ease-base) both; }
+  .arrive { animation: arrive 0.3s 0.8s var(--ease-base) backwards; }
+  .squares-glow { animation: glow 1.6s var(--ease-base) both; }
+  .squares-wave { animation: wave 4.8s var(--ease-base) both; }
+  .squares-ripple { animation: ripple 1.2s ease-out both; }
   .caret { animation: blink 1.05s steps(1) infinite; }
   .slide-pill { transition: translate 0.24s var(--ease-base), opacity 0.2s; }
   .fill-bar { transition: width 0.4s var(--ease-base); }

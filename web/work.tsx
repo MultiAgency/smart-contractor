@@ -12,8 +12,8 @@ import { type Status, type Work, claimCommand, dueDate } from "./work-items.ts";
 const dot: Record<Status, string> = {
   Draft: "bg-muted-foreground/45",
   Open: "bg-yellow ring-1 ring-foreground/25",
-  "In review": "bg-pink ring-1 ring-foreground/15",
-  Paid: "bg-lime ring-1 ring-foreground/15",
+  "In review": "bg-sky ring-1 ring-foreground/15",
+  Paid: "bg-ok ring-1 ring-foreground/15",
   Closed: "ring-1 ring-inset ring-muted-foreground/60",
 };
 
@@ -87,7 +87,7 @@ export function WorkTable({ rows, columns, picked, onPick, repository = false }:
             return (
               <tr key={work.key} onClick={() => onPick(work)} aria-selected={current} className={`group flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors sm:table-row sm:p-0 ${current ? "bg-muted" : "hover:bg-muted/50"}`}>
                 <td className="w-full min-w-0 sm:h-11 sm:max-w-0 sm:px-4 sm:py-2">
-                  <button type="button" className="flex w-full min-w-0 items-baseline gap-2 text-left outline-none" onClick={(event) => { event.stopPropagation(); onPick(work); }}>
+                  <button type="button" className="flex w-full min-w-0 items-baseline gap-2 rounded text-left" onClick={(event) => { event.stopPropagation(); onPick(work); }}>
                     <span className="truncate font-medium">{plain(work.issue.title)}</span>
                     <span className="shrink-0 font-mono text-xs text-muted-foreground">{repository ? `${work.issue.owner}/${work.issue.repo}` : ""}#{work.issue.number}</span>
                   </button>
@@ -131,7 +131,7 @@ export function Lifecycle({ work, log }: { readonly work: Work; readonly log: re
           <li key={name} className="flex min-w-12 flex-1 flex-col items-center gap-1.5">
             <span className="flex w-full items-center">
               <span className={`h-px flex-1 ${index === 0 ? "opacity-0" : step.done ? "bg-foreground" : "bg-border"}`} />
-              <span aria-hidden="true" className={`flex size-4 shrink-0 items-center justify-center rounded-full ${step.done ? "bg-lime text-foreground ring-1 ring-foreground/20" : "ring-1 ring-inset ring-border"}`}>{step.done && <Check className="size-2.5" />}</span>
+              <span aria-hidden="true" className={`flex size-4 shrink-0 items-center justify-center rounded-full ${step.done ? "bg-ok text-foreground ring-1 ring-foreground/20" : "ring-1 ring-inset ring-border"}`}>{step.done && <Check className="size-2.5" />}</span>
               <span className={`h-px flex-1 ${index === stepNames.length - 1 ? "opacity-0" : done[stepNames[index + 1]].done ? "bg-foreground" : "bg-border"}`} />
             </span>
             {step.done && step.href !== undefined ? <a href={step.href} target="_blank" rel="noreferrer">{label}</a> : label}
@@ -197,13 +197,13 @@ export function Copy({ text, dark = true }: { readonly text: string; readonly da
   return (
     <div className="overflow-clip rounded-xl bg-ink text-primary-foreground">
       <div className="flex items-center gap-1.5 border-b border-ink-line px-3 py-2">
-        {["bg-pink", "bg-yellow", "bg-lime"].map((tone) => <span key={tone} aria-hidden="true" className={`size-2 rounded-full ${tone}`} />)}
+        {["bg-sky", "bg-yellow", "bg-ok"].map((tone) => <span key={tone} aria-hidden="true" className={`size-2 rounded-full ${tone}`} />)}
         <span className="ml-2 font-mono text-micro text-ink-muted">terminal</span>
       </div>
       <div className="flex items-start gap-2 p-3">
-        <code className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap"><span className="text-lime">$ </span>{text}<span aria-hidden="true" className="caret ml-0.5 text-ink-muted" /></code>
+        <code className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap"><span className="text-ok">$ </span>{text}<span aria-hidden="true" className="caret ml-0.5 text-ink-muted" /></code>
         <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink-raised px-3 py-1 text-xs ring-1 ring-ink-line transition-colors hover:bg-ink-line" onClick={() => void copy()}>
-          {copied === text ? <><Check className="size-3 text-lime" />Copied</> : <><Icon name="copy" className="size-3" />Copy</>}
+          {copied === text ? <><Check className="size-3 text-ok" />Copied</> : <><Icon name="copy" className="size-3" />Copy</>}
         </button>
       </div>
     </div>
@@ -265,9 +265,9 @@ export function WorkDetail({ work, log, extra }: { readonly work: Work; readonly
   return (
     <>
       <div className="flex flex-col gap-3">
-        <h2 className="text-xl font-light tracking-display text-balance">{plain(issue.title)}</h2>
+        <h2 className="text-xl font-normal tracking-display text-balance">{plain(issue.title)}</h2>
         <p className="flex flex-wrap items-baseline gap-2">
-          <Reward usdc={reward} className="text-4xl font-light tracking-display" />
+          <Reward usdc={reward} className="text-4xl font-normal tracking-display" />
           {reward !== undefined && <span className="text-sm text-muted-foreground">USDC · {offer?.kind ?? job?.kind ?? kind} job{offer && ` · merge by ${dueDate(offer.due)}`}</span>}
           {reward === undefined && <span className="text-sm text-muted-foreground">{kind === undefined ? "No reward posted by the Contractor" : "No claim available"}</span>}
         </p>

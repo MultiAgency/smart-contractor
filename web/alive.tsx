@@ -125,7 +125,7 @@ export function CountNumber({ value }: { readonly value: number }) {
 
 export function Coin({ className = "size-12" }: { readonly className?: string }) {
   return (
-    <span aria-hidden="true" className={`relative inline-flex shrink-0 items-center justify-center rounded-full border-[3px] border-card bg-usdc font-semibold text-primary-foreground shadow-lg ${className}`}>
+    <span aria-hidden="true" className={`relative inline-flex shrink-0 items-center justify-center rounded-full border-[3px] border-card bg-accent font-semibold text-primary-foreground shadow-lg ${className}`}>
       <svg viewBox="0 0 24 24" className="size-[55%]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
         <path d="M12 5v14M15.5 8.5c0-1.4-1.6-2.3-3.5-2.3s-3.5.9-3.5 2.4 1.6 2 3.5 2.6 3.5 1.1 3.5 2.6-1.6 2.5-3.5 2.5-3.5-1-3.5-2.4" />
       </svg>
@@ -163,7 +163,7 @@ const scenes = {
     <Frame>
       <div className="absolute inset-0">
         <div className="absolute top-3 left-5 w-32 -rotate-6 rounded-lg border border-border bg-card p-3 shadow-md">
-          <span className="mb-2 inline-block rounded-full bg-pink px-1.5 py-px font-mono text-micro">proposed</span>
+          <span className="mb-2 inline-block rounded-full bg-sky px-1.5 py-px font-mono text-micro">proposed</span>
           <Lines widths={["90%", "70%", "40%"]} />
           <span className="mt-1.5 block h-1.5 w-3/4 rounded-full bg-foreground/70" />
         </div>
@@ -201,7 +201,7 @@ const scenes = {
   activity: (
     <Frame>
       <div className="absolute inset-x-4 top-3 rounded-lg border border-border bg-card p-3 shadow-md">
-        <div className="mb-2 flex items-center gap-1.5"><LiveDot tone="bg-lime" /><span className="font-mono text-micro text-muted-foreground">Books</span></div>
+        <div className="mb-2 flex items-center gap-1.5"><LiveDot tone="bg-ok" /><span className="font-mono text-micro text-muted-foreground">Books</span></div>
         <svg viewBox="0 0 120 30" className="h-8 w-full text-foreground" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path pathLength="1" d="M2 18h22l6-12 9 20 6-10h20l5-8 7 14 5-6h36" />
         </svg>
@@ -219,7 +219,7 @@ const scenes = {
         <path d="M2 8c14 0 10 22 28 22" stroke="var(--color-foreground)" strokeWidth="1.6" strokeDasharray="3 3" />
         <rect x="30" y="22" width="14" height="16" rx="3" fill="var(--color-foreground)" />
         <path d="M44 26h6M44 34h6" stroke="var(--color-foreground)" strokeWidth="2" />
-        <circle cx="37" cy="30" r="2.5" fill="var(--color-lime)" />
+        <circle cx="37" cy="30" r="2.5" fill="var(--color-ok)" />
       </svg>
     </Frame>
   ),
@@ -241,7 +241,7 @@ export const Scene = ({ name }: { readonly name: SceneName }) => scenes[name];
 export function LostCrate() {
   return (
     <div aria-hidden="true" className="relative mx-auto h-56 w-72">
-      <div className="absolute inset-x-0 top-0 flex items-center justify-center gap-1 text-[7rem] leading-none font-light tracking-display">
+      <div className="absolute inset-x-0 top-0 flex items-center justify-center gap-1 text-[7rem] leading-none font-normal tracking-display">
         <span>4</span>
         <span className="inline-flex"><Coin className="size-24 text-5xl" /></span>
         <span>4</span>

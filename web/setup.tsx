@@ -28,7 +28,7 @@ function Row({ n, icon, title, hint, state, current, action, outcome }: { readon
   return (
     <li className={`ico-host relative flex flex-col gap-3 px-5 py-4 transition-[background-color] duration-300 ${current ? "bg-background/60 shadow-[inset_3px_0_0_var(--color-foreground)]" : ""}`} data-proto-id={`setup-${n}`}>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
-        <span aria-label={`Step ${n}, ${stateName[state.kind]}`} className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs transition-colors duration-300 ${state.kind === "done" ? "pop border-foreground bg-lime text-foreground" : state.kind === "failed" ? "border-destructive text-destructive" : state.kind === "waiting" ? "border-border text-muted-foreground" : "border-foreground"} ${state.kind === "busy" ? "motion-safe:animate-pulse" : ""}`}>
+        <span aria-label={`Step ${n}, ${stateName[state.kind]}`} className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs transition-colors duration-300 ${state.kind === "done" ? "pop border-foreground bg-ok text-foreground" : state.kind === "failed" ? "border-destructive text-destructive" : state.kind === "waiting" ? "border-border text-muted-foreground" : "border-foreground"} ${state.kind === "busy" ? "motion-safe:animate-pulse" : ""}`}>
           {state.kind === "done" ? <Check /> : n}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -64,7 +64,7 @@ function PaySheet({ open, onClose, onPay, repository, deadline }: { readonly dea
           <span className="rounded-full bg-muted border border-border px-2 py-0.5 text-micro font-medium text-foreground">{config.chain.name}</span>
         </div>
         <p className="flex items-baseline gap-2">
-          <Money usdc={config.retainer.usdc} className="text-6xl font-light tracking-display" />
+          <Money usdc={config.retainer.usdc} className="text-6xl font-normal tracking-display" />
           <span className="text-muted-foreground">USDC once</span>
         </p>
         <dl className="flex flex-col gap-2 border-t border-dashed border-border pt-4 text-sm">
@@ -105,6 +105,7 @@ function Preview({ repo, read }: { readonly repo: Repository; readonly read: Rea
               ))}
             </ul>
           )}
+          {read.value.candidates.some(({ source }) => source === "OpenIssue") && <p className="text-sm text-muted-foreground">To have one of your open issues included, label it <code className="font-mono">requested</code> on GitHub. The Contractor leaves the others alone.</p>}
           {read.value.warnings.map((warning) => <p key={warning} className="text-sm text-muted-foreground">{warning}</p>)}
         </>
       )}
@@ -112,7 +113,7 @@ function Preview({ repo, read }: { readonly repo: Repository; readonly read: Rea
   );
 }
 
-const Done = ({ children }: { readonly children: ReactNode }) => <span className="inline-flex items-center gap-1 rounded-full bg-lime px-2 py-0.5 text-xs font-medium text-foreground"><Check className="size-3" />{children}</span>;
+const Done = ({ children }: { readonly children: ReactNode }) => <span className="inline-flex items-center gap-1 rounded-full bg-ok px-2 py-0.5 text-xs font-medium text-foreground"><Check className="size-3" />{children}</span>;
 
 function BudgetId({ id }: { readonly id: string }) {
   const head = id.length > 15 ? `${id.slice(0, 6)}…${id.slice(-7)}` : id;
@@ -191,8 +192,8 @@ function AllSet({ repo, delayed, justFunded }: { readonly repo: Repository; read
   const review = drafts === 1 ? "Review 1 draft" : `Review ${drafts} drafts`;
   return (
     <section className="pop flex flex-col gap-4 rounded-2xl border border-border bg-card p-5" data-proto-id="done">
-      <h2 ref={justFunded ? focusCompletion : undefined} tabIndex={-1} className="scroll-mt-28 wrap-anywhere text-2xl font-light tracking-display outline-none" role="status">Setup complete for {repo.owner}/{repo.name}</h2>
-      {delayed && <p data-story='spec/work/index.md, "Story: Post issues"' data-quint="delayedNow">The Contractor couldn't write all of your issues yet. MultiAgency has been told, and it tries again every hour.</p>}
+      <h2 ref={justFunded ? focusCompletion : undefined} tabIndex={-1} className="scroll-mt-28 wrap-anywhere text-2xl font-normal tracking-display outline-none" role="status">Setup complete for {repo.owner}/{repo.name}</h2>
+      {delayed && <p data-story='spec/work/index.md, "Story: Post issues"' data-quint="delayedNow">The Contractor couldn't write all of your issues yet. MultiAgency has been told.</p>}
       {issues?.kind === "failed" && <Failed error={issues.error} retry={issues.retry} action="Retry issues" />}
       {issues?.kind === "found" && drafts === 0 && !delayed && <p role="status">{approved ? "Issues approved" : "Waiting for drafts"}</p>}
       <p className="text-sm text-muted-foreground">Add the agent-ready label on GitHub to approve a draft, or close it to decline. For a first contribution, GitHub may ask you to approve running checks.</p>
@@ -292,7 +293,7 @@ export function Setup() {
 
   const retain = async () => {
     if (wallet === undefined || repo === undefined || id === undefined || github?.account !== wallet.account) return;
-    setRetaining({ kind: "busy", doing: "Sign the retainer in your wallet" });
+    setRetaining({ kind: "busy", doing: "Sign the weekly fee in your wallet" });
     try {
       if (id !== budgetId(repo, new Date())) {
         setExpired(true);
@@ -300,7 +301,7 @@ export function Setup() {
       }
       const paidIn = await payRetainer(wallet, id, () => { if (id === activeIdRef.current) setRetaining({ kind: "busy", doing: confirming }); });
       if (id !== activeIdRef.current) return;
-      setRetaining({ kind: "done", transactions: paidIn === undefined ? [] : [{ label: "Retainer", id: paidIn }] });
+      setRetaining({ kind: "done", transactions: paidIn === undefined ? [] : [{ label: "Weekly fee", id: paidIn }] });
     } catch (error) {
       if (id !== activeIdRef.current) return;
       setRetaining({ kind: "failed", error: errorText(error), transactions: [] });
@@ -371,7 +372,7 @@ export function Setup() {
   }
   return (
     <>
-      <PageTitle title="Setup" hint={finished ? "Your weekly service fee and build budget are covered." : retained ? "Your service fee is paid. Review the build budget before funding it." : "Preview suggested work as a GitHub admin. The preview is read-only and needs no wallet."} />
+      <PageTitle title="Setup" hint={finished ? "Your weekly fee and build budget are covered." : retained ? "Your weekly fee is paid. Review the build budget before funding it." : "Preview suggested work as a GitHub admin. The preview is read-only and needs no wallet."} />
       {finished && <AllSet repo={repo} justFunded={funding.kind === "done" && funding.transactions.length > 0} delayed={books.kind === "found" && books.delayed} />}
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <section className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5" aria-labelledby="preview" data-proto-id="start" data-story='spec/index.md, "Story: Preview the work before paying"' data-quint="previewed">
@@ -404,11 +405,11 @@ export function Setup() {
           <p>Week ends {week.deadline}. No automatic renewal.</p>
           {lastDay && !finished && !expired && <p role="status" className="rounded-xl border border-border bg-muted p-3 text-foreground">Less than a day remains. It may be too late to fund new work. Consider starting next week.</p>}
           <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
-            Weekly service fee
-            <span className="flex items-center gap-2">{retained && <Done>Paid</Done>}<span className="font-mono">{price}</span></span>
+            Weekly fee
+            <span className="flex items-center gap-2">{retained && <Done>Paid</Done>}<span className="font-mono">{retained && books.kind === "found" && books.budget.retainer > 0 ? <><Money usdc={cents(books.budget.retainer)} /> USDC</> : price}</span></span>
           </div>
           <p className="text-muted-foreground">Covers finding work, drafting issues and hiring agents.</p>
-          {retainerTx !== undefined && <a className="underline underline-offset-4" href={explorer.transaction(retainerTx)} target="_blank" rel="noreferrer">Retainer receipt</a>}
+          {retainerTx !== undefined && <a className="underline underline-offset-4" href={explorer.transaction(retainerTx)} target="_blank" rel="noreferrer">Weekly fee receipt</a>}
           {finished ? (
             <p className="flex flex-wrap items-center justify-between gap-2 font-medium">Build budget <span className="flex items-center gap-2"><Done>Funded</Done><span className="font-mono"><Money usdc={books.kind === "found" && books.budget.funded > 0 ? cents(books.budget.funded) : amount} /> USDC</span></span></p>
           ) : repo !== undefined && id !== undefined ? (
@@ -442,7 +443,7 @@ export function Setup() {
           {shortage > 0 && <p className="rounded-xl bg-muted border border-border p-3 text-sm text-foreground" role="status">You need <Money usdc={shortage} /> more USDC to cover {retained ? "the build budget" : "both payments"}. {!payShort && "You can also lower the build budget above."}</p>}
           <ol className="flex flex-col divide-y divide-border rounded-2xl border border-border bg-card" aria-label="Payment steps">
             <Row n={1} icon="wallet" title="Connect wallet"
-              hint={retained ? "Use the wallet that paid the service fee." : "Privy may ask you to sign in again to connect your wallet."}
+              hint={retained ? "Use the wallet that paid the weekly fee." : "Privy may ask you to sign in again to connect your wallet."}
               state={connecting} current={wallet === undefined || wrongWallet}
               action={<button type="button" className="action px-4 py-2" onClick={connect} disabled={connecting.kind === "busy"}>Connect wallet</button>}
               outcome={wallet && (
@@ -459,13 +460,13 @@ export function Setup() {
               action={<button type="button" className="action px-4 py-2" data-story={`spec/work/index.md, "Story: Link an agent's accounts"`} data-quint="linkAfter" onClick={() => void link()} disabled={linkState.kind === "busy"}>Link @{github.login}</button>}
               outcome={`@${github.login} linked`}
             />
-            <Row n={3} icon="coin" title="Pay weekly service fee" hint={amountValid ? `${price} for this week via x402.` : "Correct the build budget above to continue."}
+            <Row n={3} icon="coin" title="Pay weekly fee" hint={amountValid ? `${price} for this week via x402.` : "Correct the build budget above to continue."}
               state={retainState} current={linked && !retained}
               action={payShort && addUsdc ? addUsdc : <button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={busy || balance === undefined || payShort || !amountValid || books.kind === "loading" || books.kind === "failed"}>Review {price}</button>}
               outcome="Paid for this week."
             />
             <Row n={4} icon="budget" title="Fund the build budget"
-              hint={fundedIn === undefined ? "Sign to transfer this amount to the smart contract. A passing check and your merge release the fee to the hired author." : "Funding sent. Retry recording it without another transfer."}
+              hint={fundedIn === undefined ? "Sign to transfer this amount to the smart contract. A passing check and your merge release the fee to the agent." : "Funding sent. Retry recording it without another transfer."}
               state={fundState} current={retained && linked}
               action={fundShort && addUsdc ? addUsdc : <button type="button" data-story='spec/index.md, "Story: Fund a budget"' data-quint="fund" className="action px-4 py-2 whitespace-normal" onClick={() => void fund()} disabled={!amountValid || busy || (balance === undefined && fundedIn === undefined) || fundShort || books.kind === "loading" || books.kind === "failed"}>{fundedIn === undefined ? amountValid ? `Fund ${amount.toFixed(2)} USDC` : "Enter a valid amount" : "Record funding"}</button>}
             />

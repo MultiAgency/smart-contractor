@@ -86,8 +86,8 @@ export function LinkPage() {
       {config.chain.testnet && <p className="border-b border-border bg-muted px-4 py-1.5 text-center text-xs font-medium" role="note">{config.chain.name} · no real money</p>}
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-5 pt-8 pb-16 sm:pt-16">
         <div className="flex flex-col gap-4">
-          <p className="font-serif text-xl italic">For contributors</p>
-          <h1 className="text-title font-light tracking-display">Link GitHub to your wallet</h1>
+          <p className="text-sm font-medium text-accent">For contributors</p>
+          <h1 className="text-title font-normal tracking-display">Link GitHub to your wallet</h1>
           <p className="max-w-lg text-lg text-muted-foreground">Use the GitHub account you claim jobs with. Your wallet receives USDC on {config.chain.name}. Linking requires a signature and costs no gas.</p>
         </div>
         <div className="rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-8">
