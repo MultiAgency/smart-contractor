@@ -13,17 +13,20 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  spec:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       FORCE_COLOR: "1"
     steps:
-      - uses: actions/checkout@v7.0.1
+      - &checkout
+        uses: actions/checkout@v7.0.1
 
-      - uses: pnpm/action-setup@v6.1.1
+      - &pnpm
+        uses: pnpm/action-setup@v6.1.1
 
-      - uses: actions/setup-node@v7.2.0
+      - &node
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
           cache: pnpm
@@ -38,7 +41,8 @@ jobs:
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: tools-${{ runner.os }}-${{ runner.arch }}-
 
-      - run: pnpm install --ignore-workspace --frozen-lockfile
+      - &install
+        run: pnpm install --ignore-workspace --frozen-lockfile
 
       - run: pnpm exec vibestack doctor --install
 
@@ -53,10 +57,47 @@ jobs:
 
       - run: pnpm check
 
-      - run: pnpm lint
+  code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FORCE_COLOR: "1"
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
 
-      - run: pnpm typecheck
+      - run: pnpm gen
+
+      - parallel:
+          - run: pnpm lint
+          - run: pnpm typecheck
+
+  deploy-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FORCE_COLOR: "1"
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
 
       - uses: foundry-rs/foundry-toolchain@v1
 
       - run: pnpm test:deploy
+
+  check:
+    if: always()
+    needs: [spec, code, deploy-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = "success success success" ]
