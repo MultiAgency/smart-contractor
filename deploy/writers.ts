@@ -1,7 +1,7 @@
 // spec/work/index.md, "Story: Post issues"
 import { DEFAULT_NEAR_AI_CLOUD_BASE_URL, InferenceClient } from "@nearai/inference-sdk";
 import { DurableObject } from "cloudflare:workers";
-import { Cause, Effect, Exit, Layer } from "effect";
+import { Effect, Exit, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { postLimit, runTold, runTries, tryAgain } from "../gen/work.ts";
 import { FIRST_RETRY_MS, LAST_RETRY_MS } from "../src/backoff.ts";
@@ -23,7 +23,7 @@ export type WritersEnv = Pick<GitHubEnv, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_K
   readonly CONTRACTOR_MODEL?: string;
   readonly DAY_LENGTH_MS: string;
   readonly BUDGETS: {
-    getByName(name: string): { read(id: string): Promise<{ readonly budget: { readonly retainer: number; readonly status: string } }>; issuesWritten(told: boolean, done: boolean): Promise<void> };
+    getByName(name: string): { key(): Promise<string>; read(id: string): Promise<{ readonly budget: { readonly retainer: number; readonly status: string } }>; issuesWritten(told: boolean, done: boolean): Promise<void> };
   };
   readonly ALERTS: { getByName(name: string): { told(alert: Alert): Promise<boolean>; cleared(title: string): Promise<void> } };
 };
@@ -37,23 +37,23 @@ interface Run {
   readonly due: number;
 }
 
-type Outcome = { readonly may: number; readonly made: number } & ({ readonly reached: true; readonly refused: readonly string[] } | { readonly reached: false; readonly reason: string });
+interface Outcome {
+  readonly reached: boolean;
+  readonly may: number;
+  readonly made: number;
+}
 
-const NOTHING: Outcome = { reached: true, may: 0, made: 0, refused: [] };
+const NOTHING: Outcome = { reached: true, may: 0, made: 0 };
 
-const reasonOf = (failure: unknown): string => {
-  const { _tag: tag, reason } = (failure ?? {}) as { readonly _tag?: unknown; readonly reason?: unknown };
-  return typeof reason === "string" ? `${String(tag)}: ${reason}` : (String(failure).split("\n")[0] ?? "");
-};
-
-const unreachedAlert = (budget: string, reason = ""): Alert => ({
-  title: `Writing issues for budget ${budget} keeps failing`,
-  body: `The Contractor could not read the repository, or reach NEAR AI Cloud's model for all of its work, in six tries at writing budget \`${budget}\`'s issues on its own. What it could write is posted. The last try failed with: ${reason}\n\nIt is tried every hour for a week, or until the budget ends, and again when the budget is funded.`,
+// spec/index.md, "Story: Be told before money stops moving"
+const unreachedAlert = (key: string): Alert => ({
+  title: `Writing issues for budget ${key} keeps failing`,
+  body: `The Contractor could not read the repository, or reach NEAR AI Cloud's model for all of its work, in six tries at writing budget \`${key}\`'s issues on its own. What it could write is posted. The Worker's logs say why under \`writers\`.\n\nIt is tried every hour for a week, or until the budget ends, and again when the budget is funded.`,
 });
 
-const refusedAlert = (budget: string, refused: readonly string[] = []): Alert => ({
-  title: `Every draft for budget ${budget} was refused`,
-  body: `The Contractor wrote budget \`${budget}\`'s issues on its own and the checks refused every draft, so nothing was posted:\n\n${refused.map((reason) => `- ${reason}`).join("\n")}\n\nIt runs again when the retainer is paid or the budget is funded.`,
+const refusedAlert = (key: string): Alert => ({
+  title: `Every draft for budget ${key} was refused`,
+  body: `The Contractor wrote budget \`${key}\`'s issues on its own and the checks refused every draft, so nothing was posted. The Worker's logs say why under \`writers\`.\n\nIt runs again when the retainer is paid or the budget is funded.`,
 });
 
 const modelLayer = (env: WritersEnv, name: string, key: string) => {
@@ -89,12 +89,14 @@ export class WritersDO extends DurableObject<WritersEnv> {
     const alerts = this.env.ALERTS.getByName("alerts");
     const budget = this.env.BUDGETS.getByName(run.budget);
     if (runTold(reached, tries, may, made)) {
-      await alerts.told(reached ? refusedAlert(run.budget, outcome.refused) : unreachedAlert(run.budget, outcome.reason));
+      const key = await budget.key();
+      await alerts.told(reached ? refusedAlert(key) : unreachedAlert(key));
       await budget.issuesWritten(true, false);
       return;
     }
     if (!reached) return;
-    await Promise.all([alerts.cleared(unreachedAlert(run.budget).title), alerts.cleared(refusedAlert(run.budget).title), budget.issuesWritten(false, true)]);
+    const key = await budget.key();
+    await Promise.all([alerts.cleared(unreachedAlert(key).title), alerts.cleared(refusedAlert(key).title), budget.issuesWritten(false, true)]);
   }
 
   private async write(run: Run): Promise<Outcome> {
@@ -104,7 +106,10 @@ export class WritersDO extends DurableObject<WritersEnv> {
     const snapshot = await this.env.BUDGETS.getByName(run.budget).read(run.budget);
     if (postLimit(snapshot.budget.status, run.budget, [], RUN_LIMIT) < 1) return NOTHING;
     const minted = await installationToken(this.env, run.installation);
-    if (minted.kind !== "token") return { reached: false, may: 0, made: 0, reason: minted.kind === "refused" ? `GitHub answered ${minted.status} to the installation token` : "the GitHub App is not configured" };
+    if (minted.kind !== "token") {
+      logError("writers", { budget: run.budget, failure: minted.kind === "refused" ? `GitHub answered ${minted.status} to the installation token` : "the GitHub App is not configured" });
+      return { reached: false, may: 0, made: 0 };
+    }
     const access = Layer.succeed(GitHubAccess, { api: this.env.GITHUB_API ?? "https://api.github.com", token: minted.token });
     const standing = { retainer: snapshot.budget.retainer, status: snapshot.budget.status };
     const exit = await Effect.runPromiseExit(
@@ -114,11 +119,12 @@ export class WritersDO extends DurableObject<WritersEnv> {
       const { may, posted, reported, unreached } = exit.value;
       if (unreached !== undefined) {
         logError("writers", { budget: run.budget, failure: unreached });
-        return { reached: false, may, made: posted.length, reason: reasonOf(unreached) };
+        return { reached: false, may, made: posted.length };
       }
-      return { reached: true, may, made: posted.length, refused: reported.map((report) => `${report.candidate.link}: ${report.reason}${report.problems.length > 0 ? ` (${report.problems.join(", ")})` : ""}`) };
+      if (reported.length > 0) logError("writers", { budget: run.budget, refused: reported.map(({ candidate, reason, problems }) => ({ link: candidate.link, reason, problems })) });
+      return { reached: true, may, made: posted.length };
     }
     logError("writers", { budget: run.budget, failure: exit.cause });
-    return { reached: false, may: 0, made: 0, reason: reasonOf(Cause.squash(exit.cause)) };
+    return { reached: false, may: 0, made: 0 };
   }
 }
