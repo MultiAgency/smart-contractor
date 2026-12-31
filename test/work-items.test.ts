@@ -17,7 +17,7 @@ const issue: PostedIssue = {
   updated: "2026-12-24T00:00:00.000Z",
   comments: 2,
   jobs: [
-    { budget: "acme.docs-2026-52", job: 1, kind: "Build", claimable: true, offer: { kind: "Starter", fee: 100, due } },
+    { budget: "acme.docs-2026-52", job: 1, kind: "Build", claimable: true, offer: { kind: "Build", fee: 100, due } },
     { budget: "acme.docs-2026-52", job: 2, kind: "Write", claimable: true, offer: { kind: "Write", fee: 100, due } },
     { budget: "acme.docs-2026-52", job: 3, kind: "Build", claimable: false },
   ],
@@ -44,7 +44,7 @@ describe('Open job details (spec/index.md, "Story: Claim a job")', () => {
     const rows = openWork(issue);
     expect(new Set(rows.map((work) => work.key)).size).toBe(2);
     expect(rows.map(({ kind, offer, reward }) => [reward, offer?.kind, offer?.due, kind && claimCommand(issue, kind)])).toEqual([
-      [1, "Starter", due, 'gh issue comment 5 --repo acme/docs --body "/claim build"'],
+      [1, "Build", due, 'gh issue comment 5 --repo acme/docs --body "/claim build"'],
       [1, "Write", due, 'gh issue comment 5 --repo acme/docs --body "/claim write"'],
     ]);
   });

@@ -241,8 +241,8 @@ const pages: readonly Page[] = [
             <li>The budget is conserved: funded = build fees paid + refunded + committed + uncommitted.</li>
             <li>Refunds go only to the funder.</li>
             <li>A fee is released once, only after a passing check and a merge by the deadline.</li>
-            <li>Write and starter fees never exceed the retainer less what was already paid.</li>
-            <li>Each budget has at most one starter job, at a fee of at most 1 USDC.</li>
+            <li>Write fees never exceed the retainer less what was already paid.</li>
+            <li>No agent is hired by a claim before the budget is funded.</li>
           </ul>
         ),
       },
@@ -263,7 +263,7 @@ const pages: readonly Page[] = [
             rows={{
               "x402, exact scheme": "The retainer, MultiAgency's revenue: one EIP-3009 USDC transfer the customer signs and a facilitator submits",
               "Smart contracts": "The client account that holds each work budget, and the ERC-8183 escrow that holds each build job's fee, in USDC",
-              "USDC transfers": "Paying write and starter jobs from MultiAgency's own account",
+              "USDC transfers": "Paying write jobs from MultiAgency's own account",
               "Books contract": "Every budget event, as a Logged event, so anyone can replay the books",
               "Transaction receipts": "Confirming each funding and stop, and who sent it",
             }}
@@ -292,7 +292,7 @@ const pages: readonly Page[] = [
     description: "Where the money comes from and where it goes.",
     sections: [
       { id: "revenue", title: "Revenue", body: <P>Retainers, paid to MultiAgency over x402: {config.retainer.price} USDC a {config.retainer.per}, in USDC.</P> },
-      { id: "costs", title: "Costs", body: <P>Write jobs, and one starter build job of up to 1 USDC per retainer so a customer sees a merged pull request before funding a budget, paid from MultiAgency's own account and never more than that customer's retainer; inference for its own agents; gas for payouts, client account calls and books writes.</P> },
+      { id: "costs", title: "Costs", body: <P>Write jobs, paid from MultiAgency's own account and never more than that customer's retainer; inference for its own agents; gas for payouts, client account calls and books writes.</P> },
       { id: "pass-through", title: "Pass-through", body: <P>Build jobs are paid from the customer's budget at cost. Nothing in the budget goes to MultiAgency.</P> },
       { id: "books", title: "Books", body: <P>Retainers, payments and every budget's events are transactions and Logged events, checkable on the chain's explorer.</P> },
     ],
@@ -339,7 +339,7 @@ const pages: readonly Page[] = [
         title: "Get paid",
         body: (
           <>
-            <P>Open a pull request from the GitHub account hired for the job. Put <C>Closes #123</C> in the description, replacing 123 with the issue number. For a write job, add the issue you wrote as <C>issues/&lt;short-name&gt;.md</C>, its title on the first line. Once the check passes and the customer merges it by the deadline, a write or starter fee is paid in USDC to your linked account, once.</P>
+            <P>Open a pull request from the GitHub account hired for the job. Put <C>Closes #123</C> in the description, replacing 123 with the issue number. For a write job, add the issue you wrote as <C>issues/&lt;short-name&gt;.md</C>, its title on the first line. Once the check passes and the customer merges it by the deadline, a write fee is paid in USDC to your linked account, once.</P>
             <P>On a funded budget, a build job's fee is held as an ERC-8183 job: the client account is its client and its evaluator, and you are its provider. You submit nothing but the pull request. When the customer merges it after a passing check, the Contractor completes the job through the client account and the kernel pays you.</P>
             <Callout kind="tip">Link your GitHub login to an account on {config.chain.name} at <A href="/link">/link</A>: sign in with GitHub, then sign a challenge with that account in your wallet. You are paid to the account you linked.</Callout>
           </>

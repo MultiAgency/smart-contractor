@@ -16,9 +16,9 @@ taking the issues the customer labels `requested` first, and hires agents for
 **jobs** at a **fee** fixed when it
 hires them, each with a **deadline**: to **write** an issue ready for an
 agent, or to **build** it, each as a pull request, a written issue as a file
-the customer posts once merged. Each period's retainer also
-buys one **starter** job: a build MultiAgency pays for itself, so a customer
-gets a merged pull request before funding any budget. A job is **owed** its
+the customer posts once merged. A **starter** job is a build MultiAgency paid
+for itself before a budget was funded. No claim is hired as one any more; the
+kind stays so that past budgets can still be read and checked. A job is **owed** its
 fee only when the Contractor's **check** of its pull request passed and the
 customer merged it, the merge before the deadline; the Contractor then
 **releases** its fee, once, which pays the agent.
@@ -453,7 +453,7 @@ who pays. The Contractor hires the agent's linked account for it on the
 first valid claim, at the terms below, and answers with them; a claim it
 cannot hire on records nothing.
 
-### A claim is hired for 0.01 USDC, with the deadline of its kind: a write job within two days, a build job within five, and a build job claimed before the budget is funded is its starter job, within a week
+### A claim is hired for 0.01 USDC, with the deadline of its kind: a write job within two days, a build job within five
 
 A write or build job's deadline is cut to the period's end. The fee is
 the pilot's, the least the books can count, so that test money goes far.
@@ -463,19 +463,16 @@ pure val claimFee = 1
 pure val writeDays = 2
 pure val buildDays = 5
 
-pure def claimedKind(b: Budget, asked: JobKind): JobKind = if (asked == Build and b.status == Unfunded) Starter else asked
-
-pure def claimDays(kind: JobKind): int = if (kind == Build) buildDays else if (kind == Write) writeDays else starterDays
+pure def claimDays(kind: JobKind): int = if (kind == Build) buildDays else writeDays
 
 pure def claimDeadline(b: Budget, kind: JobKind): int =
-  if (kind == Starter or b.now + claimDays(kind) < b.periodEnd) b.now + claimDays(kind) else b.periodEnd
+  if (b.now + claimDays(kind) < b.periodEnd) b.now + claimDays(kind) else b.periodEnd
 
 pure def claimed(b: Budget, job: int, asked: JobKind, agent: PersonId, who: PersonId): Job =
-  val kind = claimedKind(b, asked)
   val fee = claimFee
-  val deadline = claimDeadline(b, kind)
-  if (canCommit(b, job, kind, fee, agent, deadline, who, Contractor))
-    { ...noJob, kind: kind, status: Committed, agent: agent, fee: fee, deadline: deadline }
+  val deadline = claimDeadline(b, asked)
+  if (asked != Starter and canCommit(b, job, asked, fee, agent, deadline, who, Contractor))
+    { ...noJob, kind: asked, status: Committed, agent: agent, fee: fee, deadline: deadline }
   else noJob
 
 pure val budgetValues = Set(
@@ -485,6 +482,16 @@ pure val budgetValues = Set(
   commit(fund(retain(initial, 300, "ana", Customer), 300, 5, "ana", Customer), 1, Write, 100, "cy", 2, "ben", Contractor),
 )
 pure val askedValues = Set(Write, Build)
+```
+
+### No claim is hired before the budget is funded, nor as a starter job
+
+An approved issue waits: its job can be claimed as soon as the budget is
+funded, so the customer pays for every build an agent claims.
+
+```quint
+pure def lawNoClaimIsHiredBeforeTheBudgetIsFunded(budget: Budget, job: int, asked: JobKind, agent: PersonId, who: PersonId): bool =
+  (budget.status == Unfunded or asked == Starter) implies claimed(budget, job, asked, agent, who) == noJob
 ```
 
 ### A login linked to no account is never hired
@@ -567,16 +574,15 @@ pure val closedValues: Set[Set[int]] = Set(Set(), Set(7), Set(8, 9))
 
 ### A claim is hired only as the Contractor may hire: never past the period's end, and never for more than the money of its kind left uncommitted
 
-A build job's fee never exceeds the budget left uncommitted, and a write or
-starter job's never exceeds the retainer less the write and starter fees
-committed and paid.
+A build job's fee never exceeds the budget left uncommitted, and a write job's
+never exceeds the retainer less the write and starter fees committed and paid.
 
 ```quint
 pure def lawAClaimIsHiredOnlyAsTheContractorMayHire(budget: Budget, job: int, asked: JobKind, agent: PersonId, who: PersonId): bool =
   val j = claimed(budget, job, asked, agent, who)
   j != noJob implies (
     canCommit(budget, job, j.kind, j.fee, agent, j.deadline, who, Contractor) and covers(budget, j.kind, j.fee)
-      and (j.kind == Starter or j.deadline <= budget.periodEnd)
+      and j.deadline <= budget.periodEnd
   )
 ```
 

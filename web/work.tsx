@@ -7,11 +7,12 @@ import { openDialog } from "./navigation.ts";
 import { Link } from "./router.tsx";
 import { Money } from "./ui.tsx";
 import { Input } from "./ui/fields.tsx";
-import { type Status, type Work, claimCommand, dueDate } from "./work-items.ts";
+import { type Status, type Work, claimCommand, dueDate, onHold } from "./work-items.ts";
 
 const dot: Record<Status, string> = {
   Draft: "bg-muted-foreground/45",
   Open: "bg-yellow ring-1 ring-foreground/25",
+  "On hold": "ring-1 ring-inset ring-foreground/40",
   "In review": "bg-sky ring-1 ring-foreground/15",
   Paid: "bg-ok ring-1 ring-foreground/15",
   Closed: "ring-1 ring-inset ring-muted-foreground/60",
@@ -215,6 +216,7 @@ export function WorkActions({ work }: { readonly work: Work }) {
   const github = (label: string, primary: boolean) => <a className={`${primary ? "action" : "ghost"} px-4 py-2`} href={issue.url} target="_blank" rel="noreferrer">{label}<Icon name="external" className="size-3.5" /></a>;
   const page = <Link className="ghost px-4 py-2" to={`/jobs/${issue.owner}/${issue.repo}/${issue.number}`}>Public job page</Link>;
   if (status === "Draft") return <><p className="w-full text-sm" data-story='spec/work/index.md, "Story: Approve an issue"' data-quint="claimable">Add the <code>agent-ready</code> label to approve, or close the issue to decline.</p>{github("Review on GitHub", true)}</>;
+  if (status === "On hold") return <><p className="w-full text-sm">{onHold}</p>{github("Open on GitHub", true)}{kind !== undefined && page}</>;
   if (status === "Open") return <>{github("Open on GitHub", true)}{kind !== undefined && claimable && <Copy text={claimCommand(issue, kind)} dark={false} />}{kind !== undefined && page}</>;
   return <>{github("Open on GitHub", true)}{kind !== undefined && page}</>;
 }

@@ -3,9 +3,9 @@ import { type Job, type JobsByBudget, type ShownJob, cents } from "./books.ts";
 import { parseRepository } from "./contractor.ts";
 import type { Issue } from "./github.ts";
 
-export type Status = "Draft" | "Open" | "In review" | "Paid" | "Closed";
+export type Status = "Draft" | "On hold" | "Open" | "In review" | "Paid" | "Closed";
 
-export const statuses: readonly Status[] = ["Draft", "In review", "Open", "Paid", "Closed"];
+export const statuses: readonly Status[] = ["Draft", "In review", "Open", "On hold", "Paid", "Closed"];
 
 export interface Work {
   readonly key: string;
@@ -34,7 +34,7 @@ export function workOf(issue: Issue, jobs: JobsByBudget = {}, selected?: Posting
     job?.status === "Paid" ? "Paid"
     : job?.status === "Committed" ? "In review"
     : job?.status === "Expired" || issue.state === "closed" ? "Closed"
-    : issue.labels.includes("agent-ready") ? "Open"
+    : issue.labels.includes("agent-ready") ? (line === undefined || line.claimable ? "Open" : "On hold")
     : "Draft";
   const offer = issue.state === "open" && line?.claimable && (job === undefined || job.status === "Unhired") ? line.offer : undefined;
   const reward = job !== undefined && job.fee > 0 ? cents(job.fee) : offer && cents(offer.fee);
@@ -80,6 +80,8 @@ export const openWork = (issue: Issue) => offersOf(issue).map((line) => workOf(i
 export const dueDate = (due: string) => new Date(due).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 
 export const isDraft = (issue: Issue) => issue.state === "open" && issue.labels.includes("proposed") && !issue.labels.includes("agent-ready");
+
+export const onHold = "Agents can’t claim this now. Its budget may not be funded or may have run out, or its week may be over.";
 
 export const byUrgency = (a: Work, b: Work) => statuses.indexOf(a.status) - statuses.indexOf(b.status) || b.issue.updated.localeCompare(a.issue.updated);
 
