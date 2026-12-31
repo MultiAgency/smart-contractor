@@ -10,14 +10,15 @@ import { checkPassed, issuesMerged } from "../src/github/merges.vibe"
 import { GitHubFromApp, type WriteOptions, findWorkReport, markdown, verifyIssueReport, writeIssuesReport } from "../packages/cli/commands.vibe"
 import { ciScripts, found, isPosted, postedJobs, postedLinks, verifyCommand } from "../src/github/find.vibe"
 import { GitHubAccess, NpmRegistry, RateLimited, slugOf, tokenAccount } from "../src/github/github.vibe"
-import { Model, Unreached, receiptLink, verifyLine } from "../src/github/write.vibe"
+import { Model, Unreached, receiptLink, verifyLine, writeIssues } from "../src/github/write.vibe"
+import { holdsSecrets, readerOf, withoutSecrets } from "../src/github/read.vibe"
 import { ModelFromEnv, NoModel } from "../src/github/model-node.vibe"
 import { inRankOrder, writeOnItsOwn } from "../src/github/unattended.vibe"
 import { answerAad, answerKey, encryptRequest, open, openAnswer, openWithKey, padded, padme, requestAad, requestFrame, seal } from "../src/github/e2ee.vibe"
 import { ed25519, x25519 } from "@noble/curves/ed25519.js"
 import { ContractorApi, ContractorApiFromEnv } from "../src/github/post.vibe"
 import { Attestor } from "../src/github/prove.vibe"
-import { type Reply, appSigned, recorded, testApp } from "./recorded.ts"
+import { type Reply, appSigned, packed, recorded, testApp } from "./recorded.ts"
 import widgets from "./recorded/acme-widgets.json" with { type: "json" }
 import vectors from "./fixtures/e2ee-v4.json" with { type: "json" }
 import proved from "./fixtures/proved-issue.json" with { type: "json" }
@@ -467,7 +468,7 @@ it.effect("Write an issue: acme/widgets' candidates written up for budget B7, th
           false,
         ],
         [["https://github.com/acme/widgets/actions/workflows/ci.yml", "Fix the failing CI workflow on main", ["proposed"]]],
-        ["**Goal", "**Depends on", "**Context", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.", "**Verify", "**Out of scope", "Written by test-model with NEAR AI receipt chatcmpl-test (provider_tee): [verify it](https://cloud.near.ai/verify?model=test-model#receipt=eyJjb21wbGV0aW9uSWQiOiJjaGF0Y21wbC10ZXN0IiwibW9kZWwiOiJ0ZXN0LW1vZGVsIiwic2lnbmF0dXJlS2luZCI6InByb3ZpZGVyX3RlZSIsInNpZ25pbmdBbGdvIjoiZWQyNTUxOSIsInNpZ25pbmdBZGRyZXNzIjoidGVzdCIsInNpZ25lZFRleHQiOiJ0ZXN0LW1vZGVsOnJlcXVlc3Q6YW5zd2VyIiwic2lnbmF0dXJlIjoidGVzdC1zaWduYXR1cmUifQ)", "Contractor budget B7 job 1"],
+        ["**Goal", "**Depends on", "**Context", "**Cause", "Source: https://github.com/acme/widgets/actions/workflows/ci.yml", "**Files", "**Acceptance criteria**\n- An empty config loads as the defaults.\n- Every failing test keeps its assertions: none is skipped, deleted or loosened, or only given longer to wait, unless this issue shows the test itself is wrong.", "**Verify", "**Out of scope", "Written by test-model with NEAR AI receipt chatcmpl-test (provider_tee): [verify it](https://cloud.near.ai/verify?model=test-model#receipt=eyJjb21wbGV0aW9uSWQiOiJjaGF0Y21wbC10ZXN0IiwibW9kZWwiOiJ0ZXN0LW1vZGVsIiwic2lnbmF0dXJlS2luZCI6InByb3ZpZGVyX3RlZSIsInNpZ25pbmdBbGdvIjoiZWQyNTUxOSIsInNpZ25pbmdBZGRyZXNzIjoidGVzdCIsInNpZ25lZFRleHQiOiJ0ZXN0LW1vZGVsOnJlcXVlc3Q6YW5zd2VyIiwic2lnbmF0dXJlIjoidGVzdC1zaWduYXR1cmUifQ)", "Contractor budget B7 job 1"],
         ["Contractor budget B7 job 1"],
         true,
         true,
@@ -914,6 +915,94 @@ it.effect("Read merges and checks: a pull request merged into the default branch
       "Unreadable",
       [true, false, false, false, false, false, false, false, true, false, true, false, true, true, false],
       ["Rejected", true, true],
+    ],
+  ))
+})
+
+// spec/work/index.md, "An issue is written from the code it is about, which is read only once the retainer is paid"; spec/work/index.md, "An issue says how certain it is of a cause and cites the code it read for it, and never asks for a check to pass by weakening it"
+it.effect("Write an issue from the code: a paid run's log, files and search results reach the model without their secrets, up to the limit; nothing is offered or read before the retainer; a draft citing a file never read is sent back once, then refused, as is one holding a token; a run out of time leaves the rest waiting", () => effect {
+  const repo = "GET https://api.github.com/repos/acme/widgets"
+  const token = "ghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2"
+  const archive = `${repo}/tarball/main`
+  const deep = `src/${"nested/".padEnd(90, "x")}/loader.ts`
+  const [checkable] = widgets[askModel]
+  const calling = (...calls: readonly [string, unknown][]) => effect {
+    const tool_calls = []
+    for (const [name, given] of calls) tool_calls.push({ id: `call-${tool_calls.length}`, type: "function", function: { name, arguments: try json(given) } })
+    return { body: { choices: [{ message: { tool_calls } }] } } satisfies Reply
+  }
+  const written = try Effect.try(() => JSON.parse((checkable.body as { choices: { message: { tool_calls: { function: { arguments: string } }[] } }[] }).choices[0].message.tool_calls[0].function.arguments) as { context: string })
+  const caused = effect (certainty: string, cites: readonly string[], extra = "") => try calling(["write_issue", { ...written, context: `${written.context}${extra}`, cause: { certainty, cites } }])
+  const reads = try calling(["read_log", {}], ["read_file", { path: "src/config.ts" }], ["read_file", { path: ".env" }], ["search_code", { text: "loadConfig" }])
+  const tree = widgets["GET https://api.github.com/repos/acme/widgets/git/trees/main?recursive=1"][0]
+  const withCode: Record<string, Reply[]> = {
+    [`${repo}/git/trees/main?recursive=1`]: [{ ...tree, body: { ...tree.body, truncated: false, tree: [...tree.body.tree, { path: "src/config.ts", type: "blob" }, { path: ".env", type: "blob" }] } }],
+    [archive]: [{ status: 302, headers: { location: "https://codeload.test/widgets" }, body: "" }],
+    ["GET https://codeload.test/widgets"]: [{ body: try Effect.try(() => packed({
+      "src/config.ts": `export const loadConfig = () => ({ apiKey: "k3yk3yk3yk3yk3yk3y", owner: "ana@example.com" })\n`,
+      [deep]: "loadConfig()\n",
+      ".env": "loadConfig=NEVER_READ\n",
+    })) }],
+  }
+  const run = effect (replies: readonly Reply[], retained: boolean, until = Infinity) => {
+    const { layer, asked } = widgetsRecorded("test-token", { ...withCode, [askModel]: [...replies] })
+    provide layer {
+      const { snapshot, candidates } = try found(try slugOf("acme/widgets"), [], [contractor], undefined)
+      const failing = candidates.filter((candidate) => candidate.source === "FailingRun")
+      const before = asked.length
+      const report = try writeIssues(failing, snapshot, "", { budget: "B7", first: 1 }, retained, 1, until)
+      const after = asked.slice(before)
+      return { report, failing, snapshot, toModel: after.filter((request) => `${request.method} ${request.url}` === askModel).map((request) => request.body), gets: after.filter((request) => request.method === "GET") }
+    }
+  }
+  const failed = (try run([checkable], false)).snapshot.runs.find((each) => each.failed)
+  const id = failed?.link.split("/").pop()
+  withCode[`${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`] = [{ body: { jobs: [{ id: 1, name: "test", conclusion: "failure" }, { id: 2, name: "lint", conclusion: "success" }] } }]
+  withCode[`${repo}/actions/jobs/1/logs`] = [{ status: 302, headers: { location: "https://logs.test/1" }, body: "" }]
+  withCode["GET https://logs.test/1"] = [{ body: `2026-12-30T10:00:00.0000000Z token ${token}\n2026-12-30T10:00:01.0000000Z Error: config is empty\n` }]
+
+  const paid = try run([reads, try caused("Shown", ["src/config.ts"])], true)
+  const sent = paid.toModel[1] ?? ""
+  const unpaid = try run([checkable], false)
+  const miscited = try caused("Shown", ["src/loader.ts"])
+  const unread = try run([miscited, miscited], true)
+  const mended = try run([miscited, try caused("Unknown", [])], true)
+  const leaking = try run([try caused("Unknown", [], ` The key is ${token}.`)], true)
+  const late = try run([checkable], true, 0)
+  const long = try effect {
+    provide widgetsRecorded("test-token", { [archive]: [{ body: try Effect.try(() => packed({})) }], [`${repo}/contents/src/config.ts?ref=main`]: [{ body: Array.from({ length: 60_000 }, () => "word").join(" ") }] }).layer {
+      const reader = readerOf(paid.failing[0], paid.snapshot, true)
+      const sizes = []
+      for (let turn = 0; turn < 10; turn++) sizes.push((try reader.answer("read_file", `{"path":"src/config.ts"}`)).startsWith("src/config.ts"))
+      return sizes
+    }
+  }
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      ["Error: config is empty", "export const loadConfig", `${deep}:1: loadConfig()`].map((text) => sent.includes(text)),
+      [token, "k3yk3y", "ana@example.com", "NEVER_READ"].map((text) => sent.includes(text)),
+      paid.gets.filter((request) => request.url.includes(".env") || (/^https:\/\/(logs|codeload)\.test/.test(request.url) && request.authorization !== "")),
+      paid.report.issues[0]?.body.includes("**Cause:** shown by `src/config.ts`."),
+      [unpaid.gets, unpaid.toModel.length, unpaid.toModel.some((body) => body.includes("read_file"))],
+      [unread, leaking].map(({ report }) => [report.issues.length, report.reported[0]?.problems]),
+      [mended.report.issues.length, mended.toModel[1]?.includes("you cite src/loader.ts")],
+      [late.report.waiting, late.report.asked, late.toModel],
+      long,
+      [".env", "app/.env.local", "deploy/server.pem", "config/secrets.yml", ".env.example", "src/token.ts"].map(holdsSecrets),
+      withoutSecrets("const token = installationToken(env); const secret: string = read(); password: 'hunter2hunter2'; \"@acme/api-key\": \"^1.24.3\""),
+    ],
+    [
+      [true, true, true],
+      [false, false, false, false],
+      [],
+      true,
+      [[], 1, false],
+      [[0, ["CauseNotCited"]], [0, ["SecretFound"]]],
+      [1, true],
+      [true, [], []],
+      [true, true, true, true, true, true, true, true, true, false],
+      [true, true, true, true, false, false],
+      "const token = installationToken(env); const secret: string = read(); password: '[secret]'; \"@acme/api-key\": \"^1.24.3\"",
     ],
   ))
 })

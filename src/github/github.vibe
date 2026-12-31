@@ -1,7 +1,8 @@
-// spec/work/index.md, "Story: Find work"; spec/work/index.md, "Story: Post issues"
-import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+// spec/work/index.md, "Story: Find work"; spec/work/index.md, "An issue is written from the code it is about, which is read only once the retainer is paid"; spec/work/index.md, "Story: Post issues"
+import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import semver from "semver"
 import { encoded, encodedPath } from "../defects.vibe"
+import { sourcesIn } from "./archive.ts"
 import { type Contractor, wrote } from "./claim.ts"
 
 export type Slug = string & { readonly __brand: "Slug" }
@@ -55,6 +56,8 @@ schema AdvisoryReply { ghsa_id: string; severity: string; withdrawn_at: string |
 schema PostedReply { number: number; html_url: string }
 schema TitledReply { number: number; title: string; state: string }
 schema CommentedReply { html_url: string }
+schema JobReply { id: number; name: string; conclusion: string | null }
+schema JobsReply { jobs: JobReply[] }
 schema PullFileReply { filename: string; status: string }
 
 export interface Run { readonly workflow: string; readonly path: string; readonly link: string; readonly failed: boolean; readonly sha: string }
@@ -120,11 +123,14 @@ function resetsAt(response: HttpClientResponse.HttpClientResponse): string {
   return Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : ""
 }
 
-effect function execute(plain: HttpClientRequest.HttpClientRequest, raw: boolean) {
+const plainJson = "application/vnd.github+json"
+const rawText = "application/vnd.github.raw+json"
+
+effect function execute(plain: HttpClientRequest.HttpClientRequest, accept: string) {
   const access = try GitHubAccess
   const url = plain.url
   const headers: Record<string, string> = {
-    accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+    accept,
     "x-github-api-version": "2022-11-28",
     "user-agent": "smart-contractor",
   }
@@ -140,12 +146,12 @@ effect function execute(plain: HttpClientRequest.HttpClientRequest, raw: boolean
   return response
 }
 
-effect function fetch(url: string, raw: boolean) {
-  return try execute(HttpClientRequest.get(url), raw)
+effect function fetch(url: string, accept: string) {
+  return try execute(HttpClientRequest.get(url), accept)
 }
 
 effect function post(slug: Slug, url: string, payload: unknown, answered: number, method: "POST" | "PATCH" = "POST") {
-  const response = try execute(try Effect.orDie(HttpClientRequest.bodyJson(HttpClientRequest.make(method)(url), payload)), false)
+  const response = try execute(try Effect.orDie(HttpClientRequest.bodyJson(HttpClientRequest.make(method)(url), payload)), plainJson)
   if (response.status !== answered) throw new CannotPost({ slug, url, status: response.status })
   return response
 }
@@ -162,7 +168,7 @@ const lasting = new Set(["FORBIDDEN", "NOT_FOUND"])
 export effect function graphql<S extends Schema.Constraint>(query: string, variables: Record<string, unknown>, shape: S) {
   const access = try GitHubAccess
   const url = `${access.api}/graphql`
-  const response = try execute(try Effect.orDie(HttpClientRequest.bodyJson(HttpClientRequest.post(url), { query, variables })), false)
+  const response = try execute(try Effect.orDie(HttpClientRequest.bodyJson(HttpClientRequest.post(url), { query, variables })), plainJson)
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
   const reply = try decoded(url, response, Schema.Struct({ data: Schema.optional(Schema.NullOr(Schema.Unknown)), errors: Schema.optional(Schema.Array(GraphQLError)) }))
   const errors = reply.errors ?? []
@@ -177,7 +183,7 @@ function nextPage(response: HttpClientResponse.HttpClientResponse): string | und
 }
 
 effect function getPage<S extends Schema.Constraint>(url: string, shape: S) {
-  const response = try fetch(url, false)
+  const response = try fetch(url, plainJson)
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
   return { value: try decoded(url, response, shape), next: nextPage(response) }
 }
@@ -199,7 +205,7 @@ effect function getPages<S extends Schema.Constraint>(url: string, shape: S, mos
 }
 
 effect function getText(url: string): (string | undefined)!(Unreadable | RateLimited)!(GitHubAccess | HttpClient.HttpClient) {
-  const response = try fetch(url, true)
+  const response = try fetch(url, rawText)
   if (response.status === 404) return undefined
   if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
   return try Effect.mapError(response.text, (error) => new Unreadable({ url, reason: error.message }))
@@ -293,6 +299,49 @@ export effect function readRepository(slug: Slug, contractors: readonly Contract
   return snapshot
 }
 
+export effect function readFile(snapshot: Snapshot, path: string) {
+  const access = try GitHubAccess
+  return try getText(`${access.api}/repos/${snapshot.slug}/contents/${try encodedPath(path)}?ref=${try encoded(snapshot.branch)}`)
+}
+
+effect function download(url: string) {
+  const answered = try effect {
+    provide FetchHttpClient.RequestInit = { redirect: "manual" } { return try fetch(url, plainJson) }
+  }
+  const place = header(answered, "location")
+  const response = place?.startsWith("https://") === true ? try Effect.mapError(HttpClient.execute(HttpClientRequest.get(place)), (error) => new Unreadable({ url, reason: error.message })) : answered
+  if (response.status !== 200) throw new Unreadable({ url, reason: `status ${response.status}` })
+  return response
+}
+
+export effect function readSources(snapshot: Snapshot, wanted: (path: string) => boolean) {
+  const access = try GitHubAccess
+  const url = `${access.api}/repos/${snapshot.slug}/tarball/${try encoded(snapshot.branch)}`
+  const packed = try Stream.toReadableStreamEffect((try download(url)).stream)
+  return try tryPromise({ try: () => sourcesIn(packed as ReadableStream<Uint8Array<ArrayBuffer>>, wanted), catch: (error) => new Unreadable({ url, reason: String(error) }) })
+}
+
+const mostLog = 1_000_000
+const mostFailedJobs = 3
+
+effect function logEnd(url: string) {
+  const response = try download(url)
+  const text = try Effect.mapError(
+    Stream.runFold(Stream.decodeText(response.stream), () => "", (kept: string, part: string) => kept.length > 2 * mostLog ? kept.slice(-mostLog) + part : kept + part),
+    (error) => new Unreadable({ url, reason: error.message }),
+  )
+  return text.slice(-mostLog).replace(/\p{Cc}\[[0-9;]*m/gu, "").replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "")
+}
+
+export effect function failedLogs(snapshot: Snapshot, run: Run) {
+  const access = try GitHubAccess
+  const id = /\/actions\/runs\/(\d+)/.exec(run.link)?.[1]
+  if (id === undefined) return []
+  const base = `${access.api}/repos/${snapshot.slug}/actions`
+  const { jobs } = try getJson(`${base}/runs/${id}/jobs?filter=latest&per_page=100`, JobsReply)
+  return try Effect.forEach(jobs.filter((job) => job.conclusion === "failure").slice(0, mostFailedJobs), effect (job) => ({ job: job.name, text: try logEnd(`${base}/jobs/${job.id}/logs`) }))
+}
+
 const mostLookups = 20
 
 export effect function existingPaths(snapshot: Snapshot, paths: readonly string[]) {
@@ -302,7 +351,7 @@ export effect function existingPaths(snapshot: Snapshot, paths: readonly string[
     const segments = path.split("/")
     if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) continue
     const url = `${access.api}/repos/${snapshot.slug}/contents/${try encodedPath(path)}?ref=${try encoded(snapshot.branch)}`
-    const response = try fetch(url, false)
+    const response = try fetch(url, plainJson)
     if (response.status === 200) found.push(path)
     else if (response.status !== 404) throw new Unreadable({ url, reason: `status ${response.status}` })
   }
@@ -392,7 +441,7 @@ export effect function publishedVersions(dependencies: readonly { name: string; 
 }
 
 effect function latestTag(action: string, url: string) {
-  const response = try fetch(url, false)
+  const response = try fetch(url, plainJson)
   if (response.status !== 200) return { action, tag: undefined, unread: response.status !== 404 }
   const body: unknown = try Effect.orElseSucceed(response.json, () => undefined)
   const reply = Option.getOrUndefined(Schema.decodeUnknownOption(LatestReleaseReply)(body))
@@ -480,7 +529,7 @@ export effect function ensureLabel(slug: Slug, label: { name: string; color: str
   const access = try GitHubAccess
   const labels = `${access.api}/repos/${slug}/labels`
   const url = `${labels}/${try encoded(label.name)}`
-  const found = try fetch(url, false)
+  const found = try fetch(url, plainJson)
   if (found.status === 200) return
   if (found.status !== 404) throw new CannotPost({ slug, url, status: found.status })
   try post(slug, labels, label, 201)

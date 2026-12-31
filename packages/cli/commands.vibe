@@ -84,7 +84,7 @@ export effect function writeIssuesReport(input: string, options: WriteOptions) {
   const slug = try slugOf(input)
   const standing = options.post ? try readyToPost(options.budget) : { retainer: 0, status: "" }
   const { snapshot, candidates, warnings } = try found(slug, options.labels, try ours(options.post), undefined)
-  const written = try writeIssues(candidates.slice(0, options.limit), snapshot, options.goal, { budget: options.budget, first: options.firstJob })
+  const written = try writeIssues(candidates.slice(0, options.limit), snapshot, options.goal, { budget: options.budget, first: options.firstJob }, options.post)
   const [unreached] = written.unreached
   if (unreached !== undefined && written.issues.length === 0) throw unreached.error
   const bundles = try saveBundles(options.bundles, written.issues)

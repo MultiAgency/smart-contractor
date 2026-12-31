@@ -234,6 +234,15 @@ const pages: readonly Page[] = [
         ),
       },
       {
+        id: "what-we-read",
+        title: "What we read",
+        body: (
+          <P>
+            The free preview reads your issues, workflow files, check results and dependency list, and no source code. Once you pay the weekly fee, the Contractor also reads the source code and failed-check logs each issue is about, up to 200,000 characters an issue. It skips files that usually hold secrets, such as <C>.env</C> files and private keys, and removes what looks like a password, key, token, email address or phone number from the rest. What remains is sent encrypted to an AI running on private hardware that proves what it runs. What we read appears only in your repository's own issues.
+          </P>
+        ),
+      },
+      {
         id: "proved-rules",
         title: "Proved rules",
         body: (

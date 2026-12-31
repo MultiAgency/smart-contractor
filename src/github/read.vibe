@@ -1,0 +1,151 @@
+// spec/work/index.md, "An issue is written from the code it is about, which is read only once the retainer is paid"
+import { mayRead, mostRead } from "../../gen/work.effect.vibe"
+import type { Found } from "./find.vibe"
+import type { Sources } from "./archive.ts"
+import { type Snapshot, failedLogs, readFile, readSources } from "./github.vibe"
+
+const secretPath = /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]+)?|\.dev\.vars(\.[^/]+)?|\.npmrc|\.netrc|\.pypirc|\.htpasswd|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.[^/]+)?|secrets?\.(json|ya?ml|toml|ini|txt)|service[-_]?account[^/]*\.json|[^/]+\.(pem|key|p12|pfx|jks|keystore|kdbx|tfstate|tfvars))$/i
+
+export function holdsSecrets(path: string): boolean { return secretPath.test(path) }
+
+const tokens = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|npm_[A-Za-z0-9]{30,}|glpat-[A-Za-z0-9_-]{20,})/g,
+  /\b(?:sk|rk|pk)[-_](?:live|test|proj|ant)[-_][A-Za-z0-9_-]{16,}|\bsk-[A-Za-z0-9]{32,}|\bwhsec_[A-Za-z0-9]{20,}/g,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[A-Za-z0-9_-]{35}|\bxox[abeoprs]-[A-Za-z0-9-]{10,}/g,
+  /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+]
+const signedInUrl = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:)[^\s/@$]{3,}(?=@)/gi
+const named = "[A-Za-z0-9_.-]*(?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|private[_-]?key|access[_-]?key)"
+const quoted = new RegExp(`(\\b${named}["']?\\s*[:=]\\s*(["'\`]))(?!\\$|[~^<>=v]*\\d+\\.\\d+\\.\\d|(?:workspace|catalog|npm):)[^"'\`\\s]{8,}(?=\\2)`, "gi")
+const bare = new RegExp(`(\\b${named}\\s*[:=]\\s*)(?=[^\\s"'\`]*\\d)[A-Za-z0-9+/_=-]{20,}`, "gi")
+
+const hidden = "[secret]"
+
+export function withoutSecrets(text: string): string {
+  return tokens.reduce((kept, pattern) => kept.replace(pattern, hidden), text)
+    .replace(signedInUrl, `$1${hidden}`)
+    .replace(quoted, `$1${hidden}`)
+    .replace(bare, `$1${hidden}`)
+}
+
+export function holdsASecret(text: string): boolean { return withoutSecrets(text) !== text }
+
+const emailPattern = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
+const phonePattern = /\+\d[\d ().-]{7,}\d|\(\d{3}\) ?\d{3}-\d{4}/g
+
+export const reached = [emailPattern, phonePattern]
+
+export function unreachable(text: string): string {
+  return text.replace(emailPattern, "[email]").replace(phonePattern, "[number]")
+}
+
+const text = (description: string) => ({ type: "string", description })
+const readerTool = (name: string, description: string, properties: Record<string, unknown>, required: string[]) =>
+  ({ type: "function" as const, function: { name, description, parameters: { type: "object", properties, required } } })
+
+export const readTools = [
+  readerTool("read_file", "Read a file of the repository on its default branch.", {
+    path: text("One of paths, exactly as listed."),
+    from: { type: "integer", description: "The first line to read; 1 unless given." },
+    lines: { type: "integer", description: "How many lines to read; 400 unless given." },
+  }, ["path"]),
+  readerTool("search_code", "Find every line of the repository's files that holds a word or phrase, as path:line: text.", { text: text("The exact word or phrase, such as a function's name or an error's text.") }, ["text"]),
+  readerTool("read_log", "Read the log of the failing run's failed jobs: its end, or the lines around a word or phrase. Only for work whose source is FailingRun.", { find: text("A word or phrase to look for in the log; leave it out for the log's end.") }, []),
+]
+
+schema FileAsked { path: string; from?: number; lines?: number }
+schema SearchAsked { text: string }
+schema LogAsked { find?: string }
+
+const mostLines = 400
+const mostAtOnce = 24_000
+const around = 6
+const mostFound = 120
+const widest = 240
+
+function matching(log: string, find: string): string {
+  const lines = log.split("\n")
+  const near = new Set(lines.flatMap((line, index) => line.toLowerCase().includes(find.toLowerCase()) ? Array.from({ length: 2 * around + 1 }, (_, step) => index - around + step) : []))
+  return [...near].filter((index) => index >= 0 && index < lines.length).sort((a, b) => a - b).map((index) => `${index + 1}: ${lines[index]}`).join("\n")
+}
+
+export function readerOf(candidate: Found, snapshot: Snapshot, retained: boolean) {
+  const larger = new Map<string, string>()
+  const read = new Set<string>()
+  let used = 0
+  let sources: Sources | undefined
+  let logs: readonly { readonly job: string; readonly text: string }[] | undefined
+
+  const given = (found: string, more: string) => {
+    const part = found.slice(0, Math.min(mostAtOnce, mostRead - used))
+    if (!mayRead(retained, used, part.length)) return { ok: false, said: `You have read all ${mostRead} characters you may. Write the issue from what you have read, and say what you did not look at.` }
+    used += part.length
+    return { ok: true, said: part.length < found.length ? `${part}\n[cut here; ${more}]` : part }
+  }
+
+  const file = effect (asked: { readonly path: string; readonly from?: number; readonly lines?: number }) => {
+    const path = asked.path.replace(/^\.?\//, "")
+    if (holdsSecrets(path)) return "That file usually holds secrets, so it is not read."
+    if (path.split("/").some((part) => part === "" || part === "." || part === "..") || (!snapshot.truncated && !snapshot.paths.includes(path))) return "There is no such file."
+    if (snapshot.paths.some((other) => other.startsWith(`${path}/`))) return "That is a directory; read one of its files."
+    sources ??= try readSources(snapshot, (each) => !holdsSecrets(each))
+    const whole = sources.files.get(path) ?? larger.get(path) ?? try readFile(snapshot, path)
+    if (whole === undefined) return "There is no such file."
+    if (whole.includes("\0")) return "That file is not text."
+    if (!sources.files.has(path)) larger.set(path, whole)
+    const lines = unreachable(withoutSecrets(whole)).split("\n")
+    const from = Math.max(1, Math.floor(asked.from ?? 1))
+    const part = lines.slice(from - 1, from - 1 + Math.max(1, Math.floor(asked.lines ?? mostLines)))
+    if (part.join("").trim() === "") return `Those lines are empty; the file has ${lines.length}.`
+    const { ok, said } = given(part.join("\n"), "read on from a later line")
+    if (ok) read.add(path)
+    return ok ? `${path}, from line ${from} of ${lines.length}:\n${said}` : said
+  }
+
+  const search = effect (asked: { readonly text: string }) => {
+    const sought = asked.text.trim().toLowerCase()
+    if (sought === "") return "Give a word or phrase to look for."
+    sources ??= try readSources(snapshot, (each) => !holdsSecrets(each))
+    const matches: string[] = []
+    let more = 0
+    for (const [path, whole] of sources.files) {
+      if (!whole.toLowerCase().includes(sought)) continue
+      for (const [index, line] of unreachable(withoutSecrets(whole)).split("\n").entries()) {
+        if (!line.toLowerCase().includes(sought)) continue
+        if (matches.length < mostFound) matches.push(`${path}:${index + 1}: ${line.trim().slice(0, widest)}`)
+        else more++
+      }
+    }
+    const partly = sources.whole ? "" : " Some large files were not searched."
+    if (matches.length === 0) return `No file searched holds that.${partly}`
+    return given([...matches, ...(more > 0 ? [`and ${more} more lines`] : [])].join("\n"), "search for something narrower").said + partly
+  }
+
+  const log = effect (asked: { readonly find?: string }) => {
+    const run = candidate.source === "FailingRun" ? snapshot.runs.find((each) => each.failed && candidate.link.endsWith(`/${each.path.replace(/@.*$/, "").split("/").pop()}`)) : undefined
+    if (run === undefined) return "This work has no failing run."
+    logs ??= try failedLogs(snapshot, run)
+    const find = asked.find?.trim() ?? ""
+    const shown = logs.map((each) => {
+      const clean = unreachable(withoutSecrets(each.text))
+      return { job: each.job, text: find === "" ? clean.slice(-Math.floor(mostAtOnce / (logs?.length ?? 1)) + 200) : matching(clean, find) }
+    }).filter((each) => each.text.trim() !== "")
+    if (shown.length === 0) return find === "" ? "The failing run has no log to read." : "The log does not hold that."
+    return given(shown.map((each) => `Job ${each.job}:\n${each.text}`).join("\n\n"), "look for something narrower").said
+  }
+
+  const answer = effect (name: string, given: string) => {
+    switch (name) {
+      case "read_file": return try file(try Schema.decodeUnknownEffect(Schema.fromJsonString(FileAsked))(given))
+      case "search_code": return try search(try Schema.decodeUnknownEffect(Schema.fromJsonString(SearchAsked))(given))
+      case "read_log": return try log(try Schema.decodeUnknownEffect(Schema.fromJsonString(LogAsked))(given === "" ? "{}" : given))
+      default: return "There is no such tool."
+    }
+  }
+
+  return {
+    answer: (name: string, given: string) => Effect.orElseSucceed(answer(name, given), () => "That could not be read just now; try something else, or go on without it."),
+    read: () => [...read],
+  }
+}

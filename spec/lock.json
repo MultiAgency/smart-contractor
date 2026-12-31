@@ -631,8 +631,8 @@
         "7c2007433905"
       ],
       "Domain / What the writer sees of a repository and of a draft": [
-        "f4cd7a4140b6",
-        "756cd5595596",
+        "5e1bcf1a3917",
+        "21918e5f65d3",
         "8323ebd2d70b"
       ],
       "## Story: Find work": [
@@ -650,10 +650,20 @@
       "## Story: Write an issue": [
         "453be1496fa6"
       ],
+      "Story: Write an issue / An issue is written from the code it is about, which is read only once the retainer is paid": [
+        "8e50c598a9ec",
+        "79fe90f17ec3",
+        "bd684f57e676"
+      ],
+      "Story: Write an issue / An issue says how certain it is of a cause and cites the code it read for it, and never asks for a check to pass by weakening it": [
+        "95600b56e078",
+        "18476cd3967e",
+        "cf7a55fc0525"
+      ],
       "Story: Write an issue / A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for": [
-        "55e4937e5067",
-        "2aa38a12b127",
-        "fec895d145e6"
+        "65199274c7e8",
+        "bf37bc3443cd",
+        "db159fa011e9"
       ],
       "## Story: Post issues": [
         "ff9ce88a0f42"
@@ -661,15 +671,15 @@
       "Story: Post issues / Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them": [
         "7da32ea89cf1",
         "9470f1293e6e",
-        "f5ae508043fb"
+        "da8e2ca80df8"
       ],
       "Story: Post issues / On its own, the Contractor writes when the retainer is paid and when the budget is funded, and posts the highest-ranked checkable drafts: requested issues, then advisories, failing CI, outdated actions and dependencies": [
         "ecfdd11f728c",
         "11ff5dc38755",
-        "13d85d129740"
+        "9a993ddafbf9"
       ],
       "Story: Post issues / An unattended run writes at most twice the drafts it may post, and posts what it wrote; one that cannot reach GitHub or the model is tried six times, then told and tried hourly for a week, and one whose every draft was refused is told at once": [
-        "b2c1b4928491",
+        "c13f9ebcae39",
         "901fe39bacc0"
       ],
       "Story: Post issues / A budget's issues are shown delayed from when an unattended run's trouble is told until a run posts or may post nothing": [

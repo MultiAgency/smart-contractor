@@ -1,4 +1,5 @@
 import { generateKeyPairSync, verify } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -16,10 +17,30 @@ export function recorded(replies: Record<string, Reply[]>): { layer: Layer.Layer
     const reply = queue.length > 1 ? queue.shift() : queue[0];
     const response = reply === undefined
       ? new Response("not recorded", { status: 404 })
-      : new Response(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body), { status: reply.status ?? 200, headers: Object.entries(reply.headers ?? {}).flatMap(([name, value]) => value === undefined ? [] : [[name, value] as [string, string]]) });
+      : new Response(typeof reply.body === "string" ? reply.body : reply.body instanceof Uint8Array ? Uint8Array.from(reply.body) : JSON.stringify(reply.body), { status: reply.status ?? 200, headers: Object.entries(reply.headers ?? {}).flatMap(([name, value]) => value === undefined ? [] : [[name, value] as [string, string]]) });
     return Effect.succeed(HttpClientResponse.fromWeb(request, response));
   });
   return { layer: Layer.succeed(HttpClient.HttpClient, client), asked };
+}
+
+export function packed(files: Record<string, string>): Uint8Array<ArrayBuffer> {
+  const entry = (name: string, type: string, text: string) => {
+    const body = Buffer.from(text);
+    const header = Buffer.alloc(512);
+    header.write(name, 0, 100);
+    header.write(body.length.toString(8).padStart(11, "0"), 124);
+    header.write(type, 156);
+    return Buffer.concat([header, body, Buffer.alloc((512 - (body.length % 512)) % 512)]);
+  };
+  const longer = (path: string) => {
+    const record = ` path=${path}\n`;
+    return entry("pax", "x", `${record.length + String(record.length + 3).length}${record}`);
+  };
+  const entries = Object.entries(files).flatMap(([path, text]) => {
+    const name = `acme-widgets-abc1234/${path}`;
+    return name.length > 100 ? [longer(name), entry(name.slice(0, 100), "0", text)] : [entry(name, "0", text)];
+  });
+  return new Uint8Array(gzipSync(Buffer.concat([entry("pax_global_header", "g", "52 comment=abc"), ...entries, Buffer.alloc(1024)])));
 }
 
 const appKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
