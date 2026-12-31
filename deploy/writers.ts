@@ -6,7 +6,7 @@ import { FetchHttpClient } from "effect/http";
 import { postLimit, runTold, runTries, tryAgain } from "../gen/work.ts";
 import { FIRST_RETRY_MS, LAST_RETRY_MS } from "../src/backoff.ts";
 import { GitHubAccess, NpmRegistry, type Slug } from "../src/github/github.vibe";
-import { RUN_LIMIT, writeOnItsOwn } from "../src/github/unattended.vibe";
+import { type Part, RUN_LIMIT, writeOnItsOwn } from "../src/github/unattended.vibe";
 import { Model, modelOf } from "../src/github/write.vibe";
 import { type GitHubEnv, contractors, installationToken } from "./github.ts";
 import { logError } from "./logged.ts";
@@ -34,6 +34,7 @@ interface Run {
   readonly installation: number;
   readonly tries: number;
   readonly made?: number;
+  readonly part?: Part;
   readonly due: number;
 }
 
@@ -41,6 +42,7 @@ interface Outcome {
   readonly reached: boolean;
   readonly may: number;
   readonly made: number;
+  readonly next?: Part;
 }
 
 const NOTHING: Outcome = { reached: true, may: 0, made: 0 };
@@ -79,11 +81,16 @@ export class WritersDO extends DurableObject<WritersEnv> {
     const made = (run.made ?? 0) + outcome.made;
     const latest = await this.ctx.storage.get<Run>("run");
     if (latest?.due !== run.due) return;
+    if (outcome.next !== undefined) {
+      await this.ctx.storage.put("run", { ...run, made, part: outcome.next });
+      await this.ctx.storage.setAlarm(Date.now());
+      return;
+    }
     // spec/work/index.md, "An unattended run writes at most twice the drafts it may post, and posts what it wrote; one that cannot reach GitHub or the model is tried six times, then told and tried hourly for a week, and one whose every draft was refused is told at once"
     if (tryAgain(reached, tries)) {
       const day = Number(this.env.DAY_LENGTH_MS);
       const soon = outcome.made > 0 ? LAST_RETRY_MS : Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** (tries - 1));
-      await this.ctx.storage.put("run", { ...run, tries, made });
+      await this.ctx.storage.put("run", { ...run, tries, made, part: undefined });
       await this.ctx.storage.setAlarm(Date.now() + (tries < runTries ? Math.min(day, soon) : Math.ceil(day / 24)));
     } else await this.ctx.storage.delete("run");
     const alerts = this.env.ALERTS.getByName("alerts");
@@ -113,16 +120,16 @@ export class WritersDO extends DurableObject<WritersEnv> {
     const access = Layer.succeed(GitHubAccess, { api: this.env.GITHUB_API ?? "https://api.github.com", token: minted.token });
     const standing = { retainer: snapshot.budget.retainer, status: snapshot.budget.status };
     const exit = await Effect.runPromiseExit(
-      Effect.provide(writeOnItsOwn(run.slug as Slug, run.budget, standing, contractors(this.env)), Layer.provideMerge(Layer.mergeAll(access, NpmRegistry, modelLayer(this.env, name, key)), FetchHttpClient.layer)),
+      Effect.provide(writeOnItsOwn(run.slug as Slug, run.budget, standing, contractors(this.env), run.part), Layer.provideMerge(Layer.mergeAll(access, NpmRegistry, modelLayer(this.env, name, key)), FetchHttpClient.layer)),
     );
     if (Exit.isSuccess(exit)) {
-      const { may, posted, reported, unreached } = exit.value;
+      const { may, posted, reported, unreached, next } = exit.value;
       if (unreached !== undefined) {
         logError("writers", { budget: run.budget, failure: unreached });
         return { reached: false, may, made: posted.length };
       }
       if (reported.length > 0) logError("writers", { budget: run.budget, refused: reported.map(({ candidate, reason, problems }) => ({ link: candidate.link, reason, problems })) });
-      return { reached: true, may, made: posted.length };
+      return { reached: true, may, made: posted.length, ...(next === undefined ? {} : { next }) };
     }
     logError("writers", { budget: run.budget, failure: exit.cause });
     return { reached: false, may: 0, made: 0 };

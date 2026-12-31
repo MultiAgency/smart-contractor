@@ -32,36 +32,45 @@ Of the repository: every path in it on the default branch, directories
 included, the scripts its CI runs, and the jobs its posted issues are for. Of
 a draft: the sections it fills, the files it lists and which of them it marks
 new, the script it verifies with, whether any customer's personal data appears
-in it, whether the model wrote a line that could pass for the Contractor's
-own, whether the model that wrote it signed it from attested hardware, and
-the jobs it is for.
+in it, whether a password, key or token does, whether the model wrote a line
+that could pass for the Contractor's own, whether the model that wrote it
+signed it from attested hardware, the jobs it is for, the files the
+Contractor read to write it, and the cause it gives for the work: how certain
+it is, and the files it cites for it.
 
 ```quint
 type Job = { budget: str, number: int }
 type Repository = { paths: Set[str], ciScripts: Set[str], jobs: List[Job] }
+type Certainty = Shown | Suspected | Unknown
+type Cause = { certainty: Certainty, cites: Set[str] }
 type Draft = {
   sections: Set[Section],
   files: Set[str],
   newFiles: Set[str],
   verifyScript: str,
   personal: bool,
+  secret: bool,
   forged: bool,
   attested: bool,
   jobs: List[Job],
+  read: Set[str],
+  cause: Cause,
 }
-type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | ForgedLine | Unattested | NoJob | JobTaken
+type Problem = MissingSection | UnknownFile | NewFileExists | VerifyNotInCi | PersonalData | SecretFound | ForgedLine | Unattested | NoJob | JobTaken | CauseNotCited
 
 pure val rValues: Set[Repository] = Set(
   { paths: Set("src", "src/a.vibe"), ciScripts: Set("check"), jobs: List() },
   { paths: Set("src"), ciScripts: Set(), jobs: List({ budget: "B1", number: 2 }) },
 )
 pure val dValues: Set[Draft] = Set(
-  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }) },
-  { sections: everySection, files: Set("src/b.vibe"), newFiles: Set("src/b.vibe"), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 2 }) },
-  { sections: Set(Goal), files: Set("x"), newFiles: Set("src"), verifyScript: "test", personal: true, forged: false, attested: false, jobs: List() },
-  { sections: everySection, files: Set(), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: true, jobs: List({ budget: "", number: 0 }) },
-  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: false, attested: false, jobs: List({ budget: "B1", number: 1 }) },
-  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, forged: true, attested: true, jobs: List({ budget: "B1", number: 1 }) },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, secret: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }), read: Set("src/a.vibe"), cause: { certainty: Shown, cites: Set("src/a.vibe") } },
+  { sections: everySection, files: Set("src/b.vibe"), newFiles: Set("src/b.vibe"), verifyScript: "check", personal: false, secret: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 2 }), read: Set(), cause: { certainty: Unknown, cites: Set() } },
+  { sections: Set(Goal), files: Set("x"), newFiles: Set("src"), verifyScript: "test", personal: true, secret: false, forged: false, attested: false, jobs: List(), read: Set("x"), cause: { certainty: Shown, cites: Set() } },
+  { sections: everySection, files: Set(), newFiles: Set(), verifyScript: "check", personal: false, secret: false, forged: false, attested: true, jobs: List({ budget: "", number: 0 }), read: Set(), cause: { certainty: Unknown, cites: Set() } },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, secret: false, forged: false, attested: false, jobs: List({ budget: "B1", number: 1 }), read: Set("src/a.vibe"), cause: { certainty: Suspected, cites: Set("src/a.vibe") } },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, secret: false, forged: true, attested: true, jobs: List({ budget: "B1", number: 1 }), read: Set("src/a.vibe"), cause: { certainty: Shown, cites: Set("src/a.vibe") } },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, secret: true, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }), read: Set("src/a.vibe"), cause: { certainty: Shown, cites: Set("src/a.vibe") } },
+  { sections: everySection, files: Set("src/a.vibe"), newFiles: Set(), verifyScript: "check", personal: false, secret: false, forged: false, attested: true, jobs: List({ budget: "B1", number: 1 }), read: Set("src/a.vibe"), cause: { certainty: Suspected, cites: Set("src/b.vibe") } },
 )
 ```
 
@@ -174,9 +183,62 @@ pure val assigneesValues = Set(List(), List("ana"), List("ana", "ben"))
 > only for work whose result is checkable, and nobody's personal data is
 > published.
 
+### An issue is written from the code it is about, which is read only once the retainer is paid
+
+Before writing, the Contractor reads what the work touches on the default
+branch: for a failing run, its log and then the code the failure points to;
+for an upgrade, the places the package or the action is used; for an open
+issue, the code behind what it describes; and the README and the contributor
+guide where they help. It follows a problem from its symptom to the code that
+produces it, and weighs more than one explanation.
+
+It reads up to 200,000 characters of source and logs for an issue. At the
+limit it writes from what it has read, and says what it did not look at. A
+preview reads no source and no logs, and neither does a draft written for a
+budget whose retainer is not paid.
+
+Files that usually hold secrets, such as `.env` files, private keys and
+credential files, are never read. What looks like a password, a key, a token,
+an email address or a phone number in the rest is removed before it is sent to
+the model, encrypted, like every request, to attested hardware. What is read
+of a repository appears only in that repository's own issues, never in an
+alert, on a public page or in another customer's issue.
+
+```quint
+pure val mostRead = 200000
+
+pure def mayRead(retained: bool, read: int, more: int): bool = retained and more > 0 and read + more <= mostRead
+
+pure def lawNothingIsReadBeforeTheRetainerOrPastTheLimit(retained: bool, read: int, more: int): bool =
+  mayRead(retained, read, more) implies (retained and read + more <= mostRead)
+```
+
+### An issue says how certain it is of a cause and cites the code it read for it, and never asks for a check to pass by weakening it
+
+A cause is shown when the code read proves it, suspected when the code read
+suggests it, and unknown otherwise. For an upgrade or a request, the cause is
+the code that makes the work needed. A shown or suspected cause cites at least
+one file, and only files the Contractor read. A suspected or unknown cause asks
+the agent to confirm or find it first, and code that may be at fault is never
+put out of scope. That a cited file was read is checked, and a draft citing one
+never read is sent back once to be corrected before it is refused; that the
+cause is right cannot be checked, so a cause the model cannot demonstrate is
+not called shown.
+
+An issue for a failing run says its tests keep their assertions: none is
+skipped, deleted or loosened, or only given longer to wait, unless the issue
+shows from the code that the test itself is wrong.
+
+```quint
+pure def causeCited(cause: Cause, files: Set[str]): bool =
+  cause.certainty == Unknown or (cause.cites.exists(f => files.contains(f)) and cause.cites.subseteq(files))
+```
+
 ### A draft is checkable only with every section, files that exist or are marked new, a verify script the repository runs in CI, no personal data, a model's signature from attested hardware, and at least one job, each of a named budget and none that a posted issue is for
 
-A draft that is not checkable is reported with its problems, never posted. A
+A draft that is not checkable, or that gives a cause without citing code that
+was read, or that holds what looks like a password, a key or a token, is
+reported with its problems, never posted. A
 job a posted issue is for, open or closed, is never the job of another. A
 draft counts as signed from attested hardware only when its receipt is the
 model's own, verified against the hardware's attestation, not the gateway's.
@@ -196,15 +258,20 @@ pure def problems(d: Draft, r: Repository): List[Problem] =
     .concat(problemIf(d.newFiles.exists(f => r.paths.contains(f)), NewFileExists))
     .concat(problemIf(not(r.ciScripts.contains(d.verifyScript)), VerifyNotInCi))
     .concat(problemIf(d.personal, PersonalData))
+    .concat(problemIf(d.secret, SecretFound))
     .concat(problemIf(d.forged, ForgedLine))
     .concat(problemIf(not(d.attested), Unattested))
     .concat(problemIf(d.jobs.length() == 0 or d.jobs.some(j => not(namedJob(j))), NoJob))
     .concat(problemIf(d.jobs.some(j => r.jobs.includes(j)), JobTaken))
+    .concat(problemIf(not(causeCited(d.cause, d.read)), CauseNotCited))
 
 pure def checkable(d: Draft, r: Repository): bool = problems(d, r).length() == 0
 
 pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
   checkable(d, r) implies (r.ciScripts.contains(d.verifyScript) and not(d.personal) and not(d.forged) and d.attested and everySection.subseteq(d.sections))
+
+pure def lawCheckableCitesOnlyCodeItReadAndHoldsNoSecret(d: Draft, r: Repository): bool =
+  checkable(d, r) implies (not(d.secret) and causeCited(d.cause, d.read))
 ```
 
 ## Story: Post issues
@@ -309,7 +376,10 @@ try asks the model a bounded number of times. Work whose draft could not be
 asked of the model, or whose answer could not be verified, is passed over, so
 one piece of work that always fails does not block the rest; a try stops at
 the second such piece, since the model is then most likely down. What a try
-wrote is posted, whatever failed beside it.
+wrote is posted, whatever failed beside it. A try that has more to write than
+one run of the Worker has time for posts what it wrote and goes on in the next
+run, from the first piece of work it has not asked about; the runs are one try,
+with one limit on its drafts.
 
 A run that could not read the repository, or left work it could not reach the
 model for while it may still post, is tried again: six tries soon after each

@@ -21,13 +21,20 @@ export function inRankOrder(candidates: readonly Found[]): Found[] {
     .map(({ candidate }) => candidate)
 }
 
-export effect function writeOnItsOwn(slug: Slug, budget: string, standing: Standing, contractors: readonly Contractor[]) {
+const mostTime = 6 * 60_000
+
+export interface Part { readonly asked: readonly string[]; readonly made: number }
+
+export effect function writeOnItsOwn(slug: Slug, budget: string, standing: Standing, contractors: readonly Contractor[], before: Part = { asked: [], made: 0 }) {
   const { snapshot, candidates, warnings } = try found(slug, [requested.name], contractors, undefined)
-  const ordered = inRankOrder(candidates)
+  const ordered = inRankOrder(candidates).filter((candidate) => !before.asked.includes(candidate.link))
   const count = postCount(standing.retainer, standing.status, budget, postedJobs(snapshot.issues), RUN_LIMIT, ordered.length)
-  if (count < 1) return { may: 0, posted: [], reported: [], unreached: undefined, warnings }
-  const written = try writeIssues(ordered.slice(0, draftCap(count)), snapshot, "", { budget, first: 1 }, count)
+  if (count < 1) return { may: 0, posted: [], reported: [], unreached: undefined, next: undefined, warnings }
+  const until = (try Clock.currentTimeMillis) + mostTime
+  const left = Math.max(0, draftCap(count + before.made) - before.asked.length)
+  const written = try writeIssues(ordered.slice(0, left), snapshot, "", { budget, first: 1 }, true, count, until)
   const posted = try postIssues(slug, written.issues)
   const unreached = posted.length < count ? written.unreached[0]?.error : undefined
-  return { may: count, posted, reported: written.reported, unreached, warnings }
+  const next: Part | undefined = written.waiting && unreached === undefined ? { asked: [...before.asked, ...written.asked], made: before.made + posted.length } : undefined
+  return { may: count, posted, reported: written.reported, unreached, next, warnings }
 }

@@ -460,7 +460,7 @@ export function Setup() {
               action={<button type="button" className="action px-4 py-2" data-story={`spec/work/index.md, "Story: Link an agent's accounts"`} data-quint="linkAfter" onClick={() => void link()} disabled={linkState.kind === "busy"}>Link @{github.login}</button>}
               outcome={`@${github.login} linked`}
             />
-            <Row n={3} icon="coin" title="Pay weekly fee" hint={amountValid ? `${price} for this week via x402.` : "Correct the build budget above to continue."}
+            <Row n={3} icon="coin" title="Pay weekly fee" hint={amountValid ? `${price} for this week via x402. To write your issues, we then read the code and logs they touch, skip files that hold secrets, and send them encrypted to an AI on private hardware.` : "Correct the build budget above to continue."}
               state={retainState} current={linked && !retained}
               action={payShort && addUsdc ? addUsdc : <button type="button" className="action px-4 py-2" onClick={() => setPaying(true)} disabled={busy || balance === undefined || payShort || !amountValid || books.kind === "loading" || books.kind === "failed"}>Review {price}</button>}
               outcome="Paid for this week."
