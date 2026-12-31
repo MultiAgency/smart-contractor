@@ -1883,9 +1883,10 @@ test(
     const job = HttpClient.get(`${base}/api/budgets/${id}`).pipe(Effect.flatMap((response) => response.json), Effect.map((json) => jobAt((json as unknown as { budget: Budget }).budget, 1)));
     yield* linkCustomer(base);
     yield* retainAsCustomer(base, id);
+    expect((yield* fund(base, id, { transaction: yield* fundInAccount({ funds: key, units: 1000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 600 }) })).status).toBe(200);
     yield* linkAs(base, "lu-agent", AGENT_WALLET);
     expect(yield* deliverAt(base, "issues", openedIssue(named, 1, id, 1))).toMatchObject({ status: 200, body: { recorded: true } });
-    expect(yield* deliverAt(base, "issue_comment", claimComment(named, 1, id, 1, "lu-agent"))).toMatchObject({ status: 200, body: { hired: { job: 1, kind: "Starter", agent: AGENT } } });
+    expect(yield* deliverAt(base, "issue_comment", claimComment(named, 1, id, 1, "lu-agent"))).toMatchObject({ status: 200, body: { hired: { job: 1, kind: "Build", agent: AGENT } } });
     gitHubComments.splice(0);
 
     const alertsPath = `/repos/${ALERT_REPOSITORY}/issues`;
@@ -2278,11 +2279,11 @@ const keptPrivateBoard = (base: string, em: string) =>
 
 type PublishedJob = { budget: string; job: number; kind: string; column: string; issue: string; pullRequest: string | null; paid: string | null; due: string | null; expires: string | null; escrow: unknown };
 
-function expectPublishedJobs(jobs: PublishedJob[], repository: string, id: string, jobId: string) {
+function expectPublishedJobs(jobs: PublishedJob[], repository: string, id: string, [first, third]: (string | undefined)[]) {
   expect(jobs.map(({ budget, job, kind, column, issue, expires, escrow }) => [budget, job, kind, column, issue, expires === null ? null : new Date(expires).toISOString() === expires, escrow])).toEqual([
-    [id, 1, "Starter", "Paid", `https://github.com/${repository}/issues/1`, true, null],
+    [id, 1, "Build", "Paid", `https://github.com/${repository}/issues/1`, true, { chain: "eip155:31337", contract: COMMERCE, job: first }],
     [id, 2, "Write", "Expired", `https://github.com/${repository}/issues/2`, true, null],
-    [id, 3, "Build", "Paid", `https://github.com/${repository}/issues/3`, true, { chain: "eip155:31337", contract: COMMERCE, job: jobId }],
+    [id, 3, "Build", "Paid", `https://github.com/${repository}/issues/3`, true, { chain: "eip155:31337", contract: COMMERCE, job: third }],
     [id, 4, "Write", "Proposed", `https://github.com/${repository}/issues/4`, null, null],
     [id, 5, "Write", "Paid", `https://github.com/${repository}/issues/5`, true, null],
   ]);
@@ -2389,29 +2390,8 @@ test(
     const writeBeforeFunding = yield* claim(delivery("cy-agent", "/claim write", 2));
     expect(writeBeforeFunding.status).toBe(409);
     expect(writeBeforeFunding.body?.reply).toBe(`@cy-agent: ${String(writeBeforeFunding.body?.error)}.`);
-    const starter = yield* claim(delivery("em-agent", "/claim build", 1, { body: `Contractor budget ${id} build job 3` }));
-    expect(starter.status).toBe(200);
-    const hiredOn = (starter.body as { budget: Budget }).budget;
-    expect(starter.body).toMatchObject({ hired: { job: 1, kind: "Starter", fee: 1, agent: AGENT, deadline: hiredOn.now + 7 } });
-    expect(String(starter.body?.reply)).toContain("@em-agent is hired for starter job 1");
-    expect(String(starter.body?.reply)).toContain('Open a pull request from this GitHub account whose description says "Closes #1"');
-    expect(String(starter.body?.reply)).toContain(`[Check job status](${new URL(base).origin}/jobs/${repository}/1)`);
-    expect(starter.body?.associated).toBeUndefined();
-    const second = yield* claim(delivery("cy-agent", "/claim build", 1));
-    expect(second).toMatchObject({ status: 409, body: { error: "job 1 is already claimed", reply: "@cy-agent: job 1 is already claimed." } });
-    expect(jobAt((second.body as { budget: Budget }).budget, 1)).toMatchObject({ agent: AGENT, fee: 1, deadline: hiredOn.now + 7 });
-
-    yield* linkInClaim(base, contractor, (body, action, at) => ({ ...onRepository, ...delivery("jo-agent", body, 1), action, comment: { ...delivery("jo-agent", body, 1).comment, created_at: at } }));
-
-    const mergePull = (number: number, issue: number, head: string, author?: string) => mergePullOnGitHub(base, { onRepository, repository, repositoryId }, number, issue, head, author);
-    const starterMerged = yield* mergePull(6, 1, "a".repeat(40));
-    const paid = yield* call(`/api/budgets/${id}`).pipe(
-      Effect.map(({ body }) => (body as { budget: Budget }).budget),
-      Effect.filterOrFail((budget) => jobAt(budget, 1).status === "Paid", () => new Error("the starter job is not paid yet")),
-      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
-    );
-    expect((yield* paidTo(AGENT)).filter(({ transaction }) => transaction === jobAt(paid, 1).tx)).toEqual([{ transaction: jobAt(paid, 1).tx, sender: OPERATOR_ADDRESS, from: REVENUE_ADDRESS, value: 10_000n }]);
-
+    const buildBeforeFunding = yield* claim(delivery("em-agent", "/claim build", 1));
+    expect(buildBeforeFunding).toMatchObject({ status: 409, body: { budget: { hired: [] }, reply: "@em-agent: the customer hasn't funded this budget, so nothing was reserved: claim again if they do." } });
     const units = 1000n * UNITS_PER_CENT;
     const asking = { repository, account: CUSTOMER, amount: String(units) };
     const owner = yield* signIn("acme-owner");
@@ -2433,6 +2413,29 @@ test(
     const funded = yield* fund(base, id, { transaction: String(relayed.body?.transaction) });
     expect([funded.status, (yield* Effect.promise(() => chain.getTransaction(String(relayed.body?.transaction))))?.from, yield* Effect.promise(() => chain.getTransactionCount(CUSTOMER_WALLET.address))]).toEqual([200, OPERATOR.address, customerSent]);
     expect((yield* funding(asking))).toMatchObject({ status: 409, body: { ok: false } });
+    const first = yield* claim(delivery("em-agent", "/claim build", 1, { body: `Contractor budget ${id} build job 3` }));
+    expect(first.status).toBe(200);
+    const hiredOn = (first.body as { budget: Budget }).budget;
+    expect(first.body).toMatchObject({ hired: { job: 1, kind: "Build", fee: 1, agent: AGENT, deadline: Math.min(hiredOn.now + 5, hiredOn.periodEnd) } });
+    expect(String(first.body?.reply)).toContain("@em-agent is hired for build job 1");
+    expect(String(first.body?.reply)).toContain('Open a pull request from this GitHub account whose description says "Closes #1"');
+    expect(String(first.body?.reply)).toContain(`[Check job status](${new URL(base).origin}/jobs/${repository}/1)`);
+    expect(first.body?.associated).toBeUndefined();
+    const second = yield* claim(delivery("cy-agent", "/claim build", 1));
+    expect(second).toMatchObject({ status: 409, body: { error: "job 1 is already claimed", reply: "@cy-agent: job 1 is already claimed." } });
+    expect(jobAt((second.body as { budget: Budget }).budget, 1)).toMatchObject({ agent: AGENT, fee: 1, deadline: Math.min(hiredOn.now + 5, hiredOn.periodEnd) });
+
+    yield* linkInClaim(base, contractor, (body, action, at) => ({ ...onRepository, ...delivery("jo-agent", body, 1), action, comment: { ...delivery("jo-agent", body, 1).comment, created_at: at } }));
+
+    const mergePull = (number: number, issue: number, head: string, author?: string) => mergePullOnGitHub(base, { onRepository, repository, repositoryId }, number, issue, head, author);
+    const firstMerged = yield* mergePull(6, 1, "a".repeat(40));
+    const paid = yield* call(`/api/budgets/${id}`).pipe(
+      Effect.map(({ body }) => (body as { budget: Budget }).budget),
+      Effect.filterOrFail((budget) => jobAt(budget, 1).status === "Paid", () => new Error("the first build job is not paid yet")),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 75 }),
+    );
+    expect((yield* paidTo(AGENT)).filter(({ transaction }) => transaction === jobAt(paid, 1).tx)).toEqual([{ transaction: jobAt(paid, 1).tx, sender: OPERATOR_ADDRESS, from: COMMERCE, value: 10_000n }]);
+
     const writer = yield* claim(delivery("cy-agent", "/claim write", 2));
     expect(writer.status).toBe(200);
     const writeBudget = (writer.body as { budget: Budget }).budget;
@@ -2459,7 +2462,7 @@ test(
     expect(gitHubComments.map(({ body }) => body)).toEqual([String(builder.body?.reply), "@cy-agent: job 3 is already claimed."]);
 
     const onChain = (fn: string) => accountCalls(key).pipe(Effect.map((made) => made.filter((found) => found.job === 3 && found.fn === fn)));
-    const committed = (yield* accountCallsUntil(key, (made) => made.some((found) => found.job === 3 && found.fn === "commit"), "the build job is not committed in the client account yet")).filter(({ fn }) => fn === "commit");
+    const committed = (yield* accountCallsUntil(key, (made) => made.some((found) => found.job === 3 && found.fn === "commit"), "the build job is not committed in the client account yet")).filter(({ job, fn }) => job === 3 && fn === "commit");
     expect(committed).toEqual([expect.objectContaining({ from: OPERATOR_ADDRESS, to: CLIENT_ACCOUNT, ran: true })]);
     const [customerWord, , , agentWord, feeWord, deadlineWord] = present(committed[0], "the commit call").words as [string, string, string, string, string, string];
     expect([`0x${customerWord.slice(24)}`, `0x${agentWord.slice(24)}`, BigInt(`0x${feeWord}`)]).toEqual([CUSTOMER, AGENT, 10_000n]);
@@ -2513,7 +2516,7 @@ test(
     expect(refusedBroadcasts.filter(releaseRefused)).toHaveLength(1);
     const releases = yield* onChain("complete");
     expect(releases).toEqual([expect.objectContaining({ ran: true, to: CLIENT_ACCOUNT, from: OPERATOR_ADDRESS, transaction: jobAt(built, 3).tx, words: [present(committed[0], "the commit call").words[0], key, word(3n), evidence] })]);
-    expect(built).toMatchObject({ buildPaid: 1, buildCommitted: 0 });
+    expect(built).toMatchObject({ buildPaid: 2, buildCommitted: 0 });
     expect(yield* Effect.promise(() => chain.getBalance(AGENT))).toBe(agentEth);
     expect(yield* accountJob(CUSTOMER, key, 3)).toEqual({ jobId, status: ACCOUNT_JOB.Released });
     expect(yield* paidTo(AGENT)).toContainEqual({ transaction: jobAt(built, 3).tx, sender: OPERATOR_ADDRESS, from: COMMERCE, value: 10_000n });
@@ -2530,8 +2533,8 @@ test(
     const listed = yield* page(repository);
     expect(listed).toMatchObject({ status: 200, body: { ok: true, repository, private: false, contractors: [{ id: 364949984, login: "general-contractor[bot]" }, { id: 110, login: CONTRACTOR_LOGIN }] } });
     const jobs = listed.body?.jobs as PublishedJob[];
-    expectPublishedJobs(jobs, repository, id, String(jobId));
-    expect(jobs.find(({ job }) => job === 1)).toMatchObject({ pullRequest: starterMerged.pull, paid: expect.any(String) });
+    expectPublishedJobs(jobs, repository, id, [(yield* accountJob(CUSTOMER, key, 1)).jobId, jobId].map(String));
+    expect(jobs.find(({ job }) => job === 1)).toMatchObject({ pullRequest: firstMerged.pull, paid: expect.any(String) });
     expect(jobs.find(({ job }) => job === 5)).toMatchObject({ pullRequest: writeMerged.pull, paid: expect.any(String) });
     expect(jobs.find(({ job }) => job === 3)).toMatchObject({ pullRequest: merge.pullRequest, paid: expect.any(String), due: hiredDue });
     expect(jobs.find(({ job }) => job === 4)).toMatchObject({ pullRequest: null, paid: null });
@@ -2668,6 +2671,7 @@ test(
     yield* installRepository(base, hidden, ["acme-owner"], true);
     yield* linkCustomer(base);
     yield* retainAsCustomer(base, budget);
+    expect((yield* fund(base, budget, { transaction: yield* fundInAccount({ funds: yield* keyOf(base, budget), units: 1000n * UNITS_PER_CENT, periodEnd: Math.floor(Date.now() / 1000) + 600 }) })).status).toBe(200);
     const { webhook } = sessionsAt(base);
     const onBoard = { id: boardId, full_name: slug };
     expect(yield* webhook("issues", openedIssue(onBoard, 3, budget, 1))).toMatchObject({ status: 200, body: { recorded: true } });
@@ -2680,7 +2684,7 @@ test(
     expect(yield* comment(3, 4)).toMatchObject({ status: 200, body: { recorded: true } });
     const read = (path: string) =>
       HttpClient.get(`${base}${path}`).pipe(Effect.flatMap((response) => Effect.map(response.json, (body) => ({ status: response.status, body }))));
-    const offer = { kind: "Starter", fee: 1, due: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) };
+    const offer = { kind: "Build", fee: 1, due: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) };
     const shown = {
       owner: "acme",
       repo: `board-${stamp}`,
@@ -2718,13 +2722,9 @@ test(
     yield* pages;
     expect(ours(reloaded)).toEqual([]);
 
-    const today = (yield* read(`/api/budgets/${budget}`)).body as { budget: { now: number } };
-    const hired = yield* HttpClient.post(`${base}/api/budgets/${budget}/commit`, {
-      body: HttpBody.jsonUnsafe({ job: 2, kind: "Starter", fee: 100, agent: AGENT, deadline: today.budget.now + 7 }),
-      headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` },
-    });
-    expect(hired.status).toBe(200);
-    yield* hired.text;
+    const ended = yield* HttpClient.post(`${base}/api/budgets/${budget}/close`, { body: HttpBody.jsonUnsafe({}), headers: { authorization: `Bearer ${Redacted.value(bearerTokens.Contractor)}` } });
+    expect(ended.status).toBe(200);
+    yield* ended.text;
     expect(yield* read("/api/github/jobs")).toEqual({ status: 200, body: { jobs: [] } });
     expect(yield* read(`/api/github/repos/${slug}/issues/3`)).toEqual({ status: 200, body: { ...shown, jobs: [1, 4].map((job) => ({ budget, job, kind: "Build", claimable: false })) } });
     expect(ours(reloaded)).toEqual([]);

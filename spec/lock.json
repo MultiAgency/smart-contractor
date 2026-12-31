@@ -274,7 +274,7 @@
     },
     "spec/index.md": {
       "@document": [
-        "366e26e6a41e"
+        "3416ee3b871b"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -305,7 +305,7 @@
       "Story: Choose a repository / A repository is listed only to a signed-in admin of it, or to anyone once it is public with a job posted, and only while it has the App": [
         "e3b0c44298fc",
         "faf0aeda0139",
-        "b1e8f5c9c872"
+        "43ddf5f19c7c"
       ],
       "## Story: Preview the work before paying": [
         "5a5f1152724f"
@@ -386,20 +386,25 @@
       "## Story: Claim a job": [
         "6247b4c293d0"
       ],
-      "Story: Claim a job / A claim is hired for 0.01 USDC, with the deadline of its kind: a write job within two days, a build job within five, and a build job claimed before the budget is funded is its starter job, within a week": [
+      "Story: Claim a job / A claim is hired for 0.01 USDC, with the deadline of its kind: a write job within two days, a build job within five": [
         "d92f6c51dd58",
-        "0953b0e97c69",
+        "d8908f3cc4be",
         "182921cc1e59"
+      ],
+      "Story: Claim a job / No claim is hired before the budget is funded, nor as a starter job": [
+        "5616f54b34a5",
+        "b4391d297163",
+        "12fcc950a0e7"
       ],
       "Story: Claim a job / A login linked to no account is never hired": [
         "e3b0c44298fc",
         "8cf798c44b17",
-        "5b5ef10baf83"
+        "12fcc950a0e7"
       ],
       "Story: Claim a job / Only the first claim of a job is hired": [
         "d70fa8b88fee",
         "b89ba69b2e43",
-        "5b5ef10baf83"
+        "12fcc950a0e7"
       ],
       "Story: Claim a job / A claim or a merge counts only for a job the Contractor posted on that very issue, as it posted it": [
         "7eac0b01537b",
@@ -407,9 +412,9 @@
         "1744a37e7957"
       ],
       "Story: Claim a job / A claim is hired only as the Contractor may hire: never past the period's end, and never for more than the money of its kind left uncommitted": [
-        "75e15a192288",
-        "68da6c3ffb8e",
-        "5b5ef10baf83"
+        "13c9f94dd369",
+        "4e20311a994f",
+        "12fcc950a0e7"
       ],
       "Story: Claim a job / A build job is hired only from a budget held in the current client account, before its period ends there": [
         "15ee719d993b",
@@ -554,7 +559,7 @@
       "Story: See where each job stands / A private repository's jobs are shown only to a signed-in GitHub login that can read the repository": [
         "683148a5b6ce",
         "62c1cd8e3e87",
-        "d8d299bae575"
+        "7ad9c0442bb7"
       ],
       "Story: See where each job stands / A budget has a board only once its retainer is paid": [
         "17ba61fe87c6",
@@ -572,12 +577,12 @@
       "Story: Reach the Contractor over HTTP / A budget is open to anyone only if its repository is public and has the App; otherwise only its customer and the Contractor can read it": [
         "b45e35225336",
         "6584476694e1",
-        "834372925a2d"
+        "951b71b85c13"
       ],
       "Story: Reach the Contractor over HTTP / The public pages read a repository's issues through the Contractor, only for a public repository with the App": [
         "aea8767178a9",
         "d5a1ce618231",
-        "820aef84a3da"
+        "b53de9567278"
       ],
       "Story: Reach the Contractor over HTTP / Paying the retainer, funding, merging and stopping each have a route of their own, sent as the customer": [
         "97d4c278046b",
@@ -654,7 +659,7 @@
         "ff9ce88a0f42"
       ],
       "Story: Post issues / Issues are posted only for a budget whose retainer is paid, only one in all before it is funded and none once it is stopped, closed or ended, and at most the run's limit of them": [
-        "21e11bc8fda5",
+        "7da32ea89cf1",
         "9470f1293e6e",
         "f5ae508043fb"
       ],

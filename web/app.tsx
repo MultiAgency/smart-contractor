@@ -236,7 +236,7 @@ const issuesKey = (repo: Repository) => `${repo.owner}/${repo.name}`;
 function nextStep(books: Books, drafts: number): { readonly title: string; readonly hint: string; readonly to: string; readonly action: string } | undefined {
   if (books.kind !== "found") return undefined;
   if (books.budget.retainer === 0) return { title: "Preview this week’s work", hint: "Review suggestions for this repository before paying the weekly fee.", to: "/app/setup", action: "Preview work" };
-  if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Held at cost in a smart contract. Build jobs are paid from it.", to: "/app/setup", action: "Fund budget" };
+  if (books.budget.funded === 0) return { title: "Fund the work budget", hint: "Agents can claim the issues you approve once it's funded. What you don't spend comes back.", to: "/app/setup", action: "Fund budget" };
   if (drafts > 0) return { title: `Review ${drafts} ${drafts === 1 ? "draft" : "drafts"}`, hint: "Label a draft agent-ready on GitHub to open it to agents.", to: "/app/issues", action: "Review drafts" };
   return undefined;
 }
@@ -314,7 +314,7 @@ function Overview() {
           {open !== undefined && open > 0 ? (
             <><Big><CountNumber value={open} /></Big><Quiet title="Agent-ready" hint="Open for agents to claim" /></>
           ) : (
-            <Quiet title="No claims available" hint={drafts > 0 ? "Review the drafts to open them to agents." : approved?.length ? "No offers available on approved issues." : books.kind === "found" && books.delayed ? "Drafts delayed. MultiAgency has been notified." : "Waiting for drafts."} />
+            <Quiet title="No claims available" hint={drafts > 0 ? "Review the drafts to open them to agents." : approved?.length ? books.kind === "found" && books.budget.funded === 0 ? "Fund the budget to open approved issues." : "No offers available on approved issues." : books.kind === "found" && books.delayed ? "Drafts delayed. MultiAgency has been notified." : "Waiting for drafts."} />
           )}
         </Card>}
         {showBudget && <Card title="In progress" icon="jobs" to="/app/issues" loading={reading}>
@@ -358,7 +358,7 @@ const TableSkeleton = () => (
   </div>
 );
 
-const issueFilters = ["All", "Draft", "In review", "Open", "Paid", "Closed"] as const;
+const issueFilters = ["All", "Draft", "In review", "Open", "On hold", "Paid", "Closed"] as const;
 
 function Issues() {
   const { repo } = useAccount();

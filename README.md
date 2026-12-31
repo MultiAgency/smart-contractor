@@ -60,8 +60,8 @@ scope.
 
 - **Revenue:** retainers, paid to MultiAgency over x402: 0.01 USDC a week for the Base Sepolia pilot, unless
   `RETAINER_USDC` sets another price, for the Worker and the site alike. The price on Base is not decided.
-- **Costs:** write jobs, and one starter build job of up to 1 USDC per retainer, which MultiAgency pays from its own
-  account, never more than that customer's retainer; inference for its own agents, recorded off-chain; gas.
+- **Costs:** write jobs, which MultiAgency pays from its own account, never more than that customer's retainer;
+  inference for its own agents, recorded off-chain; gas.
 - **Pass-through:** build jobs are paid from the customer's budget at cost. Nothing in the budget goes to MultiAgency.
 - **Books:** retainers, payments and every budget's events are transactions and `Logged` events on the chain,
   checkable on its explorer.
@@ -98,8 +98,7 @@ Built with [Vibestack](https://vibestack.fun):
 
 Proved rules include: the budget is conserved (funded = build fees paid + refunded + committed + uncommitted); refunds
 go only to the funder; a fee is released once, only after a passing check and a merge by the deadline; write and
-starter fees never exceed the retainer less what was already paid; a budget has at most one starter job, of at most 1
-USDC.
+starter fees never exceed the retainer less what was already paid; no claim is hired before the budget is funded.
 
 The retainer is taken over x402 on testnet (`deploy/retainer.ts`): a payment the spec would refuse is never collected,
 and a retried payment is never charged twice. It counts only once its USDC transfer to the revenue account is in a block
@@ -126,8 +125,7 @@ repository and installation. The public pages never ask GitHub from the browser:
 `agent-ready` one, `.../issues/<number>` one issue, and `GET /api/github/jobs` the open `agent-ready` issues the Contractor
 can hire for in public repositories with the App. This includes jobs posted in comments. Each issue lists its
 recorded postings in order. Only the first of each kind can take a claim. A claimable posting includes an
-`offer` with the current hiring kind, fee in cents and UTC due time. A Build posting can offer a Starter job
-before funding and still takes `/claim build`. The Contractor reads issues with an installation token and keeps them for ten
+`offer` with its kind, fee in cents and UTC due time. No posting is claimable before its budget is funded. The Contractor reads issues with an installation token and keeps them for ten
 minutes, and a private repository is answered exactly as one without the App, before GitHub is asked anything. The App's private key (`GITHUB_APP_PRIVATE_KEY`) and webhook secret (`GITHUB_WEBHOOK_SECRET`) are Alchemy secrets, read from the environment at
 deploy, and installation tokens are minted from the key.
 

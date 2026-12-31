@@ -14,7 +14,7 @@ import { Money, Shell } from "./ui.tsx";
 import { Checkbox, Input } from "./ui/fields.tsx";
 import { type Column, Copy, CountChips, Drawer, Search, StatusDot, WorkDetail, WorkTable } from "./work.tsx";
 import { rewardColumn, updatedColumn } from "./columns.tsx";
-import { claimCommand, dueDate, jobPath, offersOf, openWork, workOf } from "./work-items.ts";
+import { claimCommand, dueDate, jobPath, offersOf, openWork, workOf, onHold } from "./work-items.ts";
 
 function Page({ children, wide = false, setup }: { readonly children: ReactNode; readonly wide?: boolean; readonly setup?: string }) {
   return (
@@ -270,7 +270,7 @@ export function BudgetRedirect() {
 
 const kinds = ["All", "Build", "Write"] as const;
 
-const kindColumn: Column = { label: "Kind", mobile: true, className: "text-muted-foreground", cell: ({ offer, kind }) => offer?.kind === "Starter" ? "Build · Starter" : kind ?? "—" };
+const kindColumn: Column = { label: "Kind", mobile: true, className: "text-muted-foreground", cell: ({ kind }) => kind ?? "—" };
 
 function ResumeJob() {
   const [value, setValue] = useState("");
@@ -476,6 +476,7 @@ export function JobPage({ owner, repo, issue: number }: { readonly owner: string
                 <Hired issue={issue} kind={row.kind} />
               </section>
             ))}
+            {status === "On hold" && <p className="text-sm">{onHold}</p>}
             {offers.map(({ budget, job, kind, offer }) => (
               <div key={`${budget}/${job}`} className="flex flex-col gap-4">
                 <section className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5" aria-label="Reward">

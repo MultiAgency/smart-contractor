@@ -217,9 +217,9 @@ pure def lawCheckableIsVerifiedInCi(d: Draft, r: Repository): bool =
 
 The Contractor works on a repository only while its retainer is paid and its
 budget is funded for the period, while the budget is active. Before it is
-funded, the one issue posted is for the starter job a customer can hire
-before funding, so a budget with an issue already posted gets no other until
-it is funded; an issue counts as posted for the budget once a job line of its
+funded, one issue is posted, so the customer can judge the work before
+funding it. No agent can claim it until then, and a budget with an issue
+already posted gets no other until it is funded; an issue counts as posted for the budget once a job line of its
 budget is among the jobs the posted issues are for. A budget stopped, closed
 or ended gets nothing posted.
 

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { type Budget, type Column, type JobKind, type JobPost, accountHires, boarded, browsed, budgetShown, chooses, claimDeadline, claimFee, claimable, jobLinksShown, claimed, claimedKind, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
+import { type Budget, type Column, type JobKind, type JobPost, accountHires, boarded, browsed, budgetShown, chooses, claimDeadline, claimFee, claimable, jobLinksShown, claimed, claimedPost, column, enabled, grace, instances, jobAt, jobsShown, mergedPosts, previewed, issuesShown, type AlertIssue, alertStep, allowanceLow, costliestCallGas, keepsFailing, operatorLow, maxScanRequests, scanTo, strayTold } from "../gen/index.ts";
 import { delayedNow, linkAfter, mergeHeld } from "../gen/work.ts";
 import { accountShown, instances as accountRoutes } from "../gen/balance__account.ts";
 import { type Claim, type Claimant, type NotAClaim, type Posting, claimIn, postedIn, writeUpIn } from "../src/github/claim.ts";
@@ -1453,8 +1453,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       const budget = await this.settle();
       const available = posts.filter(({ job, kind }) => claimable(budget, job, kind));
       if (available.length === 0 || (await this.inactiveInAccount())) return [];
-      return available.flatMap(({ job, kind: asked }) => {
-        const kind = claimedKind(budget, asked);
+      return available.flatMap(({ job, kind }) => {
         if (this.unhirable(kind) !== undefined) return [];
         return [{ job, offer: { kind, fee: claimFee, due: this.due(budget, claimDeadline(budget, kind)) } }];
       });
@@ -1665,8 +1664,7 @@ export class BudgetLedgerDO extends DurableObject<BudgetEnv> {
       const budget = await this.settle();
       const terms = claimed(budget, job, asked, agent, caller.who);
       if (terms.status !== "Committed") {
-        const kind = claimedKind(budget, asked);
-        const error = budget.hired.includes(job) ? `job ${job} is already claimed` : `this ${budget.status} budget cannot hire a ${kind} job ${job} at ${usdc(claimFee)} USDC now`;
+        const error = budget.hired.includes(job) ? `job ${job} is already claimed` : budget.status === "Unfunded" ? "the customer hasn't funded this budget, so nothing was reserved: claim again if they do" : `this ${budget.status} budget cannot hire a ${asked} job ${job} at ${usdc(claimFee)} USDC now`;
         return { status: 409, body: { ok: false, error, ...(await this.snapshot(id)) }, headers: {} };
       }
       const { kind, fee, deadline } = terms;
